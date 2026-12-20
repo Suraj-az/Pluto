@@ -8,7 +8,7 @@
 <a href="https://buymeacoffee.com/suraj.az"><img src="https://img.shields.io/badge/donate-Buy%20Me%20a%20Coffee-ffdd00" alt="Donate: Buy Me a Coffee"></a>
 </p>
 
-<p align="center"><a href="#install">Install</a> · <a href="#what-it-opens">What it opens</a> · <a href="#what-you-can-do">What you can do</a> · <a href="#how-its-built">How it’s built</a> · <a href="#support-pluto">Support</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#what-it-can-preview">What it can preview</a> · <a href="#what-you-can-do">What you can do</a> · <a href="#how-its-built">How it’s built</a> · <a href="#support-pluto">Support</a></p>
 
 <table align="center">
 <tr>
@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 More in [CONTRIBUTING.md](CONTRIBUTING.md).
 </details>
 
-## What it opens
+## What it can preview
 
 <table>
 <tr>
