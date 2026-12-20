@@ -9,6 +9,7 @@
 #include "core/config.h"
 #include "core/crash_context.h"
 #include "core/host.h"
+#include "ui/dialog.h"
 #include "core/registry.h"
 #include "core/util.h"
 #ifdef GLIMPSE_WITH_SHELL
@@ -57,11 +58,12 @@ void ProtectedVisibility(bool visible) {
     ToBroker(ipc::kVisibility, &v, sizeof v);
 }
 
-void StartProtected(const std::wstring& path, bool passive) {
+void StartProtected(const std::wstring& path, bool passive, bool sequence) {
     CancelProtected();
     auto request = std::make_shared<protected_view::Request>();
     request->path = path;
     request->passive = passive;
+    request->sequence = sequence;
     request->generation = ++g_isolationId;
     request->receiver = g_msg;
     g_isolated = request;
@@ -73,8 +75,9 @@ void StartProtected(const std::wstring& path, bool passive) {
     g_isolationQueue.Push([request] {
         DWORD status = ERROR_UNHANDLED_EXCEPTION;
         try { status = protected_view::Run(request); } catch (...) {}
+        request->result = status;
         if (!request->cancelled)
-            PostMessageW(request->receiver, protected_view::kFinished, request->generation, status);
+            PostMessageW(request->receiver, protected_view::kFinished, request->generation, 0);
     }, true);
 }
 
@@ -83,18 +86,62 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case protected_view::kOpened:
         if (g_isolated && g_isolated->generation == w && !g_isolated->passive) AllowSetForegroundWindow(DWORD(l));
         return 0;
-    case protected_view::kFinished:
-        if (g_isolated && g_isolated->generation == w) {
+    case protected_view::kFinished: {
+        using namespace protected_view;
+        auto request = g_isolated;
+        if (!request || request->generation != w || request->cancelled) return 0;
+        const DWORD result = request->result.exchange(STILL_ACTIVE);
+        if (result == STILL_ACTIVE) return 0;
+        bool current = !_wcsicmp(g_host->CurrentPath().c_str(), request->path.c_str());
+        if (current && (result == kNext || result == kPrevious)) {
+            g_isolated.reset();
+            g_host->ResumeSelection(result == kNext ? 1 : -1);
+            return 0;
+        }
+        if (current && !request->sequence && (result == kEdit ||
+            (result == kSequence && LooksLikeFrame(request->path)))) {
+            // A renderer exit code is untrusted. Only a fresh decision in
+            // this process may open an original or expand the file set.
+            const bool edit = result == kEdit;
+            ui::DialogOptions d;
+            d.title = edit ? L"Open in Quick Edit?" : L"Play this image sequence?";
+            d.fileName = request->path.substr(request->path.find_last_of(L'\\') + 1);
+            d.body = edit ? L"Quick Edit will open the original file. Continue only if you trust its source."
+                          : L"Pluto will load matching numbered frames from the same folder.";
+            d.buttons = {edit ? L"Open in Quick Edit" : L"Play sequence", L"Cancel"};
+            d.primary = d.cancel = 1;
+            bool allow = ui::ShowDialog(d) == 0;
+            // The modal loop may have processed a new selection or a hide.
+            if (g_isolated != request || request->cancelled) return 0;
+            if (!allow) {
+                g_isolated.reset();
+                g_host->ResumeSelection(0);
+                return 0;
+            }
+            if (!edit) {
+                StartProtected(request->path, false, true);
+                return 0;
+            }
             g_isolated.reset();
             ProtectedVisibility(false);
-            if (l) {
-                LogError(L"Protected preview unavailable (%lu)", DWORD(l));
-                if (g_host->onNotice) g_host->onNotice(L"Protected preview unavailable",
-                    l == ERROR_FILE_TOO_LARGE ? L"Protected previews are limited to 1 GB." :
-                    L"Pluto could not open this file in isolation. The file was left untouched.");
-            }
+            if (!PreviewHost::StartEditorProcess(request->path) && g_host->onNotice)
+                g_host->onNotice(L"Couldn't start Quick Edit", L"Try opening the file again.");
+            return 0;
         }
+        g_isolated.reset();
+        if (result) {
+            LogError(L"Isolated preview unavailable (%lu)", result);
+            if (g_host->onNotice) g_host->onNotice(L"Couldn't preview this file",
+                result == ERROR_NOT_CAPABLE && request->sequence ? L"These frames need an external converter. Try a PNG, JPEG, BMP, TIFF or WebP sequence." :
+                result == ERROR_FILE_TOO_LARGE && request->sequence ? L"Choose a sequence of up to 10,000 frames and 1 GB in total." :
+                result == ERROR_FILE_TOO_LARGE ? L"The preview exceeds the 1 GB limit." :
+                result == ERROR_NOT_FOUND && request->sequence ? L"No sequence found. Use at least three matching numbered frames." :
+                L"Pluto couldn't open this preview. The file was left untouched.");
+            if (current && request->sequence) { g_host->ResumeSelection(0); return 0; }
+        }
+        ProtectedVisibility(false);
         return 0;
+    }
     case WM_COPYDATA: {
         auto* cd = reinterpret_cast<COPYDATASTRUCT*>(l);
         // Copy and post: the broker's SendMessage returns at once, the work happens on our own time.
@@ -140,13 +187,13 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_W_SHOW: {
         std::unique_ptr<ipc::ShowMsg> s(reinterpret_cast<ipc::ShowMsg*>(l));
+        if (s->update && s->generation != g_generation) return 0;
         g_generation = s->generation;
-        if (s->update && g_isolated) return 0;
         if (!s->update) CancelProtected();
         if (!g_test && s->grid && CfgStr(L"preview.protection", L"downloads") == L"all") {
             g_host->Hide();
             ProtectedVisibility(false);
-            if (g_host->onNotice) g_host->onNotice(L"Protected preview", L"Select one local file at a time.");
+            if (g_host->onNotice) g_host->onNotice(L"Preview unavailable", L"Select one local file at a time.");
             return 0;
         }
         if (s->update) g_host->UpdateItems(s->items, s->index);

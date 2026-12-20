@@ -7,6 +7,7 @@
 #include "core/config.h"
 #include "core/quick_actions.h"
 #include "core/host.h"
+#include "core/sequence.h"
 #include "core/registry.h"
 #include "core/util.h"
 #include <sddl.h>
@@ -27,7 +28,7 @@ struct Handle {
 struct Staging {
     PSID sid{};
     PSECURITY_DESCRIPTOR sd{};
-    std::wstring dir, input, profile, ownerAcl, inputAcl;
+    std::wstring dir, input, profile, ownerAcl, inputAcl, engineDir;
     std::vector<std::wstring> created;
     ~Staging() {
         for (auto it = created.rbegin(); it != created.rend(); ++it) DeleteFileW(it->c_str());
@@ -80,12 +81,17 @@ struct Staging {
     }
     // Copy just the default data stream. Do not inherit a document's DACL,
     // secondary streams, directory contents or links into the isolated view.
-    DWORD Copy(HANDLE source, const std::wstring& dest, const Active& r) {
+    LONGLONG remaining = 1ll << 30;
+    DWORD Copy(HANDLE source, const std::wstring& dest, const Active& r, bool document = true) {
         LARGE_INTEGER sz{};
         if (!GetFileSizeEx(source, &sz)) return GetLastError();
         if (sz.QuadPart < 0 || sz.QuadPart > (1ll << 30)) return ERROR_FILE_TOO_LARGE;
         PSECURITY_DESCRIPTOR doc = nullptr;
-        if (dest == input && !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        if (document) {
+            if (sz.QuadPart > remaining) return ERROR_FILE_TOO_LARGE;
+            remaining -= sz.QuadPart;
+        }
+        if (document && !ConvertStringSecurityDescriptorToSecurityDescriptorW(
             inputAcl.c_str(), SDDL_REVISION_1, &doc, nullptr)) return ERROR_ACCESS_DENIED;
         SECURITY_ATTRIBUTES sa{sizeof sa, doc, FALSE};
         Handle out(CreateFileW(dest.c_str(), GENERIC_WRITE, 0, doc ? &sa : nullptr, CREATE_NEW,
@@ -103,6 +109,57 @@ struct Staging {
             if (done != got) return ERROR_WRITE_FAULT;
             left -= got;
         }
+        return ERROR_SUCCESS;
+    }
+};
+
+// One worker thread services isolated requests serially. Keep at most
+// one temporary copy of a bundled engine on it. Never cache a document,
+// reuse a profile or change the ACL of anything in the installation.
+// The file stays open without write/delete sharing. Only a fresh package
+// SID and the owner/SYSTEM can read this copy on the next launch.
+struct EngineSlot {
+    std::wstring dir, file;
+    HANDLE pin = INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION source{};
+    ~EngineSlot() { Clear(); }
+    void Clear() {
+        if (pin != INVALID_HANDLE_VALUE) CloseHandle(pin);
+        pin = INVALID_HANDLE_VALUE;
+        if (!file.empty()) DeleteFileW(file.c_str());
+        if (!dir.empty()) RemoveDirectoryW(dir.c_str());
+        file.clear();
+        dir.clear();
+    }
+    DWORD Prepare(Staging& stage, HANDLE handle, const wchar_t* name, const Active& r) {
+        BY_HANDLE_FILE_INFORMATION fi{};
+        if (!GetFileInformationByHandle(handle, &fi)) return GetLastError();
+        if (pin != INVALID_HANDLE_VALUE && file == dir + L"\\" + name &&
+            source.dwVolumeSerialNumber == fi.dwVolumeSerialNumber &&
+            source.nFileIndexHigh == fi.nFileIndexHigh && source.nFileIndexLow == fi.nFileIndexLow &&
+            source.nFileSizeHigh == fi.nFileSizeHigh && source.nFileSizeLow == fi.nFileSizeLow &&
+            CompareFileTime(&source.ftLastWriteTime, &fi.ftLastWriteTime) == 0) {
+            constexpr DWORD policy = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+            if (SetFileSecurityW(dir.c_str(), policy, stage.sd) && SetFileSecurityW(file.c_str(), policy, stage.sd)) {
+                stage.engineDir = dir;
+                return ERROR_SUCCESS;
+            }
+        }
+        Clear();
+        auto target = stage.dir + L".engine";
+        SECURITY_ATTRIBUTES sa{sizeof sa, stage.sd, FALSE};
+        if (!CreateDirectoryW(target.c_str(), &sa)) return GetLastError();
+        dir = target;
+        auto dest = dir + L"\\" + name;
+        const DWORD err = stage.Copy(handle, dest, r, false);
+        if (err) return err;
+        file = dest;
+        stage.created.pop_back();   // the slot owns this temporary file now
+        pin = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                          FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (pin == INVALID_HANDLE_VALUE) return GetLastError();
+        source = fi;
+        stage.engineDir = dir;
         return ERROR_SUCCESS;
     }
 };
@@ -166,6 +223,11 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
         DWORD len = GetEnvironmentVariableW(key, value, _countof(value));
         if (len && len < _countof(value)) env += std::wstring(key) + L"=" + value + L'\0';
     }
+    // The isolated registry view cannot reliably read HKCU\\...\\DWM.
+    // Supply just the current caption colour, never the parent environment.
+    if (!stage.engineDir.empty()) env += L"PLUTO_ENGINE_ROOT=" + stage.engineDir + L'\0';
+    UINT32 accent = 0;
+    if (ui::AccentTitleBars(&accent)) env += Format(L"PLUTO_CAPTION_RGB=%06X", accent) + L'\0';
     if (r->cancelled) return ERROR_CANCELLED;
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                         CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
@@ -178,7 +240,8 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
         DWORD status = WaitForSingleObject(process.h, 75);
         if (status == WAIT_OBJECT_0) {
             DWORD exit = 1;
-            return GetExitCodeProcess(process.h, &exit) ? exit : GetLastError();
+            if (!GetExitCodeProcess(process.h, &exit)) return GetLastError();
+            return exit == STILL_ACTIVE ? ERROR_PROCESS_ABORTED : exit;
         }
         if (status != WAIT_TIMEOUT || r->cancelled || (r->test && GetTickCount64() - start > 45000)) {
             TerminateJobObject(job.h, ERROR_CANCELLED);
@@ -191,9 +254,10 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
 } // namespace
 
 bool Required(const std::wstring& path) {
+    // Preserve a stricter policy explicitly selected in 1.0.1 on upgrade.
     if (CfgStr(L"preview.protection", L"downloads") == L"all") return true;
     if (path.starts_with(L"\\\\")) return true;
-    Handle mark(CreateFileW((path + L":Zone.Identifier").c_str(), GENERIC_READ,
+    Handle mark(CreateFileW((path + L":Zone.Identifier").c_str(), 0,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
     if (mark.valid()) return true;
@@ -221,18 +285,60 @@ DWORD Run(const Active& r) {
     if (!stage.Init()) return ERROR_ACCESS_DENIED;
     if (r->test && !stage.MakePrivateProbe()) return 47;
     stage.input = stage.dir + L"\\input\\" + name;
-    DWORD err = stage.Copy(source.h, stage.input, r);
+    DWORD err = 0;
+    if (r->sequence) {
+        // Only a coordinator-confirmed request may include matching frames.
+        // Rebuild the manifest here from names in the original directory.
+        auto seq = DetectSequence(path, true);
+        if (!seq) return ERROR_NOT_FOUND;
+        // The isolated player cannot spawn a converter. Avoid copying an
+        // entire sequence only to show a fallback file card.
+        if (!IsWicSequenceExt(seq->ext)) return ERROR_NOT_CAPABLE;
+        if (seq->count > 10000) return ERROR_FILE_TOO_LARGE;
+        auto localFiles = std::make_shared<std::vector<std::wstring>>();
+        for (const auto& frame : *seq->files) {
+            if (r->cancelled) return ERROR_CANCELLED;
+            auto leaf = frame.substr(frame.find_last_of(L'\\') + 1);
+            if (leaf.empty() || leaf.find_first_of(L":/\r\n") != std::wstring::npos) return ERROR_BAD_PATHNAME;
+            Handle in(CreateFileW(frame.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+            if (!in.valid()) return GetLastError();
+            BY_HANDLE_FILE_INFORMATION fi{};
+            if (GetFileType(in.h) != FILE_TYPE_DISK || !GetFileInformationByHandle(in.h, &fi) ||
+                (fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)))
+                return ERROR_NOT_SUPPORTED;
+            localFiles->push_back(stage.dir + L"\\input\\" + leaf);
+            if (auto error = stage.Copy(in.h, localFiles->back(), r)) return error;
+        }
+        SequenceInfo isolated = *seq;
+        isolated.files = localFiles;
+        stage.input = stage.dir + L"\\input\\Frames.gseq";
+        auto data = EncodeSequenceList(isolated);
+        PSECURITY_DESCRIPTOR acl = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(stage.inputAcl.c_str(), SDDL_REVISION_1, &acl, nullptr))
+            return ERROR_ACCESS_DENIED;
+        SECURITY_ATTRIBUTES sa{sizeof sa, acl, FALSE};
+        Handle manifest(CreateFileW(stage.input.c_str(), GENERIC_WRITE, 0, &sa, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
+        LocalFree(acl);
+        if (!manifest.valid()) return GetLastError();
+        stage.created.push_back(stage.input);
+        DWORD done = 0;
+        if (!WriteFile(manifest.h, data.data(), DWORD(data.size()), &done, nullptr) || done != data.size()) return ERROR_WRITE_FAULT;
+    } else err = stage.Copy(source.h, stage.input, r);
     if (err) return err;
     const auto kind = qa::KindOfName(name.c_str());
     const auto ext = ToLower(name.substr(name.find_last_of(L'.') + 1));
     const wchar_t* lib = kind == qa::kPdf ? L"pdfium.dll" :
         kind == qa::kAudio || kind == qa::kVideo || ext == L"exr" || ext == L"dpx" || ext == L"hdr"
         ? L"libmpv-2.dll" : nullptr;
-    if (lib) {
+    if (lib && !r->sequence) {
         Handle file(CreateFileW((ExeDir() + L"\\" + lib).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                                 nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         if (!file.valid()) return GetLastError();
-        err = stage.Copy(file.h, stage.dir + L"\\" + lib, r);
+        if (r->receiver) {
+            static thread_local EngineSlot slot;
+            err = slot.Prepare(stage, file.h, lib, r);
+        } else err = stage.Copy(file.h, stage.dir + L"\\" + lib, r, false);
         if (err) return err;
     }
     const auto exe = ExeDir() + L"\\Pluto.exe";
@@ -255,11 +361,23 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     wchar_t dir[32768];
     DWORD length = GetCurrentDirectoryW(_countof(dir), dir);
     if (!length || length >= _countof(dir)) return ERROR_BAD_PATHNAME;
-    SetIsolatedEngineDir(dir);
+    wchar_t engine[32768];
+    DWORD count = GetEnvironmentVariableW(L"PLUTO_ENGINE_ROOT", engine, _countof(engine));
+    if (count >= _countof(engine)) return ERROR_BAD_PATHNAME;
+    SetIsolatedEngineDir(count ? engine : dir);
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
     static PreviewHost host;
     host.readOnlyPreview = true;
+    using Intent = PreviewHost::Intent;
+    host.onIntent = [](Intent request) {
+        switch (request) {
+        case Intent::Previous: PostQuitMessage(kPrevious); break;
+        case Intent::Next: PostQuitMessage(kNext); break;
+        case Intent::Edit: PostQuitMessage(kEdit); break;
+        case Intent::Sequence: PostQuitMessage(kSequence); break;
+        }
+    };
     if (!host.Create(inst, test)) return 45;
     host.onVisibility = [](bool shown) { if (!shown) PostQuitMessage(0); };
     if (test) host.onReady = [] {

@@ -50,4 +50,13 @@ python tools\check-vendors.py
 python installer\verify-payload.py dist\PlutoSetup-1.0.1.exe build\setup-1.0.1\payload-inventory.json
 ```
 
+For local preview regression checks on Windows, run the following against a development build. The routing test creates its own coordinator window and runs a separate worker on disposable copies. It never starts a resident. Add `-Measure` for five timings per marked file from request to window visibility. Decoder readiness is a separate measure.
+
+```powershell
+.\tools\test-preview-routing.ps1 -Build build\Release -Fixtures build\cases
+python tools\test-preview-interaction.py build\Release\Pluto.exe testdata build\preview-check
+```
+
+Supply `alpha.png`, `sample.pdf` and `cube_ascii.fbx` in the fixtures directory. Timing also requires `h264.mp4`. The second check uses the usual generated testdata directory and Pillow. The Setup move and window harnesses simulate antivirus refusal and check rollback, error reporting and retry behavior without changing antivirus settings.
+
 In a fresh Windows Sandbox with networking disabled, map a read-only `C:\PlutoInputs` with `tools\test-protected-preview.ps1`, the built `Pluto.exe`, `pdfium.dll`, `libmpv-2.dll` and test fixtures `alpha.png`, `sample.pdf`, `small.txt`, `cube_ascii.fbx` and `h264.mp4`. Map an empty writable `C:\PlutoResults` for reports. Run the script inside the guest and check `protected.txt` for both routing modes, access checks and cleanup. Separately check upgrade, repair, uninstall and a clean install. Verify the manifest signature, the published installer digest and all required source archives before publishing.

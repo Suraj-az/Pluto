@@ -278,7 +278,9 @@ bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
     sta_.Start(1, true, L"pluto-sta");
 
     LogDebug(L"host mem: windows + threads %.1f MB", PrivateMemoryMB());
-    // Warm up the canvas render target now so the first preview doesn't pay for device creation.
+    // The long-lived worker warms its surfaces ahead of Space. A single-use
+    // renderer already has a request waiting, so start decoding first.
+    if (readOnlyPreview) return true;
     EnsureSurface(canvas_, canvasSurf_);
     LogDebug(L"host mem: canvas render target %.1f MB", PrivateMemoryMB());
     EnsureSurface(title_, titleSurf_);
@@ -394,9 +396,18 @@ void PreviewHost::ApplyTitleGlass() {
 void PreviewHost::UpdateTitleAccent() {
     if (!hwnd_) return;
     UINT32 rgb = 0;
-    bool on = (active_ || testMode_) && titleTheme_.backdrop && ui::AccentTitleBars(&rgb);   // test windows never activate
+    bool accentEnabled = ui::AccentTitleBars(&rgb);
+    wchar_t color[8]{};
+    if (readOnlyPreview && GetEnvironmentVariableW(L"PLUTO_CAPTION_RGB", color, 8) == 6) {
+        rgb = wcstoul(color, nullptr, 16) & 0xffffff;
+        accentEnabled = true;
+    }
+    bool on = (active_ || testMode_) && accentEnabled && !theme_.highContrast;
     COLORREF accent = RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
-    COLORREF cap = on ? accent : 0xFFFFFFFF /*DWMWA_COLOR_DEFAULT*/;
+    // Never leave the native half-height caption to pick its own tint
+    // behind an isolated or inactive custom title.
+    COLORREF cap = on ? accent : (readOnlyPreview || accentEnabled || !titleTheme_.backdrop)
+        ? ToColorRef(theme_.bg) : 0xFFFFFFFF /*DWMWA_COLOR_DEFAULT*/;
     DwmSetWindowAttribute(hwnd_, 35 /*DWMWA_CAPTION_COLOR*/, &cap, sizeof cap);
     COLORREF border = on ? accent : ToColorRef(ui::Mix(theme_.bg, theme_.text, theme_.dark ? 0.16f : 0.14f));
     DwmSetWindowAttribute(hwnd_, 34 /*DWMWA_BORDER_COLOR*/, &border, sizeof border);
@@ -405,7 +416,8 @@ void PreviewHost::UpdateTitleAccent() {
         float luma = 0.2126f * barColor_.r + 0.7152f * barColor_.g + 0.0722f * barColor_.b;
         barTheme_ = ui::MakeTheme(luma < 0.6f /*light text, as Windows does on dark accents*/, dw_.Get());
     }
-    if (on != barAccent_ || on) InvalidateRect(title_, nullptr, FALSE);
+    if (title_ && (on != barAccent_ || on || solidCaption_ != accentEnabled)) InvalidateRect(title_, nullptr, FALSE);
+    solidCaption_ = accentEnabled;
     barAccent_ = on;
 }
 
@@ -476,12 +488,15 @@ void PreviewHost::Show(const std::vector<std::wstring>& items, int index, HWND e
 void PreviewHost::UpdateItems(const std::vector<std::wstring>& items, int index) {
     std::wstring cur = CurrentPath();
     if (items.empty() || !grid_.empty()) return;   // a grid session keeps its own item list
-    items_ = items;
-    index_ = std::clamp(index, 0, (int)items_.size() - 1);
-    if (items_[index_] != cur) {
-        auto it = std::find(items_.begin(), items_.end(), cur);
-        if (it != items_.end()) index_ = int(it - items_.begin());
+    // A full Explorer answer may arrive after the user has moved again.
+    // Anchor to the file actually being shown, never a stale numeric index.
+    if (index < 0 || index >= int(items.size()) || _wcsicmp(items[index].c_str(), cur.c_str())) {
+        auto it = std::find_if(items.begin(), items.end(), [&](const auto& p) { return !_wcsicmp(p.c_str(), cur.c_str()); });
+        if (it == items.end()) return;
+        index = int(it - items.begin());
     }
+    items_ = items;
+    index_ = index;
     InvalidateRect(title_, nullptr, FALSE);
 }
 
@@ -842,7 +857,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             Post([this, gen, path] {
                 if (gen != selectionGen_) return;
                 selectionPending_ = false;
-                if (onIsolate) onIsolate(path, !activateOnShow_);
+                if (onIsolate) onIsolate(path, !activateOnShow_, false);
             });
             return;
         }
@@ -851,7 +866,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             if (gen != selectionGen_) return;
             selectionPending_ = false;
             file_ = std::move(f);
-            AssocQueue().Push([this, gen, f = file_] {
+            if (!readOnlyPreview) AssocQueue().Push([this, gen, f = file_] {
                 if (gen != selectionGen_) return;
                 auto name = FriendlyAppFor(f);
                 Post([this, gen, name] { if (gen == selectionGen_) { openWith_ = name; Invalidate(); } });
@@ -871,12 +886,11 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     candIdx_ = 0;
     contentSize_ = {};
     status_.clear();
-    editor_ = readOnlyPreview || metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
+    editor_ = metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
     if (!metadataOnly && !readOnlyPreview) {
         DetectSequenceAsync();
         FetchPlaceholder();
     }
-    if (!readOnlyPreview) EnumOpenAppsAsync();
     // Info panel: new file, start at the top; the shell type name comes from the STA (it may touch the registry).
     infoSel_ = infoHover_ = -1;
     infoScroll_ = 0;
@@ -894,7 +908,7 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     SetTimer(hwnd_, TIMER_LOADING, kLoadingTextMs, nullptr);
     InvalidateRect(title_, nullptr, FALSE);
     InvalidateRect(canvas_, nullptr, FALSE);
-    if (deferPreviewer) SetTimer(hwnd_, TIMER_NAV, 60, nullptr);
+    if (deferPreviewer) SetTimer(hwnd_, TIMER_NAV, 40, nullptr);
     else StartCandidate();
 }
 
@@ -975,7 +989,6 @@ std::wstring PreviewHost::DisplayName() const {
 
 void PreviewHost::DetectSequenceAsync() {
     seq_.reset();
-    seqPlayPending_ = false;
     UINT gen = ++seqGen_;
     if (file_.isDir || !LooksLikeFrame(file_.path)) return;
     std::wstring path = file_.path;
@@ -989,7 +1002,6 @@ void PreviewHost::DetectSequenceAsync() {
             Log(L"sequence: %s, %d frames", s->Range().c_str(), s->count);
             if (scriptOut) scriptOut(L"sequence: " + SequenceLabel());
             InvalidateRect(title_, nullptr, FALSE);
-            if (seqPlayPending_) PlaySequence();
         });
     });
 }
@@ -1001,7 +1013,19 @@ std::wstring PreviewHost::SequenceLabel() const {
     return s;
 }
 
+void PreviewHost::ResumeSelection(int delta) {
+    if (items_.empty()) return;
+    int next = std::clamp(index_ + delta, 0, int(items_.size()) - 1);
+    bool moved = next != index_;
+    Show(items_, next, explorer_, true);
+    if (moved && onNavigate) onNavigate(explorer_, CurrentPath());
+}
+
 void PreviewHost::Navigate(int delta, bool repeat) {
+    if (readOnlyPreview && onIntent) {
+        if (!repeat) onIntent(delta < 0 ? Intent::Previous : Intent::Next);
+        return;
+    }
     if (items_.size() < 2) return;
     int ni = std::clamp(index_ + delta, 0, (int)items_.size() - 1);
     if (ni == index_) return;
@@ -1106,7 +1130,7 @@ float PreviewHost::TitleMinWidthDip() {
     }
     if (items_.size() > 1) w += S3 + measure(Format(L"%d of %d", index_ + 1, (int)items_.size()), Caption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * S2 + 2;
     std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
-    w += S3 + std::min(measure(openText, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3, 280.f) + (HasOpenDropdown() ? kOpenChevronDip : 0.f);
+    if (!readOnlyPreview) w += S3 + std::min(measure(openText, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3, 280.f) + (HasOpenDropdown() ? kOpenChevronDip : 0.f);
     auto button = [&](const std::wstring& t) { return S2 + measure(t, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3 + ui::Tok::Icon + S2 + 2; };
     if (editor_) w += button(L"Edit");
     if (seq_) w += button(SequenceLabel()) + S2;
@@ -1149,6 +1173,9 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     if (pendingShow_) ShowNow();
     RunPendingAction();   // a quick action waiting for this previewer (Load full scene)
     if (onReady) onReady();
+    // Do not enumerate shell handlers or load all their icons for files
+    // skipped during navigation. The dropdown also starts this on demand.
+    if (!readOnlyPreview && !selectionPending_ && cur_ && cur_.get() == p) EnumOpenAppsAsync();
 }
 
 // =============================================================== overlays
@@ -1221,13 +1248,14 @@ void PreviewHost::ShowContextMenu(POINT pt) {
         try { cur_->BuildMenu(m); } catch (...) {}
     }
     m.Separator();
+    if (editor_) m.Add(kHmEdit, L"Quick Edit", keys::First(L"quick_edit"));
+    if (!file_.isDir && IsSequenceExt(file_.ext))
+        m.Add(kHmSequence, L"Play image sequence", keys::First(L"sequence_play"));
     if (!readOnlyPreview) {
         AddQuickActions(m);   // the Explorer menu's actions for this file (or the whole grid)
         m.Separator();
         // Shortcut hints are the live bindings (Settings > Shortcuts).
         m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"));
-        if (editor_) m.Add(kHmEdit, L"Quick Edit", keys::First(L"quick_edit"));
-        if (seq_) m.Add(kHmSequence, SequenceLabel(), keys::First(L"sequence_play"));
         m.Add(kHmOpenWith, L"Open with…", keys::First(L"open_with"));
         m.Add(kHmShowInFolder, L"Show in folder", keys::First(L"show_in_folder"));
         m.Separator();
@@ -1388,7 +1416,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (readOnlyPreview && (a == L"quick.search" || a == L"copy_path" || a == L"copy_file" ||
         a == L"open_default" || a == L"open_with" || a == L"open_with_list" ||
         a == L"show_in_folder" || a == L"properties")) {
-        SetStatusNote(L"Read-only protected preview");
+        SetStatusNote(L"Use File Explorer for this action");
         return true;
     }
     if (a == L"quick.search") return SearchQuickActions();
@@ -1401,7 +1429,15 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
                 for (const auto& item : overlays_) if (auto overlay = item.lock(); overlay && overlay->FocusControls()) return true;
                 SetFocus(hwnd_);
             }
-        } else SetFocus(titleControls_[1] && IsWindowVisible(titleControls_[1]) ? titleControls_[1] : hwnd_);
+        } else {
+            for (int button : {1, 5, 4}) {
+                if (titleControls_[button] && IsWindowVisible(titleControls_[button])) {
+                    SetFocus(titleControls_[button]);
+                    return true;
+                }
+            }
+            SetFocus(hwnd_);
+        }
         return true;
     }
     if (a == L"view.grid") {
@@ -1418,7 +1454,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (a == L"prev") { Navigate(-1, repeat); return true; }
     if (a == L"reload") { OpenCurrent(false); return true; }
     if (a == L"fullscreen") { ToggleFullscreen(); return true; }
-    if (a == L"quick_edit") return !readOnlyPreview && OpenQuickEdit();
+    if (a == L"quick_edit") return OpenQuickEdit();
     if (a == L"sequence_play") return PlaySequence();
     if (a == L"settings") { if (!onSettings) return false; onSettings(); return true; }
     if (a == L"view.on_top") { ToggleOnTop(); return true; }
@@ -1461,8 +1497,29 @@ void PreviewHost::FileSaved(const std::wstring& path) {
     if (IsVisible() && _wcsicmp(path.c_str(), CurrentPath().c_str()) == 0) OpenCurrent(false);
 }
 
+bool PreviewHost::StartEditorProcess(const std::wstring& path) {
+    if (path.empty() || path.find(L'"') != std::wstring::npos) return false;
+    wchar_t exe[32768]{};
+    DWORD n = GetModuleFileNameW(nullptr, exe, _countof(exe));
+    if (!n || n >= _countof(exe)) return false;
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --edit \"" + path + L"\"";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
+        AllowSetForegroundWindow(pi.dwProcessId);   // we are in front: let the editor take the focus
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return true;
+    }
+    return false;
+}
+
 bool PreviewHost::OpenQuickEdit() {
     if (!editor_ || file_.path.empty()) return false;
+    if (readOnlyPreview) {
+        if (onIntent) onIntent(Intent::Edit);
+        return true;
+    }
     const EditorDesc* ed = editor_;
     EditorContext ctx;
     ctx.path = file_.path;
@@ -1480,17 +1537,7 @@ bool PreviewHost::OpenQuickEdit() {
     if (!testMode_ && CfgBool(L"edit.separate_process", true)) {
         // Its own process: everything the editor loads (decoders, mpv, GPU heaps) is returned to Windows when it
         // closes, and the resident Pluto stays small. Saves come back as kCopySaved (main.cpp -> FileSaved).
-        wchar_t exe[MAX_PATH];
-        GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --edit \"" + ctx.path + L"\"";
-        STARTUPINFOW si{sizeof si};
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
-            AllowSetForegroundWindow(pi.dwProcessId);   // we are in front: let the editor take the focus
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            return true;
-        }
+        if (StartEditorProcess(ctx.path)) return true;
         Log(L"quick edit: couldn't start the editor process (%lu), opening it here", GetLastError());
     }
     bool ok = false;
@@ -1658,16 +1705,45 @@ void PreviewHost::InvokeOpenApp(const std::wstring& ext, int index, const std::w
 }
 
 bool PreviewHost::PlaySequence() {
-    if (!seq_) {
-        // Pressed before the folder scan finished: play as soon as it does.
-        if (!file_.isDir && LooksLikeFrame(file_.path)) { seqPlayPending_ = true; return true; }
-        return false;
+    if (file_.isDir || !IsSequenceExt(file_.ext)) return false;
+    if (!LooksLikeFrame(file_.path)) {
+        SetStatusNote(L"Choose a numbered frame, such as shot_0001.png");
+        return true;
     }
-    seqPlayPending_ = false;
-    std::wstring list = WriteSequenceList(*seq_);
-    if (list.empty()) { SetStatusNote(L"Couldn't create the sequence list"); return true; }
-    if (scriptOut) scriptOut(L"play sequence: " + list);
-    PreviewPath(list);
+    if (readOnlyPreview) {
+        if (onIntent) onIntent(Intent::Sequence);
+        return true;
+    }
+    // An explicit play is also a retry. Frames may have arrived since the
+    // automatic scan, even on a volume with coarse directory timestamps.
+    const UINT gen = ++seqGen_;
+    workers_.Push([this, gen, path = file_.path] {
+        if (gen != seqGen_) return;
+        auto frames = DetectSequence(path, true);
+        if (gen != seqGen_) return;
+        // An unmarked first frame can still have marked neighbours. Never
+        // let an unmarked generated manifest choose a less restricted path.
+        if (frames && needsIsolation && onIsolate) {
+            for (const auto& frame : *frames->files) {
+                if (gen != seqGen_) return;
+                if (!needsIsolation(frame)) continue;
+                Post([this, path, gen] {
+                    if (gen == seqGen_) onIsolate(path, false, true);
+                });
+                return;
+            }
+        }
+        auto list = frames ? WriteSequenceList(*frames) : std::wstring();
+        Post([this, gen, frames, list] {
+            if (gen != seqGen_) return;
+            seq_ = frames;
+            InvalidateRect(title_, nullptr, FALSE);
+            if (!frames) { SetStatusNote(L"No sequence found. Use at least three matching numbered frames."); return; }
+            if (list.empty()) { SetStatusNote(L"Couldn't create the sequence list"); return; }
+            if (scriptOut) scriptOut(L"play sequence: " + list);
+            PreviewPath(list);
+        });
+    }, true);
     return true;
 }
 
@@ -1712,7 +1788,7 @@ void PreviewHost::PaintTitle() {
     dc->BeginDraw();
     // The backdrop (Mica) or the page colour; Windows' accent while active with "accent on title bars" (UpdateTitleAccent).
     const Theme& tt = barAccent_ ? barTheme_ : theme_;
-    dc->Clear(barAccent_ ? barColor_ : titleTheme_.page);
+    dc->Clear(barAccent_ ? barColor_ : (readOnlyPreview || solidCaption_) ? theme_.bg : titleTheme_.page);
     ui::Painter p(dc, tt, dw_.Get());
 
     auto toPx = [&](const D2D1_RECT_F& r) {
@@ -1748,36 +1824,37 @@ void PreviewHost::PaintTitle() {
 
     // "Open with <App>" split button: the main part opens in the default app, the chevron lists every app.
     const float bt = (H - ui::Tok::Ctl) / 2, bb = bt + ui::Tok::Ctl, mid = H / 2;
-    x -= ui::Tok::S2;
-    std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
-    // Leave room for a readable filename before allocating space to optional controls.
     constexpr float reserveName = 132.f;
-    if (readOnlyPreview) openText = L"Protected";
-    else if (x - p.MeasureText(openText, ui::Tok::Body) - 2 * ui::Tok::S3 - kOpenChevronDip < reserveName)
-        openText = L"Open";
-    float openW = std::min(p.MeasureText(openText, ui::Tok::Body) + 2 * ui::Tok::S3, 280.f);
-    float chevW = !readOnlyPreview && HasOpenDropdown() ? kOpenChevronDip : 0.f;
-    D2D1_RECT_F rAll{x - openW - chevW, bt, x, bb};
-    D2D1_RECT_F rOpen{rAll.left, rAll.top, rAll.left + openW, rAll.bottom};
-    D2D1_RECT_F rChev{rOpen.right, rAll.top, rAll.right, rAll.bottom};
-    btnRect_[1] = readOnlyPreview ? RECT{} : toPx(rOpen);
-    btnRect_[7] = chevW > 0 ? toPx(rChev) : RECT{};
-    p.FillRound(rAll, ui::Tok::RadiusSm, tt.control);
-    for (int id : {1, 7}) {
-        float hv = btnAnim_[id].Value();
-        if (hv < 0.01f || (id == 7 && chevW <= 0)) continue;
-        D2D1_RECT_F hr = id == 1 ? rOpen : rChev;
-        dc->PushAxisAlignedClip(hr, D2D1_ANTIALIAS_MODE_ALIASED);   // square inner edge, round outer corners
-        p.FillRound(rAll, ui::Tok::RadiusSm, ui::WithAlpha(tt.controlHover, tt.controlHover.a * hv));
-        dc->PopAxisAlignedClip();
-    }
-    p.StrokeRound(rAll, ui::Tok::RadiusSm, tt.controlStroke);
-    p.Text(openText, rOpen, ui::Tok::Body, readOnlyPreview ? tt.accent : tt.text, 1);
-    if (chevW > 0) {
-        dc->DrawLine(D2D1::Point2F(rChev.left, rChev.top), D2D1::Point2F(rChev.left, rChev.bottom), p.Brush(tt.controlStroke), 1.f / scale_);
-        p.Glyph(ui::Icon::ChevronDown, rChev, 10.f, tt.textDim);
-    }
-    x = rAll.left;
+    if (!readOnlyPreview) {
+        x -= ui::Tok::S2;
+        std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
+        // Leave room for a readable filename before allocating space to optional controls.
+        if (x - p.MeasureText(openText, ui::Tok::Body) - 2 * ui::Tok::S3 - kOpenChevronDip < reserveName)
+            openText = L"Open";
+        float openW = std::min(p.MeasureText(openText, ui::Tok::Body) + 2 * ui::Tok::S3, 280.f);
+        float chevW = HasOpenDropdown() ? kOpenChevronDip : 0.f;
+        D2D1_RECT_F rAll{x - openW - chevW, bt, x, bb};
+        D2D1_RECT_F rOpen{rAll.left, rAll.top, rAll.left + openW, rAll.bottom};
+        D2D1_RECT_F rChev{rOpen.right, rAll.top, rAll.right, rAll.bottom};
+        btnRect_[1] = toPx(rOpen);
+        btnRect_[7] = chevW > 0 ? toPx(rChev) : RECT{};
+        p.FillRound(rAll, ui::Tok::RadiusSm, tt.control);
+        for (int id : {1, 7}) {
+            float hv = btnAnim_[id].Value();
+            if (hv < 0.01f || (id == 7 && chevW <= 0)) continue;
+            D2D1_RECT_F hr = id == 1 ? rOpen : rChev;
+            dc->PushAxisAlignedClip(hr, D2D1_ANTIALIAS_MODE_ALIASED);   // square inner edge, round outer corners
+            p.FillRound(rAll, ui::Tok::RadiusSm, ui::WithAlpha(tt.controlHover, tt.controlHover.a * hv));
+            dc->PopAxisAlignedClip();
+        }
+        p.StrokeRound(rAll, ui::Tok::RadiusSm, tt.controlStroke);
+        p.Text(openText, rOpen, ui::Tok::Body, tt.text, 1);
+        if (chevW > 0) {
+            dc->DrawLine(D2D1::Point2F(rChev.left, rChev.top), D2D1::Point2F(rChev.left, rChev.bottom), p.Brush(tt.controlStroke), 1.f / scale_);
+            p.Glyph(ui::Icon::ChevronDown, rChev, 10.f, tt.textDim);
+        }
+        x = rAll.left;
+    } else btnRect_[1] = btnRect_[7] = RECT{};
 
     // Quick Edit button (pencil + "Edit") when an editor exists for this file type.
     if (editor_ && x - ui::Tok::S2 - p.TextButtonWidth(L"Edit", ui::Icon::Edit) >= reserveName) {
@@ -2122,6 +2199,7 @@ LRESULT CALLBACK PreviewHost::CanvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 LRESULT CALLBACK PreviewHost::ContentProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* self = SelfFrom<PreviewHost>(h, m, l);
+    if (self && (m == WM_KEYDOWN || m == WM_SYSKEYDOWN)) return SendMessageW(self->hwnd_, m, w, l);
     if (m == WM_ERASEBKGND && self) {
         RECT rc; GetClientRect(h, &rc);
         FillRect((HDC)w, &rc, self->bgBrush_);
@@ -2491,6 +2569,8 @@ LRESULT PreviewHost::OnTitle(UINT m, WPARAM w, LPARAM l) {
 LRESULT PreviewHost::OnCanvas(UINT m, WPARAM w, LPARAM l) {
     HWND h = canvas_;
     switch (m) {
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        return SendMessageW(hwnd_, m, w, l);
     case WM_PAINT: {
         PAINTSTRUCT ps; BeginPaint(h, &ps);
         PaintCanvas();
@@ -2522,7 +2602,10 @@ LRESULT PreviewHost::OnCanvas(UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSELEAVE: {
         if (m == WM_MOUSELEAVE) canvasTracking_ = false;
         if (m == WM_LBUTTONDOWN && infoSel_ >= 0) { infoSel_ = -1; InvalidateRect(info_, nullptr, FALSE); }
-        if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN) SetCapture(h);
+        if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN) {
+            if (GetActiveWindow() == hwnd_) SetFocus(hwnd_);
+            SetCapture(h);
+        }
         if ((m == WM_LBUTTONUP || m == WM_RBUTTONUP || m == WM_MBUTTONUP) && GetCapture() == h &&
             !(w & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) ReleaseCapture();
         if (gridMode_ && GridMouse(m, ToDip(l), w)) return 0;

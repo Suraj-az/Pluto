@@ -8,7 +8,7 @@ Select a file in File Explorer, press Space, see it. Two things matter more than
 | --- | --- | --- |
 | Broker | Windows sign-in or the Start menu | Tray icon, keyboard hook, reads Explorer's selection, Settings and Guide. Never opens a file's content. |
 | Preview worker | the broker | Routes selections and renders ordinary previews. If it crashes, the broker starts another one. |
-| Protected renderer (`--protected-worker`) | the preview worker | A read-only view of one local file per AppContainer. |
+| Protected renderer (`--protected-worker`) | the preview worker | Read-only snapshots of a selected file or confirmed numbered sequence. |
 | Quick Edit (`--edit <file>`) | the preview | One process per editor, so its memory is gone when it closes. |
 | Thumbnails (`--thumbs`) | `PlutoThumbs64.dll` in Explorer | Draws Explorer's thumbnails. Ends after 20 idle seconds. |
 | Jobs (`--job <action> <files>`) | the Quick actions menu | Convert, resize, merge and so on without a window. |
@@ -19,7 +19,9 @@ Workers live in a job object of the broker, so nothing stays behind when Pluto e
 
 The coordinator checks metadata off the UI thread before selecting a renderer. The [protection policy](../SECURITY.md#protected-preview) governs which requests take this path. `src/app/app_protected.cpp` stages just the default file stream and any required bundled engine in a new temporary directory. The original file and directory ACLs are unchanged. The child receives a fresh package identity, no network capabilities, no inherited handles and a limited environment. A nested job caps memory and forbids child processes.
 
-Closing the preview or changing the selection cancels the work. The coordinator normally removes the temporary files and profile after the renderer exits. Forcibly terminating the coordinator may leave temporary data behind. Additional assets, multi-file navigation and editing require the ordinary workflow. For dependency provenance see [the version inventory](../third_party/VERSIONS.md).
+The worker keeps at most one temporary copy of the bundled preview engine for repeated requests. Its file is held without write or delete sharing. Each reuse checks the source identity, size and timestamp and replaces the access list with the new profile, user and SYSTEM. This copy is discarded on engine changes or worker shutdown.
+
+Closing the preview or changing the selection cancels the work. The coordinator normally removes the temporary files and profile after the renderer exits. Forcibly terminating the coordinator may leave temporary data behind. Only four fixed renderer exit values can request a handoff. Previous and Next step through the coordinator's own Explorer list, including updates received after launch. Edit and Play image sequence require a fresh decision in the coordinator. It ignores stale results and accepts no path or command line from the renderer. Quick Edit runs separately on the original. Sequence playback gets a new isolated copy of the matching frames and a generated manifest, with no child processes. For dependency provenance see [the version inventory](../third_party/VERSIONS.md).
 
 ## Folders
 

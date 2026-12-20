@@ -2714,7 +2714,7 @@ private:
     void CheckSequence() {
         auto result = std::make_shared<std::pair<std::wstring,std::wstring>>();
         RunJob(L"Looking for numbered frames", [path = project_.sourcePath, result](Job& job, std::wstring& err) {
-            auto seq = DetectSequence(path);
+            auto seq = DetectSequence(path, true);
             if (job.Cancelled()) return false;
             if (!seq || seq->count < 3) { err = L"No sequence of three or more frames found."; return false; }
             result->first = WriteSequenceList(*seq, 24);

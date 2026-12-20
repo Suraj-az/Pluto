@@ -1,0 +1,206 @@
+// Integration test for the real --worker and its isolated window. No resident,
+// shell hook, registry changes, global input, or contact with an installed copy.
+// Run from tools/test-preview-routing.ps1 with a disposable build and fixtures.
+#include "app/app_ipc.h"
+#include <tlhelp32.h>
+#include <cstdio>
+#include <set>
+#include <stdexcept>
+#include <string>
+
+using namespace glimpse;
+namespace {
+HWND worker{}, preview{};
+DWORD pid{};
+std::wstring ready, moved, error;
+uint32_t gen{};
+void Check(bool ok, const char* stage) { if (!ok) throw std::runtime_error(stage); }
+LRESULT CALLBACK Receive(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if (msg != WM_COPYDATA) return DefWindowProcW(hwnd, msg, w, l);
+    auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
+    if (data->dwData == ipc::kHello && data->cbData == sizeof(ipc::HelloMsg)) {
+        auto hello = static_cast<ipc::HelloMsg*>(data->lpData);
+        if (hello->pid == pid) {
+            worker = (HWND)(UINT_PTR)hello->workerMsg;
+            preview = (HWND)(UINT_PTR)hello->preview;
+        }
+    } else if (data->dwData == ipc::kReady || data->dwData == ipc::kNavigate) {
+        std::wstring path;
+        HWND from{};
+        int64_t usec{};
+        uint32_t reported{};
+        if (ipc::DecodeNav(data->lpData, data->cbData, from, usec, path, reported) && reported == gen)
+            (data->dwData == ipc::kReady ? ready : moved) = path;
+    } else if (data->dwData == ipc::kNotice) {
+        error.assign(static_cast<wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));
+    }
+    return TRUE;
+}
+template<class F> void Await(F ok, const char* label, DWORD timeout = 10000) {
+    auto start = GetTickCount64();
+    do {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        if (ok()) return;
+        Check(error.empty(), "worker reported a preview error");
+        Sleep(10);
+    } while (GetTickCount64() - start < timeout);
+    throw std::runtime_error(label);
+}
+void Delay(DWORD ms) {
+    auto start = GetTickCount64();
+    Await([&] { return GetTickCount64() - start >= ms; }, "delay", ms + 1000);
+}
+// Restrict all messages to our worker and its direct children.
+HWND Visible(const wchar_t* cls, bool child) {
+    std::set<DWORD> allowed;
+    if (!child) allowed.insert(pid);
+    else {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) return nullptr;
+        PROCESSENTRY32W proc{sizeof proc};
+        if (Process32FirstW(snap, &proc)) do {
+            if (proc.th32ParentProcessID == pid && !_wcsicmp(proc.szExeFile, L"Pluto.exe"))
+                allowed.insert(proc.th32ProcessID);
+        } while (Process32NextW(snap, &proc));
+        CloseHandle(snap);
+    }
+    HWND window = nullptr;
+    while ((window = FindWindowExW(nullptr, window, cls, nullptr))) {
+        DWORD owner{};
+        GetWindowThreadProcessId(window, &owner);
+        if (allowed.count(owner) && IsWindowVisible(window)) return window;
+    }
+    return nullptr;
+}
+HWND Isolated() {
+    HWND wnd{};
+    Await([&] { return (wnd = Visible(L"PlutoHost", true)) != nullptr; }, "isolated window");
+    Delay(300);
+    return wnd;
+}
+void Key(HWND wnd, UINT key) {
+    Check(wnd && PostMessageW(wnd, WM_KEYDOWN, key, 1), "key delivery");
+    PostMessageW(wnd, WM_KEYUP, key, 0xc0000001);
+}
+void Show(std::vector<std::wstring> paths, int index, bool update = false) {
+    ipc::ShowMsg msg;
+    msg.items = std::move(paths);
+    msg.index = index;
+    msg.passive = true;
+    msg.update = update;
+    msg.generation = update ? gen : ++gen;
+    ready.clear();
+    moved.clear();
+    Check(ipc::Send(worker, ipc::kShow, ipc::EncodeShow(msg)), "show selection");
+}
+void Measure(const std::wstring& dir) {
+    // Time an already-running worker from selection to the first visible
+    // preview window. This is not a measurement of decoder readiness.
+    for (auto name : {L"sample.pdf", L"h264.mp4"}) {
+        for (int i = 0; i != 5; ++i) {
+            auto start = GetTickCount64();
+            Show({dir + L"\\" + name}, 0);
+            HWND child{};
+            Await([&] { return (child = Visible(L"PlutoHost", true)) != nullptr; }, "window timing");
+            printf("%ls %d %llu ms\n", name, i, GetTickCount64() - start);
+            Delay(500);
+            Check(IsWindowVisible(child), "preview exited early");
+            Check(ipc::Send(worker, ipc::kHide, &gen, sizeof gen), "hide");
+            Await([&] { return !IsWindow(child); }, "renderer shutdown");
+            Delay(250);
+        }
+    }
+}
+
+void Exercise(const std::wstring& dir) {
+    auto image = dir + L"\\alpha.png", pdf = dir + L"\\sample.pdf", model = dir + L"\\cube_ascii.fbx";
+    Show({pdf}, 0);
+    HWND doc = Isolated();
+    Show({image, pdf, model}, 1, true);  // late Explorer answer
+    Delay(60);
+    Key(doc, VK_RIGHT);
+    Await([&] { return ready == model && moved == model; }, "PDF to model");
+    puts("PASS delayed Explorer list and isolated to normal navigation");
+    auto canvas = FindWindowExW(preview, nullptr, L"PlutoCanvas", nullptr);
+    Check(canvas != nullptr, "canvas");
+    PostMessageW(canvas, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
+    Key(canvas, VK_LEFT);
+    doc = Isolated();
+    Check(moved == pdf, "return to PDF");
+    Key(doc, VK_LEFT);
+    Await([&] { return ready == image && moved == image; }, "PDF to image");
+    Show({model}, 0, true); // stale answer lacking the displayed image
+    Delay(80);
+    PostMessageW(canvas, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
+    Key(canvas, VK_RIGHT);
+    doc = Isolated();
+    puts("PASS both directions, canvas wheel, stale answer ignored");
+    for (int approve = 0; approve < 2; ++approve) {
+        Key(doc, 'E');
+        HWND dialog{};
+        Await([&] { return (dialog = Visible(L"PlutoDialog", false)) != nullptr; }, "trusted edit prompt");
+        Delay(200);
+        Check(!Visible(L"PlutoQuickEdit", true), "editor ran without approval");
+        if (!approve) {
+            Key(dialog, VK_ESCAPE);
+            doc = Isolated();
+            Check(!Visible(L"PlutoQuickEdit", true), "cancel did not return to preview");
+        } else {
+            Key(dialog, VK_LEFT);
+            Key(dialog, VK_RETURN);
+        }
+    }
+    HWND editor{};
+    Await([&] { return (editor = Visible(L"PlutoQuickEdit", true)) != nullptr; }, "PDF editor");
+    Delay(500);
+    wchar_t name[512]{};
+    GetWindowTextW(editor, name, 512);
+    PostMessageW(editor, WM_CLOSE, 0, 0);
+    Check(wcsstr(name, L"sample.pdf") != nullptr, "wrong document title");
+    Await([&] { return !IsWindow(editor); }, "editor close");
+    puts("PASS trusted cancel, re-open and original PDF editor");
+    Show({pdf}, 0);
+    Delay(20);
+    Show({image}, 0);
+    Await([&] { return ready == image; }, "rapid replacement");
+    Delay(400);
+    Check(!Visible(L"PlutoHost", true), "stale isolated window");
+    puts("PASS obsolete renderer cancelled");
+}
+}
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 3 && argc != 4) return 2;
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = Receive;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"PlutoRouteTest";
+    RegisterClassW(&wc);
+    HWND sink = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    std::wstring line = L"\"" + std::wstring(argv[1]) + L"\" --worker " + std::to_wstring((UINT_PTR)sink);
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!sink || !job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits) ||
+        !CreateProcessW(argv[1], line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) return 3;
+    if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 3); return 3; }
+    pid = pi.dwProcessId;
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    int code = 0;
+    try {
+        Await([] { return worker && preview; }, "worker hello");
+        if (argc == 4 && !wcscmp(argv[3], L"--measure")) Measure(argv[2]);
+        else Exercise(argv[2]);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "FAIL %s (notice %ls)\n", e.what(), error.c_str());
+        code = 1;
+    }
+    if (worker) ipc::Send(worker, ipc::kQuit, nullptr, 0);
+    if (WaitForSingleObject(pi.hProcess, 6000) != WAIT_OBJECT_0) code = 1;
+    CloseHandle(pi.hProcess);
+    CloseHandle(job);
+    return code;
+}

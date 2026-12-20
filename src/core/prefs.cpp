@@ -21,7 +21,6 @@ const std::vector<Pref>& Prefs() {
             {L"update.auto", P::Bool, L"1", L"", gen},
             {L"trigger", P::Choice, L"space", L"space ctrlspace", gen},
             {L"follow_selection", P::Bool, L"1", L"", gen},
-            {L"preview.protection", P::Choice, L"downloads", L"downloads all", gen},
             {L"thumbs", P::Bool, L"1", L"", gen},
         };
         for (auto& g : thumbs::Groups()) {
@@ -98,6 +97,7 @@ const std::vector<LeftOut>& PrefsLeftOut() {
         {L"blend_cache_mb", L"before 3.0; read into cache.limit_mb"},
         {L"onboarded", L"history"}, {L"welcome_shown", L"history"}, {L"crash.seen", L"history"},
         {L"update.last", L"history"}, {L"update.available", L"history"}, {L"update.notified", L"history"}, {L"update.pending", L"history"},
+        {L"preview.protection", L"legacy device-local isolation policy"},
         {L"deps.autocheck", L"retired update setting"}, {L"deps.every", L"retired update setting"}, {L"deps.notify", L"retired update setting"},
         {L"deps.last", L"history"}, {L"deps.available", L"history"}, {L"deps.notified", L"history"},
     };

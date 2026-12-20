@@ -157,6 +157,7 @@ struct Args {
     HWND broker = nullptr;   // --worker <hwnd>
     bool test = false;       // --worker --test (started by --broker-test)
     bool passive = false;
+    bool sequenceTest = false;
     int welcome = 0;         // --welcome-tour 1 (setup: show it), --no-welcome-tour -1 (setup: unchecked)
     double seconds = 0;      // --analyze --seconds n: decode at most n seconds (0 = whole files)
     bool noLoudness = false; // --analyze --no-loudness
@@ -193,6 +194,7 @@ Args ParseArgs() {
         else if (s == L"--test") a.test = true;
         else if (s == L"--protected-worker") { a.mode = Mode::Protected; a.files.push_back(FullPath(next())); }
         else if (s == L"--isolation-test") { a.mode = Mode::IsolationTest; a.files.push_back(FullPath(next())); }
+        else if (s == L"--sequence-test") a.sequenceTest = true;
         else if (s == L"--passive") a.passive = true;
         else if (s == L"--broker-test") { a.mode = Mode::BrokerTest; a.files.push_back(FullPath(next())); }
         else if (s == L"--thumbs") a.mode = Mode::Thumbs;         // server for Explorer's thumbnails (core/thumbs.h)
@@ -594,6 +596,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             return protected_view::Child(inst, g_args.files[0], g_args.passive, g_args.test);
         auto r = std::make_shared<protected_view::Request>();
         r->test = true;
+        r->sequence = g_args.sequenceTest;
         r->path = g_args.files[0];
         return static_cast<int>(protected_view::Run(r));
     }

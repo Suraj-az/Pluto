@@ -1759,6 +1759,10 @@ LRESULT ModelPreviewer::OnViewMsg(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         break;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        // Navigation may destroy this model window. Finish dispatch first.
+        PostMessageW(host.Window(), msg, wp, lp);
+        return 0;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;   // keep keyboard focus on the preview window
     case WM_DROPFILES: {

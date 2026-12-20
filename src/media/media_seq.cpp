@@ -424,11 +424,6 @@ const double kFps[] = {12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60};
 
 constexpr float kLoadW = 300, kLoadH = 64;
 
-bool IsWicExt(const std::wstring& e) {
-    return e == L"png" || e == L"jpg" || e == L"jpeg" || e == L"jpe" || e == L"jfif" || e == L"bmp" || e == L"dib" || e == L"tif" ||
-           e == L"tiff" || e == L"webp" || e == L"gif";
-}
-
 D2D1_RECT_F Fit(float sw, float sh, const D2D1_RECT_F& box) {
     float bw = box.right - box.left, bh = box.bottom - box.top;
     if (sw <= 0 || sh <= 0 || bw <= 0 || bh <= 0) return box;
@@ -471,15 +466,16 @@ void SequencePreviewer::Open(const FileInfo& file) {
                 size_t slash = f.find_last_of(L"\\/");
                 size_t dot = f.find_last_of(L'.');
                 if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) dot = f.size();
-                size_t d = dot;
+                size_t end = dot ? f.find_last_of(L"0123456789", dot - 1) + 1 : 0;
+                size_t d = end;
                 while (d > 0 && iswdigit(f[d - 1]) && (slash == std::wstring::npos || d - 1 > slash)) --d;
-                pr->nums.push_back(d < dot ? _wtoi64(f.substr(d, dot - d).c_str()) : (long long)pr->nums.size() + 1);
-                if (pr->nums.size() == 1) pr->pad = int(dot - d);
+                pr->nums.push_back(d < end ? _wtoi64(f.substr(d, end - d).c_str()) : (long long)pr->nums.size() + 1);
+                if (pr->nums.size() == 1) pr->pad = int(end - d);
             }
             const std::wstring& first = pr->files[std::clamp(pr->start, 0, (int)pr->files.size() - 1)];
             std::wstring ext = ToLower(first.substr(first.find_last_of(L'.') + 1));
             pr->linear = ext == L"exr" || ext == L"hdr" || ext == L"pfm" || ext == L"phm";
-            if (IsWicExt(ext)) {
+            if (IsWicSequenceExt(ext)) {
                 ComInit com;
                 ComPtr<IWICBitmapDecoder> dec;
                 ComPtr<IWICBitmapFrameDecode> fr;

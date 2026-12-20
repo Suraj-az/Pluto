@@ -241,7 +241,12 @@ LRESULT Overlay::OnMsg(UINT m, WPARAM w, LPARAM l) {
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
     case WM_MOUSELEAVE: {
         if (m == WM_MOUSELEAVE) { hovered_ = false; tracking_ = false; lastPoke_ = NowMs(); }
-        if (m == WM_LBUTTONDOWN) SetCapture(hwnd_);
+        if (m == WM_LBUTTONDOWN) {
+            // Pointer use ends toolbar keyboard focus. Keep explicit keyboard
+            // navigation (F6, text boxes and drop-downs) local to the controls.
+            if (GetActiveWindow() == host_.Window()) SetFocus(host_.Window());
+            SetCapture(hwnd_);
+        }
         if (m == WM_LBUTTONUP && GetCapture() == hwnd_) ReleaseCapture();
         D2D1_POINT_2F p = D2D1::Point2F(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_);
         bool handled = false;

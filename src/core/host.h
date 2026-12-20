@@ -81,8 +81,14 @@ public:
     // Installed once before the worker accepts any selections. The first callback
     // only inspects file origin on the metadata thread. The second runs on the UI.
     std::function<bool(const std::wstring&)> needsIsolation;
-    std::function<void(const std::wstring&, bool passive)> onIsolate;
+    std::function<void(const std::wstring&, bool passive, bool sequence)> onIsolate;
+    // The isolated window owns no original paths. Only the coordinator can
+    // change selection or confirm opening the original in an editor.
+    enum class Intent { Previous, Next, Edit, Sequence };
+    std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;
+    void ResumeSelection(int delta);
+    static bool StartEditorProcess(const std::wstring& path);
     std::function<void(HWND explorer, const std::wstring& path)> onNavigate; // user moved to another item
     std::function<void()> onReady;                                         // current previewer became ready
     std::function<void()> onSettings;                                      // "settings" shortcut (Ctrl+,)
@@ -198,6 +204,7 @@ private:
     Theme titleTheme_{};      // the title bar's chrome theme: may be see-through (Subtle / Glass); content keeps theme_
     int glassPx_ = -1;        // height of the see-through band last given to DWM (the title bar), px
     bool active_ = false;     // WM_NCACTIVATE: what DWM draws the frame for
+    bool solidCaption_ = false;
     bool barAccent_ = false;  // the title bar is filled with Windows' accent (UpdateTitleAccent)
     D2D1_COLOR_F barColor_{};
     Theme barTheme_{};        // text / controls readable on barColor_
@@ -298,7 +305,6 @@ private:
     const EditorDesc* editor_ = nullptr;
     std::shared_ptr<const SequenceInfo> seq_;
     std::atomic<UINT> seqGen_{0};
-    bool seqPlayPending_ = false;   // Play pressed before detection finished
     bool handingOff_ = false;  // Hide() for a hand-off to another of our windows (editor): don't refocus Explorer
     void DetectSequenceAsync();
     std::wstring SequenceLabel() const;

@@ -402,9 +402,18 @@ void Broker::RequestShow(const ipc::ShowMsg& m) {
         curPath = m.items[std::clamp(m.index, 0, (int)m.items.size() - 1)];
         hiddenSince = 0;
         resends = 0;
-    } else if (pendingShow) {
-        if (!pending.grid) { pending.items = m.items; pending.index = m.index; }   // fold the complete list in
-        return;
+    } else {
+        if (!visible || gridSession || lastShow.explorer != m.explorer) return;
+        auto it = std::find_if(m.items.begin(), m.items.end(), [&](const auto& p) { return !_wcsicmp(p.c_str(), curPath.c_str()); });
+        if (it == m.items.end()) return;
+        // Keep the full navigation list for both pending and restarted workers.
+        lastShow.items = m.items;
+        lastShow.index = int(it - m.items.begin());
+        if (pendingShow) {
+            pending.items = lastShow.items;
+            pending.index = lastShow.index;
+            return;
+        }
     }
     if (!proc || !helloed) {
         if (m.update) return;

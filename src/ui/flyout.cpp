@@ -24,6 +24,8 @@ public:
     std::function<void()> onClose;
     float scale = 1, w = kMinW, h = 0;
     int hot = -1;
+    POINT cursor{};
+    bool keyboardSelection = false;
     HDC memDc = nullptr;
     HBITMAP dib = nullptr;
     void* bits = nullptr;
@@ -220,7 +222,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MOUSEMOVE: {
         SetCursor(LoadCursorW(nullptr, IDC_ARROW));   // we hold the capture: Windows doesn't pick the pointer (see Show)
+        // Capture and the entrance animation can deliver mouse moves
+        // without any physical motion. Never erase a keyboard choice when
+        // the pointer is elsewhere on the desktop.
+        POINT pos{};
+        GetCursorPos(&pos);
         int r = f->HitRow(f->ToPanel(l));
+        if (f->keyboardSelection && (r < 0 || (pos.x == f->cursor.x && pos.y == f->cursor.y))) return 0;
+        f->keyboardSelection = false;
         if (r != f->hot) { f->hot = r; f->Render(); }
         return 0;
     }
@@ -285,6 +294,8 @@ void Flyout::Show(IHost& host, HWND owner, const RECT& anchor, std::vector<Flyou
             host.WIC()->CreateBitmapFromSource(cv.Get(), WICBitmapCacheOnLoad, &f->icons[i]);
     }
     for (size_t i = 0; i < f->items.size(); ++i) if (f->items[i].checked && f->Selectable(int(i))) { f->hot = int(i); break; }
+    f->keyboardSelection = f->hot >= 0;
+    GetCursorPos(&f->cursor);
     f->Measure();
     f->glass = MakeTheme(host.GetTheme().dark, host.DWrite(), WindowRole::Transient);
     f->acrylic = f->glass.backdrop == kAcrylic && !host.GetTheme().highContrast;
@@ -352,6 +363,10 @@ bool Flyout::RouteKey(UINT vk) {
         }
         return from;
     };
+    if (vk == VK_UP || vk == VK_DOWN || vk == VK_HOME || vk == VK_END) {
+        f.keyboardSelection = true;
+        GetCursorPos(&f.cursor);
+    }
     switch (vk) {
     case VK_ESCAPE: CloseNow(false); return true;
     case VK_UP: f.hot = step(f.hot < 0 ? 0 : f.hot, -1); f.Render(); return true;

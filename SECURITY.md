@@ -16,11 +16,11 @@ Only the latest release gets fixes.
 
 ## Protected preview
 
-In Settings > General, **Marked downloads** is the default. Before opening a single file in a normal preview, Pluto checks for the Windows `Zone.Identifier` stream. Some download tools and file systems omit that marker. Choose **All files** to request isolation for every single-file preview, including unmarked local files. This mode declines grid requests.
+Pluto automatically checks for the Windows `Zone.Identifier` stream before a single-file preview. Some download tools and file systems omit this marker. An existing 1.0.1 preference to isolate every file is still honored locally, including its restriction on grids. The setting is no longer shown or exported.
 
-Protected previews display a **Protected** label. Windows starts a fresh low-integrity AppContainer without network capabilities. Pluto gives it a read-only snapshot of one local file and, if needed, a bundled preview library. The original permissions stay unchanged. Protected previews have a 1 GiB input limit and a 2 GiB process memory limit. They cannot use Quick Edit, launch external tools or rely on neighbouring assets. If isolation fails, Pluto stops that preview.
+Windows starts a fresh low-integrity AppContainer without network capabilities for marked files. It receives a read-only snapshot of the local file and any required bundled preview library. Original permissions stay unchanged. A confirmed numbered sequence can include matching local frames, up to 10,000 files. Isolated playback uses Windows image codecs for PNG, JPEG, BMP, TIFF and supported WebP frames. Sequences that need an external converter stay unavailable in isolation. The combined input limit is 1 GiB and process memory is capped at 2 GiB. Child processes and external tools are blocked. If isolation fails, Pluto stops that preview.
 
-The normal preview coordinator still runs under your user account. Unmarked files under the default policy, multi-file grids, Explorer thumbnail generation, Quick Edit, conversion jobs and developer test commands are outside this boundary. Keep untrusted files out of those workflows. See [processes and limits](docs/architecture.md).
+The preview coordinator keeps the original paths. It handles navigation and asks for confirmation before opening the original in Quick Edit or adding numbered frames. **Quick Edit runs under your account**. Only open trusted files in the editor. Unmarked previews under the default policy, multi-file grids, Explorer thumbnails, conversion jobs and developer test commands also operate outside the preview boundary. See [processes and limits](docs/architecture.md).
 
 ## How updates are protected
 
