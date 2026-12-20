@@ -10,7 +10,9 @@ import pathlib
 import re
 import sys
 
-RELEASED = []
+RELEASED = [
+    ('1.0.0', '20 December 2026', 7, 'f3bd1b6700503b8c'),
+]
 
 STRING = r'L"(?:[^"\\]|\\.)*"'
 ENTRY = re.compile(r'\{L"([^"]+)", L"([^"]+)", \{\r?\n(.*?),?\s*\}\},?(?=\r?\n)', re.S)
