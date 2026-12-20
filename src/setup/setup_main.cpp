@@ -88,7 +88,7 @@ struct RowSpec {                                  // a line of the list card
     bool first = false;                           // of its card
     bool isDir = false;                           // value is the install folder (fitted at draw time)
 };
-struct WorkResult { bool ok; std::wstring error; int wasRunning; bool migrated; std::wstring restart; bool cancelled = false, moved = false, leftovers = false; };
+struct WorkResult { bool ok; std::wstring error; int wasRunning; bool migrated; std::wstring restart; bool cancelled = false, moved = false, leftovers = false; DWORD securityBlock = 0; };
 
 struct App {
     HINSTANCE inst = nullptr;
@@ -815,6 +815,7 @@ void StartWork(Action a) {
         } else {
             InstallResult r = RunInstall(paths, o, progress, hint, LogLine);
             res->ok = r.ok; res->error = r.error; res->wasRunning = r.wasRunning; res->migrated = r.migrated;
+            res->securityBlock = r.securityBlock;
             res->restart = r.restart; res->cancelled = r.cancelled; res->moved = r.moved; res->leftovers = r.leftovers;
         }
         LogLine(res->ok ? L"result: ok" : res->cancelled ? L"result: cancelled" : L"result: FAILED " + res->error);
@@ -1010,7 +1011,7 @@ void OnWorkDone(WorkResult* r) {
     g.leftovers = r->leftovers;
     g.cameFrom = g.inst_.location;
     // It was closed for this and nothing came of it: Pluto goes on where it was.
-    if (!r->ok && !r->restart.empty()) LaunchPluto(g.paths, r->restart, L"--no-welcome-tour", LogLine);
+    if (!r->ok && !r->securityBlock && !r->restart.empty()) LaunchPluto(g.paths, r->restart, L"--no-welcome-tour", LogLine);
     if (r->cancelled) {
         delete r;
         SetPage(StartPage());
@@ -1031,7 +1032,7 @@ void OnWorkDone(WorkResult* r) {
     } else {
         g.exitCode = 1;
         g.error = r->error.empty() ? L"Something went wrong." : r->error;
-        g.canRetry = true;
+        g.canRetry = !r->securityBlock;
         SetPage(Page::Error);
     }
     delete r;
@@ -1274,7 +1275,7 @@ int RunSilent(const Cmd& c) {
         if (g.old.Present()) { o.autostart = g.old.Autostart(); o.startMenu = g.old.startMenu || !g.old.exePresent; }
     }
     InstallResult r = RunInstall(g.paths, o, nullptr, nullptr, LogLine);
-    if (!r.ok && !r.restart.empty()) LaunchPluto(g.paths, r.restart, L"--no-welcome-tour", LogLine);
+    if (!r.ok && !r.securityBlock && !r.restart.empty()) LaunchPluto(g.paths, r.restart, L"--no-welcome-tour", LogLine);
     LogLine(r.ok ? L"result: ok" : L"result: FAILED " + r.error);
     // It was running before: bring it back - an update, so no welcome tour (it would show once after updating from 2.1).
     if (r.ok && r.wasRunning) LaunchPluto(g.paths, o.dir, L"--no-welcome-tour", LogLine);

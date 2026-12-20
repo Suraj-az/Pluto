@@ -128,11 +128,29 @@ std::wstring LastErrorText(DWORD e = GetLastError()) {
     return s.empty() ? L"error " + std::to_wstring(e) : s;
 }
 
-bool MoveRetry(const std::wstring& from, const std::wstring& to, DWORD ms) {
+bool SecurityBlock(DWORD code) {
+    return code == ERROR_VIRUS_INFECTED || code == ERROR_VIRUS_DELETED;
+}
+
+// Keep the original error through cleanup and rollback. A second attempt
+// can report only "file not found" if the first one caused quarantine.
+std::wstring FileFailure(InstallResult& result, const wchar_t* action, const std::wstring& file, DWORD code) {
+    if (!SecurityBlock(code)) return action + file + L": " + LastErrorText(code);
+    result.securityBlock = code;
+    result.restart.clear();
+    return L"Windows security software blocked " + LeafName(file) + L" (error " + std::to_wstring(code) +
+        L"). Check Protection history in Windows Security or your antivirus log. Keep protection on and share the detection name and Pluto version with the developer.";
+}
+
+bool MoveRetry(const std::wstring& from, const std::wstring& to, DWORD ms, const InstallOptions* test = nullptr) {
     DWORD t0 = GetTickCount();
     for (;;) {
-        if (MoveFileExW(from.c_str(), to.c_str(), 0)) return true;
-        if (GetTickCount() - t0 >= ms) return false;
+        if ((!test || !test->test || test->test(L"publish-file")) && MoveFileExW(from.c_str(), to.c_str(), 0)) return true;
+        DWORD code = GetLastError();
+        if (SecurityBlock(code) || GetTickCount() - t0 >= ms) {
+            SetLastError(code);
+            return false;
+        }
         Sleep(150);
     }
 }
@@ -156,7 +174,7 @@ bool Packable(const std::wstring& n) { return n == L"ffmpeg.exe" || n == L"ffpro
 double g_unpackRate = 100000.0;   // unpacked bytes per ms (refined after each block)
 
 bool ExtractPayload(const std::wstring& stage, uint64_t totalBytes, float f0, float f1, const ProgressFn& progress,
-                    const HintFn& hint, const LogFn& log, const std::function<bool()>& stop, std::wstring& err) {
+                    const HintFn& hint, const LogFn& log, const std::function<bool()>& stop, std::wstring& err, InstallResult& result) {
     const uint8_t* d = nullptr;
     size_t n = 0;
     if (!PayloadBytes(d, n)) { err = L"This setup has no program files inside (payload missing)."; return false; }
@@ -194,12 +212,19 @@ bool ExtractPayload(const std::wstring& stage, uint64_t totalBytes, float f0, fl
             if (o.h == INVALID_HANDLE_VALUE) {
                 CreateDirs(ParentDir(target));
                 o.h = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (o.h == INVALID_HANDLE_VALUE) { err = L"Couldn't write " + target + L": " + LastErrorText(); return false; }
+                if (o.h == INVALID_HANDLE_VALUE) { err = FileFailure(result, L"Couldn't write ", target, GetLastError()); return false; }
             }
             uint32_t k = std::min(s.len - inPiece, b.raw - at);
             if (s.off + inPiece != o.next) { err = L"The setup file is damaged. Download PlutoSetup again."; return false; }
             DWORD w = 0;
-            if (k && (!WriteFile(o.h, buf.data() + at, k, &w, nullptr) || w != k)) { err = L"Couldn't write " + target + L": " + LastErrorText(); return false; }
+            if (k && !WriteFile(o.h, buf.data() + at, k, &w, nullptr)) {
+                err = FileFailure(result, L"Couldn't write ", target, GetLastError());
+                return false;
+            }
+            if (w != k) {
+                err = FileFailure(result, L"Couldn't write ", target, ERROR_WRITE_FAULT);
+                return false;
+            }
             o.crc = Crc32(buf.data() + at, k, o.crc);
             o.next += k;
             at += k;
@@ -212,7 +237,7 @@ bool ExtractPayload(const std::wstring& stage, uint64_t totalBytes, float f0, fl
         if (log) log(L"unpacked " + std::to_wstring(b.raw >> 20) + L" MB in " + std::to_wstring(dt) + L" ms");
     }
     if (stop()) return false;
-    std::vector<std::thread> pack;
+    std::vector<std::jthread> pack;   // join even if a later file fails to close or verify
     for (size_t i = 0; i < pl.files.size(); ++i) {
         const PFile& f = pl.files[i];
         std::wstring target = stage + L"\\" + f.name;
@@ -223,7 +248,7 @@ bool ExtractPayload(const std::wstring& stage, uint64_t totalBytes, float f0, fl
         }
         BOOL ok = CloseHandle(outs[i].h);
         outs[i].h = INVALID_HANDLE_VALUE;
-        if (!ok) { err = L"Couldn't write " + target + L": " + LastErrorText(); return false; }
+        if (!ok) { err = FileFailure(result, L"Couldn't write ", target, GetLastError()); return false; }
         if (Packable(f.name)) pack.emplace_back([target, &log] { PackOnDisk(target, log); });
     }
     if (progress) progress(frac(done), L"Saving disk space\u2026");
@@ -244,7 +269,7 @@ bool IniAutostart(const std::wstring& ini, bool def) {
 // Publish just the payload paths, leaving everything else in the install directory.
 bool ReplaceInPlace(const std::wstring& stage, const std::wstring& backup, const std::wstring& dir,
                     const std::vector<std::wstring>& files, const std::vector<std::wstring>& previous,
-                    bool& recovery, std::wstring& err) {
+                    bool& recovery, std::wstring& err, InstallResult& result, const InstallOptions& options) {
     std::vector<std::pair<std::wstring, std::wstring>> moved;
     std::vector<std::wstring> added;
     InstallDirectoryPins parents;
@@ -270,13 +295,13 @@ bool ReplaceInPlace(const std::wstring& stage, const std::wstring& backup, const
         }
         if (PlainOwnedFile(dst) && owned(f)) {
             if (!CreateDirs(ParentDir(bak)) || !MoveRetry(dst, bak, 1000)) {
-                err = L"Couldn't keep the previous file " + dst + L": " + LastErrorText();
+                err = FileFailure(result, L"Couldn't keep the previous file ", dst, GetLastError());
                 break;
             }
             moved.push_back({dst, bak});
         }
-        if (!MoveRetry(src, dst, 1000)) {
-            err = L"Couldn't install " + dst + L": " + LastErrorText();
+        if (!MoveRetry(src, dst, 1000, &options)) {
+            err = FileFailure(result, L"Couldn't install ", dst, GetLastError());
             break;
         }
         added.push_back(dst);
@@ -495,7 +520,7 @@ InstallResult RunInstall(const Paths& p, const InstallOptions& o, const Progress
     std::vector<std::wstring> files;
     bool recovery = false;
     if (!PayloadBytes(bytes, size) || !ParsePayload(bytes, size, payload, err) ||
-        !ExtractPayload(stage, pi.totalBytes, 0.02f, 0.84f, progress, hint, log, stop, err) || !at(L"unpacked")) {
+        !ExtractPayload(stage, pi.totalBytes, 0.02f, 0.84f, progress, hint, log, stop, err, r) || !at(L"unpacked")) {
         r.cancelled = err.empty() && stop();
         if (!r.cancelled) r.error = err.empty() ? L"Couldn't read the setup payload." : err;
         return r;
@@ -570,7 +595,8 @@ InstallResult RunInstall(const Paths& p, const InstallOptions& o, const Progress
         // One rename on the new drive: the folder is either empty or a complete Pluto.
         root.ReleaseLast();
         if (!RemoveDirectoryW(dir.c_str()) || !MoveRetry(stage, dir, 5000) || !at(L"published")) {
-            err = LastErrorText();
+            DWORD code = GetLastError();
+            err = SecurityBlock(code) ? FileFailure(r, L"", dir, code) : LastErrorText(code);
             UndoMove(p, move, nullptr, log);
             if (made.dir.empty()) CreateDirectoryW(dir.c_str(), nullptr);   // it was the user's own empty folder
             r.error = L"Couldn't create the new installation: " + err + L" Pluto stays where it is.";
@@ -579,7 +605,7 @@ InstallResult RunInstall(const Paths& p, const InstallOptions& o, const Progress
     } else {
         step(0.9f, L"Finishing up…");
         DropCleanup(p, work);   // from here on it holds the previous files: never removed unseen
-        if (!at(L"replace") || !ReplaceInPlace(stage, backup, dir, files, previous, recovery, err)) {
+        if (!at(L"replace") || !ReplaceInPlace(stage, backup, dir, files, previous, recovery, err, r, o)) {
             if (recovery) { err += L" Recovery files are in " + work; staging.dir.clear(); r.restart.clear(); }
             r.error = err.empty() ? L"replace" : err;
             return r;

@@ -156,8 +156,38 @@ int wmain(int argc, wchar_t** argv) {
     printf("drives: %lc and %lc\n", a[0], b[0]);
     if (!drives) printf("     only one drive: moves between drives are not covered\n");
 
+    Section("blocked fresh install");
+    auto first = Opt(Action::Install, L"", a);
+    int attempts = 0;
+    first.test = [&](const wchar_t* at) {
+        if (wcscmp(at, L"publish-file")) return true;
+        if (++attempts == 1) return true;  // rollback after one successful publication
+        SetLastError(ERROR_VIRUS_INFECTED);
+        return false;
+    };
+    auto stopped = Run(first);
+    Check(!stopped.ok && stopped.securityBlock == ERROR_VIRUS_INFECTED && attempts == 2 &&
+          stopped.restart.empty() && !Has(a) && Location().empty() && !FileExists(P.startupLnk) &&
+          !FileExists(P.startMenuLnk), "blocked new install leaves no partial app, registration or shortcuts");
+
     Section("same folder");
     OldInstall(a, GLIMPSE_VERSION_STR);
+    for (DWORD code : {ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED}) {
+        auto blocked = Opt(Action::Repair, a, a);
+        int calls = 0;
+        auto before = Hash(a + L"\\Pluto.exe");
+        blocked.test = [&](const wchar_t* at) {
+            if (wcscmp(at, L"publish-file")) return true;
+            ++calls;
+            SetLastError(code);
+            return false;
+        };
+        auto fail = Run(blocked);
+        Check(!fail.ok && fail.securityBlock == code && fail.restart.empty() && calls == 1 &&
+              fail.error.find(L"Protection history") != std::wstring::npos, "blocked file stops once, no restart");
+        Check(OnlyIn(a, L"") && Hash(a + L"\\Pluto.exe") == before && Get(a + L"\\pluto.ini") == kSettings &&
+              UserDataThere(), "rollback keeps the installed app, settings and projects");
+    }
     auto r = Run(Opt(Action::Repair, a, a));
     Check(r.ok && !r.moved && OnlyIn(a, L"") && Get(a + L"\\pluto.ini") == kSettings, "repair in the same folder keeps the settings byte for byte");
     Check(UserDataThere() && Get(a + L"\\my notes.txt") == "mine", "repair: projects, recovery and the user's own files are untouched");

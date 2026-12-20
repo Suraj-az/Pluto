@@ -164,6 +164,10 @@ static void Window() {
     SetPage(Page::Progress);
     OnWorkDone(new WorkResult{false, L"It didn't work.", 0, false});
     Require(g.page == Page::Error && g.primaryId == L"retry" && !ConfettiRunning() && g.exitCode == 1, "failure offers Try again");
+    auto* blocked = new WorkResult{false, L"Windows security software blocked Pluto.exe (error 225). Check Protection history in Windows Security.", 0, false};
+    blocked->securityBlock = ERROR_VIRUS_INFECTED;
+    OnWorkDone(blocked);
+    Require(g.page == Page::Error && !g.canRetry && order() == L"close", "security block has no retry");
     // Cancel while unpacking; gone once files are being replaced.
     g.cancel = std::make_shared<std::atomic<int>>(0);
     g.busy = true;

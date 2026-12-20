@@ -24,6 +24,7 @@ struct InstallOptions {
 struct InstallResult {
     bool ok = false;
     std::wstring error;
+    DWORD securityBlock = 0;     // Windows refused a payload file. No retry or relaunch.
     int wasRunning = 0;          // processes that were running from the folder (to relaunch after a silent update)
     std::wstring restart;        // not ok, but Pluto was closed and is still intact here: start it again
     bool cancelled = false;      // called off: nothing was changed
