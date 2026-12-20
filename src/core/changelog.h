@@ -34,6 +34,14 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.0.2", L"20 December 2026", {
+            L"Quick Edit is back for marked downloads. Pluto isolates the preview automatically and asks before opening the original for editing",
+            L"Choose Play image sequence in the More menu to look again for numbered frames. Pluto now recognises names such as shot_0001_beauty.png and starts on the selected frame",
+            L"Use the arrow keys to move between files after zooming or clicking, including when switching between downloads and local files",
+            L"Repeated previews of downloaded PDFs and videos can open faster",
+            L"The Windows accent colour now fills the entire preview title bar. Keyboard selection stays in place when a menu opens under the pointer",
+            L"If security software blocks a file, Setup stops retrying and shows which file was blocked and where to check the alert",
+        }},
         {L"1.0.1", L"20 December 2026", {
             L"Protected preview opens marked downloads in a separate Windows AppContainer. Select All files in Settings to use it for other single-file previews too",
             L"Additional Windows security protections for Pluto, its Explorer helpers and Setup",

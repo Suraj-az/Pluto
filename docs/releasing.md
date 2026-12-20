@@ -46,8 +46,8 @@ Use the same output directory for all checks. For example, after packaging with 
 ```powershell
 python tools\check-vendors.py
 .\tools\test-model-readers.ps1 -Build build\Release
-.\tools\test-hardening.ps1 -Build build\Release -Setup dist\PlutoSetup-1.0.1.exe
-python installer\verify-payload.py dist\PlutoSetup-1.0.1.exe build\setup-1.0.1\payload-inventory.json
+.\tools\test-hardening.ps1 -Build build\Release -Setup dist\PlutoSetup-1.0.2.exe
+python installer\verify-payload.py dist\PlutoSetup-1.0.2.exe build\setup-1.0.2\payload-inventory.json
 ```
 
 For local preview regression checks on Windows, run the following against a development build. The routing test creates its own coordinator window and runs a separate worker on disposable copies. It never starts a resident. Add `-Measure` for five timings per marked file from request to window visibility. Decoder readiness is a separate measure.

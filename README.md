@@ -33,7 +33,7 @@ Pluto does not yet have an Authenticode publisher signature. Download Setup from
 Every release lists the SHA-256 checksum of its setup. To compare it with your download, run this in PowerShell:
 
 ```powershell
-Get-FileHash .\PlutoSetup-1.0.1.exe
+Get-FileHash .\PlutoSetup-1.0.2.exe
 ```
 </details>
 
