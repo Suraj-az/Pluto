@@ -1,0 +1,215 @@
+// Pluto - the preview process ("Pluto.exe --worker <broker hwnd>"). Everything that can crash or hang on a
+// strange file (decoders, mpv, PDFium, 3D loaders, shell preview handlers) lives here, so the resident broker (hook,
+// tray) never goes down with it. The broker restarts us when we exit, crash or stop sending heartbeats.
+#include "app/app.h"
+#include "app/app_ipc.h"
+#include "core/file_drag.h"
+#include "setup/setup_confetti.h"
+#include "core/config.h"
+#include "core/crash_context.h"
+#include "core/host.h"
+#include "core/registry.h"
+#include "core/util.h"
+#ifdef GLIMPSE_WITH_SHELL
+#include "shell/shell.h"
+#endif
+#include <memory>
+
+#ifdef GLIMPSE_WITH_TRAY
+// tray_crash.cpp: minidump writer. The worker passes no relaunch command - the broker restarts it.
+namespace glimpse::tray::detail {
+void InstallCrashHandlerEx(const wchar_t* crashDir, const wchar_t* relaunchCmd, const wchar_t* mutexName);
+}
+#endif
+
+namespace glimpse::app {
+namespace {
+
+constexpr UINT WM_W_SHOW = WM_APP + 80;   // lParam = ipc::ShowMsg* (we delete it)
+constexpr UINT WM_W_CMD = WM_APP + 81;    // wParam = ipc kind, lParam = std::wstring* or null
+constexpr UINT_PTR TIMER_BEAT = 1;
+
+PreviewHost* g_host = nullptr;
+HWND g_broker = nullptr, g_msg = nullptr;
+DWORD g_brokerPid = 0;
+uint32_t g_generation = 0;
+constexpr UINT WM_W_HIDE = WM_APP + 82;
+constexpr UINT WM_W_CONFETTI = WM_APP + 84;
+bool g_test = false, g_log = false;
+std::wstring g_logName;
+
+void ToBroker(ULONG_PTR kind, const void* data, size_t bytes) {
+    if (!ipc::Send(g_broker, kind, data, bytes, 1000)) LogDebug(L"worker: message 0x%llX to the broker not delivered", (unsigned long long)kind);
+}
+void ToBroker(ULONG_PTR kind, const std::vector<uint8_t>& b) { ToBroker(kind, b.data(), b.size()); }
+
+LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_COPYDATA: {
+        auto* cd = reinterpret_cast<COPYDATASTRUCT*>(l);
+        // Copy and post: the broker's SendMessage returns at once, the work happens on our own time.
+        switch (cd->dwData) {
+        case ipc::kShow: {
+            auto msg = std::make_unique<ipc::ShowMsg>();
+            if (!ipc::DecodeShow(cd->lpData, cd->cbData, *msg)) return FALSE;
+            PostMessageW(h, WM_W_SHOW, 0, (LPARAM)msg.release());
+            return TRUE;
+        }
+        case ipc::kHide: {
+            if (cd->cbData != sizeof(uint32_t)) return FALSE;
+            uint32_t generation;
+            memcpy(&generation, cd->lpData, sizeof generation);
+            return PostMessageW(h, WM_W_HIDE, generation, 0);
+        }
+        case ipc::kSettings: case ipc::kQuit: case ipc::kRaise:
+            PostMessageW(h, WM_W_CMD, cd->dwData, 0);
+            return TRUE;
+        case ipc::kConfetti: {
+            uint64_t over = 0;
+            if (cd->cbData != sizeof over) return FALSE;
+            memcpy(&over, cd->lpData, sizeof over);
+            return PostMessageW(h, WM_W_CONFETTI, WPARAM(over), 0);
+        }
+        case ipc::kSaved: case ipc::kTestHang: {
+            if (cd->dwData == ipc::kTestHang && !g_test) return FALSE;
+            std::wstring p((const wchar_t*)cd->lpData, cd->cbData / sizeof(wchar_t));
+            while (!p.empty() && p.back() == 0) p.pop_back();
+            PostMessageW(h, WM_W_CMD, cd->dwData, (LPARAM)new std::wstring(std::move(p)));
+            return TRUE;
+        }
+        }
+        return FALSE;
+    }
+    case WM_W_CONFETTI:
+        setup::ConfettiShow(reinterpret_cast<HWND>(w), true);
+        return 0;
+    case WM_W_HIDE:
+        g_generation = uint32_t(w);
+        g_host->Hide();
+        return 0;
+    case WM_W_SHOW: {
+        std::unique_ptr<ipc::ShowMsg> s(reinterpret_cast<ipc::ShowMsg*>(l));
+        g_generation = s->generation;
+        if (s->update) g_host->UpdateItems(s->items, s->index);
+        else if (s->grid) g_host->ShowGrid(s->items, s->index, s->explorer, !s->passive);
+        else g_host->Show(s->items, s->index, s->explorer, !s->passive);
+        if (!s->action.empty() && !s->update) g_host->RunWhenReady(s->action);   // quick actions (info, full scene)
+        return 0;
+    }
+    case WM_APP + 176:
+        LogInit(g_log || CfgBool(L"log", true), false, g_logName.c_str());
+        LogSetLevel(CfgInt(L"log_level", 1));
+        g_host->ReloadSettings();
+        return 0;
+    case WM_W_CMD: {
+        std::unique_ptr<std::wstring> arg(reinterpret_cast<std::wstring*>(l));
+        switch (w) {
+        case ipc::kHide: g_host->Hide(); break;
+        case ipc::kRaise: g_host->Raise(); break;
+        case ipc::kSettings:
+            ConfigReloadThen(h, WM_APP + 176);
+            break;
+        case ipc::kQuit: Log(L"worker: quit requested"); PostQuitMessage(0); break;
+        case ipc::kSaved: if (arg) g_host->FileSaved(*arg); break;
+        case ipc::kTestHang:   // --broker-test: stop answering (no heartbeats) like a stuck previewer would
+            Log(L"worker: test hang %s ms", arg ? arg->c_str() : L"?");
+            Sleep(arg ? (DWORD)_wtoi(arg->c_str()) : 20000);
+            break;
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        if (w == TIMER_BEAT) {
+            if (!IsWindow(g_broker)) { Log(L"worker: the broker is gone, exiting"); PostQuitMessage(0); return 0; }
+            PostMessageW(g_broker, ipc::WM_PLUTO_HEARTBEAT, GetCurrentProcessId(), filedrag::Copying());
+        }
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+} // namespace
+
+int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
+    g_broker = broker;
+    g_test = test;
+    g_log = log;
+    GetWindowThreadProcessId(broker, &g_brokerPid);
+    double t0 = NowMs();
+    ConfigLoad();
+    g_logName = test ? Format(L"test-worker-%lu", GetCurrentProcessId()) : std::wstring(L"worker");
+    LogInit(log || CfgBool(L"log", true), false, g_logName.c_str());
+    LogSetLevel(CfgInt(L"log_level", 1));
+    Log(L"worker starting for broker %p (pid %lu)%s", (void*)broker, g_brokerPid, test ? L" [test]" : L"");
+    if (!broker || !IsWindow(broker)) { LogError(L"worker: no broker window"); return 3; }
+#ifdef GLIMPSE_WITH_TRAY
+    SetCrashRole(L"worker");
+    if (!test) tray::detail::InstallCrashHandlerEx((LogDir() + L"\\crash").c_str(), nullptr, nullptr);
+#endif
+    // The pinned working set is what keeps Space instant while Premiere / After Effects eat the RAM.
+    TunePerformance(48);
+    LogDebug(L"worker mem: start %.1f MB", PrivateMB());
+    OleInitialize(nullptr);   // UI thread is STA (preview handlers, drag/drop, shell)
+    LogDebug(L"worker mem: OLE %.1f MB", PrivateMB());
+    RegisterAllPreviewers();
+    LogDebug(L"worker mem: registry %.1f MB", PrivateMB());
+
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = WorkerProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"PlutoWorkerMsg";
+    RegisterClassExW(&wc);
+    g_msg = CreateWindowExW(0, L"PlutoWorkerMsg", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
+
+    static PreviewHost host;
+    g_host = &host;
+    if (!host.Create(inst, test)) { LogError(L"worker: could not create the preview window"); return 1; }
+    host.onVisibility = [](bool visible) {
+        SetActivePriority(visible);
+        ipc::VisMsg v{visible ? 1u : 0u, uint64_t(uintptr_t(g_host->Window())), uint64_t(uintptr_t(g_host->Explorer())), g_generation};
+        ToBroker(ipc::kVisibility, &v, sizeof v);
+        // Give focus back to Explorer only if nobody else took it (the user didn't click another app), and not when
+        // the editor takes over. We are the foreground process here, so this is allowed (the broker's isn't).
+        if (!visible && g_host->Explorer() && !g_host->HandingOff()) {
+            HWND fg = GetForegroundWindow();
+            DWORD pid = 0;
+            if (fg) GetWindowThreadProcessId(fg, &pid);
+#ifdef GLIMPSE_WITH_SHELL
+            if (!fg || pid == GetCurrentProcessId()) shell::ActivateExplorer(g_host->Explorer());
+#endif
+        }
+    };
+    host.onNavigate = [](HWND explorer, const std::wstring& path) { ToBroker(ipc::kNavigate, ipc::EncodeNav(explorer, 0, path, g_generation)); };
+    host.onFirstDraw = [] {
+        if (CfgInt(L"log_level", 1) < 2) return;
+        ToBroker(ipc::kFirstDraw, ipc::EncodeNav(nullptr, int64_t(g_host->DrawnMs() * 1000), g_host->CurrentPath(), g_generation));
+    };
+    host.onReady = [] {
+        ToBroker(ipc::kReady, ipc::EncodeNav(nullptr, int64_t(g_host->ReadyMs() * 1000), g_host->CurrentPath(), g_generation));
+    };
+    host.onSettingWritten = [] { ToBroker(ipc::kSettingsWritten, nullptr, 0); };
+    host.onNotice = [](const std::wstring& title, const std::wstring& text) {
+        std::wstring both = title + L'\0' + text;
+        ToBroker(ipc::kNotice, both.data(), both.size() * sizeof(wchar_t));
+    };
+    host.onSettings = [] {
+        AllowSetForegroundWindow(g_brokerPid);   // the Settings window lives in the broker: let it come to the front
+        ToBroker(ipc::kOpenSettings, nullptr, 0);
+    };
+
+    ipc::HelloMsg hello{uint64_t(uintptr_t(g_msg)), uint64_t(uintptr_t(host.Window())), GetCurrentProcessId()};
+    ToBroker(ipc::kHello, &hello, sizeof hello);
+    SetTimer(g_msg, TIMER_BEAT, ipc::kHeartbeatMs, nullptr);
+    filedrag::SetKeepAlive([] { PostMessageW(g_broker, ipc::WM_PLUTO_HEARTBEAT, GetCurrentProcessId(), 0); });
+    Log(L"worker ready in %.1f ms; private %.1f MB", NowMs() - t0, PrivateMB());
+    int code = RunLoop();
+    KillTimer(g_msg, TIMER_BEAT);
+    host.Destroy();
+    OleUninitialize();
+    Log(L"worker exiting");
+    // Don't wait for third-party DLL teardown (mpv, preview handlers) on exit.
+    ConfigFlush();
+    ExitProcess(code);
+}
+
+} // namespace glimpse::app

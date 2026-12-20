@@ -1,0 +1,31 @@
+name: Something doesn't work
+description: A crash, a wrong preview, or a button that does nothing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you see? Pictures help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pluto version
+      description: Settings > About > Copy version
+      placeholder: Pluto 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options: [Windows 11, Windows 10]
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Crash report
+      description: If Pluto closed by itself, go to Settings > Logs & diagnostics, choose the latest crash report and Copy. It contains the path of the file you were looking at, so change that if it is private.

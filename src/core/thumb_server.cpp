@@ -1,0 +1,330 @@
+// Pluto - the process behind Explorer's thumbnails ("Pluto.exe --thumbs").
+//
+// Explorer asks for many files at once and can't take a question back. So requests are only connections here (cheap, kPipes of them);
+// the work waits in lanes, each with its own limit:
+//   Quick    pictures, covers, documents, fonts: decoded in this process
+//   Helper   one ffmpeg per file (video, TGA, DPX ...)
+//   Heavy    3D models and PDF pages: one at a time
+//   Remote   anything on a network drive, so a share that doesn't answer never holds up local files
+// In a lane the newest request goes first (that is what is on screen now) unless one has waited long. The same file asked for twice at
+// the same time is drawn once. A request whose client went away (drag, closed window) is dropped, also in the middle of the work.
+// Priority: normal. Below normal (until 2.7.1) it got no time at all while a render used every core, and each icon waited 15 s for
+// nothing. Instead at most two run in each lane while the PC is busy, one when memory is short.
+#include "thumbs.h"
+#include "config.h"
+#include "ready.h"
+#include "thumb_reg.h"
+#include <sddl.h>
+#include <shlwapi.h>
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+namespace glimpse::thumbs {
+namespace {
+
+constexpr int kPipes = 16;                // requests at once; more wait for a free pipe in the DLL
+constexpr DWORD kIdleMs = 20000;          // the process leaves after this
+constexpr DWORD kRequestMs = 12000;       // the DLL waits 15 s
+constexpr DWORD kWaitedMs = 2500;         // after this a request goes before newer ones
+constexpr DWORD kStuckMs = 20000;
+constexpr LONG64 kYieldMs = 1500;
+
+// Test: files in a folder of this name behave like a share that takes 4 s to answer (PLUTO_THUMB_SLOW=<folder name>).
+const std::wstring& SlowFolder() {
+    static const std::wstring s = [] {
+        wchar_t b[64] = L"";
+        return GetEnvironmentVariableW(L"PLUTO_THUMB_SLOW", b, 64) ? L"\\" + ToLower(b) + L"\\" : std::wstring();
+    }();
+    return s;
+}
+bool IsSlow(const std::wstring& p) { return !SlowFolder().empty() && ToLower(p).find(SlowFolder()) != std::wstring::npos; }
+
+enum Lane { Quick, Helper, Heavy, Remote, kLanes };
+
+struct Work {
+    std::wstring path, ext, key;
+    int px = 0;
+    Lane lane = Quick;
+    ULONGLONG asked = 0;
+    std::atomic<int> clients{1};
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    Pixels out;
+    bool ok = false;
+    ~Work() { if (done) CloseHandle(done); }
+};
+using WorkPtr = std::shared_ptr<Work>;
+
+// Is another program using the processor? Our own limits leave room, so nearly full means somebody else.
+bool CpuBusy() {
+    static std::mutex mx;
+    static ULONGLONG at = 0, idle0 = 0, all0 = 0;
+    static bool busy = false;
+    std::lock_guard<std::mutex> l(mx);
+    ULONGLONG now = GetTickCount64();
+    if (now - at < 250) return busy;
+    FILETIME i, k, u;
+    if (!GetSystemTimes(&i, &k, &u)) return busy;
+    auto n = [](const FILETIME& f) { return ULONGLONG(f.dwHighDateTime) << 32 | f.dwLowDateTime; };
+    const ULONGLONG idle = n(i), all = n(k) + n(u);   // kernel time includes idle
+    if (at && all > all0) busy = double(idle - idle0) / double(all - all0) < 0.08;
+    at = now; idle0 = idle; all0 = all;
+    return busy;
+}
+
+class Pool {
+public:
+    ComPtr<IWICImagingFactory> wic;
+    std::atomic<ULONGLONG> last{0};       // when the last request ended
+    std::atomic<int> active{0};
+
+    Pool() {
+        const int cores = std::max(1, int(std::thread::hardware_concurrency()));
+        most_[Quick] = std::clamp(cores * 3 / 8, 2, 6);
+        most_[Helper] = std::clamp(cores / 5, 1, 3);
+        most_[Heavy] = 1;
+        most_[Remote] = 2;
+    }
+
+    WorkPtr Ask(const std::wstring& path, int px) {
+        auto w = std::make_shared<Work>();
+        w->path = path;
+        size_t dot = path.find_last_of(L'.');
+        w->ext = dot == std::wstring::npos ? std::wstring() : ToLower(path.substr(dot + 1));
+        w->px = px;
+        w->asked = GetTickCount64();
+        const Draw how = DrawOf(w->ext);
+        if (how == Draw::None || !w->done) return nullptr;
+        w->lane = IsRemote(path) || IsSlow(path) ? Remote : how == Draw::Model || how == Draw::Pdf ? Heavy : how == Draw::Video || how == Draw::Still ? Helper : Quick;
+        // The same version of the file only. Not asked of a share: the answer may take as long as the picture.
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (w->lane != Remote) GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a);
+        w->key = ToLower(path) + Format(L"|%d|%u|%u|%u|%u", px, a.nFileSizeLow, a.nFileSizeHigh, a.ftLastWriteTime.dwLowDateTime, a.ftLastWriteTime.dwHighDateTime);
+        std::lock_guard<std::mutex> l(mx_);
+        auto it = live_.find(w->key);
+        if (it != live_.end() && it->second->clients > 0) { ++it->second->clients; return it->second; }
+        live_[w->key] = w;
+        auto& q = lanes_[w->lane];
+        q.waiting.push_back(w);
+        if (q.idle < int(q.waiting.size()) && q.threads < most_[w->lane]) {
+            ++q.threads;
+            std::thread([this, lane = w->lane] { Run(lane); }).detach();
+        }
+        cv_.notify_all();
+        return w;
+    }
+
+    // Under the lock, so nobody joins work in the moment it is given up.
+    void Leave(const WorkPtr& w) {
+        std::lock_guard<std::mutex> l(mx_);
+        --w->clients;
+    }
+
+    // Local work that never comes back (a decoder in an endless loop): this process can't be trusted any more.
+    bool Stuck() {
+        std::lock_guard<std::mutex> l(mx_);
+        ULONGLONG now = GetTickCount64();
+        for (int i = 0; i < Remote; ++i)
+            for (auto t : lanes_[i].since) if (now - t > kStuckMs) return true;
+        return false;
+    }
+
+private:
+    struct Queue {
+        std::list<WorkPtr> waiting;
+        std::list<ULONGLONG> since;       // when each running one began
+        int threads = 0, idle = 0;
+    };
+
+    // Asked once per drive letter: GetDriveType is quick, but not free.
+    bool IsRemote(const std::wstring& p) {
+        if (p.size() > 2 && p[0] == L'\\' && p[1] == L'\\') return p.compare(0, 4, L"\\\\?\\") != 0 || p.compare(0, 8, L"\\\\?\\UNC\\") == 0;
+        if (p.size() < 3 || p[1] != L':') return false;
+        const wchar_t root[] = {p[0], L':', L'\\', 0};
+        const int i = towlower(p[0]) - L'a';
+        if (i < 0 || i > 25) return GetDriveTypeW(root) == DRIVE_REMOTE;
+        int v = drive_[i];
+        if (!v) drive_[i] = v = int(GetDriveTypeW(root)) + 1;
+        return v == DRIVE_REMOTE + 1;
+    }
+
+    int Limit(int lane) const {
+        // Space comes first: nothing new starts while a preview opens (that takes a moment; longer ones don't hold up the folder).
+        if (auto* p = PreviewOpening(ExeDir())) if (LONG64 at = *p; at && LONG64(GetTickCount64()) - at < kYieldMs) return 0;
+        if (MemoryNow().tight) return 1;
+        return CpuBusy() ? std::min(2, most_[lane]) : most_[lane];
+    }
+
+    WorkPtr Next(Queue& q) {   // locked
+        for (auto it = q.waiting.begin(); it != q.waiting.end();) {
+            if ((*it)->clients > 0 && GetTickCount64() - (*it)->asked < kRequestMs) { ++it; continue; }
+            Finish(*it);
+            it = q.waiting.erase(it);
+        }
+        if (q.waiting.empty()) return nullptr;
+        auto it = GetTickCount64() - q.waiting.front()->asked > kWaitedMs ? q.waiting.begin() : std::prev(q.waiting.end());
+        WorkPtr w = *it;
+        q.waiting.erase(it);
+        return w;
+    }
+    void Finish(const WorkPtr& w) {   // locked
+        auto it = live_.find(w->key);
+        if (it != live_.end() && it->second == w) live_.erase(it);
+        SetEvent(w->done);
+    }
+
+    void Run(Lane lane) {
+        ComInit com(COINIT_MULTITHREADED);
+        Queue& q = lanes_[lane];
+        std::unique_lock<std::mutex> l(mx_);
+        for (;;) {
+            WorkPtr w;
+            if (int(q.since.size()) < Limit(lane)) w = Next(q);
+            if (!w) {
+                ++q.idle;
+                cv_.wait_for(l, std::chrono::milliseconds(q.waiting.empty() ? 1000 : 30));
+                --q.idle;
+                continue;
+            }
+            q.since.push_back(GetTickCount64());
+            auto mine = std::prev(q.since.end());
+            l.unlock();
+            const double t0 = NowMs();
+            const ULONGLONG end = w->asked + kRequestMs;
+            if (IsSlow(w->path)) Sleep(4000);
+            bool ok = MakeThumb(wic.Get(), w->path, w->ext, w->px, false, [&] { return w->clients <= 0 || GetTickCount64() > end; }, w->out);
+            Log(L"thumbnail %s %dx%d %.0f ms after %.0f: %s", ok ? L"ok" : w->clients <= 0 ? L"dropped" : L"none", w->out.w, w->out.h, NowMs() - t0,
+                double(GetTickCount64() - w->asked) - (NowMs() - t0), w->path.c_str());
+            l.lock();
+            w->ok = ok;
+            q.since.erase(mine);
+            Finish(w);
+        }
+    }
+
+    std::mutex mx_;
+    std::condition_variable cv_;
+    Queue lanes_[kLanes];
+    std::unordered_map<std::wstring, WorkPtr> live_;
+    std::atomic<int> drive_[26] = {};
+    int most_[kLanes] = {};
+};
+
+bool Io(HANDLE h, HANDLE ev, bool write, void* buf, size_t n, DWORD ms) {
+    uint8_t* p = static_cast<uint8_t*>(buf);
+    while (n) {
+        OVERLAPPED ov{};
+        ov.hEvent = ev;
+        ResetEvent(ev);
+        DWORD chunk = DWORD(std::min<size_t>(n, 1u << 20)), got = 0;
+        BOOL ok = write ? WriteFile(h, p, chunk, nullptr, &ov) : ReadFile(h, p, chunk, nullptr, &ov);
+        if (!ok && GetLastError() != ERROR_IO_PENDING) return false;
+        if (WaitForSingleObject(ev, ms) != WAIT_OBJECT_0) {
+            CancelIoEx(h, &ov);
+            GetOverlappedResult(h, &ov, &got, TRUE);
+            return false;
+        }
+        if (!GetOverlappedResult(h, &ov, &got, FALSE) || !got) return false;
+        p += got;
+        n -= got;
+    }
+    return true;
+}
+
+void Serve(Pool& s, HANDLE h, HANDLE ev) {
+    Request rq{};
+    if (!Io(h, ev, false, &rq, sizeof rq, 2000) || rq.magic != kMagic || !rq.chars || rq.chars > 32000) return;
+    std::wstring path(rq.chars, L'\0');
+    if (!Io(h, ev, false, path.data(), path.size() * sizeof(wchar_t), 2000)) return;
+    WorkPtr w = s.Ask(path, int(std::clamp<uint32_t>(rq.px, 16, kMaxPx)));
+    bool done = false;
+    if (w) {
+        for (ULONGLONG end = GetTickCount64() + kRequestMs; !done && GetTickCount64() < end;) {
+            done = WaitForSingleObject(w->done, 50) == WAIT_OBJECT_0;
+            DWORD n = 0;
+            if (!done && !PeekNamedPipe(h, nullptr, 0, nullptr, &n, nullptr)) { s.Leave(w); return; }   // the client left
+        }
+        if (!done) s.Leave(w);
+    }
+    const bool ok = done && w->ok;
+    Reply rp{kMagic, ok ? 1u : 0u, ok ? uint32_t(w->out.w) : 0u, ok ? uint32_t(w->out.h) : 0u, ok && w->out.alpha ? 1u : 0u};
+    if (Io(h, ev, true, &rp, sizeof rp, 5000) && ok) Io(h, ev, true, w->out.bgra.data(), w->out.bgra.size(), 5000);
+    if (done) s.Leave(w);
+    if (w) w.reset();             // the picture's memory, before waiting for the client to read it
+    FlushFileBuffers(h);   // the client has read it all before we disconnect
+}
+
+void Listen(Pool& s, HANDLE h) {
+    HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    for (;;) {
+        OVERLAPPED ov{};
+        ov.hEvent = ev;
+        ResetEvent(ev);
+        DWORD n = 0;
+        bool connected = ConnectNamedPipe(h, &ov) || GetLastError() == ERROR_PIPE_CONNECTED ||
+                         (GetLastError() == ERROR_IO_PENDING && GetOverlappedResult(h, &ov, &n, TRUE));
+        if (connected) {
+            ++s.active;
+            Serve(s, h, ev);
+            s.last = GetTickCount64();
+            --s.active;
+        }
+        DisconnectNamedPipe(h);
+    }
+}
+
+// Pipe for this user (and the system) only.
+HANDLE CreatePipeFor(const std::wstring& name, bool firstOne) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;OW)";
+    HANDLE tok = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+        BYTE buf[256];
+        DWORD n = 0;
+        PWSTR sid = nullptr;
+        if (GetTokenInformation(tok, TokenUser, buf, sizeof buf, &n) && ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid, &sid)) {
+            sddl = std::wstring(L"D:P(A;;GA;;;SY)(A;;GA;;;") + sid + L")";
+            LocalFree(sid);
+        }
+        CloseHandle(tok);
+    }
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr);
+    SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
+    HANDLE h = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (firstOne ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
+                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, kPipes,
+                                256 * 1024, 64 * 1024, 0, &sa);
+    LocalFree(sd);
+    return h;
+}
+
+} // namespace
+
+int RunServer() {
+    static Pool s;   // threads outlive this frame until ExitProcess
+    ComInit com(COINIT_MULTITHREADED);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    const std::wstring name = PipeName(ExeDir());
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s.wic)))) return 1;
+    HANDLE pipes[kPipes];
+    for (int i = 0; i < kPipes; ++i) {
+        pipes[i] = CreatePipeFor(name, i == 0);
+        if (pipes[i] == INVALID_HANDLE_VALUE) return 2;   // another server answers already
+    }
+    s.last = GetTickCount64();
+    for (HANDLE h : pipes) std::thread([h] { Listen(s, h); }).detach();
+    for (;;) {
+        Sleep(500);
+        if (s.Stuck()) {   // end, the next request starts a new process
+            LogError(L"thumbnail server: a file took too long, ending");
+            TerminateProcess(GetCurrentProcess(), 3);
+        }
+        if (s.active == 0 && GetTickCount64() - s.last > kIdleMs) ExitProcess(0);
+    }
+}
+
+} // namespace glimpse::thumbs

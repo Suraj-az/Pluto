@@ -1,0 +1,26 @@
+// Pluto - 3D model previewers (module "model").
+#include "core/registry.h"
+#include <memory>
+
+namespace glimpse {
+namespace model {
+bool MatchModel(const FileInfo& f);
+std::shared_ptr<Previewer> NewModelPreviewer(IHost& h);
+} // namespace model
+
+void RegisterModelPreviewers() {
+    PreviewerDesc d{L"model.d3d", kPrioSpecific, model::MatchModel, model::NewModelPreviewer};
+    d.category = L"3D models";
+    d.exts = L"gltf glb fbx obj stl ply 3mf blend blend1 blend2";
+    d.about = L"Interactive 3D viewer rendered with Direct3D 11 (software WARP fallback): glTF 2.0 / GLB, FBX (binary and "
+              L"ASCII), OBJ with MTL materials and textures, STL (binary and ASCII), PLY (ASCII and binary, vertex colours) "
+              L"and 3MF (including colours and multi-part slicer projects). Physically based lighting with base colour "
+              L"textures, ground grid with a soft contact shadow, 4x anti-aliasing. Drag to orbit, right / middle drag or "
+              L"Shift+drag to pan, wheel zooms towards the cursor, double-click fits the view; toggles for wireframe (W), "
+              L"textures (X), grid (G), turntable (T) and bones (B); right-click saves or copies a 2x snapshot PNG. "
+              L"glTF and FBX animations play with P (comma / period step frames). Textures are connected by name and from a folder you choose (L, or drop it on the model); Draco and meshopt compression are read. Blender scenes are shown with their node materials. DAE (Collada), "
+              L"USD / USDZ, MAX, C4D and 3DS are not previewed - proprietary or too heavy to parse in a quick "
+              L"preview - and show the info card instead.";
+    AddPreviewer(d);
+}
+} // namespace glimpse

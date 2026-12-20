@@ -1,0 +1,50 @@
+// Pluto - what changed in each version, newest first. Shown by PlutoSetup and by Settings > Changelog.
+// Add an entry here for every new version (the setup shows the list from this file). Within a version, the change people
+// notice most comes first, then smaller improvements, then fixes. tools/test-changelog.py keeps released entries as they are.
+#pragma once
+#include <string>
+#include <vector>
+
+namespace glimpse {
+
+struct ChangelogEntry {
+    const wchar_t* version;
+    const wchar_t* date;
+    std::vector<const wchar_t*> items;
+};
+
+// Does `version`, as an installed Pluto.exe reports it, name this entry? "2.7.1.0" is 2.7.1. Anything else that is not just
+// two to four numbers ("", "unknown", "2.7.1-test") names none.
+inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
+    auto read = [](const wchar_t* s, int (&v)[4]) {
+        int n = 0;
+        for (;;) {
+            if (*s < L'0' || *s > L'9' || n == 4) return false;
+            for (; *s >= L'0' && *s <= L'9'; ++s) if ((v[n] = v[n] * 10 + (*s - L'0')) > 65535) return false;
+            ++n;
+            if (!*s) return n > 1;
+            if (*s++ != L'.') return false;
+        }
+    };
+    int a[4]{}, b[4]{};
+    if (!read(e.version, a) || !read(version.c_str(), b)) return false;
+    for (int i = 0; i < 4; ++i) if (a[i] != b[i]) return false;
+    return true;
+}
+
+inline const std::vector<ChangelogEntry>& Changelog() {
+    static const std::vector<ChangelogEntry> c = {
+        {L"1.0.0", L"20 December 2026", {
+            L"The first public release: select a file in File Explorer, press Space and see it at once. Press Space again to close it",
+            L"Previews for video, audio, pictures, PDF, text and code, Markdown, tables, archives, fonts, folders, 3D models and project files. Office documents can be turned on in Settings > File types",
+            L"Quick Edit for the changes that don't need a big program: trim and join video, crop and mark up pictures, arrange PDF pages, edit text, documents, archives and more",
+            L"Thumbnails in File Explorer for file types that Windows shows with a plain icon",
+            L"Stays quick while the PC is busy, also during a render",
+            L"Looks for a new version once a day and installs it when you choose Update now",
+            L"Free and open source under the GNU General Public License v3.0",
+        }},
+    };
+    return c;
+}
+
+} // namespace glimpse

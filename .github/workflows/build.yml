@@ -1,0 +1,38 @@
+# Compiles every change and runs the checks that need no desktop. Releases are made on the maintainer's PC, where the update key is.
+name: Build
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: third_party/_dl
+          key: deps-${{ hashFiles('tools/fetch-deps.ps1') }}
+      - name: Third-party binaries
+        shell: powershell
+        run: .\tools\fetch-deps.ps1
+      - name: Build
+        shell: powershell
+        run: .\build.ps1
+      - name: Checks
+        shell: powershell
+        run: |
+          foreach ($t in 'src\core\tools\test_prefs.py', 'tools\test-changelog.py', 'installer\test-stage-verification.py') {
+            python $t
+            if ($LASTEXITCODE) { throw "$t failed" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pluto
+          path: |
+            build/Release/*.exe
+            build/Release/*.dll
+          retention-days: 14

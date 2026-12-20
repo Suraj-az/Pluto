@@ -1,0 +1,105 @@
+<#
+  Runs every automated Pluto test suite against one build, each with a hard timeout, and prints a pass / fail table.
+
+    powershell -ExecutionPolicy Bypass -File tools\test-all.ps1 -Build build\Release [-Python build\pyenv\Scripts\python.exe]
+
+  -Build     folder with Pluto.exe (and the DLLs build.ps1 puts beside it)
+  -TestData  generated test data (tools\make-testdata.ps1); default .\testdata
+  -Python    interpreter with tools\requirements-test.txt installed (default: build\pyenv if present, else python)
+  -Only      run only suites whose name contains one of these words
+  -Timeout   seconds per suite (default 600)
+
+  Logs: build\test-all-<time>\<suite>.log. Exit code = number of failed suites. Never touches the installed Pluto,
+  never runs resident mode, writes no registry keys. Windows PowerShell 5.1 compatible; keep this file ASCII-only.
+#>
+param([string]$Build = 'build\Release', [string]$TestData = '', [string]$Python = '', [string[]]$Only = @(), [int]$Timeout = 600)
+# -File passes 'a,b' as one string: split it.
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
+$bin = (Resolve-Path $Build).Path
+# Some suites join the repo root with the build folder: give them a relative path.
+$binRel = (Resolve-Path -Relative $bin) -replace '^\.\\', ''
+$exe = Join-Path $bin 'Pluto.exe'
+if (-not (Test-Path $exe)) { throw "no Pluto.exe in $bin" }
+if (-not $TestData) { $TestData = Join-Path $root 'testdata' }
+$TestData = (Resolve-Path $TestData).Path
+if (-not $Python) {
+    $venv = Join-Path $root 'build\pyenv\Scripts\python.exe'
+    $Python = if (Test-Path $venv) { $venv } else { 'python' }
+}
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$out = Join-Path $root "build\test-all-$stamp"
+New-Item -ItemType Directory -Force $out | Out-Null
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$vba = Join-Path $root 'build\office-example-vba.bin'
+$jpeg = Get-ChildItem $TestData -Recurse -Filter *.jpg -File | Select-Object -First 1
+
+# name, interpreter (py | ps), arguments
+$suites = @(
+    @('preview-contracts',   'py', @('tools\test-preview-contracts.py', $exe, $TestData)),
+    @('preview-outcomes',    'py', @('tools\test-preview-outcomes.py', $exe, $TestData, "$out\outcomes")),
+    @('fallback-a11y',       'ps', @('src\files\tools\test-fallback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\fallback")),
+    @('playback-a11y',       'ps', @('src\media\tools\test-playback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\playback")),
+    @('save',                'ps', @('src\edit\tools\test-save.ps1', '-Exe', $exe, '-OutParent', $out)),
+    @('editor-preservation', 'py', @('src\edit\tools\test-editor-preservation.py', $exe, $TestData, "$out\edit")),
+    @('office-preservation', 'py', @('src\edit\tools\test-office-preservation.py', $exe, "$out\office", $vba)),
+    @('trim-audition',       'py', @('src\edit\tools\test-trim-audition.py', $exe, "$out\trim")),
+    @('video-editor',        'py', @('src\edit\tools\test-video-editor.py', $exe, "$out\video")),
+    @('organize',            'py', @('src\edit\tools\test-organize-preservation.py', $exe, "$out\organize")),
+    @('copy-reviews',        'py', @('src\edit\tools\test-copy-reviews.py', "$out\copy", '--exe', $exe)),
+    @('image-comparison',    'py', @('tools\test-image-comparison.py', "$out\compare", '--exe', $exe)),
+    @('pdf-page-ocr',        'py', @('tools\test-pdf-page-ocr.py', "$out\ocr", '--exe', $exe)),
+    @('project-inspection',  'py', @('tools\test-project-inspection.py', "$out\project", '--exe', $exe)),
+    @('image-pdf',           'ps', @('tools\test-image-pdf.ps1', '-Exe', $exe, '-TestData', $TestData, '-Out', "$out\image-pdf")),
+    @('file-drag',           'py', @('tools\test-file-drag.py', '--pluto', $exe)),
+    @('features',            'py', @('tools\test-features.py', $exe, $TestData, "$out\features")),
+    @('quick-jobs',          'ps', @('src\menu\tools\test-jobs.ps1', '-Build', $binRel, '-TestData', $TestData, '-Out', "$out\jobs-quick")),
+    @('thumbnails',          'py', @('src\thumbs\tools\thumb_matrix.py', $exe, "$out\thumbs", '--testdata', $TestData)),
+    @('thumbnail-service',   'py', @('src\thumbs\tools\test_thumb_service.py', $bin, $TestData, "$out\thumb-service")),
+    @('window-size',         'py', @('tools\test-window.py', $bin, $TestData, "$out\window")),
+    @('image-view',          'py', @('tools\test-image-view.py', $bin, $TestData, "$out\image-view")),
+    @('settings-inventory',  'py', @('src\core\tools\test_prefs.py')),
+    @('changelog',           'py', @('tools\test-changelog.py')),
+    @('confetti',            'ps', @('src\setup\tools\test-confetti.ps1', '-Pictures', "$out\confetti")),
+    @('setup-move',          'ps', @('src\setup\tools\test-move.ps1', '-Python', $Python)),
+    @('setup-window',        'ps', @('src\setup\tools\test-setup-window.ps1', '-Out', "$out\setup-window")),
+    @('stage-verification',  'py', @('installer\test-stage-verification.py'))
+)
+if ($jpeg) { $suites += ,@('job-cancellation', 'py', @('src\menu\tools\test-job-cancellation.py', $exe, $jpeg.FullName, "$out\jobs")) }
+$suites += ,@('tray-crash', 'ps', @('src\tray\tools\test-tray-crash.ps1', '-Build', $binRel))
+# The updater treats any folder under ...\build\ as a development build, so its sandbox install lives in %TEMP%.
+$suites += ,@('deps', 'ps', @('src\tray\tools\test-deps.ps1', '-Build', $binRel, '-Work', "$env:TEMP\pluto-deps-$stamp"))
+# The app-window harness: settings persistence, parser limits and the Settings self-test.
+$harness = Join-Path $root 'build\appwin-harness\appwin_harness.exe'
+$suites += ,@('harness-build',       'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel))
+$suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
+$suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
+
+function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
+$results = @()
+foreach ($s in $suites) {
+    $name, $kind, $args_ = $s
+    if ($Only.Count -and -not ($Only | Where-Object { $name -like "*$_*" })) { continue }
+    $log = Join-Path $out "$name.log"
+    $file = if ($kind -eq 'py') { $Python } else { $ps }
+    $argList = if ($kind -eq 'py') { $args_ } else { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $args_ }
+    $line = ($argList | ForEach-Object { Quote $_ }) -join ' '
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process -FilePath $file -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $null = $p.Handle   # keeps the process handle so ExitCode is available after the exit
+    $limit = if ($name -eq 'video-editor') { [Math]::Max($Timeout, 2400) } else { $Timeout }   # 50 cases, about 15 minutes
+    $done = $p.WaitForExit($limit * 1000)
+    if (-not $done) { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null; $code = 'timeout' } else { $p.WaitForExit(); $code = $p.ExitCode }
+    $secs = [int]$sw.Elapsed.TotalSeconds
+    if ((Test-Path "$log.err") -and (Get-Item "$log.err").Length) { Get-Content "$log.err" | Add-Content $log }
+    Remove-Item "$log.err" -ErrorAction SilentlyContinue
+    $ok = $code -eq 0
+    $results += [pscustomobject]@{ Suite = $name; Result = if ($ok) { 'pass' } else { "FAIL ($code)" }; Seconds = $secs }
+    Write-Host ("{0,-22} {1,-14} {2,4}s" -f $name, $(if ($ok) { 'pass' } else { "FAIL ($code)" }), $secs)
+}
+$failed = @($results | Where-Object { $_.Result -ne 'pass' }).Count
+Write-Host ""
+Write-Host ("{0} of {1} suites passed. Logs: {2}" -f ($results.Count - $failed), $results.Count, $out)
+exit $failed

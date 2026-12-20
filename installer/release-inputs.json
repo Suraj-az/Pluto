@@ -1,0 +1,135 @@
+[
+  {
+    "path": "ffmpeg.exe",
+    "size": 110590976,
+    "sha256": "ED8F66CB877087A96F5BBB40A2944F0E764F2AD8870D5CB647360D912E62BC07",
+    "version": "Gyan 9.1 essentials",
+    "architecture": "x64"
+  },
+  {
+    "path": "ffprobe.exe",
+    "size": 110374912,
+    "sha256": "DF0199F606FAA88E9AD192732A7C3987ACFB647663534C297772E17730611A08",
+    "version": "Gyan 9.1 essentials",
+    "architecture": "x64"
+  },
+  {
+    "path": "libmpv-2.dll",
+    "size": 121789952,
+    "sha256": "88504EE5560942A955405E99DFB5971368E4CF851321F36565BF2A667271DB1B",
+    "version": "mpv-winbuild 20261111 bcde6b93cc",
+    "architecture": "x64"
+  },
+  {
+    "path": "pdfium.dll",
+    "size": 7846912,
+    "sha256": "31D249B8535DD5F351AE7F4B714DC4BB1D76B6069B321A309BC99271DD65F566",
+    "version": "Chromium 8165",
+    "architecture": "x64"
+  },
+  {
+    "path": "THIRD-PARTY.txt",
+    "size": 4630,
+    "sha256": "BB2820EBC2F0696CC52F1BE44980DBF50A90FE51028F73AC2CB9CE55A736F3E2"
+  },
+  {
+    "path": "licenses\\ffmpeg\\LICENSE",
+    "size": 35147,
+    "sha256": "8CEB4B9EE5ADEDDE47B31E975C1D90C73AD27B6B165A1DCD80C7C545EB65B903"
+  },
+  {
+    "path": "licenses\\pdfium\\abseil.txt",
+    "size": 11361,
+    "sha256": "C79A7FEA0E3CAC04CD43F20E7B648E5A0FF8FA5344E644B0EE09CA1162B62747"
+  },
+  {
+    "path": "licenses\\pdfium\\agg23.txt",
+    "size": 725,
+    "sha256": "C110D3EA2AD77467CE0DCFF7D3337E6C8BE8049A5103F4B9BD5FD911A77972E5"
+  },
+  {
+    "path": "licenses\\pdfium\\dragonbox-Apache2-LLVM.txt",
+    "size": 12262,
+    "sha256": "9E45E856BEDCCEE9F67254082CA11851D954DE2FED7448C4BED19AD9AAB99A91"
+  },
+  {
+    "path": "licenses\\pdfium\\dragonbox-Boost.txt",
+    "size": 1338,
+    "sha256": "C9BFF75738922193E67FA726FA225535870D2AA1059F91452C411736284AD566"
+  },
+  {
+    "path": "licenses\\pdfium\\fast_float.txt",
+    "size": 1079,
+    "sha256": "E562F3F974CED7E69DD1DB77B820B36BCF8F30377F1AA105723FBA449C53C4E6"
+  },
+  {
+    "path": "licenses\\pdfium\\freetype.txt",
+    "size": 6741,
+    "sha256": "F4B133E25DF1F86AD3FFEA453AA0E613F0474F34778DBBB3E437E7B2724937D8"
+  },
+  {
+    "path": "licenses\\pdfium\\harfbuzz.txt",
+    "size": 1971,
+    "sha256": "BA8F810F2455C2F08E2D56BB49B72F37FCF68F1F4FADE38977CFD7372050AD64"
+  },
+  {
+    "path": "licenses\\pdfium\\highway.txt",
+    "size": 11357,
+    "sha256": "C71D239DF91726FC519C6EB72D318EC65820627232B2F796219E87DCF35D0AB4"
+  },
+  {
+    "path": "licenses\\pdfium\\icu.txt",
+    "size": 27718,
+    "sha256": "E55522D81EDC687A341A4411E0776E54CA654E90147F354A90458AACED4116AF"
+  },
+  {
+    "path": "licenses\\pdfium\\lcms.txt",
+    "size": 1353,
+    "sha256": "7312B68C5B25E9BF2B828706FB4E29588F22705112F411FD42E1F7D84C3D139A"
+  },
+  {
+    "path": "licenses\\pdfium\\libjpeg_turbo.ijg",
+    "size": 12799,
+    "sha256": "75815E3BF6484201A3C3D17A1BBF10F2E8E3237F84DF10A2357EA896DB2A81D6"
+  },
+  {
+    "path": "licenses\\pdfium\\libjpeg_turbo.md",
+    "size": 5620,
+    "sha256": "96F5B328ADBB78EEAAEC6980D73FD558CB1E4D62560ED615646BC3CF5E532430"
+  },
+  {
+    "path": "licenses\\pdfium\\libopenjpeg.txt",
+    "size": 1794,
+    "sha256": "C5AB0890A737C2DFA7BA675036554F6D17741D98629B0C2A145354D00617E6B2"
+  },
+  {
+    "path": "licenses\\pdfium\\libpng.txt",
+    "size": 5345,
+    "sha256": "BDB0A645EA18C60507D0368379B1AC5474B92255FCC2D115E07486A7672BA526"
+  },
+  {
+    "path": "licenses\\pdfium\\LICENSE",
+    "size": 1177,
+    "sha256": "BA26C1263131696B86C10496B5066B918A20B7161822A80C274D0080105F6C93"
+  },
+  {
+    "path": "licenses\\pdfium\\llvm-libc.txt",
+    "size": 15140,
+    "sha256": "EBCD9BBF783A73D05C53BA4D586B8D5813DCDF3BBEC50265860CCC885E606F47"
+  },
+  {
+    "path": "licenses\\pdfium\\pdfium.txt",
+    "size": 12818,
+    "sha256": "961EACD9633FFF6D051DB7208B755E9210E30EFAC7ADEC3E6A6D52798F0CCF0E"
+  },
+  {
+    "path": "licenses\\pdfium\\simdutf.txt",
+    "size": 1059,
+    "sha256": "FC8DBC04E03AD4EFC08A647FFE7F995B811A95BC04C0E85A56D5277C6593FA5F"
+  },
+  {
+    "path": "licenses\\pdfium\\zlib.txt",
+    "size": 1332,
+    "sha256": "33FD641C9F3B0E0BE64BC78FEA9E94807674CDD70C48477599226CB8956565FE"
+  }
+]

@@ -1,0 +1,13 @@
+# Python packages for Pluto's test scripts (not shipped). Install into a private venv:
+#   python -m venv --system-site-packages build\pyenv
+#   build\pyenv\Scripts\python.exe -m pip install -r tools\requirements-test.txt
+# test-office-preservation.py also needs examples/vbaProject.bin from the XlsxWriter 3.3.5 source distribution
+# (its SHA-256 is checked by the test).
+pillow>=11
+numpy>=2
+pypdf==7.3.1
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5
+XlsxWriter==3.3.5
+odfpy==1.4.1

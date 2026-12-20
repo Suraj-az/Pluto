@@ -1,0 +1,763 @@
+// Pluto - Guide window (tray > Guide): how to use Pluto and exactly what it opens.
+// Extension lists come from the live registry metadata (PreviewerDesc::category / exts), so
+// the Guide can't drift from what the build really supports; the tables below only decide the
+// presentation (grouping, order, codec lists, tips) and are the fallback while a module's metadata
+// is missing.
+#include "tray/tray_window.h"
+#include "core/config.h"
+#include "core/editor.h"
+#include "core/keymap.h"
+#include "core/registry.h"
+#include "core/util.h"
+#include "core/version.h"
+#include <algorithm>
+#include <set>
+#include <sstream>
+
+namespace glimpse::tray {
+
+namespace {
+
+struct Group { const wchar_t* name; const wchar_t* exts; };
+struct Codecs { const wchar_t* name; const wchar_t* items; };   // items separated by '|'
+struct Tip { wchar_t icon; const wchar_t* title; const wchar_t* body; };
+
+struct Category {
+    const wchar_t* name;      // registry category; page title
+    wchar_t icon;
+    const wchar_t* summary;   // Settings > File types / overview one-liner
+    const wchar_t* editTask;  // short task title for the editor index
+    std::vector<Group> groups;
+    std::vector<Codecs> codecs;
+    std::vector<Tip> tips;
+    const wchar_t* exclude = L"";   // extensions shown on another page (text view also opens .md / .csv)
+    bool switchable = true;         // has a Settings > File types switch
+};
+
+// ---------------------------------------------------------------- the tables
+const std::vector<Category>& Table() {
+    static const std::vector<Category> t = {
+        {L"Video", 0xE714, L"MP4, MOV, MKV, ProRes, DNxHR, HEVC, AV1, MXF and more",
+         L"Trim clips, add layers and export a movie.",
+         {{L"MPEG-4 / QuickTime", L"mp4 m4v mov qt 3gp 3g2 f4v"},
+          {L"Matroska / WebM", L"mkv mk3d webm"},
+          {L"Professional & camera", L"mxf dv mts m2ts m2t mod tod"},
+          {L"MPEG & broadcast", L"mpg mpeg mpe m1v m2v vob ts tsv"},
+          {L"Windows & legacy", L"avi wmv asf divx xvid flv rm rmvb bik ogv ogm"},
+          {L"Raw streams", L"h264 264 hevc 265 av1 obu ivf vc1 y4m nut mjpeg mjpg"}},
+         {{L"Professional / intermediate",
+           L"Apple ProRes 422|ProRes 422 HQ|ProRes 422 LT|ProRes Proxy|ProRes 4444|ProRes 4444 XQ|Avid DNxHD|DNxHR LB / SQ / HQ / HQX / 444|"
+           L"GoPro CineForm|HAP / HAP Alpha / HAP Q|QuickTime Animation (RLE)|Uncompressed 8 / 10-bit (v210, r210)|DV / DVCPRO|"
+           L"Motion JPEG|FFV1|Ut Video|MagicYUV|HuffYUV"},
+          {L"Delivery & web",
+           L"H.264 / AVC (8 & 10-bit)|HEVC / H.265 (8, 10 & 12-bit, HDR)|AV1|VP9|VP8|VVC / H.266|MPEG-2|MPEG-1|"
+           L"MPEG-4 Part 2 (Xvid, DivX)|WMV 7 / 8 / 9|VC-1|Theora"},
+          {L"Legacy", L"H.263|Sorenson Spark / Video 3|RealVideo 3 / 4|Cinepak|Indeo 5|VP6"}},
+         {{0xE8EE, L"Short clips loop", L"Change Loop short videos in Settings > Video & audio if a short clip starts over."},
+          {0xE945, L"Opening several clips", L"Settings > Performance controls how long Pluto keeps the video engine ready."},
+          {0xED1E, L"Tracks and subtitles", L"Embedded audio tracks and subtitles (SRT, ASS/SSA, PGS, VobSub, mov_text) can be "
+                                            L"switched from the control bar or the right-click menu."}}},
+        {L"Audio", 0xE8D6, L"MP3, WAV, FLAC, AAC, ALAC, Opus, AIFF, WMA and more",
+         L"Select a passage, check levels or split into chapters.",
+         {{L"Everyday", L"mp3 m4a aac wav wave flac ogg oga opus wma weba"},
+          {L"Lossless & hi-res", L"alac aif aiff aifc caf ape wv tta dsf dff w64 rf64"},
+          {L"Surround & film", L"ac3 eac3 dts thd mlp mka"},
+          {L"Audiobooks & ringtones", L"m4b m4r"},
+          {L"Other", L"mp2 mpa amr mpc spx au snd ra"}},
+         {{L"Codecs", L"AAC (LC / HE)|MP3|Opus|Vorbis|FLAC|ALAC|PCM 16 / 24 / 32-bit & float|WMA / WMA Pro / WMA Lossless|"
+                      L"AC-3|E-AC-3|DTS / DTS-HD|Dolby TrueHD|MLP|Monkey's Audio|WavPack|TTA|DSD (DSF / DFF)|AMR|Musepack|Speex|MP2|RealAudio"}},
+         {{0xE767, L"Volume", L"Turn the wheel over the player to adjust volume. Choose how Pluto remembers volume in Settings > Video & audio."}}},
+        {L"Images", 0xE8B9, L"JPEG, PNG, HEIC, AVIF, WebP, RAW, PSD, EXR, DPX, SVG and more",
+         L"Crop, mark up and share a picture. Inspect EXR passes.",
+         {{L"Everyday", L"jpg jpeg jpe jfif png apng gif bmp dib webp tif tiff ico cur"},
+          {L"Modern", L"heic heif hif avif jxl jxr wdp hdp qoi"},
+          {L"Vector", L"svg"},
+          {L"Pro / VFX", L"exr dpx cin hdr pic tga icb vda vst psd dds sgi rgb rgba bw pfm phm"},
+          {L"Camera RAW", L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq"},
+          {L"JPEG 2000", L"jp2 j2k j2c jpc jpx jpf jph"},
+          {L"Classic & scientific", L"pcx ras sun im1 im8 im24 im32 xwd pbm pgm ppm pnm pam pcd wbmp xbm xpm fits fit fts"}},
+         {},
+         {{0xE8A3, L"Zoom", L"Turn the wheel to zoom at the pointer. Drag to pan. Double-click to switch between fit and actual size."},
+          {0xE946, L"HEIC, AVIF and RAW", L"These use the codecs from the Microsoft Store (HEIF / AV1 / Raw Image Extensions) when "
+                                         L"installed; without them Pluto falls back to its own FFmpeg decoder."}}},
+        {L"3D models", 0xF158, L"Blender, glTF, GLB, FBX, OBJ, STL, PLY, 3MF",
+         L"Check scale, find textures or export a pose.",
+         {{L"Blender", L"blend"}, {L"glTF", L"gltf glb"}, {L"Autodesk FBX", L"fbx"}, {L"Wavefront OBJ", L"obj"}, {L"3D printing & scans", L"stl 3mf ply"}},
+         {},
+         {{0xE7C9, L"Mouse", L"Left-drag orbits, right- or middle-drag (or Shift+drag) pans, the wheel zooms, double-click fits the model."},
+          {0xE768, L"Animations", L"FBX and glTF / GLB files with baked animations play in the preview: a timeline and a clip picker "
+                                  L"appear in the bar. The keys are listed under Animation above."},
+          {0xE790, L"Textures", L"Use the link button to locate missing textures. Choose their folder, select files or drop them on the model. Pluto remembers the folder for nearby models."},
+          {0xE8B9, L"Blender files", L"Scenes are shown without Blender: node materials with their packed textures, modifiers such as Mirror, Array and "
+                                     L"Subdivision, instances and object animation. Load full scene needs a local copy of Blender."},
+          {0xE946, L"Not supported", L"DAE, USD / USDZ, MAX and C4D show the info card: proprietary, or too heavy for an instant preview."}}},
+        {L"Projects", 0xE8F1, L"Premiere Pro, After Effects, templates, Unreal Engine, PureRef and Houdini",
+         L"",
+         {{L"Premiere Pro", L"prproj"}, {L"After Effects", L"aep aepx"}, {L"Templates", L"mogrt"},
+          {L"Unreal Engine", L"uasset umap"}, {L"PureRef", L"pur"}, {L"Houdini", L"hip hiplc hipnc"}},
+         {},
+         {{0xE7BA, L"Missing media", L"Media paths that don't exist on this PC are marked missing - handy after moving a project "
+                                      L"to another drive or machine."},
+          {0xE946, L"Info panel", L"The info panel lists the project's details next to the preview; every value can be copied "
+                                  L"(see Browse and inspect)."}}},
+        {L"PDF", 0xE7C3, L"PDF documents",
+         L"Arrange pages, fill a form and verify a copy.",
+         {{L"Documents", L"pdf"}}, {},
+         {{0xE8A3, L"Zoom and pages", L"Use the zoom controls to read fine print. Scroll to move between pages."},
+          {0xE72E, L"Protected files", L"Password-protected PDFs show the file's info card instead."}}},
+        {L"Text & code", 0xE943, L"TXT, LOG, JSON, XML, C++, C#, Python, JavaScript and 300+ more",
+         L"Review replacements, check JSON or time subtitles.",
+         {{L"Plain text & logs", L"txt text log out err nfo diz readme license"},
+          {L"C, C++ & C#", L"c h cpp cc cxx c++ hpp hh hxx h++ inl ipp cu cuh ino cs csx"},
+          {L"Web", L"html htm xhtml css scss sass less js mjs cjs ts mts cts tsx jsx vue svelte astro php jsp aspx cshtml razor hbs twig erb webmanifest"},
+          {L"Scripting & shell", L"py pyw pyi pyx rb rake gemspec pl pm lua luau r rmd sh bash zsh fish ksh ps1 psm1 psd1 psm ps1xml bat cmd vbs vb bas vba frm awk sed tcl"},
+          {L"Java, .NET & mobile", L"java kt kts scala sc sbt groovy gvy gradle swift dart m mm fs fsx fsi"},
+          {L"Systems & functional", L"go rs zig zon nim nims v sv svh vhd vhdl asm s hs lhs elm ml mli clj cljs cljc edn ex exs erl hrl el lisp scm rkt"},
+          {L"Shaders", L"hlsl hlsli fx fxh glsl vert frag comp geom wgsl shader cg"},
+          {L"Data & config", L"json jsonc json5 jsonl ndjson geojson xml xaml xsd xsl xslt yaml yml toml ini cfg conf config cnf env properties plist reg inf manifest lock resx"},
+          {L"Query & schema", L"sql psql pgsql graphql gql proto"},
+          {L"Build & project", L"cmake mk mak makefile dockerfile csproj vcxproj vbproj fsproj sln props targets filters nuspec natvis user ruleset code-workspace storyboard xib wxs fcpxml service desktop"},
+          {L"Dotfiles", L"gitignore gitattributes gitmodules gitconfig editorconfig dockerignore npmignore npmrc prettierrc eslintrc babelrc clang-format clang-tidy bashrc zshrc profile bash_profile"},
+          {L"Docs & patches", L"tex sty cls ltx bib rst adoc asciidoc diff patch rej"},
+          {L"Subtitles", L"srt vtt ass ssa"}},
+         {},
+         {{0xE721, L"Find", L"Open Find, enter a phrase and use the arrows to step through matches."},
+          {0xE8A5, L"Files without an extension", L"Makefile, Dockerfile, LICENSE, README, CHANGELOG, Gemfile, .gitignore, .env and similar "
+                                                 L"names open as text too. Unknown files that look like text are detected automatically."}},
+         L"md markdown mdown mkd mdx csv tsv tab"},
+        {L"Markdown & CSV", 0xE80A, L"Markdown documents and CSV / TSV tables",
+         L"Read formatted notes or clean up table rows.",
+         {{L"Markdown", L"md markdown mdown mkd mdx"}, {L"Tables", L"csv tsv tab"}}, {},
+         {{0xE8C8, L"Copy", L"Select text or drag across cells, then use Copy."}}},
+        {L"Archives", 0xE7B8, L"ZIP, 7z, RAR, TAR, GZ, ISO, CAB, APK, JAR and more",
+         L"Find a file, extract selected items or review changes.",
+         {{L"ZIP family", L"zip jar apk aab xpi nupkg whl vsix appx msix"},
+          {L"Other archives", L"7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4"},
+          {L"Disc & installer images", L"iso cab"}},
+         {}, {{0xE8B7, L"Browse inside", L"Click a folder to expand it; double-click a file to preview it."}}},
+        {L"Fonts", 0xE8D2, L"TTF, OTF, TTC, WOFF, WOFF2",
+         L"Check character coverage and edit font names.",
+         {{L"Desktop fonts", L"ttf otf ttc otc"}, {L"Web fonts", L"woff woff2"}}, {},
+         {{0xE70F, L"Try your own text", L"Click the sample text to type your own."}}},
+        {L"Folders & shortcuts", 0xE8B7, L"Folders, drives, .lnk and .url shortcuts",
+         L"Rename a batch or fix a shortcut target.",
+         {{L"Shortcuts", L"lnk url"}}, {},
+         {{0xE8B7, L"Folders and drives", L"Drives show free space. A shortcut preview shows the saved target without launching it."}}},
+        {L"Office", 0xE8A5, L"Word, Excel, PowerPoint, Outlook, OpenDocument, RTF",
+         L"Correct passages, cell labels or speaker notes.",
+         {{L"Word & documents", L"docx docm dotx dotm doc dot rtf odt"},
+          {L"Excel & spreadsheets", L"xlsx xlsm xltx xls xlsb ods"},
+          {L"PowerPoint & presentations", L"pptx pptm ppsx potx ppt pps odp"},
+          {L"Outlook & more", L"msg eml vcf contact pub vsd vsdx"}},
+         {}, {{0xE946, L"Needs a preview handler", L"Formats other than .docx / .xlsx / .pptx / .odt need the app that "
+                                                  L"owns them (Office, Visio...) installed."}}},
+        {L"Everything else", 0xE9CE, L"Any other file",
+         L"",
+         {}, {},
+         {{0xE7B8, L"Preview handlers", L"Pluto can try a compatible preview handler installed on this PC."},
+          {0xE8A5, L"Text detection", L"Up to 64 MB of an unknown file is checked; if it is text, it opens in the text view."},
+          {0xE946, L"Info card", L"Look here for the name, type, size and dates. Use Open with for a format that needs a specialist app."}},
+         L"", false},
+    };
+    return t;
+}
+
+std::vector<std::wstring> Split(const std::wstring& s, wchar_t sep) {
+    std::vector<std::wstring> out;
+    std::wstring cur;
+    for (wchar_t c : s) {
+        if (c == sep || (sep == L' ' && (c == L'\t' || c == L',' || c == L';'))) { if (!cur.empty()) out.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+std::wstring Norm(std::wstring e) {
+    e = ToLower(e);
+    while (!e.empty() && e[0] == L'.') e.erase(0, 1);
+    return e;
+}
+
+bool IsKnownCategory(const wchar_t* c) {
+    if (!c) return false;
+    for (auto& k : Table()) if (k.switchable && _wcsicmp(k.name, c) == 0) return true;
+    return false;
+}
+
+// Live metadata for a category ("Everything else" = previewers without a known category).
+void Live(const Category& cat, std::vector<std::wstring>& exts) {
+    std::set<std::wstring> seen;
+    for (auto& d : AllPreviewers()) {
+        bool mine = cat.switchable ? (d.category && _wcsicmp(d.category, cat.name) == 0) : !IsKnownCategory(d.category);
+        if (!mine) continue;
+        if (d.exts)
+            for (auto& e : Split(d.exts, L' ')) { std::wstring n = Norm(e); if (!n.empty() && seen.insert(n).second) exts.push_back(n); }
+    }
+}
+
+// Groups to show: the curated grouping applied to the live list (+ "Other" for anything new);
+// the curated lists alone while the registry has no metadata for this category.
+std::vector<std::pair<std::wstring, std::vector<std::wstring>>> Groups(const Category& cat) {
+    std::vector<std::wstring> live;
+    Live(cat, live);
+    std::set<std::wstring> exclude;
+    for (auto& e : Split(cat.exclude, L' ')) exclude.insert(e);
+    std::vector<std::pair<std::wstring, std::vector<std::wstring>>> out;
+    if (live.empty() && AllPreviewers().empty()) {
+        for (auto& g : cat.groups) out.push_back({g.name, Split(g.exts, L' ')});
+        return out;
+    }
+    std::set<std::wstring> liveSet(live.begin(), live.end()), used;
+    for (auto& g : cat.groups) {
+        std::vector<std::wstring> v;
+        for (auto& e : Split(g.exts, L' ')) if (liveSet.count(e) && used.insert(e).second) v.push_back(e);
+        if (!v.empty()) out.push_back({g.name, v});
+    }
+    std::vector<std::wstring> rest;
+    for (auto& e : live) if (!used.count(e) && !exclude.count(e)) rest.push_back(e);
+    if (!rest.empty()) out.push_back({cat.groups.empty() ? L"Extensions" : L"Other", rest});
+    return out;
+}
+
+const Category* FindCat(const std::wstring& name) {
+    for (auto& c : Table()) if (_wcsicmp(c.name, name.c_str()) == 0) return &c;
+    return nullptr;
+}
+
+// ---------------------------------------------------------------- pages
+enum : int { P_Start = 0, P_Keys, P_Grid, P_Edit, P_Files, P_FirstCat };
+int CatPage(size_t i) { return P_FirstCat + (int)i; }
+int PerfPage() { return P_FirstCat + (int)Table().size(); }
+int DepsPage() { return PerfPage() + 1; }
+int TroublePage() { return PerfPage() + 2; }
+int SetupPage() { return PerfPage() + 3; }
+
+std::wstring TriggerKey() { return ToLower(CfgStr(L"trigger", L"space")) == L"ctrlspace" ? L"Ctrl+Space" : L"Space"; }
+// A gesture remains useful even when the keyboard shortcut has been removed.
+std::wstring WithKey(const wchar_t* action, const wchar_t* label) {
+    std::wstring k = keys::First(action);
+    return k.empty() ? std::wstring(label) : std::wstring(label) + L" (" + k + L")";
+}
+
+class GuideWin final : public AppWindow {
+public:
+    void OpenPage(int page) { Open(page); }
+
+protected:
+    const wchar_t* ClassName() const override { return L"PlutoGuide"; }
+    const wchar_t* WindowTitle() const override { return L"Pluto Guide"; }
+    SIZE DefaultSizeDip() const override { return SIZE{1060, 760}; }
+
+    std::vector<NavItem> BuildNav() override {
+        std::vector<NavItem> n = {{0xE7BE, L"Quick start"}, {0xE765, L"Keyboard shortcuts"}, {0xF0E2, L"Browse and inspect"},
+                                  {0xE70F, L"Quick Edit"}, {0xE8E5, L"Supported files"}};
+        for (auto& c : Table()) n.push_back({c.icon, c.name, true});
+        n.push_back({0xEC4A, L"Speed and storage"});
+        n.push_back({0xEA86, L"Dependencies & logs"});
+        n.push_back({0xE90F, L"Troubleshooting"});
+        n.push_back({0xE74E, L"Setup and backups"});
+        n.push_back({0xE946, L"About"});
+        return n;
+    }
+
+    void BuildPage(int page, PageBuilder& b) override {
+        if (page == P_Start) return StartPage(b);
+        if (page == P_Keys) return KeysPage(b);
+        if (page == P_Grid) return GridPage(b);
+        if (page == P_Edit) return EditPage(b);
+        if (page == P_Files) return FilesPage(b);
+        if (page >= P_FirstCat && page < PerfPage()) return CategoryPage(b, Table()[page - P_FirstCat]);
+        if (page == PerfPage()) return PerfPageBuild(b);
+        if (page == DepsPage()) return DepsPageBuild(b);
+        if (page == TroublePage()) return TroublePageBuild(b);
+        if (page == SetupPage()) return SetupPageBuild(b);
+        return AboutPageBuild(b);
+    }
+
+    void OnDestroyed() override;
+
+private:
+    void Jump(PageBuilder& b, int target, wchar_t icon, const std::wstring& title, const std::wstring& hint) {
+        b.Link(icon, title, hint, [this, target] { Select(target); });
+    }
+    void Setting(PageBuilder& b, int target, const wchar_t* name, const wchar_t* hint) {
+        b.Link(0xE713, name, hint, [target] { detail::OpenSettingsPage(target); });
+    }
+
+    void StartPage(PageBuilder& b) {
+        b.Title(L"Quick start");
+        b.Para(L"Try this with a picture in File Explorer. Keep the folder open so you can move between files.");
+        b.Step(1, L"Select a file and press " + TriggerKey(), L"Click the file once. Move the pointer over the preview to see its controls.");
+        b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the Explorer selection enabled, click another file to switch previews. "
+               L"To compare several files, select them together before opening the preview.");
+        b.Step(3, WithKey(L"quick_edit", L"Choose Edit"), L"Try a crop. Choose Save a copy and a new name to keep the original. "
+               L"No Edit button? See Supported files for the tools available for that format.");
+        b.Step(4, WithKey(L"close", L"Close the preview"), L"Use the close button in the title bar. During playback, the same key may pause the video.");
+        b.Section(L"Try another task");
+        Jump(b, P_Grid, 0xF0E2, L"Browse a folder or ZIP", L"Look inside, copy one file or compare pictures.");
+        Jump(b, P_Edit, 0xE70F, L"Choose an editor", L"Trim a video, mark up a PDF or fix a spreadsheet.");
+        Jump(b, TroublePage(), 0xE90F, L"Preview did not open", L"Check the preview key, file type and components.");
+        b.Section(L"Find Pluto later");
+        b.Para(L"Right-click the Pluto icon near the Windows clock to pause previews, replay the welcome tour, read the Changelog or exit.");
+        Setting(b, detail::kSetGeneral, L"General settings", L"Change the preview key, Explorer thumbnails and appearance.");
+    }
+
+    // Keycaps for the current bindings of an action: Ctrl + Shift + C  or  F3
+    static std::vector<std::wstring> Caps(const std::vector<keys::Combo>& combos) {
+        std::vector<std::wstring> v;
+        for (size_t i = 0; i < combos.size(); ++i) {
+            const keys::Combo& c = combos[i];
+            if (i) v.push_back(L"or");
+            auto part = [&](const std::wstring& t) { if (!v.empty() && v.back() != L"or") v.push_back(L"+"); v.push_back(t); };
+            if (c.ctrl) part(L"Ctrl");
+            if (c.alt) part(L"Alt");
+            if (c.shift) part(L"Shift");
+            std::wstring k = keys::KeyName(c.vk);
+            // a key literally named like a separator ("+", "/") must still be drawn as a keycap
+            if (k == L"+" || k == L"/" || k == L"or") k += L"\u200A";
+            part(k);
+        }
+        return v;
+    }
+
+    void KeysPage(PageBuilder& b) {
+        std::wstring key = TriggerKey();
+        b.Title(L"Keyboard shortcuts");
+        b.Para(L"Look under the tool you are using first. A shortcut can have a different job in an editor or player. Export a backup before changing your bindings.");
+        b.Link(0xE765, L"Change shortcuts\u2026", L"Settings > Shortcuts", [] { detail::OpenSettingsPage(detail::kSetShortcuts); });
+        b.Section(L"In File Explorer, dialogs and file managers");
+        b.Keys({{{key}, L"Preview the selected file. Change the preview key in General."}});
+        for (auto& area : keys::Areas()) {
+            std::vector<std::pair<std::vector<std::wstring>, std::wstring>> rows;
+            for (auto& a : keys::Actions()) {
+                if (area != a.area) continue;
+                auto combos = keys::Get(a.id);
+                rows.push_back({Caps(combos), combos.empty() ? std::wstring(a.label) + L" (not set)" : std::wstring(a.label)});
+            }
+            if (rows.empty()) continue;
+            b.Section(area);
+            b.Keys(rows);
+        }
+        b.Section(L"Mouse");
+        b.Keys({{{L"Click"}, L"Video: play / pause. Archives: expand a folder"},
+                {{L"Double-click"}, L"Video: full screen. Images: fit / 100 %. Folders and archives: look inside"},
+                {{L"Wheel"}, L"Scroll, zoom a picture or change playback volume"},
+                {{L"Right-click"}, L"Menu with everything you can do with the file"}});
+    }
+
+    void GridPage(PageBuilder& b) {
+        b.Title(L"Browse and inspect");
+        b.Section(L"See files side by side");
+        b.Step(1, L"Make a grid", L"Select several files in Explorer and press " + TriggerKey() +
+               L". Pick a thumbnail for a single preview. The other files stay in the grid.");
+        b.Step(2, WithKey(L"view.grid", L"Return to the grid"), L"Use the arrow keys to move the highlight. Press Enter to preview the highlighted item.");
+        b.TextCard(0xE946, L"Same everywhere", WithKey(L"quick.search", L"Find a quick action") +
+                   L" searches the commands available for this selection. Try it on two pictures or a PDF.");
+        b.Section(L"Find one file");
+        b.TextCard(0xE8B7, L"Inside a folder", L"Select one row for a side preview. Move up or down to inspect the next item. "
+                   L"Double-click or choose Full preview to look closer. Cloud placeholders and links can show details only.");
+        b.TextCard(0xE7B8, L"Inside a ZIP", L"Expand a folder. Right-click a file row and choose Copy, then paste in Explorer. "
+                   L"Or drag the row into a folder. Using Copy file on the outer preview copies the archive itself.");
+        b.TextCard(0xE72B, WithKey(L"back", L"Go back"), L"Return from a nested preview to the folder or archive.");
+        b.Section(L"Info panel");
+        b.TextCard(0xE946, WithKey(L"info.toggle", L"Show file information"), L"Check frame rate, camera settings, page count or encoding. "
+                   L"Expand Advanced for extra details. Check for private paths or GPS data before sharing copied values.");
+        b.Section(L"Give a preview more room");
+        b.TextCard(0xE740, WithKey(L"fullscreen", L"Full screen"), L"The title bar stays available. Move the pointer to bring the playback controls back.");
+        b.TextCard(0xE73F, WithKey(L"view.keep_size", L"Remember window size"),
+                   L"Turn this on in the preview menu and drag a window edge. New previews use that size. Turn it off to fit each file again.");
+        Setting(b, detail::kSetPreview, L"Preview window", L"Choose size, placement and whether previews stay on top.");
+    }
+
+    void EditPage(PageBuilder& b) {
+        b.Title(L"Quick Edit");
+        b.Step(1, WithKey(L"quick_edit", L"Open a preview and choose Edit"),
+               L"Choose a tool if a toolbar is shown. Scroll the panel on the right for more options.");
+        b.Step(2, WithKey(L"edit.rename", L"Click the filename"), L"Type a name for the output. Enter accepts it and Esc cancels. "
+               L"Changing the name here leaves the file on disk alone until you save.");
+        b.Step(3, L"Choose the result", L"Use Save a copy or Export copy for a separate file. Replace original changes the source. "
+               L"Look in More for commands that do not fit. Apply changes in a folder renames the checked items in place.");
+        b.Section(L"Choose a task");
+        // Resolve categories and extensions from this build, including editors that share a category.
+        const auto& editors = AllEditors();
+        for (size_t i = 0; i < Table().size(); ++i) {
+            const Category& c = Table()[i];
+            if (std::any_of(editors.begin(), editors.end(), [&](const auto& e) {
+                    return e.category && !_wcsicmp(e.category, c.name);
+                })) Jump(b, CatPage(i), c.icon, c.name, c.editTask);
+        }
+        b.Section(L"Before closing");
+        b.TextCard(0xE74E, L"Keep an editable version", L"Save a video draft or image project separately from the finished export. "
+                   L"Keep the source files with it. A finished picture or movie cannot restore your layers.");
+        b.TextCard(0xE946, L"Limits", L"An editor can open fewer formats than the preview. If the original is protected, choose a new name. "
+                   L"After a cancelled export check the list of completed files before retrying.");
+        Jump(b, TroublePage(), 0xE90F, L"Recover an edit", L"Reopen a draft or check a failed save.");
+        Jump(b, P_Keys, 0xE765, L"Editor shortcuts", L"Find the current bindings for Save, Undo and the active tool.");
+    }
+
+    void FilesPage(PageBuilder& b) {
+        b.Title(L"Supported files");
+        std::set<std::wstring> types;
+        for (auto& c : Table()) for (auto& e : detail::CategoryExtensions(c.name)) types.insert(e);
+        b.Para(Format(L"Pluto lists %zu distinct extensions on this PC. Choose a category for steps and file types. "
+                      L"Some previews need a Windows codec or another app’s preview handler.", types.size()));
+        b.Gap(4);
+        for (size_t i = 0; i < Table().size(); ++i) {
+            const Category& c = Table()[i];
+            size_t n = detail::CategoryExtensions(c.name).size();
+            std::wstring desc = c.summary;
+            if (n) desc += Format(n == 1 ? L"  ·  %zu type" : L"  ·  %zu types", n);
+            int page = CatPage(i);
+            b.Link(c.icon, c.name, desc, [this, page] { Select(page); });
+        }
+    }
+
+    void DocumentWorkflow(PageBuilder& b, const std::wstring& cat) {
+        if (cat == L"Text & code") {
+            b.Step(1, WithKey(L"doc.find", L"Find a passage"), L"Choose Edit to change the text. Use line and column to go to an error. "
+                   L"Turn on line numbers or syntax colours as needed.");
+            b.Step(2, L"Review replacements", L"Open Replace. Check case and whole-word options. Review the proposed changes and clear any matches to keep.");
+            b.Step(3, L"Keep the file readable", L"Review Encoding and Line endings before changing them. If characters cannot be represented, "
+                   L"keep the original encoding or save a separate UTF-8 copy.");
+            b.TextCard(0xE943, L"Check JSON", L"Choose Validate to find a syntax error. Format adds indentation and Compact removes extra spacing. "
+                       L"Check repeated keys yourself before using the result.");
+            b.TextCard(0xE714, L"Time SRT or WebVTT subtitles", L"Open Cue list, choose a line and check its start and end. "
+                       L"Choose media and Loop cue to hear it. Review shifted timings and any conversion warnings before saving a different format.");
+            Jump(b, TroublePage(), 0xE74E, L"Protect unsaved text", L"Optional recovery for small local text files.");
+        } else if (cat == L"Markdown & CSV") {
+            b.TextCard(0xE8A5, L"Check Markdown while writing", L"Choose Edit, then Split to see formatting beside the source. "
+                       L"Use Preview for more reading space and Write to return. Links stay inactive in Quick Edit. MDX opens as source.");
+            b.Section(L"Clean a table");
+            b.Step(1, L"Check columns", L"Before editing, choose Review import. Check the delimiter, quotes and first row. "
+                   L"Keep identifiers as text to preserve leading zeros.");
+            b.Step(2, L"Find rows", L"Use Find and filter to narrow the table. Keep the first row as a header when appropriate. "
+                   L"Check the filter before pasting a block. Review overwritten cells, blanks and expansion.");
+            b.Step(3, L"Check changes", L"Select columns and choose Clean rows. Inspect the examples before trimming values or removing duplicates. "
+                   L"Clear the filter and check the whole table before saving a copy.");
+        } else if (cat == L"Office") {
+            if (!CategoryOn(L"Office")) Setting(b, detail::kSetTypes, L"Office previews are off", L"Turn on Office in File types to preview these documents.");
+            b.Step(1, L"Find the right passage", L"Use Edit for text corrections. In Read, choose the section, sheet or slide. "
+                   L"Check headers, footers and speaker notes separately from the main text.");
+            b.Step(2, L"Correct the text", L"Choose Correct passage for a single fix. For repeated text, review matches and select which to replace. "
+                   L"In spreadsheets, check the cell address before changing a label. Use the original app for formulas and layout.");
+            b.Step(3, L"Check a separate copy", L"Open the result in the authoring app to verify positioning, fonts and page breaks. "
+                   L"Protection or an unsupported document structure can prevent editing.");
+        } else if (cat == L"Archives") {
+            b.Step(1, L"Locate the member", L"Open a folder in the archive. Double-click a file to preview it. For a long list use Edit, then Browse and search.");
+            b.Step(2, L"Take just what you need", L"Copy the selected row or drag it to a folder. To unpack several items, check the selection, "
+                   L"destination and name conflicts before extraction. Encrypted or unsupported members may need another app.");
+            b.Step(3, L"Keep changes separate", L"Review added, removed and renamed entries and undo unwanted changes before saving. "
+                   L"For a read-only format, choose a supported output type. Check the new archive before removing the old one.");
+        } else if (cat == L"Folders & shortcuts") {
+            b.Step(1, L"Preview the names", L"Open a folder and choose Edit. Check only the items to rename. Set the pattern or replacement and check both name columns.");
+            b.Step(2, L"Apply in place", L"Resolve conflicts first. Apply changes renames real files. After an interruption reopen the same folder "
+                   L"and review the recovery information before attempting another rename.");
+            b.TextCard(0xE8A7, L"Repair a shortcut", L"Inspect the target and arguments first. For a local target choose Check locally. Browse to the intended file, "
+                       L"verify the working folder and save a copy. A saved target can be missing or offline.");
+            Jump(b, P_Grid, 0xF0E2, L"Folder side preview", L"Inspect a file without leaving the list.");
+        } else if (cat == L"Fonts") {
+            b.Step(1, L"Try a phrase", L"Open Edit on a supported font. Type sample text, try Languages or Symbols and check for missing characters. "
+                   L"Coverage checks individual characters. Test shaping and spacing in your design app.");
+            b.Step(2, L"Keep the original", L"Review family and style before exporting a copy. Metadata edits leave glyph outlines alone. "
+                   L"Collections and WOFF2 are for preview only.");
+        } else {
+            b.Para(L"Pluto checks for a compatible preview handler or readable text. If neither is available, use the details card to identify the file.");
+            Jump(b, TroublePage(), 0xE90F, L"Check a missing preview", L"Find out whether the type is enabled and the component is available.");
+        }
+    }
+
+    void Workflow(PageBuilder& b, const std::wstring& cat) {
+        if (cat == L"Video") {
+            b.Step(1, L"Find the cut", L"Choose Edit. Drag the playhead to each end of the part you want. "
+                   L"Use Set in and Set out. Open Timing details for exact values or step a frame at a time.");
+            b.Step(2, WithKey(L"edit.split", L"Split at the playhead"), L"Select a segment to delete it. Drag its edge to adjust the cut. "
+                   L"On the main track, Ctrl-click separate clips or Shift-click a range to edit them together.");
+            b.Step(3, L"Build the sequence", L"Use Add media or drop files on the timeline. Add track puts a layer above the main picture or adds sound. "
+                   L"Drag clips into place. Snap aligns edges. More tools (More in a small window) includes Track height and Preview quality.");
+            b.TextCard(0xE916, L"Leave time for an end title", L"Use Project duration in Timeline to add seconds. Fit to content returns to the end of the material. "
+                       L"Check the output time after adding text or a music tail.");
+            b.TextCard(0xE790, L"Adjust a layer", L"Select the upper clip to crop, turn or flip it. Check the first and last frames. "
+                       L"Use the clip controls to adjust colour or speed. Detached audio can be returned to its clip.");
+            b.Section(L"Finish the movie");
+            b.TextCard(0xE74E, L"Draft or export?", L"Use Save draft to continue later. For a playable file choose Export copy, "
+                       L"check the range, format and size, then choose a new filename. Watch the joins and listen to the end.");
+            b.TextCard(0xE946, L"Read the output mode", L"Original quality copies the stream when possible. Cuts can land on nearby keyframes. "
+                       L"Process audio keeps the video stream. Re-encode renders changes such as overlays and precise cuts. Check again after choosing a format.");
+            b.Keys({{Caps(keys::Get(L"edit.add_clips")), L"Add clips"}, {Caps(keys::Get(L"edit.snap")), L"Toggle snapping"},
+                    {Caps(keys::Get(L"menu")), L"Open timeline tools with the timeline active"}});
+            Setting(b, detail::kSetVideo, L"Video and audio settings", L"Set playback volume, looping and waveforms.");
+        } else if (cat == L"Audio") {
+            b.Step(1, L"Pick a passage", L"In Edit, Shift-drag on the waveform. Check Start and End and choose Zoom to cut. "
+                   L"Use Set in and Set out for the trim. Fit returns to the whole recording.");
+            b.Step(2, L"Adjust the sound", L"Open Fade and level to check levels and soften the ends. To hide a word, mark a range and use Bleep. "
+                   L"Choose a tone or silence. Check the edges by ear.");
+            b.Step(3, L"Listen before exporting", L"Use Listen here and switch between Original and Edited. With extra tracks choose Listen to mix. "
+                   L"Loop sample repeats up to five seconds. For longer sections or unavailable effects, export a test copy.");
+            b.TextCard(0xE8D6, L"Save separate chapters", L"Add markers where chapters begin. Open Chapters, check names and output order, "
+                       L"then choose an empty folder. For one excerpt, review the selected range before saving.");
+            b.Keys({{Caps(keys::Get(L"media.mute")), L"Mute playback"}, {Caps(keys::Get(L"media.waveform")), L"Show or hide the preview waveform"}});
+            Setting(b, detail::kSetVideo, L"Video and audio settings", L"Choose how playback starts.");
+        } else if (cat == L"Images") {
+            b.Step(1, WithKey(L"image.background", L"Check transparency"), L"Use the checkerboard button to put a light, dark or custom colour behind transparent pixels. "
+                   L"It lasts until you close the preview. Opaque images have no background button.");
+            b.Step(2, WithKey(L"image.text", L"Select text in image"), WithKey(L"image.copy", L"Copy") +
+                   L" takes the selected words. Outlined words are detections. Drag to select them in the accent colour. Check names and numbers for recognition errors.");
+            b.Section(L"Share a picture");
+            b.TextCard(0xE7A7, L"Frame and correct", L"Choose Edit. Crop for an exact size or line up four corners to straighten a document. "
+                       L"Check the histogram in Adjust. For extra room around the picture use canvas sizing.");
+            b.TextCard(0xE70F, L"Explain a screenshot", L"Add arrows, callouts or numbered steps in Mark up. Paste artwork, then use Select to move objects. "
+                       L"Renumber the remaining steps after deleting one.");
+            b.TextCard(0xE72E, L"Remove private details", L"Choose Hide details, then Find text. Zoom to each line and use Cover line. "
+                       L"Draw opaque boxes over anything missed. Save a flattened copy and reopen it to inspect the result. Keep editable projects private.");
+            b.TextCard(0xE74E, L"Keep a project", L"Choose Image project in Select or Export. Save the project separately. "
+                       L"To resume, reopen the unchanged source picture and choose Image project, then Open project.");
+            b.TextCard(0xE8B9, L"Deliver copies", L"Use Share-ready copy to add more files and review size, transparency and names. "
+                       L"Choose a separate output folder. Use Create ordered PDF if you need pages in one document.");
+            b.Keys({{Caps(keys::Get(L"edit.image_original")), L"Hold to compare with the original in Quick Edit"},
+                    {Caps(keys::Get(L"edit.image_zoom_selection")), L"Zoom to the selection"},
+                    {Caps(keys::Get(L"edit.image_inspector")), L"Show or hide Properties"}});
+            b.Section(L"Frames and render passes");
+            b.TextCard(0xE768, L"Play numbered frames", L"Preview one frame and check the count and gaps in the title bar. Choose Play to see the sequence. "
+                       L"For animated images use Edit as animation when available. Check timing and transparency on export.");
+            b.TextCard(0xE8B9, L"Inspect an EXR", L"Choose Layers, pick a pass, then try Channels or Exposure. Copy image captures the displayed view. "
+                       L"Deep data and some compression modes cannot show individual passes.");
+            b.TextCard(0xE790, L"Pick a Cryptomatte ID", L"Open a Cryptomatte group in Layers. Click a colour for its coverage mask and name or ID. "
+                       L"Ctrl-drag to pan. Choose Show all IDs to return. Incomplete or lower precision channels may be unavailable.");
+        } else if (cat == L"Projects") {
+            b.TextCard(0xE714, L"Check an edit or composition", L"Inspect saved sequences, compositions and media paths. "
+                       L"Review missing references before opening the project in its authoring app.");
+            b.TextCard(0xE8B9, L"PureRef", L"Start with the saved board or choose Browse images and open a reference. Use Back to images to continue. "
+                       L"Some boards contain only embedded references or links without pictures.");
+            b.TextCard(0xF158, L"Houdini", L"Check saved node information, timing and version where available. A thumbnail can use saved artwork or a summary. "
+                       L"Pluto never cooks a scene or runs its scripts. Use Houdini for a live viewport.");
+            b.TextCard(0xE946, L"Unreal Engine", L"Look for saved asset details and artwork. Some package versions, cooked assets or missing thumbnails can limit the result.");
+        } else if (cat == L"3D models") {
+            b.Step(1, WithKey(L"model.find_links", L"Find missing textures"), L"Keep the model, materials and images together. Orbit and inspect the result before exporting.");
+            b.Step(2, L"Set the real size", L"In Edit choose File units before entering dimensions. Check the three axes. A model without units needs your choice.");
+            b.Step(3, L"Review export", L"Check which materials and animations the target keeps. Move companion files together. "
+                   L"Use a snapshot for a single view or export a range for motion.");
+            Setting(b, detail::kSetPerf, L"3D preview quality", L"Balance edge smoothing and movement for the next model.");
+        } else if (cat == L"PDF") {
+            b.Step(1, L"Assemble pages", L"In Edit choose Organize and open Page overview. Select and reorder pages, rotate them or insert pages. "
+                   L"Use Create ordered PDF to combine pictures and documents.");
+            b.Step(2, L"Fill and mark up", L"Place text or a handwritten mark. Select markup to align or move it. A handwritten mark is visual only. "
+                   L"Rebuilding a PDF can invalidate digital signatures and remove accessibility information.");
+            b.Step(3, L"Verify the copy", L"In Export choose Review copy. Inspect generated pages, then save under a new name. "
+                   L"Check page order and output names before splitting or exporting pictures.");
+            b.TextCard(0xE721, L"Find text on a scan", L"Try Find first. If the page contains only a picture, use text recognition and check the words before copying. "
+                       L"Covering text with a shape can leave it searchable underneath.");
+            b.TextCard(0xE74E, L"Reduce a scan", L"For an unchanged image-only PDF choose Smaller scan copy in Export. Compare fine print before saving. "
+                       L"Keep your original for printing.");
+        } else {
+            DocumentWorkflow(b, cat);
+        }
+    }
+
+    void CategoryPage(PageBuilder& b, const Category& c) {
+        Block& t = b.Title(c.name, L"Supported files");
+        t.value = P_Files;   // breadcrumb target
+        Workflow(b, c.name);
+        std::set<std::wstring> editable;
+        for (const auto& e : AllEditors()) {
+            if (!e.category || _wcsicmp(e.category, c.name) || !e.exts) continue;
+            for (const auto& ext : Split(e.exts, L' ')) editable.insert(L"." + Norm(ext));
+        }
+        if (!editable.empty()) {
+            b.Section(L"Quick Edit file types");
+            b.Chips(L"Open for editing", {editable.begin(), editable.end()}, true);
+        }
+        auto groups = Groups(c);
+        size_t n = 0;
+        for (auto& g : groups) n += g.second.size();
+        if (n) {
+            std::wstring name = c.name;
+            b.Section(Format(L"Preview file types (%zu)", n));
+            for (auto& [gname, exts] : groups) {
+                std::vector<std::wstring> chips;
+                for (auto& e : exts) chips.push_back(L"." + e);
+                b.Chips(gname, chips, true, Format(exts.size() == 1 ? L"%zu type" : L"%zu types", exts.size()));
+            }
+            Block& btns = b.Buttons({{L"Copy list", nullptr}});
+            Block* pb = &btns;
+            btns.clicks[0] = [this, name, pb] {
+                const Category* cat = FindCat(name);
+                if (!cat) return;
+                std::wstring s = std::wstring(cat->name) + L" files supported by Pluto " GLIMPSE_VERSION_WSTR L"\r\n";
+                for (auto& [g, ex] : Groups(*cat)) {
+                    s += g + L":";
+                    for (auto& e : ex) s += L" ." + e;
+                    s += L"\r\n";
+                }
+                CopyToClipboard(s);
+                SetButtonLabel(pb, 0, L"Copied", 1600);
+            };
+        }
+        if (!c.codecs.empty()) {
+            b.Section(c.name == std::wstring(L"Audio") ? L"Audio codecs" : L"Video codecs");
+            for (auto& cg : c.codecs) b.Chips(cg.name, Split(cg.items, L'|'), false);
+        }
+        if (c.name == std::wstring(L"3D models")) {
+            // Live bindings: the user may have changed them in Settings > Shortcuts.
+            b.Section(L"Animation");
+            b.Para(L"Models with baked animations (FBX, glTF / GLB, including skinned characters and morph targets) can play right in "
+                   L"the preview. Pick the clip in the bar when a file has several. The bones button draws the skeleton on top of the "
+                   L"mesh and follows the animation; it only appears when the file has one.");
+            b.Keys({{Caps(keys::Get(L"model.anim_play")), L"Play / pause the animation"},
+                    {Caps(keys::Get(L"model.anim_prev_frame")), L"Previous frame (pauses)"},
+                    {Caps(keys::Get(L"model.anim_next_frame")), L"Next frame (pauses)"},
+                    {Caps(keys::Get(L"model.bones")), L"Show or hide the bones"}});
+            b.TextCard(0xE70F, L"In Quick edit", L"Choose a frame range (say 60 - 200 of 300), loop it, and export it as MP4, GIF or a PNG "
+                       L"sequence, or as GLB with just that part of the animation. A single frame's pose can be saved as a static mesh.");
+        }
+        if (!c.tips.empty()) {
+            b.Section(L"Good to know");
+            for (auto& tip : c.tips) b.TextCard(tip.icon, tip.title, tip.body);
+        }
+        if (c.switchable) {
+            b.Section(L"Related settings");
+            b.Link(0xE713, L"Turn " + std::wstring(c.name) + L" previews on or off", L"Settings > File types", [] {
+                detail::OpenSettingsPage(detail::kSetTypes);
+            });
+        }
+    }
+
+    void PerfPageBuild(PageBuilder& b) {
+        b.Title(L"Speed and storage");
+        b.Section(L"While another app is rendering");
+        b.TextCard(0xEC4A, L"Keep previews responsive", L"Start with automatic readiness. Pluto can free resources when memory is tight. "
+                   L"Keeping the engine ready may speed up the next clip at the cost of idle memory.");
+        b.TextCard(0xF158, L"3D preview quality", L"Automatic adjusts edge smoothing to the load. Try Faster movement for a heavy model or Smoother edges "
+                   L"for a still inspection. Reopen the model to see the change.");
+        b.TextCard(0xE7F4, L"Check this PC", L"Expand About this PC for graphics, memory and display information. If video or windows draw incorrectly, try CPU rendering. "
+                   L"Check the same file again before changing other settings.");
+        Setting(b, detail::kSetPerf, L"Performance", L"Choose readiness, rendering and model quality.");
+        b.Section(L"Free disk space");
+        b.Step(1, L"Check the meter", L"Open Storage and choose Refresh. One cache limit covers reusable files such as 3D scenes, materials and video shaders. "
+               L"The usual starting limit is 2 GB. A larger existing allowance can carry over.");
+        b.Step(2, L"Choose what to clear", L"At 95% you may see a notice. Increase Cache limit, clear one activity or leave it alone. "
+               L"At the limit Pluto removes older eligible files in batches. In-use files can delay cleanup.");
+        b.Step(3, L"Check protected files", L"Clear all cache leaves working files, recordings and recovery data alone. "
+               L"The next preview may take longer as files are rebuilt. Manage old logs and crash reports separately.");
+        Setting(b, detail::kSetStorage, L"Storage", L"See cache use and protected files.");
+        Setting(b, detail::kSetLogs, L"Logs & diagnostics", L"Review logs and crash reports before removing them.");
+    }
+
+    void DepsPageBuild(PageBuilder& b) {
+        b.Title(L"Dependencies & logs");
+        b.Section(L"Something is missing");
+        b.Step(1, L"Check the feature", L"Open Dependencies to see local components. Video playback uses libmpv, PDFs use PDFium and conversion uses FFmpeg. "
+               L"Windows supplies its own archive tool. A presence check alone cannot detect every damaged file.");
+        b.Step(2, L"Verify files", L"Where available, compare the installed files with the record from Setup. Save your work before a repair.");
+        b.Step(3, L"Reinstall components", L"Choose the PlutoSetup of this version and select Repair. If you don\u2019t have it any more, download it from Pluto\u2019s releases on GitHub. Keep settings and shortcuts enabled. "
+               L"If the repair record is missing, open the original Setup directly. Reopen the same file to check the result.");
+        Setting(b, detail::kSetDeps, L"Dependencies", L"Check or restore the components supplied with Pluto.");
+        b.Section(L"Share a diagnostic report");
+        b.TextCard(0xE9F9, L"Reproduce once", L"In Logs & diagnostics, use Normal for everyday logging. If more detail is needed, switch to Debug, repeat the problem and switch back.");
+        b.TextCard(0xE8C8, L"Review before copying", L"Choose the affected feature and Review report. The default omits private paths and raw log messages. "
+                   L"Check the text before copying it. You decide where to send it.");
+        b.TextCard(0xE90F, L"Crash reports", L"Note the time, process, error and what you were doing. Original reports and memory dumps may contain private data. "
+                   L"Keep them local unless you decide to share them separately.");
+        Setting(b, detail::kSetLogs, L"Logs & diagnostics", L"Review activity or a recent crash.");
+    }
+
+    void TroublePageBuild(PageBuilder& b) {
+        b.Title(L"Troubleshooting");
+        b.Section(L"Preview did not open");
+        b.Step(1, L"Check the tray", L"Look for Pluto near the clock and resume if paused. Click a file once, leave any rename box and press " + TriggerKey() + L".");
+        b.Step(2, L"Try a local picture", L"If that works, check the other file’s category in File types. Download an online-only file first. "
+               L"Some password-protected or damaged files show only details.");
+        b.Step(3, WithKey(L"view.center", L"Bring the window back"), L"Restore a minimized preview first. Check placement in Preview window after disconnecting a monitor.");
+        Setting(b, detail::kSetTypes, L"File types", L"Check that the category is enabled.");
+        Jump(b, DepsPage(), 0xEA86, L"Check components or report a problem", L"Repair a missing part or collect a local diagnostic report.");
+        b.Section(L"Recover an edit");
+        b.TextCard(0xE74E, L"Video and images", L"Reopen the source in Edit and check any recovery offer. For a saved project or draft, keep the original media available. "
+                   L"Check missing items before you export. A project can still contain details hidden in the exported picture.");
+        b.TextCard(0xE943, L"Protect unsaved text", L"Turn this on in the Text panel for a local .txt file up to 1 MiB. It applies to this session. "
+                   L"After a crash, reopen the same path with the same Windows account. Inspect draft, then Recover as copy. Check the recovered UTF-8 text and line endings.");
+        b.TextCard(0xE90F, L"Save stopped", L"Keep the editor open. Check free space and close other apps holding the destination. If the original changed, "
+                   L"save under a different name. Check completed parts before retrying a batch.");
+        Jump(b, PerfPage(), 0xEC4A, L"Check speed and disk use", L"Find protected data and reusable caches.");
+    }
+
+    void SetupPageBuild(PageBuilder& b) {
+        b.Title(L"Setup and backups");
+        b.Section(L"Keep your choices");
+        b.Step(1, L"Export settings", L"In General choose Export settings for a readable .ini record of your preferences. "
+               L"Keep it as a reference. It excludes shortcuts, history and window positions.");
+        b.Step(2, L"Export shortcuts separately", L"Open Shortcuts and export the bindings. Use its import control on the other PC and review conflicts.");
+        Setting(b, detail::kSetGeneral, L"General settings", L"Back up settings or change the preview key.");
+        Setting(b, detail::kSetShortcuts, L"Shortcuts", L"Export or import keyboard bindings.");
+        b.Section(L"Install, move or repair");
+        b.TextCard(0xE8B7, L"Choose a location", L"In PlutoSetup choose Change and select a writable local folder on the drive you want. "
+                   L"Use an empty folder outside the current installation. Check available space and avoid links.");
+        b.TextCard(0xE74E, L"Move an installation", L"Save open edits first. Confirm the destination under Move to, then choose Move or Update and move. "
+                   L"Leave Keep settings and shortcuts on. Turning it off resets preferences after confirmation.");
+        b.TextCard(0xE90F, L"Repair in place", L"Leave the current folder selected and use the matching Setup. After Repair, open the same file again. "
+                   L"If the issue continues, review a diagnostic report.");
+        b.Section(L"Make Explorer thumbnails useful");
+        b.TextCard(0xE8B9, L"Choose a provider", L"In General, Fill missing keeps existing providers. For more coverage, review Use Pluto for all supported types "
+                   L"or choose Always use Pluto for one group. Off disables Pluto for that group. Windows policy and other apps can limit coverage.");
+        b.TextCard(0xE790, L"Appearance", L"Use Transparency effects for subtle window backgrounds. Choose Animations to adjust transitions and switches. "
+                   L"Windows accessibility preferences can limit effects. Pictures and pages keep their own colours.");
+        b.Keys({{Caps(keys::Get(L"fun.confetti")), L"Confetti. Press again to add a burst. A Ctrl+Alt+Shift binding works outside Pluto."}});
+        Setting(b, detail::kSetNew, L"Changelog", L"See changes by version. The installed label identifies the copy you are running.");
+    }
+
+    void AboutPageBuild(PageBuilder& b) {
+        b.Title(L"About");
+        b.Hero(L"Pluto", L"Version " GLIMPSE_VERSION_WSTR, L"Instant previews and quick edits for Windows - select a file and press " + TriggerKey() + L".");
+        b.Section(L"Built with");
+        b.TextCard(0xE714, L"libmpv and FFmpeg", L"Video, audio and exotic image formats. Licensed under the LGPL 2.1 or later.");
+        b.TextCard(0xE7C3, L"PDFium", L"PDF rendering. BSD 3-Clause and Apache 2.0 licenses.");
+        b.TextCard(0xE7F8, L"Windows", L"Direct2D, DirectWrite, Windows Imaging Component and the shell's preview handlers - no "
+                   L"browser engine, no runtime to install.");
+        b.Section(L"Files");
+        b.Info(0xE70F, L"Settings file", ConfigPath());
+        b.Info(0xE8B7, L"Logs and crash reports", LogDir());
+        b.Buttons({{L"Open Settings", [] { OpenSettings(); }}, {L"Open log folder", [] { detail::OpenFolder(LogDir()); }}});
+    }
+};
+
+GuideWin* g_guide = nullptr;
+
+void GuideWin::OnDestroyed() {
+    if (g_guide == this) g_guide = nullptr;
+    delete this;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- shared with Settings
+namespace detail {
+
+std::vector<FileCategory> FileCategories() {
+    std::vector<FileCategory> v;
+    for (auto& c : Table()) if (c.switchable) v.push_back({c.name, c.icon, c.summary});
+    return v;
+}
+
+std::vector<std::wstring> CategoryExtensions(const std::wstring& name) {
+    std::vector<std::wstring> out;
+    if (const Category* c = FindCat(name))
+        for (auto& g : Groups(*c)) out.insert(out.end(), g.second.begin(), g.second.end());
+    return out;
+}
+
+int GuidePageOf(const std::wstring& category) {
+    for (size_t i = 0; i < Table().size(); ++i) if (_wcsicmp(Table()[i].name, category.c_str()) == 0) return CatPage(i);
+    return -1;
+}
+int GuideSupportedFilesPage() { return P_Files; }
+
+AppWindow* GuideWindow() { return g_guide; }
+
+void OpenGuidePage(int page) {
+    if (!g_guide) g_guide = new GuideWin();
+    g_guide->OpenPage(page);
+}
+
+} // namespace detail
+
+void OpenGuide() { detail::OpenGuidePage(-1); }
+
+} // namespace glimpse::tray

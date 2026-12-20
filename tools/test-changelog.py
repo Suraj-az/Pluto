@@ -1,0 +1,56 @@
+"""The version history (src/core/changelog.h): released entries keep their order, dates and every bullet, word for word.
+
+    python tools/test-changelog.py
+
+Only the order of the bullets inside a version may change. Each row below is (version, date, bullets, the first 16
+digits of the SHA-256 of the sorted source strings). After a release, add its row: the failure message prints it.
+"""
+import hashlib
+import pathlib
+import re
+import sys
+
+RELEASED = []
+
+STRING = r'L"(?:[^"\\]|\\.)*"'
+ENTRY = re.compile(r'\{L"([^"]+)", L"([^"]+)", \{\r?\n(.*?),?\s*\}\},?(?=\r?\n)', re.S)
+
+
+def row(entry):
+    items = re.findall(STRING, entry[3])
+    digest = hashlib.sha256("\n".join(sorted(items)).encode("utf-8")).hexdigest()[:16]
+    return entry[1], entry[2], len(items), digest
+
+
+def number(version):
+    return [int(x) for x in version.split(".")]
+
+
+def main():
+    path = pathlib.Path(__file__).resolve().parent.parent / "src/core/changelog.h"
+    text = path.read_text(encoding="utf-8")
+    rows = [row(m) for m in ENTRY.finditer(text)]
+    failed = 0
+
+    def check(ok, what):
+        nonlocal failed
+        print(("PASS  " if ok else "FAIL  ") + what)
+        failed += not ok
+
+    versions = [r[0] for r in rows]
+    listed = len(re.findall(r'^\s+\{L"[\d.]+", L"', text, re.M))
+    check(len(rows) == listed and listed >= len(RELEASED), f"every entry is read ({len(rows)} versions, {sum(r[2] for r in rows)} bullets)")
+    check(versions == sorted(versions, key=number, reverse=True) and len(set(versions)) == len(versions), "newest first, no version twice")
+    known = {r[0] for r in RELEASED}
+    check([r for r in rows if r[0] in known] == RELEASED, "released versions: same order, dates and bullets")
+    for want in RELEASED:
+        have = next((r for r in rows if r[0] == want[0]), None)
+        if have != want:
+            print(f"      {want[0]}: expected {want}\n             found {have}")
+    for new in (r for r in rows if r[0] not in known):
+        print(f"info  not released yet, or missing from RELEASED: {new}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

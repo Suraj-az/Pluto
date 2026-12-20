@@ -1,0 +1,29 @@
+name: A file doesn't open
+description: A file type that Pluto can't preview, or shows wrongly
+labels: [file type]
+body:
+  - type: input
+    id: type
+    attributes:
+      label: File type
+      placeholder: .exr, from Nuke 16
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What do you see, and what should it look like?
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample file
+      description: A small file that anyone may see. Put it in a ZIP if GitHub doesn't accept the type.
+  - type: input
+    id: version
+    attributes:
+      label: Pluto version
+      placeholder: Pluto 1.0.0
+    validations:
+      required: true

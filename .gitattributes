@@ -1,0 +1,5 @@
+# Release notices must retain the exact bytes pinned in installer/release-inputs.json.
+installer/THIRD-PARTY.txt -text
+third_party/ffmpeg/LICENSE -text
+third_party/pdfium/LICENSE -text
+third_party/pdfium/licenses/* -text

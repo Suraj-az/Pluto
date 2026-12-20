@@ -1,0 +1,17 @@
+build/
+dist/
+testdata/
+*.obj
+*.pdb
+pluto.ini
+
+# Downloaded by tools/fetch-deps.ps1
+third_party/_dl/
+third_party/ffmpeg/*.exe
+third_party/mpv/*.dll
+third_party/mpv/*.a
+third_party/pdfium/bin/
+third_party/pdfium/lib/
+
+# The private update key never belongs here
+*.plutokey

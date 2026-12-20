@@ -1,0 +1,11 @@
+pluto-edit	1
+file	path={main}	time=1797112256
+src	path={main}
+ed	multi=1	nextClip=3	aspect=0	cl=0	ct=0	cr=1	cb=1	rot=0	flipH=0	flipV=0	resize=0	customW=0	customH=0	keepAspect=1	speed=1	mute=0	volumeDb=0	fadeIn=0	fadeOut=0	normalize=0	precise=0	fps=0	duckDb=-12	nextItem=3	loudI=-16	channels=0	bleepSound=0
+seq	w=0	h=0	fps=0	fit=0	bg=0	color=0
+clip	id=1	src=0	in=0	out=8	speed=1	volDb=0	mute=0	fit=-1	rot=0	fadeIn=0	fadeOut=0	tk=0	tl=0.5	rev=0	lb=0	lc=0	ls=0	lt=0	le=0	lf=0	la=1	kb=0	kx0=0.5	ky0=0.5	kz0=1	kx1=0.5	ky1=0.5	kz1=1.25
+clip	id=2	src=0	in=0	out=2	speed=1	volDb=0	mute=0	fit=-1	rot=0	fadeIn=0	fadeOut=0	tk=0	tl=0.5	rev=0	lb=0	lc=0	ls=0	lt=0	le=0	lf=0	la=1	kb=0	kx0=0.5	ky0=0.5	kz0=1	kx1=0.5	ky1=0.5	kz1=1.25
+track	audio=0	text=0	off=0	level=1	name=V2
+track	audio=0	text=1	off=0	level=1	name=T1
+item	id=1	track=0	kind=0	path={layer}	start=9	dur=4	in=0	fileDur=4	w=640	h=360	srcAudio=0	mode=1	px=0.62000000476837158	py=0.62000000476837158	pw=0.34000000357627869	opacity=1	volDb=0	fadeIn=0	fadeOut=0	duck=0	voice=0
+item	id=2	track=1	kind=3	path=	start=12	dur=4	in=0	fileDur=0	w=0	h=0	srcAudio=0	mode=1	px=0.62000000476837158	py=0.62000000476837158	pw=0.34000000357627869	opacity=1	volDb=0	fadeIn=0.29999999999999999	fadeOut=0.29999999999999999	duck=0	voice=0	text=Late	style=0	font=Segoe UI	size=0.10000000149011612	bold=1	italic=0	color=16777215	box=0	boxColor=0	boxAlpha=0.60000002384185791	outline=0.059999998658895493	outlineColor=0	align=1	pos=2	tx=0.5	ty=0.5

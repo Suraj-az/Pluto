@@ -1,0 +1,11 @@
+name: An idea
+description: Something Pluto could do, or do better
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: What are you working on when you miss it, and how do you do it today?
+    validations:
+      required: true

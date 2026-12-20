@@ -1,0 +1,130 @@
+// Model export inputs. Called from edit_model.cpp inside its private namespace.
+// The export review and the actual writers use the same texture slots.
+struct ExportTexture {
+    std::wstring ext;
+    EditFileRevision revision;
+    std::shared_ptr<const Texture> replacement;
+
+    static std::wstring FormatOf(const uint8_t* p, size_t n) {
+        if (n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return L".png";
+        if (n >= 3 && p[0] == 0xff && p[1] == 0xd8 && p[2] == 0xff) return L".jpg";
+        return {};
+    }
+    void Inspect(const Texture& texture) {
+        if (texture.Missing() || texture.failed) return;
+        if (!texture.encoded.empty()) {
+            ext = FormatOf(texture.encoded.data(), texture.encoded.size());
+        } else if (!texture.path.empty()) {
+            revision = ReadEditFileRevision(texture.path);
+            if (!revision.Valid() || revision.size > (256ll << 20)) return;
+            HANDLE f = CreateFileW(texture.path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (f == INVALID_HANDLE_VALUE) return;
+            uint8_t header[8]{};
+            DWORD n = 0;
+            if (ReadFile(f, header, sizeof header, &n, nullptr)) ext = FormatOf(header, n);
+            CloseHandle(f);
+        }
+    }
+    bool Read(const Texture& source, std::vector<uint8_t>& bytes, std::wstring& error) const {
+        const auto& texture = replacement ? *replacement : source;
+        if (!texture.encoded.empty()) bytes = texture.encoded;
+        else if (!revision.Matches(ReadEditFileRevision(texture.path)) ||
+                 !ReadWholeFile(texture.path, bytes, size_t(256) << 20) ||
+                 !revision.Matches(ReadEditFileRevision(texture.path))) {
+            error = L"A linked texture changed. Reopen the model before exporting."; return false;
+        }
+        if (ext.empty() || FormatOf(bytes.data(), bytes.size()) != ext) {
+            error = L"The texture format changed."; return false;
+        }
+        return true;
+    }
+};
+using ExportTextures = std::vector<ExportTexture>;
+
+struct ObjFiles {
+    std::wstring material;
+    std::map<int, std::wstring> images;
+    ObjFiles(const Scene& s, const ExportTextures& textures, const std::wstring& path) {
+        auto leaf = NameOf(path);
+        auto stem = leaf.substr(0, leaf.find_last_of(L'.'));
+        material = stem + L".mtl";
+        for (const auto& m : s.materials) for (int index : {m.tex(), m.map[kTexNormal].tex}) {
+            if (index < 0 || size_t(index) >= textures.size() || textures[index].ext.empty()) continue;
+            images.try_emplace(index, stem + Format(L"_tex%d", index) + textures[index].ext);
+        }
+    }
+};
+
+bool WriteObj(const Scene& s, double scale, const std::wstring& path, const ObjFiles& files,
+              const ExportTextures& textures, Job& job, std::wstring& err) {
+    auto mtl = job.StageCompanion(files.material, err);
+    if (mtl.empty()) return false;
+    std::map<int, std::wstring> targets;
+    for (const auto& [i, name] : files.images) {
+        if (job.Cancelled()) return false;
+        auto dst = job.StageCompanion(name, err);
+        if (dst.empty()) return false;
+        targets.emplace(i, std::move(dst));
+    }
+    for (const auto& [i, dst] : targets) {
+        if (job.Cancelled()) return false;
+        std::vector<uint8_t> bytes;
+        if (!textures[i].Read(s.textures[i], bytes, err)) return false;
+        Out image(dst);
+        image.Put(bytes.data(), bytes.size());
+        image.Flush();
+        if (!image.Ok()) { err = L"Could not write " + files.images.at(i); return false; }
+    }
+    {
+        Out m(mtl);
+        m.Str("# Pluto Quick Edit\n");
+        for (size_t i = 0; i < s.materials.size(); ++i) {
+            if (job.Cancelled()) return false;
+            const Material& mt = s.materials[i];
+            m.Printf("newmtl mat%zu\nKd %.6g %.6g %.6g\nd %.6g\n", i, LinearToSrgb(mt.base[0]), LinearToSrgb(mt.base[1]),
+                     LinearToSrgb(mt.base[2]), mt.base[3]);
+            if (mt.emissive[0] + mt.emissive[1] + mt.emissive[2] > 0) m.Printf("Ke %.6g %.6g %.6g\n", mt.emissive[0], mt.emissive[1], mt.emissive[2]);
+            auto mapLine = [&](int ti, const char* key) {
+                auto it = files.images.find(ti);
+                if (it != files.images.end()) m.Str(std::string(key) + " " + U8(it->second) + "\n");
+            };
+            mapLine(mt.tex(), "map_Kd");
+            mapLine(mt.map[kTexNormal].tex, "norm");
+        }
+        m.Flush();
+        if (!m.Ok()) { err = L"Could not write the material file."; return false; }
+    }
+    Out o(path);
+    o.Str("# Pluto Quick Edit\nmtllib " + U8(files.material) + "\n");
+    size_t nv = s.VertexCount();
+    bool hasN = !s.nrm.empty(), hasUv = !s.uv.empty(), hasC = !s.col.empty();
+    for (size_t v = 0; v < nv; ++v) {
+        if (!(v & 65535) && job.Cancelled()) return false;
+        if (hasC) {
+            uint32_t c = s.col[v];
+            o.Printf("v %.9g %.9g %.9g %.4g %.4g %.4g\n", s.pos[v * 3] * scale, s.pos[v * 3 + 1] * scale, s.pos[v * 3 + 2] * scale,
+                     (c & 0xFF) / 255.f, ((c >> 8) & 0xFF) / 255.f, ((c >> 16) & 0xFF) / 255.f);
+        } else {
+            o.Printf("v %.9g %.9g %.9g\n", s.pos[v * 3] * scale, s.pos[v * 3 + 1] * scale, s.pos[v * 3 + 2] * scale);
+        }
+    }
+    if (hasUv) for (size_t v = 0; v < nv; ++v) o.Printf("vt %.6g %.6g\n", s.uv[v * 2], 1.f - s.uv[v * 2 + 1]);
+    if (hasN) for (size_t v = 0; v < nv; ++v) o.Printf("vn %.5g %.5g %.5g\n", s.nrm[v * 4] / 32767.f, s.nrm[v * 4 + 1] / 32767.f, s.nrm[v * 4 + 2] / 32767.f);
+    int lastMat = -2;
+    ForEachTri(s, [&](uint32_t a, uint32_t b, uint32_t c, int mat) {
+        if (mat != lastMat) { if (mat >= 0) o.Printf("usemtl mat%d\n", mat); lastMat = mat; }
+        uint32_t t[3] = {a + 1, b + 1, c + 1};
+        o.Str("f");
+        for (uint32_t k : t) {
+            if (hasUv && hasN) o.Printf(" %u/%u/%u", k, k, k);
+            else if (hasUv) o.Printf(" %u/%u", k, k);
+            else if (hasN) o.Printf(" %u//%u", k, k);
+            else o.Printf(" %u", k);
+        }
+        o.Str("\n");
+    });
+    o.Flush();
+    if (!o.Ok()) err = L"couldn't write the OBJ";
+    return o.Ok();
+}

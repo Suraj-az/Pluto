@@ -1,0 +1,60 @@
+// Pluto - popup menus: every right-click menu and drop-down of the app, drawn by ui/popup_menu in the app's own look.
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace glimpse {
+
+// Command ids: previewers use 1..9999, the host uses kMenuHostBase and up.
+constexpr UINT kMenuHostBase = 10000;
+
+class Menu {
+public:
+    Menu();
+    ~Menu();
+    Menu(const Menu&) = delete;
+    Menu& operator=(const Menu&) = delete;
+
+    // accel is shown right-aligned ("Ctrl+C"); it's only a hint, keys are handled by OnKey.
+    void Add(UINT id, const std::wstring& text, const wchar_t* accel = nullptr, bool enabled = true, bool checked = false);
+    // accel from the keymap: menu.Add(id, L"Copy", keys::First(L"doc.copy"))
+    void Add(UINT id, const std::wstring& text, const std::wstring& accel, bool enabled = true, bool checked = false) {
+        Add(id, text, accel.c_str(), enabled, checked);
+    }
+    void Radio(UINT id, const std::wstring& text, bool selected, bool enabled = true);
+    void Separator();
+    Menu& Sub(const std::wstring& text, bool enabled = true);   // submenu, owned by this menu
+    bool Empty() const;
+
+    // Shows the menu at a screen point and returns the chosen id (0 = dismissed).
+    // In script/test mode (SetMenuTestChoice) it doesn't show anything and returns the matching id.
+    UINT Show(HWND owner, POINT screenPt);
+    // Drop-down of a control: opens under (or above) its screen rectangle, at least as wide.
+    UINT ShowDropDown(HWND owner, const RECT& control);
+    HMENU Handle() const { return h_; }
+
+private:
+    UINT Run(HWND owner, POINT pt, const RECT* dropFrom);
+    HMENU h_;
+    std::vector<std::unique_ptr<Menu>> subs_;
+    bool lastWasSeparator_ = true;
+};
+
+// Call once at startup and whenever the theme changes: makes popup menus follow dark/light.
+void SetMenuDarkMode(bool dark, HWND anyWindowOfOurs);
+
+// Test hook (used by --script "menu:<text>"): the next Menu::Show picks the first item whose text
+// (without '&' and accelerator) equals text, case-insensitive, searching submenus too.
+// Also records the item texts of that menu for the script log.
+void SetMenuTestChoice(const std::wstring& text);
+std::wstring LastMenuItemsForTest();   // "Copy|Select all|Find...|..." of the last menu shown/scripted
+void SetMenuTestSnapshot(const std::wstring& png);   // the next menu is drawn into this PNG instead of shown
+bool MenuDarkMode();
+void SetMenuTestMode(bool on);          // --snap/--bench: never show a real menu (dismiss unless scripted)
+
+} // namespace glimpse

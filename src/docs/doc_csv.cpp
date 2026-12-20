@@ -1,0 +1,729 @@
+// CSV / TSV previewer: aligned table with a sticky bold header row, row numbers, grid lines,
+// column widths measured from a sample, first 10 000 rows, horizontal + vertical scrolling.
+#include "doc_common.h"
+#include <algorithm>
+#include <cmath>
+#include <shlwapi.h>
+
+namespace glimpse {
+namespace docs {
+namespace {
+
+constexpr size_t kMaxRows = 10000;
+constexpr float kRowH = 26.f, kCellPad = 8.f, kFontSize = 13.f, kMaxColW = 380.f, kMinColW = 36.f;
+
+struct CsvData {
+    TextBuf buf;
+    std::vector<std::vector<std::wstring>> rows;   // rows[0] = header
+    size_t cols = 0;
+    uint64_t totalRows = 0;                        // data rows in the file part we read (estimate if capped)
+    bool capped = false;
+    TextStats stats;                               // info panel (counted before the text is dropped)
+    wchar_t delim = L',';
+    std::vector<float> widths;                     // DIPs at zoom 100%
+    std::vector<bool> numeric;
+    bool ok = false;
+    std::wstring err;
+};
+
+wchar_t DetectDelimiter(const std::wstring& t, bool tsv) {
+    if (tsv) return L'\t';
+    const wchar_t cand[] = {L',', L';', L'\t', L'|'};
+    size_t counts[4] = {};
+    bool q = false;
+    int lines = 0;
+    for (size_t i = 0; i < t.size() && lines < 20; ++i) {
+        wchar_t c = t[i];
+        if (c == L'"') q = !q;
+        else if (!q && c == L'\n') ++lines;
+        else if (!q) for (int k = 0; k < 4; ++k) if (c == cand[k]) ++counts[k];
+    }
+    int best = 0;
+    for (int k = 1; k < 4; ++k) if (counts[k] > counts[best]) best = k;
+    return counts[best] ? cand[best] : L',';
+}
+
+// Parse up to maxRows+1 records. Returns the offset where parsing stopped.
+size_t ParseCsv(const std::wstring& t, wchar_t d, size_t maxRecords, std::vector<std::vector<std::wstring>>& rows) {
+    size_t i = 0, n = t.size();
+    if (n && t[0] == 0xFEFF) ++i;
+    std::vector<std::wstring> row;
+    std::wstring field;
+    while (i < n && rows.size() < maxRecords) {
+        wchar_t c = t[i];
+        if (c == L'"' && field.empty()) {
+            ++i;
+            while (i < n) {
+                if (t[i] == L'"') {
+                    if (i + 1 < n && t[i + 1] == L'"') { field += L'"'; i += 2; continue; }
+                    ++i;
+                    break;
+                }
+                wchar_t ch = t[i++];
+                field += (ch == L'\n' || ch == L'\r') ? L' ' : ch;
+            }
+            continue;
+        }
+        if (c == d) { row.push_back(std::move(field)); field.clear(); ++i; continue; }
+        if (c == L'\r' || c == L'\n') {
+            row.push_back(std::move(field));
+            field.clear();
+            // A blank line is not a record (trailing empty lines would show as an empty row).
+            if (!(row.size() == 1 && row[0].empty())) rows.push_back(std::move(row));
+            row.clear();
+            if (c == L'\r' && i + 1 < n && t[i + 1] == L'\n') ++i;
+            ++i;
+            continue;
+        }
+        field += c;
+        ++i;
+    }
+    if (rows.size() < maxRecords && (!field.empty() || !row.empty())) { row.push_back(std::move(field)); rows.push_back(std::move(row)); }
+    return i;
+}
+
+bool LooksNumeric(const std::wstring& s) {
+    if (s.empty() || s.size() > 32) return false;
+    size_t i = 0, digits = 0;
+    if (s[i] == L'-' || s[i] == L'+' || s[i] == L'$' || s[i] == 0x20AC) ++i;
+    for (; i < s.size(); ++i) {
+        wchar_t c = s[i];
+        if (iswdigit(c)) ++digits;
+        else if (c == L'-' && i > 0 && (s[i - 1] == L'e' || s[i - 1] == L'E')) continue;
+        else if (c != L'.' && c != L',' && c != L'%' && c != L'e' && c != L'E' && c != L' ' && c != 0xA0) return false;
+    }
+    return digits > 0;
+}
+
+class CsvPreviewer final : public ScrollView {
+public:
+    using ScrollView::ScrollView;
+
+    void Open(const FileInfo& f) override {
+        auto d = std::make_shared<CsvData>();
+        std::wstring path = f.path;
+        bool tsv = f.ext == L"tsv" || f.ext == L"tab";
+        IDWriteFactory* dw = host.DWrite();
+        std::wstring uiFont = host.GetTheme().uiFont;
+        Async(
+            [this, d, path, tsv, dw, uiFont] {
+                auto cancelled = [this] { return Cancelled(); };
+                d->ok = LoadText(path, 8ull << 20, LoadMode::Normal, CP_ACP, d->buf, d->err, cancelled);
+                if (!d->ok) return;
+                const std::wstring& t = d->buf.text;
+                d->stats = CountText(d->buf);
+                d->delim = DetectDelimiter(t, tsv);
+                size_t stop = ParseCsv(t, d->delim, kMaxRows + 1, d->rows);
+                if (d->rows.empty()) { d->ok = false; d->err = L"empty table"; return; }
+                for (auto& r : d->rows) d->cols = std::max(d->cols, r.size());
+                d->totalRows = d->rows.size() - 1;
+                if (stop < t.size()) {
+                    d->capped = true;
+                    // rough count of the remaining records (line breaks)
+                    uint64_t more = 0;
+                    for (size_t k = stop; k < t.size(); ++k) more += t[k] == L'\n';
+                    d->totalRows += more;
+                }
+                d->buf.text.clear();
+                d->buf.text.shrink_to_fit();
+                d->buf.starts.clear();
+                d->buf.starts.shrink_to_fit();
+                if (Cancelled()) return;
+                // Column widths: measure the few longest cells of a sample per column.
+                ComPtr<IDWriteTextFormat> fmt, bold;
+                dw->CreateTextFormat(uiFont.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kFontSize, L"", &fmt);
+                dw->CreateTextFormat(uiFont.c_str(), nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kFontSize, L"", &bold);
+                d->widths.assign(d->cols, kMinColW);
+                d->numeric.assign(d->cols, false);
+                size_t sample = std::min<size_t>(d->rows.size(), 1000);
+                auto measure = [&](IDWriteTextFormat* f, const std::wstring& s) {
+                    if (s.empty() || !f) return 0.f;
+                    ComPtr<IDWriteTextLayout> tl;
+                    dw->CreateTextLayout(s.c_str(), (UINT32)std::min<size_t>(s.size(), 200), f, 10000, 100, &tl);
+                    DWRITE_TEXT_METRICS m{};
+                    if (tl) tl->GetMetrics(&m);
+                    return m.widthIncludingTrailingWhitespace;
+                };
+                for (size_t c = 0; c < d->cols; ++c) {
+                    size_t best[3] = {SIZE_MAX, SIZE_MAX, SIZE_MAX}, bestLen[3] = {};
+                    size_t num = 0, nonEmpty = 0;
+                    for (size_t r = 1; r < sample; ++r) {
+                        if (c >= d->rows[r].size()) continue;
+                        const std::wstring& s = d->rows[r][c];
+                        if (s.empty()) continue;
+                        ++nonEmpty;
+                        num += LooksNumeric(s);
+                        size_t len = s.size();
+                        for (int k = 0; k < 3; ++k)
+                            if (len > bestLen[k]) {
+                                for (int m = 2; m > k; --m) { bestLen[m] = bestLen[m - 1]; best[m] = best[m - 1]; }
+                                bestLen[k] = len; best[k] = r;
+                                break;
+                            }
+                    }
+                    float w = c < d->rows[0].size() ? measure(bold.Get(), d->rows[0][c]) : 0.f;
+                    for (int k = 0; k < 3; ++k)
+                        if (best[k] != SIZE_MAX) w = std::max(w, measure(fmt.Get(), d->rows[best[k]][c]));
+                    d->widths[c] = std::clamp(std::ceil(w + kCellPad * 2 + 2), kMinColW, kMaxColW);
+                    d->numeric[c] = nonEmpty > 0 && num * 10 >= nonEmpty * 8;
+                }
+            },
+            [this, d] { OnLoaded(d); });
+    }
+
+    void Close() override {
+        ScrollView::Close();
+        cache_.Clear(); headerValid_ = false; headerRow_.clear(); data_.reset();
+        order_.clear(); order_.shrink_to_fit();
+        HeapCompact(GetProcessHeap(), 0);
+    }
+    void OnDeviceLost() override { brush_.Reset(); hitBrush_.Reset(); curHitBrush_.Reset(); }
+
+    void BuildMenu(Menu& m) override {
+        bool any = Count() > 0;
+        m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), hasSel_);
+        m.Add(kCmdCopyCell, L"Copy cell", nullptr, hasSel_);
+        m.Add(kCmdCopyRow, L"Copy row", nullptr, hasSel_ && active_.row >= 0);
+        m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), any);
+        m.Separator();
+        AddFindItem(m);
+        int col = MenuCol();
+        Menu& s = m.Sub(L"Sort", any && col >= 0);
+        std::wstring name = col >= 0 && col < (int)data_->rows[0].size() && !data_->rows[0][col].empty()
+                                ? L"“" + data_->rows[0][col].substr(0, 40) + L"”" : Format(L"column %d", col + 1);
+        s.Radio(kCmdSortAsc, L"Sort " + name + L" ascending", sortCol_ == col && sortDir_ > 0);
+        s.Radio(kCmdSortDesc, L"Sort " + name + L" descending", sortCol_ == col && sortDir_ < 0);
+        s.Separator();
+        s.Radio(kCmdSortNone, L"Original order", sortCol_ < 0);
+        m.Separator();
+        AddFontMenu(m);
+    }
+
+    void OnMenu(UINT id) override {
+        switch (id) {
+        case kCmdCopy: CopySelection(); return;
+        case kCmdCopyCell: if (hasSel_) CopyRange(active_, active_); return;
+        case kCmdCopyRow:
+            if (hasSel_ && active_.row >= 0) CopyRange({active_.row, 0}, {active_.row, (int)data_->cols - 1});
+            return;
+        case kCmdSelectAll: SelectAll(); return;
+        case kCmdSortAsc: SortBy(MenuCol(), +1); return;
+        case kCmdSortDesc: SortBy(MenuCol(), -1); return;
+        case kCmdSortNone: SortBy(-1, 0); return;
+        }
+        ScrollView::OnMenu(id);
+    }
+
+    bool DocKey(UINT vk, bool ctrl, bool shift) override {
+        (void)shift;
+        if (keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
+        if (hasSel_ && keys::Is(L"doc.copy", vk, ctrl, shift)) { CopySelection(); return true; }   // else the host copies the file
+        return false;
+    }
+
+    bool OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
+        if (!data_) return false;
+        float hh = kRowH * Z();
+        bool inHeader = pt.y >= 0 && pt.y < hh && pt.x >= rowNumW_ && pt.x < viewW_ - 2;
+        switch (msg) {
+        case WM_MOUSEMOVE: {
+            int hc = inHeader && !(wp & MK_LBUTTON) ? ColAt(pt.x) : -1;
+            if (hc != hoverCol_) { hoverCol_ = hc; host.Invalidate(); }
+            break;
+        }
+        case WM_MOUSELEAVE:
+            if (hoverCol_ >= 0) { hoverCol_ = -1; host.Invalidate(); }
+            break;
+        case WM_LBUTTONDOWN:
+            if (inHeader) { headerDown_ = ColAt(pt.x); if (find_) find_->SetFocus(false); return true; }
+            break;
+        case WM_LBUTTONDBLCLK:
+            if (inHeader) return true;   // a fast second click on a header sorts again, no full screen
+            break;
+        case WM_LBUTTONUP:
+            if (headerDown_ >= 0) {
+                int c = inHeader ? ColAt(pt.x) : -1;
+                if (c == headerDown_) SortBy(c, sortCol_ == c && sortDir_ > 0 ? -1 : +1);
+                headerDown_ = -1;
+                return true;
+            }
+            break;
+        }
+        return ScrollView::OnMouse(msg, pt, wp);
+    }
+
+protected:
+    int Count() const override { return data_ ? (int)data_->rows.size() - 1 : 0; }
+    float ItemHeight(int) override { return kRowH * Z(); }
+    float PadTop() const override { return kRowH * Z(); }       // room for the sticky header
+    float PadBottom() const override { return 8.f; }
+    float LineStep() const override { return kRowH * Z(); }
+    float FixedLeft() const override { return rowNumW_; }
+    float ContentWidth() const override { return colX_.empty() ? 0.f : colX_.back() + 1; }
+    void Zoom(int steps) override {
+        zoom_ = steps == 0 ? 0 : std::clamp(zoom_ + steps, -4, 10);
+        CreateFormats();
+        cache_.Clear();
+        headerValid_ = false;
+        ResetScrollCache();
+        ScrollBy(0);
+        ClampX();
+    }
+
+    // ---- cell selection (ScrollView drives the drag)
+    bool SelectBegin(D2D1_POINT_2F pt, bool extend) override {
+        Cell c = CellAt(pt);
+        if (c.row < 0) return false;
+        rowMode_ = pt.x < rowNumW_;
+        if (rowMode_) c.col = 0;
+        if (!(extend && hasSel_)) anchor_ = c;
+        active_ = c;
+        if (rowMode_) { anchor_.col = 0; active_.col = (int)data_->cols - 1; }
+        hasSel_ = true;
+        return true;
+    }
+    void SelectMove(D2D1_POINT_2F pt) override {
+        if (!hasSel_) return;
+        Cell c = CellAt(D2D1::Point2F(std::max(pt.x, rowNumW_ + 1), std::max(pt.y, kRowH * Z() + 1)));
+        if (c.row < 0) { c.row = pt.y > viewH_ / 2 ? Count() - 1 : top_; }
+        active_.row = c.row;
+        if (!rowMode_) active_.col = c.col;
+    }
+    void ContextPoint(D2D1_POINT_2F pt) override {
+        ctxCol_ = -1;
+        if (pt.y < kRowH * Z()) { ctxCol_ = ColAt(pt.x); return; }   // header: Sort applies to that column
+        Cell c = CellAt(pt);
+        if (c.row < 0) return;
+        ctxCol_ = c.col;
+        if (hasSel_ && InSel(c.row, c.col)) return;   // keep the selection for Copy
+        anchor_ = active_ = c;
+        rowMode_ = false;
+        hasSel_ = true;
+    }
+    bool SelectWordAt(D2D1_POINT_2F pt) override { return CellAt(pt).row >= 0; }   // no full screen on a cell
+    bool InTextArea(D2D1_POINT_2F) override { return false; }
+
+    // ---- find (cells containing the text)
+    SearchFn MakeSearch(const std::wstring& q, bool mc) override {
+        auto d = data_;
+        if (!d) return {};
+        auto order = std::make_shared<std::vector<int>>(order_);
+        return [d, order, q, mc](std::vector<FindMatch>& out, const std::function<bool()>& stop) {
+            for (size_t i = 0; i < order->size() && out.size() < kMaxMatches; ++i) {
+                const auto& row = d->rows[(*order)[i]];
+                for (size_t c = 0; c < row.size(); ++c) {
+                    bool hit = false;
+                    FindAll(row[c].data(), row[c].size(), q, mc, [&](size_t) { hit = true; return false; });
+                    if (hit) out.push_back({(int)i, (uint32_t)c, 1});
+                }
+                if ((i & 511) == 0 && stop()) return;
+            }
+        };
+    }
+    std::wstring FindSeed() override {
+        if (!hasSel_ || !(anchor_.row == active_.row && anchor_.col == active_.col)) return {};
+        const std::wstring& s = CellText(active_.row, active_.col);
+        return s.size() <= 100 ? s : std::wstring();
+    }
+    void RevealMatch(const FindMatch& m) override {
+        ScrollView::RevealMatch(m);
+        RevealCol((int)m.pos);
+    }
+
+    void BeginFrame(ID2D1DeviceContext* dc) override {
+        EnsureHitBrushes(dc);
+        cache_.Trim(top_, 400, 150);
+        drawn_.clear();
+        dc->PushAxisAlignedClip(D2D1::RectF(rowNumW_, 0, viewW_, viewH_), D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    void DrawItem(ID2D1DeviceContext* dc, int i, float y, float h) override {
+        const Theme& th = host.GetTheme();
+        drawn_.push_back({i, y});
+        float x0 = rowNumW_ - scrollX_, right = x0 + ContentWidth();
+        if (i & 1) {
+            brush_->SetColor(th.dark ? Hex(0xFFFFFF, 0.025f) : Hex(0x000000, 0.025f));
+            dc->FillRectangle(D2D1::RectF(rowNumW_, y, std::min(right, viewW_), y + h), brush_.Get());
+        }
+        // find hits
+        auto [m0, m1] = MatchesIn(i);
+        for (const FindMatch* m = m0; m && m != m1; ++m) {
+            if (m->pos + 1 >= colX_.size()) continue;
+            dc->FillRectangle(D2D1::RectF(x0 + colX_[m->pos], y, x0 + colX_[m->pos + 1] - 1, y + h - 1),
+                              IsCurrent(m) ? curHitBrush_.Get() : hitBrush_.Get());
+        }
+        // selection fill
+        if (hasSel_) {
+            int r0 = std::min(anchor_.row, active_.row), r1 = std::max(anchor_.row, active_.row);
+            if (i >= r0 && i <= r1) {
+                int c0 = std::min(anchor_.col, active_.col), c1 = std::max(anchor_.col, active_.col);
+                brush_->SetColor(WithAlpha(th.accent, th.dark ? 0.22f : 0.16f));
+                dc->FillRectangle(D2D1::RectF(x0 + colX_[c0], y, x0 + colX_[c1 + 1] - 1, y + h - 1), brush_.Get());
+            }
+        }
+        int key = order_[i];
+        DrawCells(dc, data_->rows[key], cache_, key, x0, y, h, false);
+        brush_->SetColor(th.border);
+        dc->FillRectangle(D2D1::RectF(rowNumW_, y + h - 1, std::min(right, viewW_), y + h), brush_.Get());
+    }
+
+    void EndFrame(ID2D1DeviceContext* dc) override {
+        const Theme& th = host.GetTheme();
+        float h = kRowH * Z();
+        float x0 = rowNumW_ - scrollX_, right = std::min(x0 + ContentWidth(), viewW_);
+        // vertical grid lines over the data area
+        float bottom = drawn_.empty() ? h : drawn_.back().y + h;
+        brush_->SetColor(th.border);
+        for (size_t c = 1; c < colX_.size(); ++c) {
+            float x = x0 + colX_[c] * 1.f;
+            if (x < rowNumW_ || x > viewW_) continue;
+            dc->FillRectangle(D2D1::RectF(x - 1, 0, x, bottom), brush_.Get());
+        }
+        // selection outline (Excel-like), above the grid
+        int r0 = 0, r1 = -1, c0 = 0, c1 = -1;
+        if (hasSel_) {
+            r0 = std::min(anchor_.row, active_.row); r1 = std::max(anchor_.row, active_.row);
+            c0 = std::min(anchor_.col, active_.col); c1 = std::max(anchor_.col, active_.col);
+            float top = 1e9f, bot = -1e9f;
+            for (auto& d : drawn_) if (d.i >= r0 && d.i <= r1) { top = std::min(top, d.y); bot = std::max(bot, d.y + h); }
+            if (r0 < (drawn_.empty() ? 0 : drawn_.front().i)) top = -4;
+            if (!drawn_.empty() && r1 > drawn_.back().i) bot = viewH_ + 4;
+            if (bot > top) {
+                brush_->SetColor(th.accent);
+                dc->DrawRectangle(D2D1::RectF(x0 + colX_[c0] - 0.5f, top - 0.5f, x0 + colX_[c1 + 1] - 1.5f, bot - 1.5f), brush_.Get(), 2.f);
+            }
+        }
+        // sticky header
+        brush_->SetColor(th.panel);
+        dc->FillRectangle(D2D1::RectF(rowNumW_, 0, viewW_, h), brush_.Get());
+        if (hoverCol_ >= 0 && hoverCol_ + 1 < (int)colX_.size()) {
+            brush_->SetColor(th.dark ? Hex(0xFFFFFF, 0.06f) : Hex(0x000000, 0.05f));
+            dc->FillRectangle(D2D1::RectF(x0 + colX_[hoverCol_], 0, x0 + colX_[hoverCol_ + 1], h), brush_.Get());
+        }
+        if (hasSel_) {   // selected columns tinted in the header
+            brush_->SetColor(WithAlpha(th.accent, 0.16f));
+            dc->FillRectangle(D2D1::RectF(x0 + colX_[c0], 0, x0 + colX_[c1 + 1], h), brush_.Get());
+        }
+        DrawCells(dc, data_->rows[0], cache_, -1, x0, 0, h, true);
+        if (sortCol_ >= 0 && sortCol_ + 1 < (int)colX_.size() && iconFmt_) {
+            wchar_t g = sortDir_ > 0 ? ui::Icon::Up : ui::Icon::Down;
+            float cr = x0 + colX_[sortCol_ + 1];
+            brush_->SetColor(th.accent);
+            dc->DrawText(&g, 1, iconFmt_.Get(), D2D1::RectF(cr - 18 * Z(), 0, cr - 2, h), brush_.Get());
+        }
+        brush_->SetColor(th.border);
+        for (size_t c = 1; c < colX_.size(); ++c) {
+            float x = x0 + colX_[c];
+            if (x >= rowNumW_ && x <= viewW_) dc->FillRectangle(D2D1::RectF(x - 1, 0, x, h), brush_.Get());
+        }
+        dc->FillRectangle(D2D1::RectF(rowNumW_, h - 1, right, h), brush_.Get());
+        dc->PopAxisAlignedClip();
+        // row numbers
+        brush_->SetColor(th.dark ? WithAlpha(th.panel, 0.55f) : WithAlpha(th.panel, 0.6f));
+        dc->FillRectangle(D2D1::RectF(0, 0, rowNumW_, viewH_), brush_.Get());
+        brush_->SetColor(th.panel);
+        dc->FillRectangle(D2D1::RectF(0, 0, rowNumW_, h), brush_.Get());
+        brush_->SetColor(th.border);
+        dc->FillRectangle(D2D1::RectF(rowNumW_ - 1, 0, rowNumW_, viewH_), brush_.Get());
+        wchar_t num[16];
+        for (auto& d : drawn_) {
+            if (d.y + h <= h) continue;   // hidden under the header
+            bool sel = hasSel_ && d.i >= r0 && d.i <= r1;
+            if (sel) {
+                brush_->SetColor(WithAlpha(th.accent, 0.16f));
+                dc->FillRectangle(D2D1::RectF(0, std::max(d.y, h), rowNumW_ - 1, d.y + h), brush_.Get());
+            }
+            brush_->SetColor(sel ? th.text : th.textDim);
+            int len = swprintf_s(num, L"%d", d.i + 1);
+            dc->DrawText(num, len, numFmt_.Get(), D2D1::RectF(0, d.y, rowNumW_ - 8, d.y + h), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+
+private:
+    using RowLayouts = std::vector<ComPtr<IDWriteTextLayout>>;
+    struct Drawn { int i; float y; };
+    struct Cell { int row = -1, col = 0; };
+
+    float Z() const { return (float)std::pow(1.1, zoom_); }
+
+    int ColAt(float x) const {
+        float cx = x - rowNumW_ + scrollX_;
+        if (colX_.size() < 2) return -1;
+        auto it = std::upper_bound(colX_.begin(), colX_.end(), cx);
+        int c = int(it - colX_.begin()) - 1;
+        return std::clamp(c, 0, (int)colX_.size() - 2);
+    }
+    Cell CellAt(D2D1_POINT_2F pt) {
+        float hh = kRowH * Z();
+        if (pt.y < hh || !data_) return {};
+        float top = 0;
+        int i = ItemAtY(pt.y, &top);
+        if (i < 0) return {};
+        return {i, ColAt(pt.x)};
+    }
+    bool InSel(int r, int c) const {
+        return hasSel_ && r >= std::min(anchor_.row, active_.row) && r <= std::max(anchor_.row, active_.row) &&
+               c >= std::min(anchor_.col, active_.col) && c <= std::max(anchor_.col, active_.col);
+    }
+    int MenuCol() const { return ctxCol_ >= 0 ? ctxCol_ : hasSel_ ? active_.col : sortCol_ >= 0 ? sortCol_ : 0; }
+    const std::wstring& CellText(int row, int col) const {
+        static const std::wstring empty;
+        const auto& r = data_->rows[order_[row]];
+        return col < (int)r.size() ? r[col] : empty;
+    }
+    void SelectAll() {
+        if (!Count()) return;
+        anchor_ = {0, 0};
+        active_ = {Count() - 1, (int)data_->cols - 1};
+        rowMode_ = false;
+        hasSel_ = true;
+        host.Invalidate();
+    }
+    void CopyRange(Cell a, Cell b) {
+        int r0 = std::min(a.row, b.row), r1 = std::max(a.row, b.row);
+        int c0 = std::min(a.col, b.col), c1 = std::max(a.col, b.col);
+        std::wstring out;
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                std::wstring s = CellText(r, c);
+                for (auto& ch : s) if (ch == L'\t' || ch == L'\n' || ch == L'\r') ch = L' ';
+                out += s;
+                if (c < c1) out += L'\t';
+            }
+            if (r < r1) out += L"\r\n";
+        }
+        CopyTextToClipboard(host.Window(), out);
+    }
+    void CopySelection() { if (hasSel_) CopyRange(anchor_, active_); }
+    void RevealCol(int c) {
+        if (c < 0 || c + 1 >= (int)colX_.size()) return;
+        float avail = viewW_ - rowNumW_ - 14;
+        if (colX_[c] < scrollX_ || colX_[c + 1] > scrollX_ + avail) {
+            scrollX_ = colX_[c + 1] - colX_[c] > avail ? colX_[c] : colX_[c] - 24;
+            ClampX();
+        }
+    }
+
+    // Number with optional thousands separators, sign/currency and a size/percent suffix
+    // ("1.2 GB", "700 MB", "$1,234.50", "-3.5%", "1e6"). False for anything else.
+    static bool ParseNumber(const std::wstring& in, double* out) {
+        size_t i = 0, n = in.size();
+        while (i < n && iswspace(in[i])) ++i;
+        bool neg = false;
+        if (i < n && (in[i] == L'-' || in[i] == L'+' || in[i] == 0x2212)) { neg = in[i] != L'+'; ++i; }
+        if (i < n && (in[i] == L'$' || in[i] == 0x20AC || in[i] == 0xA3 || in[i] == 0xA5)) ++i;
+        std::wstring num;
+        size_t lastComma = std::wstring::npos, lastDot = std::wstring::npos;
+        int digits = 0;
+        for (; i < n; ++i) {
+            wchar_t c = in[i];
+            if (iswdigit(c)) { num += c; ++digits; }
+            else if (c == L',') { lastComma = num.size(); num += c; }
+            else if (c == L'.') { lastDot = num.size(); num += c; }
+            else if ((c == L' ' || c == 0xA0 || c == 0x202F || c == L'\'') && i + 1 < n && iswdigit(in[i + 1]) && digits) continue;
+            else if ((c == L'e' || c == L'E') && digits && i + 1 < n && (iswdigit(in[i + 1]) || in[i + 1] == L'-' || in[i + 1] == L'+')) {
+                num += L'e';
+                ++i;
+                num += in[i];
+            }
+            else break;
+        }
+        if (!digits) return false;
+        // decimal separator: the last of ',' / '.', unless a lone ',' groups exactly 3 digits
+        wchar_t dec = L'.';
+        if (lastComma != std::wstring::npos && (lastDot == std::wstring::npos || lastComma > lastDot)) {
+            size_t after = num.size() - lastComma - 1;
+            bool grouping = lastDot == std::wstring::npos && after == 3 && std::count(num.begin(), num.end(), L',') >= 1;
+            if (!grouping) dec = L',';
+        }
+        std::wstring clean;
+        for (wchar_t c : num) {
+            if (c == dec) clean += L'.';
+            else if (c == L',' || c == L'.') continue;
+            else clean += c;
+        }
+        double v = _wtof(clean.c_str());
+        while (i < n && iswspace(in[i])) ++i;
+        std::wstring unit = ToLower(in.substr(i));
+        while (!unit.empty() && iswspace(unit.back())) unit.pop_back();
+        static const std::pair<const wchar_t*, double> units[] = {
+            {L"", 1}, {L"%", 1}, {L"b", 1}, {L"bytes", 1}, {L"k", 1e3}, {L"kb", 1024.}, {L"kib", 1024.}, {L"m", 1e6},
+            {L"mb", 1048576.}, {L"mib", 1048576.}, {L"g", 1e9}, {L"gb", 1073741824.}, {L"gib", 1073741824.},
+            {L"t", 1e12}, {L"tb", 1099511627776.}, {L"tib", 1099511627776.}, {L"ms", 1e-3}, {L"s", 1},
+        };
+        for (auto& u : units)
+            if (unit == u.first) { *out = (neg ? -v : v) * u.second; return true; }
+        return false;
+    }
+
+    void SortBy(int col, int dir) {
+        if (!data_) return;
+        int n = Count();
+        order_.resize(n);
+        for (int i = 0; i < n; ++i) order_[i] = i + 1;
+        sortCol_ = dir ? col : -1;
+        sortDir_ = dir;
+        if (dir && col >= 0) {
+            const auto& rows = data_->rows;
+            auto cell = [&](int r) -> const std::wstring& {
+                static const std::wstring empty;
+                return col < (int)rows[r].size() ? rows[r][col] : empty;
+            };
+            // numeric when every non-empty cell parses as a number
+            std::vector<double> num(rows.size(), 0.0);
+            bool numeric = true;
+            int nonEmpty = 0;
+            for (int r = 1; r <= n && numeric; ++r) {
+                const std::wstring& s = cell(r);
+                if (s.empty()) continue;
+                ++nonEmpty;
+                numeric = ParseNumber(s, &num[r]);
+            }
+            numeric = numeric && nonEmpty > 0;
+            double t0 = NowMs();
+            std::stable_sort(order_.begin(), order_.end(), [&](int a, int b) {
+                const std::wstring &sa = cell(a), &sb = cell(b);
+                if (sa.empty() != sb.empty()) return sb.empty();   // empty cells last either way
+                if (sa.empty()) return false;
+                int c = numeric ? (num[a] < num[b] ? -1 : num[a] > num[b] ? 1 : 0) : StrCmpLogicalW(sa.c_str(), sb.c_str());
+                return dir > 0 ? c < 0 : c > 0;
+            });
+            Log(L"csv: sorted %d rows by column %d (%s) in %.1f ms", n, col + 1, numeric ? L"numeric" : L"text", NowMs() - t0);
+        }
+        hasSel_ = false;
+        headerValid_ = false;   // header layouts leave room for the sort arrow
+        UpdateStatus();
+        Research();
+        host.Invalidate();
+    }
+
+    void OnLoaded(const std::shared_ptr<CsvData>& d) {
+        if (!d->ok) { host.Fail(L"csv: " + d->err); return; }
+        data_ = d;
+        order_.resize(Count());
+        for (int i = 0; i < Count(); ++i) order_[i] = i + 1;
+        InitView();
+        CreateFormats();
+        UpdateStatus();
+        float s = host.Scale();
+        float w = std::clamp(rowNumW_ + ContentWidth() + 16.f, 560.f, 1400.f);
+        float h = std::clamp((Count() + 1) * kRowH + PadBottom() + 12.f, 320.f, 800.f);
+        host.SetContentSize(int(w * s), int(h * s));
+        InitView();
+        SetReady();
+    }
+
+    void BuildInfo(std::vector<InfoSection>& out) override {
+        if (!data_) return;
+        auto& d = *data_;
+        const wchar_t* dn = d.delim == L'\t' ? L"Tab" : d.delim == L';' ? L"Semicolon" : d.delim == L'|' ? L"Pipe" : L"Comma";
+        InfoSection t{L"Table", {}};
+        t.rows.push_back({L"Rows", FormatCount(d.totalRows) + (d.capped ? L" (estimated)" : L"")});
+        t.rows.push_back({L"Columns", FormatCount(d.cols)});
+        t.rows.push_back({L"Delimiter", dn});
+        if (!d.rows.empty()) {
+            std::wstring hdr;
+            for (size_t c = 0; c < d.rows[0].size() && c < 8; ++c) hdr += (c ? L", " : L"") + d.rows[0][c].substr(0, 24);
+            if (d.rows[0].size() > 8) hdr += L", …";
+            t.rows.push_back({L"Header", hdr});
+        }
+        if (d.capped) t.rows.push_back({L"Shown", L"First " + FormatCount(kMaxRows) + L" rows"});
+        out.push_back(std::move(t));
+        out.push_back(TextInfo(d.buf, d.stats, d.delim == L'\t' ? L"TSV" : L"CSV"));
+        out.push_back(TextAdvancedInfo(d.buf, d.stats));
+    }
+
+    void UpdateStatus() {
+        auto& d = data_;
+        const wchar_t* dn = d->delim == L'\t' ? L"Tab" : d->delim == L';' ? L"Semicolon" : d->delim == L'|' ? L"Pipe" : L"Comma";
+        std::wstring st = std::wstring(d->delim == L'\t' ? L"TSV" : L"CSV") + L" · " + FormatCount(d->totalRows) +
+                          (d->totalRows == 1 ? L" row" : L" rows") + L" · " + FormatCount(d->cols) +
+                          (d->cols == 1 ? L" column" : L" columns") + L" · " + dn + L" · " + d->buf.encoding;
+        if (d->capped) st += L" · showing first " + FormatCount(kMaxRows) + L" rows";
+        if (d->buf.truncated) st += L" · read first " + FormatSize(d->buf.bytesRead) + L" of " + FormatSize(d->buf.fileSize);
+        if (sortCol_ >= 0) {
+            std::wstring name = sortCol_ < (int)d->rows[0].size() ? d->rows[0][sortCol_] : Format(L"column %d", sortCol_ + 1);
+            st += L" · sorted by " + name.substr(0, 40) + (sortDir_ > 0 ? L" ↑" : L" ↓");
+        }
+        host.SetStatus(st);
+    }
+
+    void CreateFormats() {
+        auto* dw = host.DWrite();
+        const Theme& th = host.GetTheme();
+        float size = kFontSize * Z();
+        auto mk = [&](ComPtr<IDWriteTextFormat>& f, DWRITE_FONT_WEIGHT w, DWRITE_TEXT_ALIGNMENT al) {
+            f.Reset();
+            dw->CreateTextFormat(th.uiFont, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", &f);
+            if (!f) return;
+            f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            f->SetTextAlignment(al);
+            DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            ComPtr<IDWriteInlineObject> ell;
+            dw->CreateEllipsisTrimmingSign(f.Get(), &ell);
+            f->SetTrimming(&tr, ell.Get());
+        };
+        mk(cellFmt_, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING);
+        mk(numCellFmt_, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        mk(headFmt_, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
+        mk(numFmt_, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        iconFmt_.Reset();
+        dw->CreateTextFormat(th.iconFont, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                             10.f * Z(), L"", &iconFmt_);
+        if (iconFmt_) {
+            iconFmt_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            iconFmt_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+        colX_.assign(1, 0.f);
+        // +14 DIP per column keeps room for the sort arrow without truncating the header
+        for (float w : data_->widths) colX_.push_back(colX_.back() + std::round((w + 14.f) * Z()));
+        int digits = 1;
+        for (size_t v = data_->rows.size(); v >= 10; v /= 10) ++digits;
+        rowNumW_ = std::ceil((std::max(digits, 2) * 7.5f + 18.f) * Z());
+    }
+
+    void DrawCells(ID2D1DeviceContext* dc, const std::vector<std::wstring>& row, ItemCache<RowLayouts>& cache, int key,
+                   float x0, float y, float h, bool header) {
+        RowLayouts* rl = header ? &headerRow_ : cache.Find(key);
+        if (header && !headerValid_) { headerRow_.assign(data_->cols, nullptr); headerValid_ = true; }
+        if (!rl) rl = &cache.Put(key, RowLayouts(data_->cols));
+        const Theme& th = host.GetTheme();
+        brush_->SetColor(th.text);
+        float z = Z();
+        for (size_t c = 0; c < data_->cols && c < row.size(); ++c) {
+            float cx = x0 + colX_[c], cw = colX_[c + 1] - colX_[c];
+            if (cx + cw < rowNumW_ || cx > viewW_) continue;
+            if (row[c].empty()) continue;
+            auto& tl = (*rl)[c];
+            if (!tl) {
+                IDWriteTextFormat* f = header ? headFmt_.Get() : data_->numeric[c] ? numCellFmt_.Get() : cellFmt_.Get();
+                UINT32 len = (UINT32)std::min<size_t>(row[c].size(), 2000);
+                float lw = cw - kCellPad * 2 * z - (header ? 12.f * z : 0.f);
+                host.DWrite()->CreateTextLayout(row[c].c_str(), len, f, std::max(1.f, lw), h, &tl);
+            }
+            if (tl) dc->DrawTextLayout(D2D1::Point2F(cx + kCellPad * z, y), tl.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+
+    std::shared_ptr<CsvData> data_;
+    std::vector<int> order_;   // display row -> data row index (rows[0] is the header)
+    ComPtr<IDWriteTextFormat> cellFmt_, numCellFmt_, headFmt_, numFmt_, iconFmt_;
+    std::vector<float> colX_;
+    float rowNumW_ = 40;
+    int zoom_ = 0;
+    ItemCache<RowLayouts> cache_;   // keyed by data row
+    bool headerValid_ = false;
+    RowLayouts headerRow_;
+    std::vector<Drawn> drawn_;
+    bool hasSel_ = false, rowMode_ = false;
+    Cell anchor_, active_;
+    int sortCol_ = -1, sortDir_ = 0, hoverCol_ = -1, headerDown_ = -1, ctxCol_ = -1;
+};
+
+} // namespace
+
+std::shared_ptr<Previewer> CreateCsvPreviewer(IHost& h) { return std::make_shared<CsvPreviewer>(h); }
+
+} // namespace docs
+} // namespace glimpse

@@ -1,0 +1,57 @@
+# Contributing to Pluto
+
+Thanks for helping. Bug reports, ideas, file types that don't work and pull requests are all welcome.
+
+## Report a problem or suggest something
+
+[Open an issue](https://github.com/Suraj-az/Pluto/issues/new/choose) and pick the form that fits. For a file that doesn't open, the program that made it and a small sample help most. Security problems go [here](SECURITY.md) instead.
+
+## Build Pluto
+
+You need 64-bit Windows 10 or 11 and the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**. No CMake, no package manager.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1     # libmpv, PDFium and FFmpeg, checked by SHA-256
+powershell -ExecutionPolicy Bypass -File build.ps1                # build\Release\Pluto.exe
+```
+
+A build in a folder named `build` counts as a development copy: it doesn't start with Windows, doesn't touch Explorer's thumbnails and doesn't update itself. Quit an installed Pluto first, or the new one hands over to it.
+
+To build one module while working on it: `build.ps1 -Modules image -Out build\image`.
+
+The installer: `installer\package.ps1 -NoUpdates` makes `dist\PlutoSetup-<version>.exe`.
+
+## Test
+
+```powershell
+python -m venv build\pyenv
+build\pyenv\Scripts\pip install -r tools\requirements-test.txt
+powershell -ExecutionPolicy Bypass -File tools\make-testdata.ps1
+powershell -ExecutionPolicy Bypass -File tools\test-all.ps1 -Build build\Release -Only image,save
+```
+
+Without `-Only` every suite runs, which takes about an hour. The tests open windows and use the clipboard, so a virtual machine or Windows Sandbox is a good place for them.
+
+## Send a change
+
+1. Branch from `dev` and open the pull request against `dev`. `main` is what was released last.
+2. Keep a pull request to one subject. For anything large, open an issue first so nobody works in vain.
+3. Run the suites that cover what you changed, and say which ones in the pull request.
+4. For a change to the interface, add a picture and follow [DESIGN.md](DESIGN.md).
+
+The rules that matter most:
+
+- **Native C++20 and Win32 only.** No .NET, no browser engine, no new heavy libraries.
+- **Never block the UI thread.** Reading, decoding and calls into other processes run on a worker.
+- **Never lose a file.** Editors save a copy or go through the staged save in `src/edit/edit_save.h`.
+- **Nothing leaves the PC.** The only request Pluto makes is the check for a new version.
+
+[docs/architecture.md](docs/architecture.md) explains how the parts fit together.
+
+### Why is everything called `glimpse`?
+
+That was the app's first name. The C++ namespace and the `GLIMPSE_` macros kept it.
+
+## License
+
+Pluto is released under the [GNU General Public License v3.0](LICENSE) or later. By sending a change you agree that it is published under the same license.
