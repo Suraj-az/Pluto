@@ -9,7 +9,8 @@
 
   The versions are pinned: an archive with another SHA-256 is refused, and the programs inside are compared with
   installer\release-inputs.json. A library that is already there is skipped; -Force gets it again. Archives stay in
-  third_party\_dl (git-ignored). Extraction uses Windows' own tar.exe. Windows PowerShell 5.1; keep this file ASCII-only.
+  third_party\_dl (git-ignored). Extraction uses 7-Zip if it is installed and Windows' own tar.exe otherwise; the tar.exe of
+  older Windows versions can't read .7z. Windows PowerShell 5.1; keep this file ASCII-only.
 #>
 param([switch]$Force)
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $tp = Join-Path $root 'third_party'
 $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 if (-not (Test-Path $tar)) { throw "tar.exe not found ($tar); Windows 10 1803 or later is required" }
+$7z = @(Get-Command '7z.exe', (Join-Path $env:ProgramFiles '7-Zip\7z.exe') -CommandType Application -ErrorAction SilentlyContinue)[0]
 $pins = Get-Content (Join-Path $root 'installer\release-inputs.json') -Raw | ConvertFrom-Json
 
 # Files: path in the archive -> path in third_party
@@ -71,8 +73,13 @@ foreach ($d in $deps) {
     $tmp = Join-Path $tp "_dl\$($d.Name)-extract"
     if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
     New-Item -ItemType Directory -Force $tmp | Out-Null
-    & $tar -xf $archive -C $tmp @($d.Files.Keys)
-    if ($LASTEXITCODE) { throw "$($d.Name): tar failed with exit code $LASTEXITCODE" }
+    if ($7z -and $archive -like '*.7z') {
+        & $7z.Source x $archive "-o$tmp" -y @($d.Files.Keys | ForEach-Object { $_ -replace '/', '\' }) | Out-Null
+        if ($LASTEXITCODE) { throw "$($d.Name): 7-Zip failed with exit code $LASTEXITCODE" }
+    } else {
+        & $tar -xf $archive -C $tmp @($d.Files.Keys)
+        if ($LASTEXITCODE) { throw "$($d.Name): tar failed with exit code $LASTEXITCODE. Install 7-Zip and run this again." }
+    }
     foreach ($f in $d.Files.Keys) {
         $from = Join-Path $tmp $f
         if (-not (Test-Pin $from)) { throw "$($d.Name): $f isn't the file named in installer\release-inputs.json" }

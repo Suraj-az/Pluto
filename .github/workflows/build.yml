@@ -11,8 +11,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
         with:
           path: third_party/_dl
           key: deps-${{ hashFiles('tools/fetch-deps.ps1') }}
@@ -29,7 +29,7 @@ jobs:
             python $t
             if ($LASTEXITCODE) { throw "$t failed" }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Pluto
           path: |
