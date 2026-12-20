@@ -16,6 +16,8 @@ jobs:
         with:
           path: third_party/_dl
           key: deps-${{ hashFiles('tools/fetch-deps.ps1') }}
+      - name: Check vendored sources
+        run: python tools/check-vendors.py
       - name: Third-party binaries
         shell: powershell
         run: .\tools\fetch-deps.ps1
@@ -25,6 +27,8 @@ jobs:
       - name: Checks
         shell: powershell
         run: |
+          .\tools\test-hardening.ps1
+          .\tools\test-model-readers.ps1
           foreach ($t in 'src\core\tools\test_prefs.py', 'tools\test-changelog.py', 'installer\test-stage-verification.py') {
             python $t
             if ($LASTEXITCODE) { throw "$t failed" }

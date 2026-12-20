@@ -18,7 +18,8 @@ if (-not (Test-Path $TestData)) { throw 'No test data: run tools\make-testdata.p
 if (-not $Out) { $Out = Join-Path $Build 'menu-test' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-Get-Content (Join-Path $Build 'msvc-env.txt') | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } }
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 $obj = Join-Path $Build 'obj\menu'
 New-Item -ItemType Directory -Force $obj | Out-Null
 $exe = Join-Path $Build 'menu_test.exe'

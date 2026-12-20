@@ -38,3 +38,16 @@ It asks for a passphrase, writes the encrypted private key to the place you choo
 8. Add the new row to `tools\test-changelog.py`; the test prints it.
 
 Never change the files of a published release. Make a new version instead.
+
+## Security checks
+
+Use the same output directory for all checks. For example, after packaging with `-VersionedSetup`, adjust the version in these commands to match Setup.
+
+```powershell
+python tools\check-vendors.py
+.\tools\test-model-readers.ps1 -Build build\Release
+.\tools\test-hardening.ps1 -Build build\Release -Setup dist\PlutoSetup-1.0.1.exe
+python installer\verify-payload.py dist\PlutoSetup-1.0.1.exe build\setup-1.0.1\payload-inventory.json
+```
+
+In a fresh Windows Sandbox with networking disabled, map a read-only `C:\PlutoInputs` with `tools\test-protected-preview.ps1`, the built `Pluto.exe`, `pdfium.dll`, `libmpv-2.dll` and test fixtures `alpha.png`, `sample.pdf`, `small.txt`, `cube_ascii.fbx` and `h264.mp4`. Map an empty writable `C:\PlutoResults` for reports. Run the script inside the guest and check `protected.txt` for both routing modes, access checks and cleanup. Separately check upgrade, repair, uninstall and a clean install. Verify the manifest signature, the published installer digest and all required source archives before publishing.

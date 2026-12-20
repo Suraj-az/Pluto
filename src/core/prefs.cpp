@@ -21,6 +21,7 @@ const std::vector<Pref>& Prefs() {
             {L"update.auto", P::Bool, L"1", L"", gen},
             {L"trigger", P::Choice, L"space", L"space ctrlspace", gen},
             {L"follow_selection", P::Bool, L"1", L"", gen},
+            {L"preview.protection", P::Choice, L"downloads", L"downloads all", gen},
             {L"thumbs", P::Bool, L"1", L"", gen},
         };
         for (auto& g : thumbs::Groups()) {

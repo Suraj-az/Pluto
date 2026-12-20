@@ -77,26 +77,15 @@ $payload = Join-Path $Out 'payload.plz'
 $report = [PlutoPayload]::Pack($stage, $payload, (Join-Path $Out 'payload-cache'))
 Write-Host $report
 
-# ---- MSVC environment (same cache format as build.ps1)
-$envCache = Join-Path $Out 'msvc-env.txt'
-if (-not (Test-Path $envCache) -or (Get-Item $envCache).LastWriteTime -lt (Get-Date).AddDays(-7)) {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vs) { throw 'MSVC (VC.Tools.x86.x64) not found. Install Visual Studio Build Tools with the C++ workload.' }
-    $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    cmd /c "`"$vcvars`" >nul 2>nul && set" | Set-Content -Encoding UTF8 $envCache
-    if (-not (Select-String -Path $envCache -Pattern '^VCToolsInstallDir=' -Quiet)) { Remove-Item $envCache; throw 'vcvars64.bat failed' }
-}
-Get-Content $envCache | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
-}
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 
 # ---- compile + link
 $objDir = Join-Path $Out 'obj'
 New-Item -ItemType Directory -Force $objDir | Out-Null
 $cpps = @(Get-ChildItem (Join-Path $src 'setup') -Filter *.cpp -File | ForEach-Object FullName) +
         @("$src\ui\ui.cpp", "$src\core\util.cpp")
-$cl = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/MP', '/Zi', '/FS', '/GS',
+$cl = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/MP', '/Zi', '/FS', '/GS', '/guard:cf', '/Qspectre', '/sdl',
         '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', '/DPLUTO_SETUP',
         "/I$src", "/Fo$objDir\", "/Fd$objDir\vc.pdb")
 if ($Config -eq 'Release') { $cl += @('/O2', '/Oi', '/Gy', '/Gw', '/MT', '/DNDEBUG') } else { $cl += @('/Od', '/MTd', '/RTC1', '/D_DEBUG') }
@@ -111,7 +100,7 @@ if ($LASTEXITCODE) { throw 'rc failed (setup.rc)' }
 $exe = Join-Path $Out 'PlutoSetup.exe'
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib comctl32.lib ' +
         'cabinet.lib d2d1.lib d3d11.lib dcomp.lib dxguid.lib dwrite.lib windowscodecs.lib dwmapi.lib version.lib'
-$link = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\PlutoSetup.pdb", '/PDBALTPATH:PlutoSetup.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/LARGEADDRESSAWARE')
+$link = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\PlutoSetup.pdb", '/PDBALTPATH:PlutoSetup.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT', '/LARGEADDRESSAWARE')
 if ($Config -eq 'Release') { $link += @('/OPT:REF', '/OPT:ICF') }
 & link.exe @($link + $objs + @($res) + ($libs -split ' '))
 if ($LASTEXITCODE) { throw 'link failed (setup)' }

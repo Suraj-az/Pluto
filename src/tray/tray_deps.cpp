@@ -3,7 +3,7 @@
 #include "tray_components.h"
 #include "tray_window.h"
 #include "core/deps.h"
-#include "core/deps_update.h"
+#include "core/deps_recovery.h"
 #include "core/util.h"
 #include "setup/setup_repair.h"
 #include <algorithm>
@@ -41,7 +41,7 @@ void Housekeeping() {
         if (!InstalledHere(dir)) return;
         // Finish a transaction interrupted on an older release and remove
         // files left in use by Explorer. Neither operation checks for updates.
-        updates::CleanLeftovers(dir);
+        glimpse::component_recovery::RecoverLegacySwaps(dir);
         setup::CleanMovedAway();
         if (setup::SetupFileLock lock; lock) setup::CleanLeftovers(setup::GetPaths());   // not while a setup works in such a folder
     } catch (...) { LogError(L"Component cleanup unavailable"); }

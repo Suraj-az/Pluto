@@ -7,12 +7,19 @@ Select a file in File Explorer, press Space, see it. Two things matter more than
 | Process | Started by | Does |
 | --- | --- | --- |
 | Broker | Windows sign-in or the Start menu | Tray icon, keyboard hook, reads Explorer's selection, Settings and Guide. Never opens a file's content. |
-| Preview worker | the broker | The preview window and everything that reads files. If it crashes, the broker starts another one. |
+| Preview worker | the broker | Routes selections and renders ordinary previews. If it crashes, the broker starts another one. |
+| Protected renderer (`--protected-worker`) | the preview worker | A read-only view of one local file per AppContainer. |
 | Quick Edit (`--edit <file>`) | the preview | One process per editor, so its memory is gone when it closes. |
 | Thumbnails (`--thumbs`) | `PlutoThumbs64.dll` in Explorer | Draws Explorer's thumbnails. Ends after 20 idle seconds. |
 | Jobs (`--job <action> <files>`) | the Quick actions menu | Convert, resize, merge and so on without a window. |
 
 Workers live in a job object of the broker, so nothing stays behind when Pluto exits. Quick Edit is let out of it on purpose.
+
+### Protected single-file previews
+
+The coordinator checks metadata off the UI thread before selecting a renderer. The [protection policy](../SECURITY.md#protected-preview) governs which requests take this path. `src/app/app_protected.cpp` stages just the default file stream and any required bundled engine in a new temporary directory. The original file and directory ACLs are unchanged. The child receives a fresh package identity, no network capabilities, no inherited handles and a limited environment. A nested job caps memory and forbids child processes.
+
+Closing the preview or changing the selection cancels the work. The coordinator normally removes the temporary files and profile after the renderer exits. Forcibly terminating the coordinator may leave temporary data behind. Additional assets, multi-file navigation and editing require the ordinary workflow. For dependency provenance see [the version inventory](../third_party/VERSIONS.md).
 
 ## Folders
 

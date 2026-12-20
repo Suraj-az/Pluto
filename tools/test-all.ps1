@@ -38,6 +38,7 @@ $jpeg = Get-ChildItem $TestData -Recurse -Filter *.jpg -File | Select-Object -Fi
 
 # name, interpreter (py | ps), arguments
 $suites = @(
+    @('vendor-sources',      'py', @('tools\check-vendors.py')),
     @('preview-contracts',   'py', @('tools\test-preview-contracts.py', $exe, $TestData)),
     @('preview-outcomes',    'py', @('tools\test-preview-outcomes.py', $exe, $TestData, "$out\outcomes")),
     @('fallback-a11y',       'ps', @('src\files\tools\test-fallback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\fallback")),
@@ -69,7 +70,7 @@ $suites = @(
 )
 if ($jpeg) { $suites += ,@('job-cancellation', 'py', @('src\menu\tools\test-job-cancellation.py', $exe, $jpeg.FullName, "$out\jobs")) }
 $suites += ,@('tray-crash', 'ps', @('src\tray\tools\test-tray-crash.ps1', '-Build', $binRel))
-# The updater treats any folder under ...\build\ as a development build, so its sandbox install lives in %TEMP%.
+# Exercise legacy component rollback only with temporary fixtures.
 $suites += ,@('deps', 'ps', @('src\tray\tools\test-deps.ps1', '-Build', $binRel, '-Work', "$env:TEMP\pluto-deps-$stamp"))
 # The app-window harness: settings persistence, parser limits and the Settings self-test.
 $harness = Join-Path $root 'build\appwin-harness\appwin_harness.exe'

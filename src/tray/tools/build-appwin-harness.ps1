@@ -14,11 +14,8 @@ $out = Join-Path $root 'build\appwin-harness'
 if ($ParserAsan) { $out += '-asan' }
 New-Item -ItemType Directory -Force $out | Out-Null
 
-$envCache = Join-Path $from 'msvc-env.txt'
-if (-not (Test-Path $envCache)) { throw "Missing $envCache - run .\build.ps1 -Out $From first." }
-Get-Content $envCache | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
-}
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 
 $src = Join-Path $root 'src'
 # app\main.obj has its own wWinMain; shellhook\ objects belong to the hook DLLs (x86 among them).

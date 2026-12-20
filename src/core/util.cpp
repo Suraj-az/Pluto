@@ -224,6 +224,10 @@ std::wstring ExeDir() {
     return s == std::wstring::npos ? p : p.substr(0, s);
 }
 
+static std::wstring isolatedEngineDir;
+void SetIsolatedEngineDir(const wchar_t* path) { isolatedEngineDir = path; }
+std::wstring PreviewEngineDir() { return isolatedEngineDir.empty() ? ExeDir() : isolatedEngineDir; }
+
 std::wstring DataDir() {
     static std::wstring dir = [] {
         PWSTR p = nullptr;

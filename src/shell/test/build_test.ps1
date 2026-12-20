@@ -2,14 +2,13 @@
   Builds the shell module test harness (console). Not part of build.ps1.
     .\src\shell\test\build_test.ps1 -Out C:\tmp\shelltest
     C:\tmp\shelltest\shell_test.exe --all --scratch C:\tmp\shelltest
-  Needs build\shell\msvc-env.txt (run ".\build.ps1 -Modules shell -Out build\shell" once).
+  Requires the Visual C++ Build Tools.
 #>
 param([string]$Out = (Join-Path $env:TEMP 'pluto-shell-test'))
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$envCache = Join-Path $root 'build\shell\msvc-env.txt'
-if (-not (Test-Path $envCache)) { throw "missing $envCache - run .\build.ps1 -Modules shell -Out build\shell first" }
-Get-Content $envCache | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] } }
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 New-Item -ItemType Directory -Force $Out | Out-Null
 $src = Join-Path $root 'src'
 $files = @("$src\shell\test\shell_test.cpp", "$src\shell\shell_hook.cpp", "$src\shell\shell_view.cpp",

@@ -45,7 +45,7 @@ bool MpvApi::Load(std::wstring& err) {
     if (tried) { err = lastErr; return ok; }
     tried = true;
 
-    std::wstring path = ExeDir() + L"\\libmpv-2.dll";
+    std::wstring path = PreviewEngineDir() + L"\\libmpv-2.dll";
     double t0 = NowMs();
     // ALTERED_SEARCH_PATH: resolve the DLL's own dependencies next to it, not in the CWD.
     dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);

@@ -78,6 +78,11 @@ public:
     std::function<void(const std::wstring&)> scriptOut;    // where step results are printed
 
     std::function<void(bool visible)> onVisibility;                       // shown / hidden
+    // Installed once before the worker accepts any selections. The first callback
+    // only inspects file origin on the metadata thread. The second runs on the UI.
+    std::function<bool(const std::wstring&)> needsIsolation;
+    std::function<void(const std::wstring&, bool passive)> onIsolate;
+    bool readOnlyPreview = false;
     std::function<void(HWND explorer, const std::wstring& path)> onNavigate; // user moved to another item
     std::function<void()> onReady;                                         // current previewer became ready
     std::function<void()> onSettings;                                      // "settings" shortcut (Ctrl+,)

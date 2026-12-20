@@ -1,4 +1,4 @@
-// Pluto - HTTPS downloads and SHA-256, for the few things Pluto gets from the internet (app_update, deps_update).
+// Pluto - HTTPS downloads and SHA-256, for the few things Pluto gets from the internet (app_update).
 // A plain GET: no cookies, no credentials, User-Agent "Pluto", nothing about the PC or its user. Worker threads only.
 #pragma once
 #include <windows.h>

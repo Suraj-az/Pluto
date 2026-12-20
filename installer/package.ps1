@@ -7,9 +7,10 @@
   Its payload: Pluto.exe, libmpv-2.dll, pdfium.dll, ffmpeg.exe, ffprobe.exe, PlutoThumbs64.dll, PlutoHook64.dll, PlutoHook32.dll,
   PlutoHook32.exe, THIRD-PARTY.txt, licenses\pdfium\*, licenses\ffmpeg\*.
 
-    powershell -ExecutionPolicy Bypass -File installer\package.ps1 [-SkipBuild] [-BuildDir build\Release] [-NoUpdates]
+    powershell -ExecutionPolicy Bypass -File installer\package.ps1 [-SkipBuild] [-BuildDir build\Release] [-VersionedSetup] [-NoUpdates]
 
   -SkipBuild  package an existing build instead of running build.ps1
+  -VersionedSetup  keep previous installer symbols and inventories in their own directory
   -BuildDir   folder with Pluto.exe (default build\Release); the DLLs / tools are taken from there,
               or from third_party\ if the build folder doesn't have them
   -NoUpdates  allow a setup whose Pluto can't update itself (no key in src\core\update_key.h) - for trying things out
@@ -18,7 +19,7 @@
 
   Windows PowerShell 5.1 compatible; keep this file ASCII-only.
 #>
-param([switch]$SkipBuild, [string]$BuildDir = '', [switch]$NoUpdates)
+param([switch]$SkipBuild, [string]$BuildDir = '', [switch]$NoUpdates, [switch]$VersionedSetup)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $here = $PSScriptRoot
@@ -54,6 +55,10 @@ if (-not $NoUpdates) {
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 $setupOut = Join-Path $root 'build\setup'
+if ($VersionedSetup) {
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric version' }
+    $setupOut += "-$Version"
+}
 & (Join-Path $here 'build-setup.ps1') -BuildDir $rel -Out $setupOut
 if (-not $?) { throw 'build-setup failed' }
 Assert-NoUserFolder (Join-Path $setupOut 'PlutoSetup.exe')

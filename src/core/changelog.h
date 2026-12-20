@@ -34,6 +34,11 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.0.1", L"20 December 2026", {
+            L"Protected preview opens marked downloads in a separate Windows AppContainer. Select All files in Settings to use it for other single-file previews too",
+            L"Additional Windows security protections for Pluto, its Explorer helpers and Setup",
+            L"Removed the old component downloader. Component repair still uses the matching Pluto installer",
+        }},
         {L"1.0.0", L"20 December 2026", {
             L"The first public release: select a file in File Explorer, press Space and see it at once. Press Space again to close it",
             L"Previews for video, audio, pictures, PDF, text and code, Markdown, tables, archives, fonts, folders, 3D models and project files. Office documents can be turned on in Settings > File types",

@@ -16,6 +16,7 @@ param(
     [ValidateSet('Release', 'Debug')] [string]$Config = 'Release',
     [string[]]$Modules = @('shell', 'media', 'image', 'docs', 'files', 'project', 'tray', 'model', 'edit', 'unreal'),
     [string]$Out = '',
+    [ValidateRange(1, 64)] [int]$Parallel = 6,
     [switch]$UpdateTest,
     [switch]$Clean
 )
@@ -26,20 +27,8 @@ elseif (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $root $Out }
 if ($Clean -and (Test-Path $Out)) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-# ---- MSVC environment (cached per output folder for speed)
-$envCache = Join-Path $Out 'msvc-env.txt'
-if (-not (Test-Path $envCache) -or (Get-Item $envCache).LastWriteTime -lt (Get-Date).AddDays(-7)) {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vs) { throw 'MSVC (VC.Tools.x86.x64) not found. Install Visual Studio Build Tools with the C++ workload.' }
-    $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    $env:PATH = "$(Split-Path $vswhere);$env:PATH"
-    cmd /c "`"$vcvars`" >nul 2>nul && set" | Set-Content -Encoding UTF8 $envCache
-    if (-not (Select-String -Path $envCache -Pattern '^VCToolsInstallDir=' -Quiet)) { Remove-Item $envCache; throw 'vcvars64.bat failed' }
-}
-Get-Content $envCache | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
-}
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 
 $Modules = @($Modules | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 $known = 'shell', 'media', 'image', 'docs', 'files', 'project', 'tray', 'model', 'edit', 'unreal'
@@ -52,7 +41,7 @@ $defs = @('/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DW
 foreach ($m in $Modules) { $defs += "/DGLIMPSE_WITH_$($m.ToUpper())" }
 if ($UpdateTest) { $defs += '/DPLUTO_UPDATE_TEST' }
 $incs = @("/I`"$src`"", "/I`"$root\third_party\mpv\include`"", "/I`"$root\third_party\pdfium\include`"", "/I`"$root\third_party\model`"", "/I`"$root\third_party\draco\src`"")
-$common = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/MP', '/Zi', '/FS', '/GS')
+$common = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', "/MP$Parallel", '/Zi', '/FS', '/GS', '/guard:cf', '/Qspectre', '/sdl')
 if ($Config -eq 'Release') { $common += @('/O2', '/Oi', '/Gy', '/Gw', '/MT', '/DNDEBUG') }
 else { $common += @('/Od', '/MTd', '/RTC1', '/D_DEBUG') }
 
@@ -95,7 +84,7 @@ $exe = Join-Path $Out 'Pluto.exe'
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib comctl32.lib ' +
         'd2d1.lib d3d11.lib dxgi.lib dwrite.lib windowscodecs.lib dwmapi.lib propsys.lib psapi.lib shcore.lib ' +
         'dbghelp.lib version.lib uxtheme.lib winmm.lib avrt.lib'
-$linkArgs = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\Pluto.pdb", '/PDBALTPATH:Pluto.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT')
+$linkArgs = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\Pluto.pdb", '/PDBALTPATH:Pluto.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT')
 if ($Config -eq 'Release') { $linkArgs += @('/OPT:REF', '/OPT:ICF') }
 $linkArgs += $objs + $resList + ($libs -split ' ')
 & link.exe @linkArgs
@@ -108,18 +97,18 @@ if ($Modules -contains 'shell') {
     $o64 = Join-Path $Out 'obj\shellhook\x64'
     $o86 = Join-Path $Out 'obj\shellhook\x86'
     New-Item -ItemType Directory -Force $o64, $o86 | Out-Null
-    $hkFlags = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/O1', '/MT', '/GS', '/DNDEBUG') + $defs[0..5] + @("/I$src")
-    & cl.exe @hkFlags "/Fo$o64\" "/Fd$o64\vc.pdb" /LD "/Fe$Out\PlutoHook64.dll" "$hk\pluto_hook.cpp" /link /DLL /NOIMPLIB /NOEXP | Out-Null
+    $hkFlags = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/O1', '/MT', '/GS', '/guard:cf', '/Qspectre', '/sdl', '/DNDEBUG') + $defs[0..5] + @("/I$src")
+    & cl.exe @hkFlags "/Fo$o64\" "/Fd$o64\vc.pdb" /LD "/Fe$Out\PlutoHook64.dll" "$hk\pluto_hook.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
     if ($LASTEXITCODE) { throw 'PlutoHook64.dll failed' }
     # x86: run the cross compiler through its own vcvars in a child cmd (keeps this session's x64 environment).
     $vcvars32 = Join-Path $env:VCINSTALLDIR 'Auxiliary\Build\vcvarsamd64_x86.bat'
     $f = $hkFlags -join ' '
-    $c1 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /LD /Fe`"$Out\PlutoHook32.dll`" `"$hk\pluto_hook.cpp`" /link /DLL /NOIMPLIB /NOEXP"
-    $c2 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /Fe`"$Out\PlutoHook32.exe`" `"$hk\pluto_hook32.cpp`" /link /SUBSYSTEM:WINDOWS"
-    cmd /c "`"$vcvars32`" >nul 2>nul && $c1 >nul && $c2 >nul"
+    $c1 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /LD /Fe`"$Out\PlutoHook32.dll`" `"$hk\pluto_hook.cpp`" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP"
+    $c2 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /Fe`"$Out\PlutoHook32.exe`" `"$hk\pluto_hook32.cpp`" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /SUBSYSTEM:WINDOWS"
+    cmd /d /c "`"$vcvars32`" >nul 2>nul && $c1 >nul && $c2 >nul"
     if ($LASTEXITCODE) { throw 'PlutoHook32 (x86) failed' }
     # Explorer thumbnail handler: the same idea, runs inside Explorer.
-    & cl.exe @hkFlags "/Fo$o64\" "/Fd$o64\vc-thumbs.pdb" /LD "/Fe$Out\PlutoThumbs64.dll" "$src\thumbs\pluto_thumbs.cpp" /link /DLL /NOIMPLIB /NOEXP | Out-Null
+    & cl.exe @hkFlags "/Fo$o64\" "/Fd$o64\vc-thumbs.pdb" /LD "/Fe$Out\PlutoThumbs64.dll" "$src\thumbs\pluto_thumbs.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
     if ($LASTEXITCODE) { throw 'PlutoThumbs64.dll failed' }
     Remove-Item "$Out\PlutoThumbs*.exp", "$Out\PlutoThumbs*.lib", "$Out\PlutoHook*.exp", "$Out\PlutoHook*.lib" -ErrorAction SilentlyContinue
 }

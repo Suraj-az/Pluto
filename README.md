@@ -28,12 +28,12 @@ Download **PlutoSetup** from the [latest release](https://github.com/Suraj-az/Pl
 <summary><b>Windows says “Windows protected your PC”?</b></summary>
 <br>
 
-Windows shows this for new programs that don’t have a paid signature yet. Choose **More info**, then **Run anyway**.
+Pluto does not yet have an Authenticode publisher signature. Download Setup from this project's GitHub releases and check the published hash. If antivirus reports a threat, leave the file blocked and report the detection privately through [Security](SECURITY.md).
 
 Every release lists the SHA-256 checksum of its setup. To compare it with your download, run this in PowerShell:
 
 ```powershell
-Get-FileHash .\PlutoSetup-1.0.0.exe
+Get-FileHash .\PlutoSetup-1.0.1.exe
 ```
 </details>
 

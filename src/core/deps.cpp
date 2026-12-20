@@ -42,16 +42,8 @@ std::wstring WingetLinks() {
     return std::wstring(buf) + L"\\Microsoft\\WinGet\\Links";
 }
 
-// Pluto's folder. Tests of the updater (PLUTO_DEPS_TARGET = a sandbox copy of an install folder) look there instead, so the
-// rows of Settings > Dependencies describe the files the update replaces.
-std::wstring BundleDir() {
-    wchar_t t[MAX_PATH * 2];
-    DWORD n = GetEnvironmentVariableW(L"PLUTO_DEPS_TARGET", t, _countof(t));
-    return n && n < _countof(t) ? std::wstring(t, n) : ExeDir();
-}
-
 std::wstring Locate(const wchar_t* file, std::wstring* source) {
-    std::wstring p = BundleDir() + L"\\" + file;
+    std::wstring p = ExeDir() + L"\\" + file;
     if (Exists(p)) { if (source) *source = L"bundled"; return p; }
     if (_wcsicmp(file, L"tar.exe") == 0) {
         wchar_t sys[MAX_PATH];

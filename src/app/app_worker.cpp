@@ -3,6 +3,7 @@
 // tray) never goes down with it. The broker restarts us when we exit, crash or stop sending heartbeats.
 #include "app/app.h"
 #include "app/app_ipc.h"
+#include "app/app_protected.h"
 #include "core/file_drag.h"
 #include "setup/setup_confetti.h"
 #include "core/config.h"
@@ -37,14 +38,63 @@ constexpr UINT WM_W_HIDE = WM_APP + 82;
 constexpr UINT WM_W_CONFETTI = WM_APP + 84;
 bool g_test = false, g_log = false;
 std::wstring g_logName;
+TaskQueue g_isolationQueue;
+protected_view::Active g_isolated;
+DWORD g_isolationId = 0;
 
 void ToBroker(ULONG_PTR kind, const void* data, size_t bytes) {
     if (!ipc::Send(g_broker, kind, data, bytes, 1000)) LogDebug(L"worker: message 0x%llX to the broker not delivered", (unsigned long long)kind);
 }
 void ToBroker(ULONG_PTR kind, const std::vector<uint8_t>& b) { ToBroker(kind, b.data(), b.size()); }
 
+void CancelProtected() {
+    if (g_isolated) g_isolated->cancelled = true;
+    g_isolated.reset();
+}
+
+void ProtectedVisibility(bool visible) {
+    ipc::VisMsg v{visible ? 1u : 0u, 0, uint64_t(uintptr_t(g_host->Explorer())), g_generation};
+    ToBroker(ipc::kVisibility, &v, sizeof v);
+}
+
+void StartProtected(const std::wstring& path, bool passive) {
+    CancelProtected();
+    auto request = std::make_shared<protected_view::Request>();
+    request->path = path;
+    request->passive = passive;
+    request->generation = ++g_isolationId;
+    request->receiver = g_msg;
+    g_isolated = request;
+    // Close any previous renderer before the AppContainer reads this file.
+    // Preserve the broker's visible state so a second Space still cancels.
+    g_host->Hide();
+    ProtectedVisibility(true);
+    if (!g_isolationQueue.Started()) g_isolationQueue.Start(1, false, L"pluto-protected");
+    g_isolationQueue.Push([request] {
+        DWORD status = ERROR_UNHANDLED_EXCEPTION;
+        try { status = protected_view::Run(request); } catch (...) {}
+        if (!request->cancelled)
+            PostMessageW(request->receiver, protected_view::kFinished, request->generation, status);
+    }, true);
+}
+
 LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case protected_view::kOpened:
+        if (g_isolated && g_isolated->generation == w && !g_isolated->passive) AllowSetForegroundWindow(DWORD(l));
+        return 0;
+    case protected_view::kFinished:
+        if (g_isolated && g_isolated->generation == w) {
+            g_isolated.reset();
+            ProtectedVisibility(false);
+            if (l) {
+                LogError(L"Protected preview unavailable (%lu)", DWORD(l));
+                if (g_host->onNotice) g_host->onNotice(L"Protected preview unavailable",
+                    l == ERROR_FILE_TOO_LARGE ? L"Protected previews are limited to 1 GB." :
+                    L"Pluto could not open this file in isolation. The file was left untouched.");
+            }
+        }
+        return 0;
     case WM_COPYDATA: {
         auto* cd = reinterpret_cast<COPYDATASTRUCT*>(l);
         // Copy and post: the broker's SendMessage returns at once, the work happens on our own time.
@@ -85,11 +135,20 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_W_HIDE:
         g_generation = uint32_t(w);
+        CancelProtected();
         g_host->Hide();
         return 0;
     case WM_W_SHOW: {
         std::unique_ptr<ipc::ShowMsg> s(reinterpret_cast<ipc::ShowMsg*>(l));
         g_generation = s->generation;
+        if (s->update && g_isolated) return 0;
+        if (!s->update) CancelProtected();
+        if (!g_test && s->grid && CfgStr(L"preview.protection", L"downloads") == L"all") {
+            g_host->Hide();
+            ProtectedVisibility(false);
+            if (g_host->onNotice) g_host->onNotice(L"Protected preview", L"Select one local file at a time.");
+            return 0;
+        }
         if (s->update) g_host->UpdateItems(s->items, s->index);
         else if (s->grid) g_host->ShowGrid(s->items, s->index, s->explorer, !s->passive);
         else g_host->Show(s->items, s->index, s->explorer, !s->passive);
@@ -104,12 +163,12 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_W_CMD: {
         std::unique_ptr<std::wstring> arg(reinterpret_cast<std::wstring*>(l));
         switch (w) {
-        case ipc::kHide: g_host->Hide(); break;
+        case ipc::kHide: CancelProtected(); g_host->Hide(); break;
         case ipc::kRaise: g_host->Raise(); break;
         case ipc::kSettings:
             ConfigReloadThen(h, WM_APP + 176);
             break;
-        case ipc::kQuit: Log(L"worker: quit requested"); PostQuitMessage(0); break;
+        case ipc::kQuit: CancelProtected(); Log(L"worker: quit requested"); PostQuitMessage(0); break;
         case ipc::kSaved: if (arg) g_host->FileSaved(*arg); break;
         case ipc::kTestHang:   // --broker-test: stop answering (no heartbeats) like a stuck previewer would
             Log(L"worker: test hang %s ms", arg ? arg->c_str() : L"?");
@@ -164,7 +223,12 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     static PreviewHost host;
     g_host = &host;
     if (!host.Create(inst, test)) { LogError(L"worker: could not create the preview window"); return 1; }
+    if (!test) {
+        host.needsIsolation = protected_view::Required;
+        host.onIsolate = StartProtected;
+    }
     host.onVisibility = [](bool visible) {
+        if (g_isolated) return;
         SetActivePriority(visible);
         ipc::VisMsg v{visible ? 1u : 0u, uint64_t(uintptr_t(g_host->Window())), uint64_t(uintptr_t(g_host->Explorer())), g_generation};
         ToBroker(ipc::kVisibility, &v, sizeof v);
@@ -203,6 +267,8 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     filedrag::SetKeepAlive([] { PostMessageW(g_broker, ipc::WM_PLUTO_HEARTBEAT, GetCurrentProcessId(), 0); });
     Log(L"worker ready in %.1f ms; private %.1f MB", NowMs() - t0, PrivateMB());
     int code = RunLoop();
+    CancelProtected();
+    g_isolationQueue.Stop();
     KillTimer(g_msg, TIMER_BEAT);
     host.Destroy();
     OleUninitialize();

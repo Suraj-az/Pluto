@@ -53,6 +53,8 @@ std::wstring FormatFileTime(const FILETIME& ft);   // local time, user's short d
 
 // ---- paths ----
 std::wstring ExeDir();                     // folder of Pluto.exe, no trailing slash
+std::wstring PreviewEngineDir();
+void SetIsolatedEngineDir(const wchar_t* path); // once on AppContainer startup, before creating threads
 std::wstring DataDir();                    // %LOCALAPPDATA%\Pluto (created on demand)
 
 // ---- shell images (call on an STA thread, e.g. inside Previewer::AsyncSta) ----

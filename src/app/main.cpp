@@ -19,13 +19,12 @@
 //                                     2.2 quick action (Explorer menu, "Quick actions" in the preview; core/quick_actions.h):
 //                                     shows the files in the running Pluto (starting it if needed), opens an editor, or works
 //                                     in the background with a progress window (app_job.cpp). --list: one path per line (deleted)
-//   Pluto.exe --deps-verify <dll>   loads a downloaded libmpv / PDFium in this throw-away process (Settings > Dependencies
-//                                     > Update tests a new version with it before and after the swap); exit 0 = it works
 //   --log                             logging on even if pluto.ini says log=0
 //   --welcome-tour / --no-welcome-tour (resident, from the setup's done page) show / don't show the 2.2 welcome tour;
 //                                     without either it shows on the first start only (`onboarded` missing)
 // Test switches (--snap / --bench / --script / PLUTO_EDIT_TEST) run the preview host in this process, as before.
 #include "app/app.h"
+#include "app/app_protected.h"
 #ifdef GLIMPSE_WITH_IMAGE
 #include "image/img_compare.h"
 #endif
@@ -40,7 +39,6 @@
 #include "core/util.h"
 #include "core/thumbs.h"
 #include "core/thumb_reg.h"
-#include "core/deps_update.h"
 #include "core/quick_actions.h"
 #include "ui/dialog.h"
 #include "core/crash_context.h"
@@ -147,7 +145,7 @@ int RunLoop() {
 
 namespace {
 
-enum class Mode { Resident, Preview, Quit, Snap, Bench, Uninstall, Settings, Guide, Edit, Worker, BrokerTest, Thumbs, Thumb, ThumbPlan, Capabilities, DepsVerify, Analyze, Job };
+enum class Mode { Resident, Preview, Quit, Snap, Bench, Uninstall, Settings, Guide, Edit, Worker, Protected, IsolationTest, BrokerTest, Thumbs, Thumb, ThumbPlan, Capabilities, Analyze, Job };
 
 struct Args {
     Mode mode = Mode::Resident;
@@ -158,6 +156,7 @@ struct Args {
     bool grid = false;   // --snap/--bench with --grid: show all files as the grid view
     HWND broker = nullptr;   // --worker <hwnd>
     bool test = false;       // --worker --test (started by --broker-test)
+    bool passive = false;
     int welcome = 0;         // --welcome-tour 1 (setup: show it), --no-welcome-tour -1 (setup: unchecked)
     double seconds = 0;      // --analyze --seconds n: decode at most n seconds (0 = whole files)
     bool noLoudness = false; // --analyze --no-loudness
@@ -192,6 +191,9 @@ Args ParseArgs() {
         else if (s == L"--edit") { a.mode = Mode::Edit; a.files.push_back(FullPath(next())); }
         else if (s == L"--worker") { a.mode = Mode::Worker; a.broker = (HWND)(uintptr_t)_wcstoui64(next().c_str(), nullptr, 10); }
         else if (s == L"--test") a.test = true;
+        else if (s == L"--protected-worker") { a.mode = Mode::Protected; a.files.push_back(FullPath(next())); }
+        else if (s == L"--isolation-test") { a.mode = Mode::IsolationTest; a.files.push_back(FullPath(next())); }
+        else if (s == L"--passive") a.passive = true;
         else if (s == L"--broker-test") { a.mode = Mode::BrokerTest; a.files.push_back(FullPath(next())); }
         else if (s == L"--thumbs") a.mode = Mode::Thumbs;         // server for Explorer's thumbnails (core/thumbs.h)
         else if (s == L"--thumb") { a.mode = Mode::Thumb; a.files.push_back(FullPath(next())); a.png = FullPath(next()); }   // test: one to a PNG
@@ -199,7 +201,7 @@ Args ParseArgs() {
         else if (s == L"--analyze") a.mode = Mode::Analyze;      // test: music analysis of audio / video files (media_analysis.h)
         else if (s == L"--seconds") a.seconds = _wtof(next().c_str());
         else if (s == L"--no-loudness") a.noLoudness = true;
-        else if (s == L"--deps-verify") { a.mode = Mode::DepsVerify; a.files.push_back(FullPath(next())); }
+        else if (s == L"--deps-verify") ExitProcess(ERROR_INVALID_PARAMETER); // retired command, never start a resident
         else if (s == L"--job") { a.mode = Mode::Job; a.job = next(); }
         else if (s == L"--list") {   // --job with more files than a command line takes: UTF-8, one path per line (a temp file)
             std::wstring list = FullPath(next());
@@ -586,11 +588,19 @@ int RunEditProcess() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     struct FlushOnReturn { ~FlushOnReturn() { ConfigFlush(); } } flushOnReturn;
     g_args = ParseArgs();
+    if (g_args.mode == Mode::Protected || g_args.mode == Mode::IsolationTest) {
+        if (g_args.files.size() != 1 || g_args.files[0].empty()) return ERROR_INVALID_PARAMETER;
+        if (g_args.mode == Mode::Protected)
+            return protected_view::Child(inst, g_args.files[0], g_args.passive, g_args.test);
+        auto r = std::make_shared<protected_view::Request>();
+        r->test = true;
+        r->path = g_args.files[0];
+        return static_cast<int>(protected_view::Run(r));
+    }
     bool testMode = g_args.mode == Mode::Snap || g_args.mode == Mode::Bench;
     if (testMode || g_args.mode == Mode::BrokerTest) AttachConsole(ATTACH_PARENT_PROCESS);
 
     if (g_args.mode == Mode::Quit) return SendToRunning(kCopyQuit, L"") ? 0 : 1;
-    if (g_args.mode == Mode::DepsVerify) ExitProcess(UINT(g_args.files.empty() ? 2 : updates::VerifyLibraryMain(g_args.files[0])));
 #ifdef GLIMPSE_WITH_TRAY
     if (g_args.mode == Mode::Uninstall) {
         ConfigLoad();

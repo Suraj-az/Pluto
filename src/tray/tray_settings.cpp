@@ -361,6 +361,10 @@ private:
                    });
         b.Toggle(0xE8B3, L"Follow the Explorer selection", L"Update the open preview when you select another file in Explorer",
                  CfgBool(L"follow_selection", true), [](bool on) { SetBool(L"follow_selection", on); });
+        b.Dropdown(0xE72E, L"Protected preview",
+                   L"Open one file read-only in Windows isolation. No editing, linked files or external tools. Up to 1 GB per file.",
+                   {L"Marked downloads", L"All files"}, Lower(L"preview.protection", L"downloads") == L"all" ? 1 : 0,
+                   [](int i) { CfgSet(L"preview.protection", i ? L"all" : L"downloads"); Changed(); });
         Thumbnails(b, dev);
         Appearance(b);
         b.Section(L"Your settings");

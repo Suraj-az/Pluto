@@ -17,7 +17,7 @@
 #include "core/registry.h"
 #include "tray/tray_components.h"
 #include "setup/setup_repair.h"
-#include "core/deps_update.h"
+#include "core/deps_recovery.h"
 #include "model/model_common.h"
 #include "project/proj_doc.h"
 #include "files/fil_zip.h"
@@ -1191,9 +1191,6 @@ static int SelfTest() {
     return g_fail ? 1 : 0;
 }
 
-// ---------------------------------------------------------------- appwin_harness deps <mock> <install> <shots>
-// Updates of libmpv / PDFium / FFmpeg against a mock source (no network): src/tray/tools/test-deps.ps1 makes <mock> (release
-// lists + archives holding marked copies of the real files, a "bad" variant) and <install> (a sandbox copy of an install folder).
 static std::string FileBytes(const std::wstring& p) {
     std::string s;
     FILE* f = _wfopen(p.c_str(), L"rb");
@@ -1205,190 +1202,39 @@ static std::string FileBytes(const std::wstring& p) {
     return s;
 }
 static bool Exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
-static bool Packed(const std::wstring& p) {
-    DWORD hi = 0, lo = GetCompressedFileSizeW(p.c_str(), &hi);
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a);
-    return ((uint64_t(hi) << 32) | lo) < (((uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow) * 9 / 10);
-}
-static bool DirEmpty(const std::wstring& d) {
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return true;
-    int n = 0;
-    do if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) n++; while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return n == 0;
-}
+
 static bool WaitFor(const std::function<bool()>& f, int ms) {
     for (int t = 0; t < ms; t += 50) { if (f()) return true; Pump(50); }
     return f();
 }
 
-static int DepsTest(const std::wstring& mock, const std::wstring& inst, const std::wstring& shots) {
-    using namespace glimpse::updates;
-    SetEnvironmentVariableW(L"PLUTO_DEPS_MOCK", mock.c_str());
-    CreateDirectoryW(shots.c_str(), nullptr);
+static int DepsTest(const std::wstring& inst) {
     auto file = [&](const wchar_t* n) { return inst + L"\\" + n; };
-    std::string mpv0 = FileBytes(file(L"libmpv-2.dll")), pdf0 = FileBytes(file(L"pdfium.dll")), ff0 = FileBytes(file(L"ffmpeg.exe")), fp0 = FileBytes(file(L"ffprobe.exe"));
-    bool ffPacked = Packed(file(L"ffmpeg.exe"));
-    printf("info  install %ls, ffmpeg.exe packed on disk: %d\n", inst.c_str(), ffPacked ? 1 : 0);
-
-    // --- the check
-    CheckResult r = updates::Check(inst);
-    Check(r.ok && r.items.size() == 3, "mock check: all three sources answer");
-    for (auto& i : r.items) printf("info  %ls: installed %ls, latest %ls, newer %d, %ls\n", PartName(i.part), i.installed.c_str(), i.latest.c_str(), i.newer ? 1 : 0, i.error.c_str());
-    Check(r.items[0].installed.find(L"-g") != std::wstring::npos && r.items[0].latest.rfind(L"29990101 (git ffffffffff)", 0) == 0 && r.items[0].newer,
-          "libmpv: version string from the DLL, x86_64 (not v3) asset picked, newer");
-    Check(r.items[0].asset.find(L"-v3-") == std::wstring::npos, "libmpv: the x86_64-v3 asset is skipped");
-    Check(r.items[1].latest == L"9999" && r.items[1].newer && r.items[1].sha256.size() == 64, "PDFium: chromium/9999 newer than the DLL's build, digest read");
-    Check(r.items[2].latest == L"99.0" && r.items[2].newer && !r.items[2].shaUrl.empty(), "FFmpeg: release-version 99.0 newer than ffmpeg -version");
-
-    // --- what is remembered for the tray / nav dot
-    CfgSet(L"deps.last", L""); CfgSet(L"deps.available", L""); CfgSet(L"deps.notified", L"");
-    Check(updates::Due(), "never checked: due");
-    Check(updates::Record(r, inst, true), "Record: a new set to tell about");
-    Check(!updates::Record(r, inst, true), "Record again: the same set is not told twice");
-    Check(!updates::Due() && !updates::LastCheckText().empty(), "after a check: not due, last checked shown");
-    Check(updates::Waiting(inst).size() == 3, "three parts wait");
-    CfgSet(L"deps.every", L"daily");
-    SYSTEMTIME st; GetLocalTime(&st);
-    FILETIME ft; SystemTimeToFileTime(&st, &ft);
-    ULARGE_INTEGER u{ft.dwLowDateTime, ft.dwHighDateTime}; u.QuadPart -= 25ull * 3600 * 10000000;
-    ft = {u.LowPart, u.HighPart}; FileTimeToSystemTime(&ft, &st);
-    CfgSet(L"deps.last", Format(L"%04u-%02u-%02u %02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute));
-    Check(updates::Due(), "daily, 25 hours ago: due");
-    CfgSet(L"deps.every", L"weekly");
-    Check(!updates::Due(), "weekly, 25 hours ago: not due");
-    CfgSet(L"deps.every", L"monthly");
-
-    // Only the old engine's recovery fixtures remain. No scheduler is registered.
-    SetEnvironmentVariableW(L"PLUTO_DEPS_TARGET",inst.c_str());
-
+    auto ff0 = FileBytes(file(L"ffmpeg.exe")), fp0 = FileBytes(file(L"ffprobe.exe"));
+    if (ff0 != "original" || fp0 != "paired") return 2;
     // State after a process exits between two FFmpeg renames. A locked new target
     // prevents rollback on the first restart, so recovery must retain its journal.
     {
         auto target = file(L"ffmpeg.exe"), bak = target + L".bak";
         auto journal = file(L"pluto-update-ffmpeg");
         bool staged = MoveFileW(target.c_str(), bak.c_str()) &&
-                      CopyFileW((mock + L"\\new\\ffmpeg.exe").c_str(), target.c_str(), TRUE);
+                      CopyFileW(file(L"partial.bin").c_str(), target.c_str(), TRUE);
         HANDLE h = CreateFileW(journal.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
         BYTE mask[2] = {3, 252};
         DWORD n = 0;
         bool recorded = h != INVALID_HANDLE_VALUE && WriteFile(h, mask, 2, &n, nullptr) && n == 2;
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
         HANDLE lock = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        updates::CleanLeftovers(inst);
+        glimpse::component_recovery::RecoverLegacySwaps(inst);
         Check(staged && recorded && Exists(bak) && Exists(journal), "locked partial pair retains recovery journal and backup");
         if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
-        updates::CleanLeftovers(inst);
+        glimpse::component_recovery::RecoverLegacySwaps(inst);
         Check(!Exists(journal) && FileBytes(target) == ff0 && FileBytes(file(L"ffprobe.exe")) == fp0,
               "restart restores the previous FFmpeg and FFprobe pair");
     }
 
-    // --- failures change nothing
-    auto same = [&] { return FileBytes(file(L"libmpv-2.dll")) == mpv0 && FileBytes(file(L"pdfium.dll")) == pdf0 && FileBytes(file(L"ffmpeg.exe")) == ff0 && FileBytes(file(L"ffprobe.exe")) == fp0; };
-    int restarts = 0;
-    auto onSwap = [&] { restarts++; };
-    {
-        Item bad = r.items[1];
-        bad.sha256.clear();
-        bad.shaUrl.clear();
-        Check(!updates::Apply(bad, inst, {}, {}, onSwap).ok && same(), "missing digest refused");
-        bad.sha256 = std::wstring(64, L'0');
-        ApplyResult a = updates::Apply(bad, inst, {}, {}, onSwap);
-        Check(!a.ok && a.message.find(L"checksum") != std::wstring::npos && same(), "wrong digest: refused, nothing changed");
-        bad = r.items[1];
-        bad.size += 1;
-        a = updates::Apply(bad, inst, {}, {}, onSwap);
-        Check(!a.ok && a.message.find(L"wrong size") != std::wstring::npos && same(), "wrong size: refused, nothing changed");
-    }
-    {
-        SetEnvironmentVariableW(L"PLUTO_DEPS_MOCK", (mock + L"\\bad").c_str());
-        CheckResult rb = updates::Check(inst);
-        for (int k = 0; k < 2; ++k) {
-            ApplyResult a = updates::Apply(rb.items[k], inst, {}, {}, onSwap);
-            printf("info  bad %ls: %ls\n", PartName(rb.items[k].part), a.message.c_str());
-            Check(!a.ok && !a.rolledBack && a.message.find(L"doesn't work on this PC") != std::wstring::npos && same(), "a DLL that doesn't load: tested before the swap, nothing changed");
-        }
-        SetEnvironmentVariableW(L"PLUTO_DEPS_MOCK", mock.c_str());
-    }
-    {
-        SetEnvironmentVariableW(L"PLUTO_DEPS_MOCK_SLOW", L"30");
-        std::atomic<bool> stop{false};
-        std::thread t([&] { Sleep(400); stop = true; });
-        int lastStage = -1;
-        uint64_t lastGot = 0;
-        ApplyResult a = updates::Apply(r.items[0], inst, [&](int s, uint64_t d, uint64_t) { lastStage = s; lastGot = d; }, [&] { return stop.load(); }, onSwap);
-        t.join();
-        SetEnvironmentVariableW(L"PLUTO_DEPS_MOCK_SLOW", nullptr);
-        Check(a.cancelled && lastStage == StDownload && lastGot > 0 && same() && DirEmpty(DownloadDir()), "Cancel during the download: nothing changed, nothing left in %TEMP%\\Pluto\\deps");
-    }
-    for (int k = 0; k < 3; ++k) {
-        SetEnvironmentVariableW(L"PLUTO_DEPS_FAIL", L"after_swap");
-        ApplyResult a = updates::Apply(r.items[k], inst, {}, {}, onSwap);
-        SetEnvironmentVariableW(L"PLUTO_DEPS_FAIL", nullptr);
-        printf("info  forced failure %ls: %ls\n", PartName(r.items[k].part), a.message.c_str());
-        Check(!a.ok && a.rolledBack && same() && restarts == 0, "forced failure after the swap: rolled back to the old file");
-        bool leftovers = false;
-        for (auto& f : PartFiles(Part(k))) for (const wchar_t* e : {L".bak", L".new", L".bad"}) leftovers |= Exists(inst + L"\\" + f + e);
-        Check(!leftovers, "...and no .bak / .new left");
-    }
-    Check(!ffPacked || Packed(file(L"ffmpeg.exe")), "rollback keeps ffmpeg.exe packed");
-
-    // --- the real thing: each part updates
-    for (int k = 0; k < 3; ++k) {
-        std::vector<int> stages;
-        ApplyResult a = updates::Apply(r.items[k], inst, [&](int s, uint64_t, uint64_t) { if (stages.empty() || stages.back() != s) stages.push_back(s); }, {}, onSwap);
-        printf("info  update %ls: %ls (version %ls)\n", PartName(r.items[k].part), a.message.c_str(), a.version.c_str());
-        Check(a.ok && restarts == k + 1, "update installed, the worker is asked to restart");
-        Check(stages.size() >= 4 && stages.front() == StDownload && stages.back() == StInstall, "progress went through download .. install");
-    }
-    Check(FileBytes(file(L"libmpv-2.dll")) != mpv0 && FileBytes(file(L"libmpv-2.dll")) == FileBytes(mock + L"\\new\\libmpv-2.dll"), "libmpv-2.dll is the new one");
-    Check(FileBytes(file(L"pdfium.dll")) == FileBytes(mock + L"\\new\\pdfium.dll"), "pdfium.dll is the new one");
-    Check(FileBytes(file(L"ffmpeg.exe")) == FileBytes(mock + L"\\new\\ffmpeg.exe") && FileBytes(file(L"ffprobe.exe")) == FileBytes(mock + L"\\new\\ffprobe.exe"), "ffmpeg.exe + ffprobe.exe are the new ones");
-    Check(!ffPacked || Packed(file(L"ffmpeg.exe")), "the new ffmpeg.exe is packed on disk like the setup does");
-    bool left = false;
-    for (int k = 0; k < 3; ++k) for (auto& f : PartFiles(Part(k))) for (const wchar_t* e : {L".bak", L".new"}) left |= Exists(inst + L"\\" + f + e);
-    Check(!left && DirEmpty(DownloadDir()), "cleaned up: no .bak / .new, no downloads");
-
-    SetEnvironmentVariableW(L"PLUTO_DEPS_TARGET", nullptr);
-    // Storage uses isolated fixtures in StorageTests. No live temporary files.
-    printf("%s (%d failures)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
-    return g_fail ? 1 : 0;
-}
-
-// appwin_harness deps-live <install> [apply]: the real sources (GET only, no account). Prints installed vs latest; with
-// "apply", updates every part that has a newer version into <install> (a sandbox copy!), first once with a forced failure
-// (rollback), then for real.
-static int DepsLive(const std::wstring& inst, bool apply) {
-    using namespace glimpse::updates;
-    SetEnvironmentVariableW(L"PLUTO_DEPS_MOCK", nullptr);
-    ULONGLONG t0 = GetTickCount64();
-    CheckResult r = updates::Check(inst);
-    printf("info  live check in %llu ms, ok %d %ls\n", GetTickCount64() - t0, r.ok ? 1 : 0, r.error.c_str());
-    for (auto& i : r.items)
-        printf("live  %-7ls installed %-34ls latest %-28ls %ls  %ls\n", PartName(i.part), i.installed.c_str(), i.latest.c_str(),
-               !i.found ? L"FAILED" : i.newer ? L"UPDATE AVAILABLE" : L"up to date", i.found ? i.asset.c_str() : i.error.c_str());
-    Check(r.ok, "live check: all three sources answer");
-    if (!apply) return g_fail ? 1 : 0;
-    for (auto& i : r.items) {
-        if (!i.newer) continue;
-        std::string before = FileBytes(inst + L"\\" + PartFiles(i.part)[0]);
-        SetEnvironmentVariableW(L"PLUTO_DEPS_FAIL", L"after_swap");
-        ApplyResult a = updates::Apply(i, inst, {}, {});
-        SetEnvironmentVariableW(L"PLUTO_DEPS_FAIL", nullptr);
-        printf("info  %ls forced failure: %ls\n", PartName(i.part), a.message.c_str());
-        Check(a.rolledBack && FileBytes(inst + L"\\" + PartFiles(i.part)[0]) == before, "live: forced failure after the swap rolls back");
-        ULONGLONG t1 = GetTickCount64();
-        a = updates::Apply(i, inst, {}, {});
-        printf("info  %ls: %ls in %llu ms; now %ls\n", PartName(i.part), a.message.c_str(), GetTickCount64() - t1, InstalledVersion(i.part, inst).c_str());
-        Check(a.ok && InstalledVersion(i.part, inst) == i.latest.substr(0, InstalledVersion(i.part, inst).size()), "live: update installed and reports the new version");
-    }
-    CheckResult r2 = updates::Check(inst);
-    for (auto& i : r2.items) printf("after %-7ls installed %-34ls latest %-28ls %ls\n", PartName(i.part), i.installed.c_str(), i.latest.c_str(), i.newer ? L"UPDATE AVAILABLE" : L"up to date");
-    Check(r2.Newer() == 0, "live: everything up to date afterwards");
-    printf("%s (%d failures)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
+    glimpse::component_recovery::RecoverLegacySwaps(inst);
+    Check(FileBytes(file(L"ffmpeg.exe")) == ff0, "recovery can be repeated");
     return g_fail ? 1 : 0;
 }
 
@@ -2279,8 +2125,7 @@ int wmain(int argc, wchar_t** argv) {
         r = g_fail ? 1 : 0;
     }
     else if (cmd == L"logo" && argc >= 3) r = w12::LogoSheet(argv[2]);
-    else if (cmd == L"deps" && argc >= 5) r = DepsTest(argv[2], argv[3], argv[4]);
-    else if (cmd == L"deps-live" && argc >= 3) r = DepsLive(argv[2], argc >= 4 && !wcscmp(argv[3], L"apply"));
+    else if (cmd == L"deps" && argc >= 3) r = DepsTest(argv[2]);
     CloseAll();
     DestroyWindow(g_owner);
     OleUninitialize();

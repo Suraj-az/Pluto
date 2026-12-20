@@ -5,9 +5,8 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path "$PSScriptRoot\..\.."
 $out = Join-Path $root 'build\unr_fuzz'
 New-Item -ItemType Directory -Force $out | Out-Null
-$envCache = Get-ChildItem (Join-Path $root 'build') -Recurse -Filter msvc-env.txt | Select-Object -First 1
-if (-not $envCache) { throw 'run build.ps1 once first (it caches the MSVC environment)' }
-Get-Content $envCache.FullName | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] } }
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 $src = Join-Path $root 'src'
 $files = @("$PSScriptRoot\unr_fuzz.cpp", "$src\unreal\unr_package.cpp", "$src\unreal\unr_asset.cpp", "$src\unreal\unr_inflate.cpp")
 & cl.exe /nologo /std:c++20 /utf-8 /EHsc /W3 /O2 /Zi /MD /fsanitize=address /DUNICODE /D_UNICODE /DNOMINMAX "/I$src" "/Fo$out\\" "/Fe$out\unr_fuzz.exe" @files /link /DEBUG | Out-Null

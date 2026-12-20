@@ -838,6 +838,14 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
         if (gen != selectionGen_) return;
         if (simulateSlowRead) Sleep(900); // an uncancellable provider call on a worker
         const auto path = initial.path;
+        if (!grid && needsIsolation && needsIsolation(path)) {
+            Post([this, gen, path] {
+                if (gen != selectionGen_) return;
+                selectionPending_ = false;
+                if (onIsolate) onIsolate(path, !activateOnShow_);
+            });
+            return;
+        }
         MakeFileInfo(path, initial);
         Post([this, gen, f = std::move(initial), grid, deferPreviewer]() mutable {
             if (gen != selectionGen_) return;
@@ -863,12 +871,12 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     candIdx_ = 0;
     contentSize_ = {};
     status_.clear();
-    editor_ = metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
-    if (!metadataOnly) {
+    editor_ = readOnlyPreview || metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
+    if (!metadataOnly && !readOnlyPreview) {
         DetectSequenceAsync();
         FetchPlaceholder();
     }
-    EnumOpenAppsAsync();
+    if (!readOnlyPreview) EnumOpenAppsAsync();
     // Info panel: new file, start at the top; the shell type name comes from the STA (it may touch the registry).
     infoSel_ = infoHover_ = -1;
     infoScroll_ = 0;
@@ -1208,24 +1216,26 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     if (CurrentPath().empty()) return;
     Menu m;
     const auto* selection = cur_ && cur_->IsReady() ? cur_->SelectedFilesLabel() : nullptr;
-    if (selection) m.Add(kHmCopy, selection, keys::First(L"copy_file"));
+    if (selection && !readOnlyPreview) m.Add(kHmCopy, selection, keys::First(L"copy_file"));
     if (cur_ && cur_->IsReady()) {
         try { cur_->BuildMenu(m); } catch (...) {}
     }
     m.Separator();
-    AddQuickActions(m);   // the Explorer menu's actions for this file (or the whole grid)
-    m.Separator();
-    // Shortcut hints are the live bindings (Settings > Shortcuts).
-    m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"));
-    if (editor_) m.Add(kHmEdit, L"Quick Edit", keys::First(L"quick_edit"));
-    if (seq_) m.Add(kHmSequence, SequenceLabel(), keys::First(L"sequence_play"));
-    m.Add(kHmOpenWith, L"Open with…", keys::First(L"open_with"));
-    m.Add(kHmShowInFolder, L"Show in folder", keys::First(L"show_in_folder"));
-    m.Separator();
-    if (!selection) m.Add(kHmCopy, L"Copy file", keys::First(L"copy_file"));
-    m.Add(kHmCopyPath, L"Copy path", keys::First(L"copy_path"));
+    if (!readOnlyPreview) {
+        AddQuickActions(m);   // the Explorer menu's actions for this file (or the whole grid)
+        m.Separator();
+        // Shortcut hints are the live bindings (Settings > Shortcuts).
+        m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"));
+        if (editor_) m.Add(kHmEdit, L"Quick Edit", keys::First(L"quick_edit"));
+        if (seq_) m.Add(kHmSequence, SequenceLabel(), keys::First(L"sequence_play"));
+        m.Add(kHmOpenWith, L"Open with…", keys::First(L"open_with"));
+        m.Add(kHmShowInFolder, L"Show in folder", keys::First(L"show_in_folder"));
+        m.Separator();
+        if (!selection) m.Add(kHmCopy, L"Copy file", keys::First(L"copy_file"));
+        m.Add(kHmCopyPath, L"Copy path", keys::First(L"copy_path"));
+    }
     if (cur_ && cur_->IsReady()) m.Add(kHmCopyView, L"Copy view as image", keys::First(L"copy_view"));
-    m.Add(kHmProperties, L"Properties", keys::First(L"properties"));
+    if (!readOnlyPreview) m.Add(kHmProperties, L"Properties", keys::First(L"properties"));
     m.Separator();
     if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, L"Minimize");
     m.Add(kHmFullscreen, fullscreen_ ? L"Exit full screen" : L"Full screen", keys::First(L"fullscreen"));
@@ -1240,7 +1250,7 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     if (id < kMenuHostBase) {
         if (cur_) { try { cur_->OnMenu(id); } catch (...) {} }
     } else {
-        if (RunQuickAction(id)) return;
+        if (!readOnlyPreview && RunQuickAction(id)) return;
         RunHostMenuCommand(id);
     }
 }
@@ -1375,6 +1385,12 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
         if (!gridMode_ && !grid_.empty()) { EnterGrid(index_); return true; }   // single view opened from the grid
         return false;
     }
+    if (readOnlyPreview && (a == L"quick.search" || a == L"copy_path" || a == L"copy_file" ||
+        a == L"open_default" || a == L"open_with" || a == L"open_with_list" ||
+        a == L"show_in_folder" || a == L"properties")) {
+        SetStatusNote(L"Read-only protected preview");
+        return true;
+    }
     if (a == L"quick.search") return SearchQuickActions();
     if (a == L"view.focus_controls") {
         EnsureTitleControls();
@@ -1402,7 +1418,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (a == L"prev") { Navigate(-1, repeat); return true; }
     if (a == L"reload") { OpenCurrent(false); return true; }
     if (a == L"fullscreen") { ToggleFullscreen(); return true; }
-    if (a == L"quick_edit") return OpenQuickEdit();
+    if (a == L"quick_edit") return !readOnlyPreview && OpenQuickEdit();
     if (a == L"sequence_play") return PlaySequence();
     if (a == L"settings") { if (!onSettings) return false; onSettings(); return true; }
     if (a == L"view.on_top") { ToggleOnTop(); return true; }
@@ -1736,14 +1752,15 @@ void PreviewHost::PaintTitle() {
     std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
     // Leave room for a readable filename before allocating space to optional controls.
     constexpr float reserveName = 132.f;
-    if (x - p.MeasureText(openText, ui::Tok::Body) - 2 * ui::Tok::S3 - kOpenChevronDip < reserveName)
+    if (readOnlyPreview) openText = L"Protected";
+    else if (x - p.MeasureText(openText, ui::Tok::Body) - 2 * ui::Tok::S3 - kOpenChevronDip < reserveName)
         openText = L"Open";
     float openW = std::min(p.MeasureText(openText, ui::Tok::Body) + 2 * ui::Tok::S3, 280.f);
-    float chevW = HasOpenDropdown() ? kOpenChevronDip : 0.f;
+    float chevW = !readOnlyPreview && HasOpenDropdown() ? kOpenChevronDip : 0.f;
     D2D1_RECT_F rAll{x - openW - chevW, bt, x, bb};
     D2D1_RECT_F rOpen{rAll.left, rAll.top, rAll.left + openW, rAll.bottom};
     D2D1_RECT_F rChev{rOpen.right, rAll.top, rAll.right, rAll.bottom};
-    btnRect_[1] = toPx(rOpen);
+    btnRect_[1] = readOnlyPreview ? RECT{} : toPx(rOpen);
     btnRect_[7] = chevW > 0 ? toPx(rChev) : RECT{};
     p.FillRound(rAll, ui::Tok::RadiusSm, tt.control);
     for (int id : {1, 7}) {
@@ -1755,7 +1772,7 @@ void PreviewHost::PaintTitle() {
         dc->PopAxisAlignedClip();
     }
     p.StrokeRound(rAll, ui::Tok::RadiusSm, tt.controlStroke);
-    p.Text(openText, rOpen, ui::Tok::Body, tt.text, 1);
+    p.Text(openText, rOpen, ui::Tok::Body, readOnlyPreview ? tt.accent : tt.text, 1);
     if (chevW > 0) {
         dc->DrawLine(D2D1::Point2F(rChev.left, rChev.top), D2D1::Point2F(rChev.left, rChev.bottom), p.Brush(tt.controlStroke), 1.f / scale_);
         p.Glyph(ui::Icon::ChevronDown, rChev, 10.f, tt.textDim);
@@ -1776,7 +1793,7 @@ void PreviewHost::PaintTitle() {
     float left = ui::Tok::S4, right = x - ui::Tok::S3;
     if (!gridMode_ && !CurrentPath().empty() && right - left >= 68.f) {
         D2D1_RECT_F handle{left, 0, left + 24.f, H};
-        fileHandleRect_ = toPx(handle);
+        fileHandleRect_ = readOnlyPreview ? RECT{} : toPx(handle);
         p.Glyph(ui::Icon::Document, handle, 14.f, tt.textDim);
         left = handle.right + ui::Tok::S1;
     }

@@ -16,9 +16,8 @@ $jobs = @()
 if ($Gpu) {
     $burn = Join-Path $root 'build\tools\gpuburn.exe'
     if (-not (Test-Path $burn)) {
-        $envCache = Get-ChildItem (Join-Path $root 'build') -Recurse -Filter msvc-env.txt | Select-Object -First 1
-        if (-not $envCache) { throw 'Run build.ps1 once first (needs build\*\msvc-env.txt).' }
-        Get-Content $envCache.FullName | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } }
+        . (Join-Path $root 'tools\msvc-env.ps1')
+        Initialize-PlutoMsvc
         New-Item -ItemType Directory -Force (Split-Path $burn) | Out-Null
         & cl.exe /nologo /O2 /EHsc /std:c++17 "/Fe$burn" "/Fo$(Split-Path $burn)\\" (Join-Path $PSScriptRoot 'stress\gpuburn.cpp') | Out-Null
         if (-not (Test-Path $burn)) { throw 'gpuburn build failed' }

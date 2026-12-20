@@ -120,7 +120,7 @@ public:
         if (tried_) { err = err_; return ok_; }
         tried_ = true;
         double t0 = NowMs();
-        std::wstring dll = ExeDir() + L"\\pdfium.dll";
+        std::wstring dll = PreviewEngineDir() + L"\\pdfium.dll";
         HMODULE m = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!m) { err_ = err = Format(L"pdfium.dll not loaded (error %u)", GetLastError()); return false; }
         bool all = true;

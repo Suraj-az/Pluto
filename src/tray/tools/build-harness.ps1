@@ -1,6 +1,6 @@
 <#
   Builds the tray test harness (console exe) -> build\tray-harness\tray_harness.exe
-  Reuses the MSVC environment cached by build.ps1 (run .\build.ps1 -Modules tray -Out build\tray once first).
+  Uses the MSVC tools and existing objects (run .\build.ps1 -Modules tray -Out build\tray once first).
 
     powershell -ExecutionPolicy Bypass -File src\tray\tools\build-harness.ps1 [-W4]
 #>
@@ -10,11 +10,8 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $out = Join-Path $root 'build\tray-harness'
 New-Item -ItemType Directory -Force $out | Out-Null
 
-$envCache = Join-Path $root "$From\msvc-env.txt"
-if (-not (Test-Path $envCache)) { throw "Missing $envCache - run .\build.ps1 -Out $From first." }
-Get-Content $envCache | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
-}
+. (Join-Path $root 'tools\msvc-env.ps1')
+Initialize-PlutoMsvc
 
 $src = Join-Path $root 'src'
 $files = @(
