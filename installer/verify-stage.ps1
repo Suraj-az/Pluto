@@ -1,7 +1,7 @@
 # Verify the release inputs before packing and record the exact staged file inventory.
 param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)][string]$Inventory, [string]$ExpectedSignerThumbprint)
 $ErrorActionPreference = 'Stop'
-$stageRoot = (Resolve-Path -LiteralPath $Stage).Path
+$stageRoot = (Get-Item -LiteralPath $Stage).FullName.TrimEnd('\')   # the long form of a name like RUNNER~1, as Get-ChildItem returns it
 $expected = @{}
 foreach ($pin in (Get-Content -Raw -LiteralPath "$PSScriptRoot\release-inputs.json" | ConvertFrom-Json)) {
     $expected.Add($pin.path, $pin)
