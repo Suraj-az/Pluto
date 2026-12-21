@@ -34,6 +34,14 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.1.0", L"22 December 2026", {
+            L"Read modern Word, Excel, PowerPoint and OpenDocument text files without installing Office. Right-click an Excel preview and choose Worksheet to switch sheets",
+            L"Pluto checks TS, MTS and TSV files before opening them, so source code, tables and video recordings reach the right preview and editor",
+            L"Switching between downloaded PDFs and videos can be faster. Each document still opens in a separate protected viewer",
+            L"Arrow navigation is more reliable after interacting with a preview. A cached picture can appear while a large file is still opening",
+            L"Thumbnails use fewer background jobs when your PC is busy or on battery power",
+            L"File types has a separate option for installed Office preview handlers. If you previously turned Office previews off, they stay off",
+        }},
         {L"1.0.2", L"20 December 2026", {
             L"Quick Edit is back for marked downloads. Pluto isolates the preview automatically and asks before opening the original for editing",
             L"Choose Play image sequence in the More menu to look again for numbered frames. Pluto now recognises names such as shot_0001_beauty.png and starts on the selected frame",
