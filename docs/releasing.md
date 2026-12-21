@@ -28,16 +28,34 @@ It asks for a passphrase, writes the encrypted private key to the place you choo
 
 4. Install the setup over the previous version in Windows Sandbox.
 5. Merge `dev` into `main` and tag it `v1.2.0`.
-6. Make the GitHub release for that tag as a **draft** and upload:
+6. Make the GitHub release for that tag as a **draft**. Upload exactly three files.
    - `PlutoSetup-1.2.0.exe`
    - `pluto-update.txt`
-   - the source archives of FFmpeg and mpv in the versions named in `installer\THIRD-PARTY.txt`, as their licenses ask
+   - `Pluto-Dependency-Sources.zip` containing the original dependency source archives and build scripts described below
 
-   Put the setup's SHA-256 in the text.
+   Put the installer SHA-256 and a direct link to the dependency ZIP in the release notes. Tell users that Setup is the only download they need to install Pluto. GitHub adds two repository source links automatically, bringing the visible total to five.
 7. Publish the draft when every file is there. Installed copies look at the *latest* release, so a release without `pluto-update.txt` makes their check fail. Never mark such a release as latest.
 8. Add the new row to `tools\test-changelog.py`; the test prints it.
 
 Never change the files of a published release. Make a new version instead.
+
+## Dependency sources
+
+For each release, match the actual shipped binaries against `installer/THIRD-PARTY.txt` and the build inputs. Check the source versions and build scripts again when upgrading dependencies. For 1.0.0 through 1.0.2 the ZIP contains these four files at its root.
+
+| File | Covers |
+| --- | --- |
+| `ffmpeg-9.1.tar.xz` | FFmpeg and FFprobe command-line tools |
+| `ffmpeg-cd4e96eb3.tar.gz` | FFmpeg inside libmpv |
+| `mpv-bcde6b93cc.tar.gz` | mpv source |
+| `mpv-winbuild-cmake-20261111.tar.gz` | Windows build scripts |
+
+Keep the input archives intact. Use an explicit file list and store the already compressed archives without recompressing them. Keep inputs outside the upload directory. Never upload them separately. Do not include logs, keys, symbols or unrelated files.
+
+1. Record each approved input's filename, byte count and SHA-256. Confirm that each archive opens and contains the expected sources.
+2. Open the ZIP and compare the exact entry list, sizes and SHA-256 of the unzipped files against that record. Reject duplicates, missing files, extra entries and mismatches.
+3. Download the draft ZIP using GitHub CLI, compare its digest and repeat the entry checks before publishing. Recheck the public URL after publication. Keep the archive available alongside the corresponding release.
+4. Link to `https://github.com/Suraj-az/Pluto/releases/download/vX.Y.Z/Pluto-Dependency-Sources.zip` with the actual tag substituted. The installer and signed update manifest retain their existing names and locations.
 
 ## Security checks
 
