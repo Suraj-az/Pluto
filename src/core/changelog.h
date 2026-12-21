@@ -36,6 +36,7 @@ inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
         {L"1.1.0", L"22 December 2026", {
             L"Read modern Word, Excel, PowerPoint and OpenDocument text files without installing Office. Right-click an Excel preview and choose Worksheet to switch sheets",
+            L"Use Edit or your Quick Edit shortcut to open a downloaded file directly when Pluto can verify your input",
             L"Pluto checks TS, MTS and TSV files before opening them, so source code, tables and video recordings reach the right preview and editor",
             L"Switching between downloaded PDFs and videos can be faster. Each document still opens in a separate protected viewer",
             L"Arrow navigation is more reliable after interacting with a preview. A cached picture can appear while a large file is still opening",

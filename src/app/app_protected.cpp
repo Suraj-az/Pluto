@@ -5,6 +5,9 @@
 #include "app/app_protected.h"
 #include "app/app.h"
 #include "core/config.h"
+#include "app/app_edit_gesture.h"
+#include "core/isolated_edit.h"
+#include "core/keymap.h"
 #include "core/quick_actions.h"
 #include "core/host.h"
 #include "core/sequence.h"
@@ -194,6 +197,52 @@ struct Attributes {
     }
 };
 
+// Only sample the chosen Edit binding and the primary button, and only
+// while the exact isolated preview is active. No hook or renderer IPC.
+bool ObserveEdit(DWORD pid, const std::vector<keys::Combo>& bindings, EditGesture& gesture) {
+    const HWND view = GetForegroundWindow();
+    DWORD owner{};
+    wchar_t cls[32]{};
+    if (!view || !GetWindowThreadProcessId(view, &owner) || owner != pid ||
+        !GetClassNameW(view, cls, _countof(cls)) || wcscmp(cls, L"PlutoHost") ||
+        !IsWindowVisible(view) || IsIconic(view)) {
+        // The window disappears before process teardown finishes. Keep the
+        // short-lived evidence through that gap, never across a focus change
+        // to another window while the preview is still visible.
+        if (!gesture.Recent(GetTickCount64()) || IsWindowVisible(gesture.Owner()))
+            gesture.Observe(nullptr, false, false, false, false, 0);
+        return false;
+    }
+    auto down = [](int vk) { return GetAsyncKeyState(vk) < 0; };
+    const bool mouse = down(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON);
+    bool key = false, match = false;
+    for (const auto& b : bindings) {
+        UINT alternate = b.vk >= '0' && b.vk <= '9' ? VK_NUMPAD0 + b.vk - '0' :
+            b.vk == VK_OEM_PLUS ? VK_ADD : b.vk == VK_OEM_MINUS ? VK_SUBTRACT : 0;
+        if (!down(b.vk) && (!alternate || !down(alternate))) continue;
+        key = true;
+        match |= keys::Match(b, {b.vk, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU)});
+    }
+    bool hit = false;
+    if (mouse || gesture.Tracking()) {
+        HWND title = FindWindowExW(view, nullptr, L"PlutoTitle", nullptr);
+        RECT rect{};
+        POINT pt{};
+        if (title && GetWindowRect(title, &rect) && GetCursorPos(&pt) &&
+            PtInRect(&rect, pt)) {
+            HWND hitWindow = WindowFromPoint(pt);
+            if (hitWindow != title && !IsChild(title, hitWindow)) {
+                gesture.Observe(view, key, match, mouse, false, GetTickCount64());
+                return true;
+            }
+            const float scale = float(GetDpiForWindow(title)) / 96.f;
+            hit = IsolatedEditHit(rect, pt, scale);
+        }
+    }
+    gesture.Observe(view, key, match, mouse, hit, GetTickCount64());
+    return true;
+}
+
 DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     // No component needs to launch child processes from protected view.
     Handle job(CreateJobObjectW(nullptr, nullptr));
@@ -229,6 +278,15 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     // Supply just the current caption colour, never the parent environment.
     if (!CategoryOn(L"Office")) env += std::wstring(L"PLUTO_OFFICE_OFF=1") + L'\0';
     if (!stage.engineDir.empty()) env += L"PLUTO_ENGINE_ROOT=" + stage.engineDir + L'\0';
+    auto bindings = keys::Get(L"quick_edit");
+    std::wstring shortcut;
+    for (const auto& combo : bindings) {
+        if (!shortcut.empty()) shortcut += L" / ";
+        shortcut += keys::Canonical(combo);
+    }
+    if (shortcut.empty()) shortcut = L"none";
+    if (shortcut.size() >= 2048) { shortcut = L"none"; bindings.clear(); }
+    env += L"PLUTO_EDIT_KEYS=" + shortcut + L'\0';
     UINT32 accent = 0;
     if (ui::AccentTitleBars(&accent)) env += Format(L"PLUTO_CAPTION_RGB=%06X", accent) + L'\0';
     if (r->cancelled) return ERROR_CANCELLED;
@@ -239,11 +297,14 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     Handle process(pi.hProcess);
     if (r->receiver) PostMessageW(r->receiver, kOpened, r->generation, pi.dwProcessId);
     auto start = GetTickCount64();
+    EditGesture gesture;
     for (;;) {
-        DWORD status = WaitForSingleObject(process.h, 75);
+        bool active = r->receiver && !r->sequence && ObserveEdit(pi.dwProcessId, bindings, gesture);
+        DWORD status = WaitForSingleObject(process.h, active ? 12 : 50);
         if (status == WAIT_OBJECT_0) {
             DWORD exit = 1;
             if (!GetExitCodeProcess(process.h, &exit)) return GetLastError();
+            r->verifiedEdit = exit == kEdit && gesture.Recent(GetTickCount64());
             return exit == STILL_ACTIVE ? ERROR_PROCESS_ABORTED : exit;
         }
         if (status != WAIT_TIMEOUT || r->cancelled || (r->test && GetTickCount64() - start > 45000)) {
@@ -358,7 +419,21 @@ DWORD Run(const Active& r) {
         if (err) return err;
     }
     const auto exe = ExeDir() + L"\\Pluto.exe";
-    return Launch(stage, r, exe);
+    const DWORD result = Launch(stage, r, exe);
+    if (result == kEdit && !r->cancelled) {
+        // The original handle is still open, but another program can rename
+        // it and put something else at the same path during the preview.
+        Handle current(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
+        BY_HANDLE_FILE_INFORMATION check{};
+        if (!current.valid() || !GetFileInformationByHandle(current.h, &check) ||
+            check.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) ||
+            check.dwVolumeSerialNumber != info.dwVolumeSerialNumber || check.nFileIndexHigh != info.nFileIndexHigh ||
+            check.nFileIndexLow != info.nFileIndexLow || check.nFileSizeHigh != info.nFileSizeHigh ||
+            check.nFileSizeLow != info.nFileSizeLow || CompareFileTime(&check.ftLastWriteTime, &info.ftLastWriteTime))
+            return ERROR_FILE_INVALID;
+    }
+    return result;
 }
 
 int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
@@ -381,6 +456,9 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     DWORD count = GetEnvironmentVariableW(L"PLUTO_ENGINE_ROOT", engine, _countof(engine));
     if (count >= _countof(engine)) return ERROR_BAD_PATHNAME;
     SetIsolatedEngineDir(count ? engine : dir);
+    wchar_t binding[2048]{};
+    count = GetEnvironmentVariableW(L"PLUTO_EDIT_KEYS", binding, _countof(binding));
+    if (count && count < _countof(binding)) keys::SetIsolatedEditKeys(binding);
     RestrictPreviewCategories(!GetEnvironmentVariableW(L"PLUTO_OFFICE_OFF", nullptr, 0));
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
@@ -391,7 +469,19 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         switch (request) {
         case Intent::Previous: PostQuitMessage(kPrevious); break;
         case Intent::Next: PostQuitMessage(kNext); break;
-        case Intent::Edit: PostQuitMessage(kEdit); break;
+        case Intent::Edit: {
+            // Let the coordinator finish observing a release before this
+            // top-level window vanishes. Do not block dispatch or teardown.
+            static UINT_PTR pending{};
+            if (!pending) {
+                pending = SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR timer, DWORD) {
+                    KillTimer(nullptr, timer);
+                    PostQuitMessage(kEdit);
+                });
+                if (!pending) PostQuitMessage(kEdit);
+            }
+            break;
+        }
         case Intent::Sequence: PostQuitMessage(kSequence); break;
         }
     };

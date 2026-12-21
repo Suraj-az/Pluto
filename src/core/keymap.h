@@ -38,6 +38,8 @@ std::vector<std::wstring> Areas();                  // in display order
 
 std::vector<Combo> Get(const std::wstring& id);       // current bindings (ini override or defaults)
 std::vector<Combo> Defaults(const std::wstring& id);
+// Isolated process only, before any readers start. No access to the user's INI.
+void SetIsolatedEditKeys(const std::wstring& value);
 bool IsDefault(const std::wstring& id);
 void Set(const std::wstring& id, const std::vector<Combo>& combos);   // writes the ini; empty list = "none"
 void Reset(const std::wstring& id);                   // back to defaults

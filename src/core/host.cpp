@@ -1,5 +1,6 @@
 #include "ui/ui_accessible.h"
 #include "host.h"
+#include "core/isolated_edit.h"
 #include "file_drag.h"
 #include "core/crash_context.h"
 #include "ui/flyout.h"
@@ -1887,9 +1888,10 @@ void PreviewHost::PaintTitle() {
     } else btnRect_[1] = btnRect_[7] = RECT{};
 
     // Quick Edit button (pencil + "Edit") when an editor exists for this file type.
-    if (editor_ && x - ui::Tok::S2 - p.TextButtonWidth(L"Edit", ui::Icon::Edit) >= reserveName) {
+    const float editWidth = readOnlyPreview ? kIsolatedEditWidth : editor_ ? p.TextButtonWidth(L"Edit", ui::Icon::Edit) : 0.f;
+    if (editor_ && x - ui::Tok::S2 - editWidth >= reserveName) {
         ui::Button eb;
-        eb.rect = D2D1::RectF(x - ui::Tok::S2 - p.TextButtonWidth(L"Edit", ui::Icon::Edit), bt, x - ui::Tok::S2, bb);
+        eb.rect = D2D1::RectF(x - ui::Tok::S2 - editWidth, bt, x - ui::Tok::S2, bb);
         eb.hoverAnim = btnAnim_[5];
         btnRect_[5] = toPx(eb.rect);
         p.TextButton(eb, L"Edit", ui::BtnKind::Secondary, ui::Icon::Edit);

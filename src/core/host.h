@@ -83,7 +83,7 @@ public:
     std::function<bool(const std::wstring&)> needsIsolation;
     std::function<void(const std::wstring&, bool passive, bool sequence)> onIsolate;
     // The isolated window owns no original paths. Only the coordinator can
-    // change selection or confirm opening the original in an editor.
+    // change selection or authorize opening the original in an editor.
     enum class Intent { Previous, Next, Edit, Sequence };
     std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;

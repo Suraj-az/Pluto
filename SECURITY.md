@@ -20,7 +20,7 @@ Pluto automatically checks for the Windows `Zone.Identifier` stream before a sin
 
 Windows starts a fresh low-integrity AppContainer without network capabilities for marked files. It receives a read-only snapshot of the local file and any required bundled preview library. Original permissions stay unchanged. A confirmed numbered sequence can include matching local frames, up to 10,000 files. Isolated playback uses Windows image codecs for PNG, JPEG, BMP, TIFF and supported WebP frames. Sequences that need an external converter stay unavailable in isolation. The combined input limit is 1 GiB and process memory is capped at 2 GiB. Child processes and external tools are blocked. If isolation fails, Pluto stops that preview.
 
-The preview coordinator keeps the original paths. It handles navigation and asks for confirmation before opening the original in Quick Edit or adding numbered frames. **Quick Edit runs under your account**. Only open trusted files in the editor. Unmarked previews under the default policy, multi-file grids, Explorer thumbnails, conversion jobs and developer test commands also operate outside the preview boundary. See [processes and limits](docs/architecture.md).
+The preview coordinator keeps the original paths. It verifies a recent Edit click or shortcut in the active preview before opening the original directly. It asks for confirmation if it cannot verify the gesture or if you add numbered frames. **Quick Edit runs under your account**. Only open trusted files in the editor. Unmarked previews under the default policy, multi-file grids, Explorer thumbnails, conversion jobs and developer test commands also operate outside the preview boundary. See [processes and limits](docs/architecture.md).
 
 ## How updates are protected
 

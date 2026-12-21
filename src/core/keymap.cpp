@@ -337,7 +337,11 @@ std::vector<Combo> Defaults(const std::wstring& id) {
     return a ? ParseList(a->defaults) : std::vector<Combo>{};
 }
 
+static std::wstring isolatedEditKeys;
+void SetIsolatedEditKeys(const std::wstring& value) { isolatedEditKeys = value; }
+
 std::vector<Combo> Get(const std::wstring& id) {
+    if (!isolatedEditKeys.empty() && id == L"quick_edit") return ParseList(isolatedEditKeys);
     std::wstring v = CfgStr(IniKey(id).c_str(), L"");
     if (Trim(v).empty()) return Defaults(id);
     return ParseList(v);   // "none" -> unbound

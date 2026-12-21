@@ -2,6 +2,8 @@
 // shell hook, registry changes, global input, or contact with an installed copy.
 // Run from tools/test-preview-routing.ps1 with a disposable build and fixtures.
 #include "app/app_ipc.h"
+#include "app/app_edit_gesture.h"
+#include "core/isolated_edit.h"
 #include <tlhelp32.h>
 #include <psapi.h>
 #include <chrono>
@@ -18,6 +20,36 @@ DWORD pid{};
 std::wstring ready, moved, error;
 uint32_t gen{};
 void Check(bool ok, const char* stage) { if (!ok) throw std::runtime_error(stage); }
+void CheckEditGesture(HWND view) {
+    app::protected_view::EditGesture g;
+    g.Observe(view, true, true, false, false, 10);
+    Check(!g.Recent(10), "key held before focus");
+    g.Observe(view, false, false, false, false, 20);
+    g.Observe(view, true, false, false, false, 30);
+    Check(!g.Recent(30), "wrong modifiers");
+    g.Observe(view, false, false, false, false, 40);
+    g.Observe(view, true, true, false, false, 50);
+    Check(g.Recent(100) && !g.Recent(501), "shortcut lifetime");
+    g.Observe(view, false, false, true, false, 510);
+    g.Observe(view, false, false, false, true, 525);
+    Check(!g.Recent(530), "click began elsewhere");
+    g.Observe(view, false, false, true, true, 540);
+    g.Observe(view, false, false, false, false, 550);
+    Check(!g.Recent(560), "click released elsewhere");
+    g.Observe(view, false, false, true, true, 570);
+    g.Observe(view, false, false, false, true, 590);
+    Check(g.Recent(600), "Edit button click");
+    g.Observe(nullptr, false, false, false, false, 610);
+    Check(!g.Recent(615), "lost foreground");
+    for (int scale : {4, 5, 6, 8}) for (int width : {400, 840}) {
+        RECT title{-100, 0, -100 + width * scale / 4, 48 * scale / 4};
+        POINT p{title.right - ((width < 480 ? 92 : 184) + 48) * scale / 4, title.bottom / 2};
+        Check(IsolatedEditHit(title, p, scale / 4.f), "Edit hit target");
+        p.x += 60 * scale / 4;
+        Check(!IsolatedEditHit(title, p, scale / 4.f), "More is not Edit");
+    }
+    puts("PASS Edit shortcut, title click, compact and normal DPI, focus and stale input");
+}
 LRESULT CALLBACK Receive(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg != WM_COPYDATA) return DefWindowProcW(hwnd, msg, w, l);
     auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
@@ -162,6 +194,7 @@ void Exercise(const std::wstring& dir) {
     Key(canvas, VK_RIGHT);
     doc = Isolated();
     puts("PASS both directions, canvas wheel, stale answer ignored");
+    // A synthetic renderer message by itself must never authorize a process launch.
     for (int approve = 0; approve < 2; ++approve) {
         Key(doc, 'E');
         HWND dialog{};
@@ -185,7 +218,7 @@ void Exercise(const std::wstring& dir) {
     PostMessageW(editor, WM_CLOSE, 0, 0);
     Check(wcsstr(name, L"sample.pdf") != nullptr, "wrong document title");
     Await([&] { return !IsWindow(editor); }, "editor close");
-    puts("PASS trusted cancel, re-open and original PDF editor");
+    puts("PASS unverified intent, trusted cancel, re-open and original PDF editor");
     Show({pdf}, 0);
     Delay(20);
     Show({image}, 0);
@@ -193,6 +226,18 @@ void Exercise(const std::wstring& dir) {
     Delay(400);
     Check(!Visible(L"PlutoHost", true), "stale isolated window");
     puts("PASS obsolete renderer cancelled");
+    // A different file under the same name must never inherit the handoff.
+    const auto swap = dir + L"\\changed.pdf", saved = dir + L"\\seen.pdf";
+    Check(CopyFileW(pdf.c_str(), swap.c_str(), TRUE), "copy marked PDF");
+    Show({swap}, 0);
+    doc = Isolated();
+    Check(MoveFileW(swap.c_str(), saved.c_str()) && CopyFileW(pdf.c_str(), swap.c_str(), TRUE), "swap marked file");
+    Key(doc, 'E');
+    Await([] { return !error.empty(); }, "no change warning");
+    Check(!Visible(L"PlutoQuickEdit", true) && !Visible(L"PlutoDialog", false), "changed file reached edit");
+    Check(error.find(L"original file changed") != std::wstring::npos, "wrong change warning");
+    error.clear();
+    puts("PASS identical bytes under a replacement file identity blocked");
 }
 }
 int wmain(int argc, wchar_t** argv) {
@@ -217,6 +262,7 @@ int wmain(int argc, wchar_t** argv) {
     CloseHandle(pi.hThread);
     int code = 0;
     try {
+        CheckEditGesture(sink);
         Await([] { return worker && preview; }, "worker hello");
         if (argc >= 4 && (!wcscmp(argv[3], L"--measure") || !wcscmp(argv[3], L"--extended")))
             Measure(argv[2], argc == 5 ? _wtoi(argv[4]) : 5, !wcscmp(argv[3], L"--extended"));

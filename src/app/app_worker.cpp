@@ -100,8 +100,8 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         if (current && !request->sequence && (result == kEdit ||
             (result == kSequence && LooksLikeFrame(request->path)))) {
-            // A renderer exit code is untrusted. Only a fresh decision in
-            // this process may open an original or expand the file set.
+            // Use the coordinator's own evidence of an explicit Edit gesture.
+            // An exit code alone still needs confirmation, as does adding files.
             const bool edit = result == kEdit;
             ui::DialogOptions d;
             d.title = edit ? L"Open in Quick Edit?" : L"Play this image sequence?";
@@ -110,7 +110,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                           : L"Pluto will load matching numbered frames from the same folder.";
             d.buttons = {edit ? L"Open in Quick Edit" : L"Play sequence", L"Cancel"};
             d.primary = d.cancel = 1;
-            bool allow = ui::ShowDialog(d) == 0;
+            bool allow = (edit && request->verifiedEdit) || ui::ShowDialog(d) == 0;
             // The modal loop may have processed a new selection or a hide.
             if (g_isolated != request || request->cancelled) return 0;
             if (!allow) {
@@ -132,6 +132,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (result) {
             LogError(L"Isolated preview unavailable (%lu)", result);
             if (g_host->onNotice) g_host->onNotice(L"Couldn't preview this file",
+                result == ERROR_FILE_INVALID ? L"The original file changed. Preview it again before editing." :
                 result == ERROR_NOT_CAPABLE && request->sequence ? L"These frames need an external converter. Try a PNG, JPEG, BMP, TIFF or WebP sequence." :
                 result == ERROR_FILE_TOO_LARGE && request->sequence ? L"Choose a sequence of up to 10,000 frames and 1 GB in total." :
                 result == ERROR_FILE_TOO_LARGE ? L"The preview exceeds the 1 GB limit." :

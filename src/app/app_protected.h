@@ -14,6 +14,7 @@ constexpr UINT kOpened = WM_APP + 240;
 constexpr DWORD kPrevious = 0x504c0101, kNext = 0x504c0102, kEdit = 0x504c0103, kSequence = 0x504c0104;
 struct Request {
     std::atomic<bool> cancelled{};
+    bool verifiedEdit{};  // Written by the supervisor before publishing result.
     DWORD generation{};
     HWND receiver{};
     bool passive{}, test{}, sequence{};
