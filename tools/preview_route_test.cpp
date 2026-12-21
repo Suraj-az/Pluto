@@ -3,10 +3,13 @@
 // Run from tools/test-preview-routing.ps1 with a disposable build and fixtures.
 #include "app/app_ipc.h"
 #include <tlhelp32.h>
+#include <psapi.h>
+#include <chrono>
 #include <cstdio>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace glimpse;
 namespace {
@@ -94,18 +97,41 @@ void Show(std::vector<std::wstring> paths, int index, bool update = false) {
     moved.clear();
     Check(ipc::Send(worker, ipc::kShow, ipc::EncodeShow(msg)), "show selection");
 }
-void Measure(const std::wstring& dir) {
-    // Time an already-running worker from selection to the first visible
-    // preview window. This is not a measurement of decoder readiness.
-    for (auto name : {L"sample.pdf", L"h264.mp4"}) {
-        for (int i = 0; i != 5; ++i) {
-            auto start = GetTickCount64();
+void Measure(const std::wstring& dir, int rounds, bool extended) {
+    // Time the worker and renderer separately. Media content visibility means
+    // provider readiness, not a guarantee that a video frame has been presented.
+    using Clock = std::chrono::steady_clock;
+    std::vector<const wchar_t*> names{L"sample.pdf", L"h264.mp4"};
+    if (extended) names.insert(names.end(), {L"alpha.png", L"code_sample.cpp", L"cube_ascii.fbx"});
+    Check(rounds >= 1 && rounds <= 40, "invalid round count");
+    for (int i = 0; i < rounds; ++i) {
+        for (auto name : names) {
+            const auto start = Clock::now();
+            auto elapsed = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); };
             Show({dir + L"\\" + name}, 0);
             HWND child{};
             Await([&] { return (child = Visible(L"PlutoHost", true)) != nullptr; }, "window timing");
-            printf("%ls %d %llu ms\n", name, i, GetTickCount64() - start);
-            Delay(500);
+            const double shown = elapsed();
+            double content = -1;
+            if (!wcscmp(name, L"h264.mp4")) {
+                Await([&] { return IsWindowVisible(FindWindowExW(child, nullptr, L"PlutoContent", nullptr)); }, "video ready");
+                content = elapsed();
+            }
+            Delay(300);
             Check(IsWindowVisible(child), "preview exited early");
+            DWORD owner{};
+            GetWindowThreadProcessId(child, &owner);
+            HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, owner);
+            PROCESS_MEMORY_COUNTERS_EX mem{};
+            IO_COUNTERS io{};
+            FILETIME created{}, exited{}, kernel{}, user{};
+            bool sampled = process && GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof mem)
+                && GetProcessIoCounters(process, &io) && GetProcessTimes(process, &created, &exited, &kernel, &user);
+            if (process) CloseHandle(process);
+            auto ticks = [](FILETIME t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+            printf("%ls %d request=%u visible_ms=%.1f media_ready_ms=%.1f renderer_mb=%.1f cpu_ms=%.1f read_bytes=%llu\n",
+                   name, i, gen, shown, content, sampled ? mem.PrivateUsage / 1048576. : -1.,
+                   sampled ? (ticks(kernel) + ticks(user)) / 10000. : -1., io.ReadTransferCount);
             Check(ipc::Send(worker, ipc::kHide, &gen, sizeof gen), "hide");
             Await([&] { return !IsWindow(child); }, "renderer shutdown");
             Delay(250);
@@ -170,7 +196,7 @@ void Exercise(const std::wstring& dir) {
 }
 }
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 && argc != 4) return 2;
+    if (argc < 3 || argc > 5) return 2;
     WNDCLASSW wc{};
     wc.lpfnWndProc = Receive;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -192,7 +218,8 @@ int wmain(int argc, wchar_t** argv) {
     int code = 0;
     try {
         Await([] { return worker && preview; }, "worker hello");
-        if (argc == 4 && !wcscmp(argv[3], L"--measure")) Measure(argv[2]);
+        if (argc >= 4 && (!wcscmp(argv[3], L"--measure") || !wcscmp(argv[3], L"--extended")))
+            Measure(argv[2], argc == 5 ? _wtoi(argv[4]) : 5, !wcscmp(argv[3], L"--extended"));
         else Exercise(argv[2]);
     } catch (const std::exception& e) {
         fprintf(stderr, "FAIL %s (notice %ls)\n", e.what(), error.c_str());

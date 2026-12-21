@@ -1,6 +1,7 @@
 // Pluto - hardware detection and the decisions made from it. See hardware.h.
 #include "hardware.h"
 #include "config.h"
+#include "ready.h"
 #include "util.h"
 #include <windows.h>
 #include <dxgi1_6.h>
@@ -50,6 +51,10 @@ int Max3DFps(bool softwareGpu) {
 
 int SequenceThreads(bool wic) {
     unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    // Sample pressure only at playback setup. Never drop frames or restart
+    // decoders midway through playback because a power plan changed.
+    if (MemoryNow().tight) return 1;
+    if (OnConstrainedPower()) hw = std::min(hw, 8u);
     // WIC decodes one frame per thread; each ffmpeg process uses 2 threads itself.
     return wic ? int(std::clamp(hw / 2, 2u, 8u)) : int(std::clamp(hw / 4, 2u, 6u));
 }

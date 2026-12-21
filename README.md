@@ -69,8 +69,8 @@ More in [CONTRIBUTING.md](CONTRIBUTING.md).
 </tr>
 <tr>
 <td width="33%" valign="top"><img src="docs/images/icons/audio.svg" width="22" height="22" alt=""><br><b>Audio</b><br><sub>MP3, WAV, FLAC, AAC, ALAC, Opus, OGG, AIFF, WMA, DSD, DTS, AC-3, TrueHD.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/pdf.svg" width="22" height="22" alt=""><br><b>PDF and Office</b><br><sub>PDF right away. Word, Excel, PowerPoint and OpenDocument text once you switch on Office in Settings &gt; File types.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/code.svg" width="22" height="22" alt=""><br><b>Text and code</b><br><sub>More than 300 types: JSON, XML, Python, C++, shaders, logs, subtitles. Also Markdown and CSV tables.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/icons/pdf.svg" width="22" height="22" alt=""><br><b>PDF and Office</b><br><sub>PDF pages and a built-in reading view for modern Word, Excel, PowerPoint and OpenDocument text files.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/icons/code.svg" width="22" height="22" alt=""><br><b>Text and code</b><br><sub>JSON, XML, Python, C++, shaders, logs, subtitles. Also Markdown and CSV tables.</sub></td>
 </tr>
 <tr>
 <td width="33%" valign="top"><img src="docs/images/icons/archive.svg" width="22" height="22" alt=""><br><b>Archives</b><br><sub>ZIP, 7z, RAR, TAR, GZ, XZ, ZST, ISO, CAB, APK, JAR. Look inside without extracting.</sub></td>
@@ -102,13 +102,13 @@ Other: `mp2`, `mpa`, `amr`, `mpc`, `spx`, `au`, `snd`, `ra`
 Everyday: `jpg`, `jpeg`, `jpe`, `jfif`, `png`, `apng`, `gif`, `bmp`, `dib`, `webp`, `tif`, `tiff`, `ico`, `cur`<br>
 Modern: `heic`, `heif`, `hif`, `avif`, `jxl`, `jxr`, `wdp`, `hdp`, `qoi`<br>
 Vector: `svg`<br>
-Pro / VFX: `exr`, `dpx`, `cin`, `hdr`, `pic`, `tga`, `icb`, `vda`, `vst`, `psd`, `dds`, `sgi`, `rgb`, `rgba`, `bw`, `pfm`, `phm`<br>
+Pro / VFX: `exr`, `dpx`, `cin`, `hdr`, `pic`, `tga`, `icb`, `vda`, `vst`, `psd`, `psb`, `dds`, `sgi`, `rgb`, `rgba`, `bw`, `pfm`, `phm`<br>
 Camera RAW: `cr2`, `cr3`, `crw`, `nef`, `nrw`, `arw`, `srf`, `sr2`, `dng`, `orf`, `rw2`, `raf`, `pef`, `srw`, `x3f`, `3fr`, `erf`, `kdc`, `mos`, `mrw`, `raw`, `rwl`, `iiq`<br>
 JPEG 2000: `jp2`, `j2k`, `j2c`, `jpc`, `jpx`, `jpf`, `jph`<br>
 Classic & scientific: `pcx`, `ras`, `sun`, `im1`, `im8`, `im24`, `im32`, `xwd`, `pbm`, `pgm`, `ppm`, `pnm`, `pam`, `pcd`, `wbmp`, `xbm`, `xpm`, `fits`, `fit`, `fts`
 
 **3D models**<br>
-Blender: `blend`<br>
+Blender: `blend`, `blend1`, `blend2`<br>
 glTF: `gltf`, `glb`<br>
 Autodesk FBX: `fbx`<br>
 Wavefront OBJ: `obj`<br>
@@ -155,13 +155,17 @@ Web fonts: `woff`, `woff2`
 **Folders & shortcuts**<br>
 Shortcuts: `lnk`, `url`
 
-**Office** (off until you switch it on)<br>
+**Office**<br>
+Pluto reads text, tables, worksheets and slide text in modern Word, Excel, PowerPoint and ODT files by default. Right-click a workbook and choose **Worksheet** to switch between the first 128 visible worksheets. Pluto shows up to 500 rows and 40 columns per sheet. A saved Office opt-out is preserved. For original layout, older binary documents, RTF, mail, contacts and other Office formats, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
 Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`<br>
 Excel & spreadsheets: `xlsx`, `xlsm`, `xltx`, `xls`, `xlsb`, `ods`<br>
 PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `potx`, `ppt`, `pps`, `odp`<br>
 Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
 
-Any other file that turns out to be text opens in the text view.
+**Dotfiles**<br>
+`.babelrc` `.bash_profile` `.bashrc` `.clang-format` `.clang-tidy` `.dockerignore` `.editorconfig` `.eslintrc` `.gitattributes` `.gitconfig` `.gitignore` `.gitmodules` `.npmignore` `.npmrc` `.prettierrc` `.profile` `.zshrc`
+
+Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a viewer. Other readable text can open even without a known extension. Some images require Windows codecs, including JPEG XL. Camera RAW can use embedded previews. PSD and PSB show the composite and supported layers. Saved artwork, extracted text and an interactive viewer offer different levels of detail.
 </details>
 
 ## What you can do

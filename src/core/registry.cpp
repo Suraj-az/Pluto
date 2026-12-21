@@ -31,14 +31,62 @@ std::wstring CategoryKey(const wchar_t* category) {
     return k;
 }
 
-bool CategoryOn(const wchar_t* category) { return CfgBool(CategoryKey(category).c_str(), CategoryDefault(category)); }
+static bool isolated = false, isolatedOffice = false;
+void RestrictPreviewCategories(bool officeEnabled) {
+    isolated = true;
+    isolatedOffice = officeEnabled;
+}
+bool CategoryOn(const wchar_t* category) {
+    if (isolated && !wcscmp(category, L"Office")) return isolatedOffice;
+    return CfgBool(CategoryKey(category).c_str(), CategoryDefault(category));
+}
+
+// File length alone also matches perfectly ordinary source files. Read at most
+// one small block of the selected file, never adjacent files or cloud placeholders.
+void ProbeAmbiguousType(FileInfo& f) {
+    if (f.isDir || !ExtIn(f.ext, {L"ts", L"mts", L"tsv"}) || !f.attrs || OnlineOnly(f)) return;
+    HANDLE h = CreateFileW(f.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_NO_RECALL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    BYTE b[4096];
+    DWORD n = 0;
+    bool ok = GetFileType(h) == FILE_TYPE_DISK && ReadFile(h, b, sizeof b, &n, nullptr);
+    CloseHandle(h);
+    if (!ok) return;
+    // Check text first. Source lines padded to a packet stride can also start
+    // with 'G' (0x47), so sync bytes alone do not prove a stream.
+    bool printable = true;
+    for (DWORD i = 0; i < n; ++i) {
+        if (b[i] < 32 && b[i] != '\r' && b[i] != '\n' && b[i] != '\t' && b[i] != '\f') {
+            printable = false;
+            break;
+        }
+    }
+    if (printable || (n >= 2 && ((b[0] == 0xff && b[1] == 0xfe) || (b[0] == 0xfe && b[1] == 0xff)))) {
+        f.content = FileInfo::Content::Text;
+        return;
+    }
+    // Check three packet headers, including the adaptation-field control.
+    for (DWORD stride : {188u, 192u, 204u}) {
+        for (DWORD i = 0; i < stride && i + 2 * stride + 3 < n; ++i) {
+            auto header = [&](DWORD j) { return b[j] == 0x47 && (b[j + 3] & 0x30); };
+            if (header(i) && header(i + stride) && header(i + 2 * stride)) {
+                f.content = FileInfo::Content::Transport;
+                return;
+            }
+        }
+    }
+}
+
+static bool OfficeFile(const FileInfo& f) {
+    return !f.isDir && ExtIn(f.ext, {
+        L"docx", L"docm", L"dotx", L"dotm", L"doc", L"dot", L"rtf", L"odt",
+        L"xlsx", L"xlsm", L"xltx", L"xls", L"xlsb", L"ods", L"pptx", L"pptm",
+        L"ppsx", L"potx", L"ppt", L"pps", L"odp", L"msg", L"eml", L"vcf", L"contact", L"pub", L"vsd", L"vsdx"});
+}
 
 const wchar_t* SwitchedOff(const FileInfo& f) {
-    // Pluto reads only some of these itself; the others open through the app that owns them (see the Guide's Office page).
-    if (!f.isDir && !CategoryOn(L"Office") &&
-        ExtIn(f.ext, {L"docx", L"docm", L"dotx", L"dotm", L"doc", L"dot", L"rtf", L"odt", L"xlsx", L"xlsm", L"xltx", L"xls", L"xlsb", L"ods",
-                      L"pptx", L"pptm", L"ppsx", L"potx", L"ppt", L"pps", L"odp", L"msg", L"eml", L"vcf", L"contact", L"pub", L"vsd", L"vsdx"}))
-        return L"Office";
+    if (OfficeFile(f) && !CategoryOn(L"Office")) return L"Office";
     for (auto& d : All())
         if (d.category && d.priority != kPrioSniff && !CategoryOn(d.category) && d.match && d.match(f)) return d.category;
     return nullptr;
@@ -47,11 +95,13 @@ const wchar_t* SwitchedOff(const FileInfo& f) {
 std::vector<const PreviewerDesc*> FindPreviewers(const FileInfo& f, bool metadataOnly) {
     std::vector<const PreviewerDesc*> out;
     const bool off = SwitchedOff(f) != nullptr;
+    const bool nativeOnly = OfficeFile(f) && !CfgBool(L"office.handlers", false);
     for (auto& d : All()) {
         if (metadataOnly && wcscmp(d.name, L"core.info") && wcscmp(d.name, L"files.info")) continue;
         // Settings > File types can switch a category off: it then falls through to the info card.
         if (d.category && !CategoryOn(d.category)) continue;
-        if (off && (d.priority == kPrioHandler || d.priority == kPrioSniff)) continue;
+        if (isolated && d.priority == kPrioHandler) continue;
+        if ((off || nativeOnly) && (d.priority == kPrioHandler || d.priority == kPrioSniff)) continue;
         if (d.match && d.match(f)) out.push_back(&d);
     }
     std::stable_sort(out.begin(), out.end(),

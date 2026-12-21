@@ -1196,7 +1196,7 @@ private:
     std::vector<Drawn> drawn_;
 };
 
-bool MatchCsv(const FileInfo& f) { return !f.isDir && (f.ext == L"csv" || f.ext == L"tsv" || f.ext == L"tab"); }
+bool MatchCsv(const FileInfo& f) { return f.content != FileInfo::Content::Transport && !f.isDir && (f.ext == L"csv" || f.ext == L"tsv" || f.ext == L"tab"); }
 
 } // namespace
 

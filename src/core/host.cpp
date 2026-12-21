@@ -43,8 +43,8 @@ constexpr int kIdleTrimMs = 15000;   // default; Settings > Performance "trim_de
 constexpr float kTitleDip = 48.f;   // Windows' tall title bar: room for standard controls
 constexpr float kInsetDip = 5.f;
 constexpr int kShowWaitMs = 80;
-// a cached shell thumbnail is only shown if it is in hand ~60 ms after the file opened and the previewer isn't
-// ready by then. Anything later (or an icon) would just flash between the plain background and the real preview.
+// Wait briefly before displaying a cached thumbnail. Most simple previews
+// will be ready by then and never need an intermediate frame.
 constexpr UINT kThumbDecideMs = 60;
 constexpr UINT kLoadingTextMs = 400;   // "Loading…" only for slow files; nothing before that
 constexpr float kOpenChevronDip = 26.f;   // dropdown half of the Open split button
@@ -862,6 +862,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             return;
         }
         MakeFileInfo(path, initial);
+        if (!grid && gen == selectionGen_) ProbeAmbiguousType(initial);
         Post([this, gen, f = std::move(initial), grid, deferPreviewer]() mutable {
             if (gen != selectionGen_) return;
             selectionPending_ = false;
@@ -936,24 +937,30 @@ void PreviewHost::StartCandidate() {
 
 void PreviewHost::FetchPlaceholder() {
     // never an icon (the generic file-type icon flashing before every preview while arrowing is what users
-    // noticed). Only a real thumbnail from the shell's cache, and only if it is here within kThumbDecideMs and the
-    // previewer isn't ready by then; otherwise the plain background stays until the real content is ready.
+    // noticed). A delayed cache hit is still useful for a slow model or photo.
+    // Never show it over final content or after changing the selection.
     KillTimer(hwnd_, TIMER_THUMB);
     phWic_.Reset(); phBmp_.Reset();
     phDecided_ = phShow_ = false;
     UINT gen = ++thumbGen_;
-    if (file_.isDir || file_.path.empty()) { phDecided_ = true; return; }
+    if (file_.isDir || file_.path.empty() || OnlineOnly(file_) || (file_.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        phDecided_ = true;
+        return;
+    }
     std::wstring path = file_.path;
     int px = int(512 * scale_);
     sta_.Push([this, gen, path, px] {
-        if (gen != thumbGen_) return;
+        if (gen != thumbGen_ || MemoryNow().tight || path.size() < 3 || path[1] != L':' ||
+            GetDriveTypeW(path.substr(0, 3).c_str()) != DRIVE_FIXED) return;
         ComPtr<IWICBitmap> bmp;
         // INCACHEONLY: never run a thumbnail extractor here - the real previewer is doing the heavy work.
         HRESULT hr = GetShellImage(path, px, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY | SIIGBF_BIGGERSIZEOK, &bmp);
         if (FAILED(hr) || gen != thumbGen_) return;
         Post([this, gen, bmp] {
-            if (gen != thumbGen_ || phDecided_) return;   // too late: drop it
-            phWic_ = bmp; phBmp_.Reset();
+            if (gen != thumbGen_ || CurrentReady() || !IsVisible()) return;
+            phWic_ = bmp;
+            phBmp_.Reset();
+            if (phDecided_) { phShow_ = true; Invalidate(); }
         });
     });
     SetTimer(hwnd_, TIMER_THUMB, kThumbDecideMs, nullptr);
@@ -1029,8 +1036,31 @@ void PreviewHost::Navigate(int delta, bool repeat) {
     if (items_.size() < 2) return;
     int ni = std::clamp(index_ + delta, 0, (int)items_.size() - 1);
     if (ni == index_) return;
+    // Keep key repeat on the host if the old viewer destroys its focused
+    // child window. A selection following Explorer must never take focus.
+    if (GetForegroundWindow() == hwnd_ && IsChild(hwnd_, GetFocus())) SetFocus(hwnd_);
     index_ = ni;
     OpenCurrent(repeat);
+    // Trial only. Use just the extension already present in the selection.
+    // No attribute reads, decoding or access to a neighboring file. Do not
+    // speculate in ordinary builds until a latency win has been demonstrated.
+    const int ahead = ni + delta;
+    if (testMode_ && !repeat && ahead >= 0 && ahead < int(items_.size()) &&
+        !readOnlyPreview && _wgetenv(L"PLUTO_TEST_WARM_ASSOC")) {
+        const auto& next = items_[ahead];
+        const auto dot = next.find_last_of(L".\\/");
+        if (next.size() > 3 && next[1] == L':' && dot != std::wstring::npos &&
+            next[dot] == L'.' && next.size() - dot <= 16) {
+            const UINT gen = selectionGen_;
+            AssocQueue().Push([this, gen, root = next.substr(0, 3), ext = ToLower(next.substr(dot + 1))] {
+                if (gen != selectionGen_ || !MemoryNow().roomy || OnConstrainedPower() ||
+                    GetDriveTypeW(root.c_str()) != DRIVE_FIXED) return;
+                FileInfo hint;
+                hint.ext = ext;
+                if (gen == selectionGen_) FriendlyAppFor(hint);
+            });
+        }
+    }
     // Not inside a grid session: selecting one file in Explorer would throw away the user's multi-selection.
     if (onNavigate && subStack_.empty() && grid_.empty()) onNavigate(explorer_, CurrentPath());
 }
@@ -2371,7 +2401,12 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         if (w == TIMER_SHOW) { ShowNow(); return 0; }
         if (w == TIMER_PREV) { if (cur_) { try { cur_->OnTimer(); } catch (...) {} } return 0; }
         if (w == TIMER_LOADING) { KillTimer(h, TIMER_LOADING); Invalidate(); return 0; }
-        if (w == TIMER_NAV) { StartCandidate(); return 0; }
+        if (w == TIMER_NAV) {
+            // Killing a timer does not remove an already queued WM_TIMER.
+            if (!selectionPending_ && !cur_ && IsVisible()) StartCandidate();
+            else KillTimer(h, TIMER_NAV);
+            return 0;
+        }
         if (w == TIMER_INFO) { KillTimer(h, TIMER_INFO); RebuildInfo(); return 0; }
         if (w == TIMER_THUMB) {
             KillTimer(h, TIMER_THUMB);

@@ -1,4 +1,4 @@
-// Office fallback (no preview handler installed): text-only reading view of docx / xlsx / pptx /
+// Native Office reader: text-only reading view of docx / xlsx / pptx /
 // odt, extracted with the native zip reader and a tiny XML tag scanner.
 #include "fil_common.h"
 #include "fil_zip.h"
@@ -132,6 +132,8 @@ struct Doc {
     std::vector<Block> blocks;
     std::vector<Table> tables;
     std::wstring status;
+    std::vector<std::wstring> sheets;
+    size_t sheet = 0;
     size_t chars = 0;
     bool truncated = false;
     std::vector<InfoSection> info;   // document properties (fil::ReadOfficeInfo)
@@ -260,7 +262,11 @@ void ParseDocx(zip::Archive& z, Doc& d) {
 int ColIndex(const std::string& ref, int& row) {
     int col = 0;
     size_t i = 0;
-    while (i < ref.size() && isalpha((unsigned char)ref[i])) { col = col * 26 + (toupper((unsigned char)ref[i]) - 'A' + 1); ++i; }
+    while (i < ref.size() && isalpha((unsigned char)ref[i])) {
+        col = col * 26 + (toupper((unsigned char)ref[i]) - 'A' + 1);
+        if (col > kMaxCols) return kMaxCols;
+        ++i;
+    }
     row = atoi(ref.c_str() + i);
     return col - 1;
 }
@@ -272,7 +278,7 @@ std::wstring ColName(size_t c) {
     return s;
 }
 
-void ParseXlsx(zip::Archive& z, Doc& d) {
+void ParseXlsx(zip::Archive& z, Doc& d, size_t selected) {
     std::vector<std::string> shared;
     std::string xml;
     if (ReadPart(z, L"xl/sharedStrings.xml", xml)) {
@@ -301,11 +307,22 @@ void ParseXlsx(zip::Archive& z, Doc& d) {
         std::string_view text;
         int k;
         while ((k = x.Next(t, text)) != 0)
-            if (k == 1 && !t.close && t.qname == "sheet")
-                sheets.push_back({Attr(t.attrs, "name"), Lookup(rels, Attr(t.attrs, "r:id"))});
+            if (k == 1 && !t.close && t.qname == "sheet") {
+                auto state = Attr(t.attrs, "state");
+                if (state == "hidden" || state == "veryHidden") continue;
+                auto part = Lookup(rels, Attr(t.attrs, "r:id"));
+                if (part.empty() || !part.starts_with(L"xl/worksheets/")) continue;
+                if (sheets.size() == 128) { d.truncated = true; break; }
+                sheets.push_back({Attr(t.attrs, "name"), std::move(part)});
+            }
+    } else sheets.emplace_back("Sheet1", L"xl/worksheets/sheet1.xml");
+    if (selected >= sheets.size() || !ReadPart(z, sheets[selected].second, xml)) return;
+    // Decompress only the chosen worksheet. Large workbooks stay bounded.
+    d.sheet = selected;
+    for (const auto& sheet : sheets) {
+        auto name = Utf8ToWide(sheet.first.c_str(), std::min<size_t>(sheet.first.size(), 256));
+        d.sheets.push_back(name.empty() ? Format(L"Sheet %zu", d.sheets.size() + 1) : std::move(name));
     }
-    if (sheets.empty() || sheets[0].second.empty()) sheets.insert(sheets.begin(), {"Sheet1", L"xl/worksheets/sheet1.xml"});
-    if (!ReadPart(z, sheets[0].second, xml)) return;
 
     Table tb;
     tb.sheet = true;
@@ -357,14 +374,10 @@ void ParseXlsx(zip::Archive& z, Doc& d) {
         }
     }
     for (auto& r : grid) tb.cols = std::max(tb.cols, r.size());
-    std::wstring name = Utf8ToWide(sheets[0].first.c_str(), sheets[0].first.size());
-    d.Add(Block::Heading, sheets[0].first.empty() ? std::string("Sheet 1") : sheets[0].first);
-    if (sheets.size() > 1) {
-        std::string others = "Other sheets: ";
-        for (size_t i = 1; i < sheets.size() && i < 12; ++i) others += (i > 1 ? ", " : "") + sheets[i].first;
-        if (sheets.size() > 12) others += ", …";
-        d.Add(Block::Label, others);
-    }
+    const auto& name = d.sheets[selected];
+    d.Add(Block::Heading, sheets[selected].first.empty() ? "Sheet " + std::to_string(selected + 1)
+                                                        : sheets[selected].first.substr(0, 256));
+    if (sheets.size() > 1) d.Add(Block::Label, "Right-click and choose Worksheet to switch sheets.");
     size_t nrows = grid.size();
     tb.rows = std::move(grid);
     if (tb.rows.empty()) d.Add(Block::Para, "This sheet is empty.");
@@ -487,11 +500,16 @@ public:
         float s = host.Scale();
         bool wide = ExtIn(f.ext, {L"xlsx", L"xlsm", L"pptx", L"pptm", L"ppsx"});
         host.SetContentSize(int((wide ? 1040 : 900) * s), int((wide ? 760 : 1000) * s));
+        file_ = f;
+        LoadSheet(0, true);
+    }
+
+    void LoadSheet(size_t sheet, bool first) {
+        loading_ = true;
         auto doc = std::make_shared<Doc>();
         auto err = std::make_shared<std::wstring>();
-        FileInfo fi = f;
         Async(
-            [doc, err, fi] {
+            [doc, err, fi = file_, sheet] {
                 zip::Archive z;
                 if (!z.Open(fi.path, 100000, err.get())) return;
                 const std::wstring& e = fi.ext;
@@ -499,7 +517,7 @@ public:
                     ParseDocx(z, *doc);
                     doc->status = L"Word document";
                 } else if (ExtIn(e, {L"xlsx", L"xlsm", L"xltx"})) {
-                    ParseXlsx(z, *doc);
+                    ParseXlsx(z, *doc, sheet);
                 } else if (ExtIn(e, {L"pptx", L"pptm", L"ppsx", L"potx"})) {
                     ParsePptx(z, *doc);
                 } else {
@@ -509,11 +527,22 @@ public:
                 if (doc->blocks.empty() && doc->tables.empty()) *err = L"no text found in document";
                 else doc->info = fil::ReadOfficeInfo(fi.path);   // properties for the info panel (two small parts)
             },
-            [this, doc, err] {
-                if (doc->blocks.empty()) { host.Fail(err->empty() ? L"not an Office document" : *err); return; }
+            [this, doc, err, first] {
+                loading_ = false;
+                if (doc->blocks.empty()) {
+                    if (first) host.Fail(err->empty() ? L"not an Office document" : *err);
+                    else host.SetStatus(L"Could not read that worksheet");
+                    return;
+                }
+                lay_.clear();
+                layoutW_ = -1;
+                scroll_.y = 0;
+                dragging_ = false;
+                anchor_ = focus_ = {};
                 doc_ = std::move(*doc);
                 host.SetStatus(doc_.status + L"  ·  text only" + (doc_.truncated ? L" (truncated)" : L""));
-                SetReady();
+                if (first) SetReady();
+                else host.Invalidate();
             });
     }
 
@@ -603,14 +632,24 @@ public:
         if (scroll_.Key(vk, ctrl)) { host.Invalidate(); return true; }
         return false;
     }
-    enum : UINT { kMiCopy = 1, kMiSelectAll };
+    enum : UINT { kMiCopy = 1, kMiSelectAll, kSheet = 100 };
     void BuildMenu(Menu& m) override {
+        if (doc_.sheets.size() > 1) {
+            auto& sub = m.Sub(L"Worksheet", !loading_);
+            for (UINT i = 0; i < doc_.sheets.size(); ++i)
+                sub.Radio(kSheet + i, doc_.sheets[i], i == doc_.sheet);
+            m.Separator();
+        }
         m.Add(kMiCopy, L"Copy", L"Ctrl+C", HasSelection());
         m.Add(kMiSelectAll, L"Select all", L"Ctrl+A");
     }
     void OnMenu(UINT id) override {
         if (id == kMiCopy) CopySelection();
         else if (id == kMiSelectAll) SelectAll();
+        else if (!loading_ && id >= kSheet && id - kSheet < doc_.sheets.size() && id - kSheet != doc_.sheet) {
+            host.SetStatus(L"Loading worksheet...");
+            LoadSheet(id - kSheet, false);
+        }
     }
     void OnDeviceLost() override { ui_.DropDevice(); }
     void Close() override {
@@ -844,6 +883,8 @@ private:
     }
 
     Doc doc_;
+    FileInfo file_;
+    bool loading_ = false;
     std::vector<Laid> lay_;
     float layoutW_ = -1, contentH_ = 0;
     ComPtr<IDWriteTextFormat> fTitle_, fH1_, fH2_, fLabel_, fBody_, fCell_, fCellNum_, fHead_;
@@ -1001,8 +1042,8 @@ void RegisterOfficePreviewer() {
                     [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<OfficePreviewer>(h); }};
     d.category = L"Office";
     d.exts = L"docx docm dotx dotm xlsx xlsm xltx pptx pptm ppsx potx odt";
-    d.about = L"Word, Excel, PowerPoint and OpenDocument text files as a clean reading view when no Office preview "
-              L"handler is installed (or it fails): headings, paragraphs, tables, every worksheet as a grid and every "
+    d.about = L"Pluto reads modern Word, Excel, PowerPoint and OpenDocument text files directly. "
+              L"See headings, paragraphs, tables, worksheets as grids and each "
               L"slide's text, extracted natively from the file - nothing is launched. Drag to select text, double-click "
               L"a word, Ctrl+C or right-click to copy.";
     AddPreviewer(d);

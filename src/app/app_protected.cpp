@@ -99,7 +99,9 @@ struct Staging {
         if (doc) LocalFree(doc);
         if (!out.valid()) return GetLastError();
         created.push_back(dest);
-        std::vector<BYTE> data(256 * 1024);
+        // Tiny documents and individual sequence frames need only a small buffer.
+        // Larger sequential transfers amortize system calls without buffering the file.
+        std::vector<BYTE> data(size_t(std::min<LONGLONG>(sz.QuadPart, document ? 256 * 1024 : 1024 * 1024)));
         for (auto left = sz.QuadPart; left > 0;) {
             if (r->cancelled.load()) return ERROR_CANCELLED;
             DWORD got = 0, done = 0;
@@ -114,7 +116,7 @@ struct Staging {
 };
 
 // One worker thread services isolated requests serially. Keep at most
-// one temporary copy of a bundled engine on it. Never cache a document,
+// one pinned copy per engine (PDF and media). Never cache a document,
 // reuse a profile or change the ACL of anything in the installation.
 // The file stays open without write/delete sharing. Only a fresh package
 // SID and the owner/SYSTEM can read this copy on the next launch.
@@ -225,6 +227,7 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     }
     // The isolated registry view cannot reliably read HKCU\\...\\DWM.
     // Supply just the current caption colour, never the parent environment.
+    if (!CategoryOn(L"Office")) env += std::wstring(L"PLUTO_OFFICE_OFF=1") + L'\0';
     if (!stage.engineDir.empty()) env += L"PLUTO_ENGINE_ROOT=" + stage.engineDir + L'\0';
     UINT32 accent = 0;
     if (ui::AccentTitleBars(&accent)) env += Format(L"PLUTO_CAPTION_RGB=%06X", accent) + L'\0';
@@ -328,16 +331,29 @@ DWORD Run(const Active& r) {
     if (err) return err;
     const auto kind = qa::KindOfName(name.c_str());
     const auto ext = ToLower(name.substr(name.find_last_of(L'.') + 1));
+    bool video = kind == qa::kVideo;
+    if (ExtIn(ext, {L"ts", L"mts", L"tsv"})) {
+        // The extension alone misclassifies marked source files and recorder
+        // streams. Inspect only the immutable snapshot on this worker thread.
+        FileInfo file{};
+        if (MakeFileInfo(stage.input, file)) {
+            ProbeAmbiguousType(file);
+            if (file.content != FileInfo::Content::Unknown)
+                video = file.content == FileInfo::Content::Transport;
+        }
+    }
     const wchar_t* lib = kind == qa::kPdf ? L"pdfium.dll" :
-        kind == qa::kAudio || kind == qa::kVideo || ext == L"exr" || ext == L"dpx" || ext == L"hdr"
+        kind == qa::kAudio || video || ext == L"exr" || ext == L"dpx" || ext == L"hdr"
         ? L"libmpv-2.dll" : nullptr;
     if (lib && !r->sequence) {
         Handle file(CreateFileW((ExeDir() + L"\\" + lib).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                                 nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         if (!file.valid()) return GetLastError();
         if (r->receiver) {
-            static thread_local EngineSlot slot;
-            err = slot.Prepare(stage, file.h, lib, r);
+            // Alternating PDFs and movies must not recopy the large media DLL
+            // every time. Each slot still validates identity and resets both ACLs.
+            static thread_local EngineSlot pdf, media;
+            err = (kind == qa::kPdf ? pdf : media).Prepare(stage, file.h, lib, r);
         } else err = stage.Copy(file.h, stage.dir + L"\\" + lib, r, false);
         if (err) return err;
     }
@@ -365,6 +381,7 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     DWORD count = GetEnvironmentVariableW(L"PLUTO_ENGINE_ROOT", engine, _countof(engine));
     if (count >= _countof(engine)) return ERROR_BAD_PATHNAME;
     SetIsolatedEngineDir(count ? engine : dir);
+    RestrictPreviewCategories(!GetEnvironmentVariableW(L"PLUTO_OFFICE_OFF", nullptr, 0));
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
     static PreviewHost host;

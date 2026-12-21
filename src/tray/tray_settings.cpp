@@ -673,6 +673,11 @@ private:
             b.Toggle(c.icon, c.name, desc, CategoryOn(c.name.c_str()), [key](bool on) { SetBool(key.c_str(), on); });
         }
         b.Section(L"Related");
+        if (CategoryOn(L"Office")) {
+            b.Toggle(0xE8A5, L"Use installed Office preview handlers",
+                     L"Prefer another app's layout when available. Needed for older Office files, email and RTF.",
+                     CfgBool(L"office.handlers", false), [](bool on) { SetBool(L"office.handlers", on); });
+        }
         b.Link(0xE8A5, L"See every supported extension", L"The Guide lists the exact extensions and codecs per category",
                [] { detail::OpenGuidePage(detail::GuideSupportedFilesPage()); });
     }

@@ -989,15 +989,19 @@ static void UpdateFormatTests() {
     BCryptCloseAlgorithmProvider(alg, 0);
 }
 
-// Office is off until someone turns it on; then neither Windows' preview handlers nor the text check take such a file.
+// Native Office reading is independent of installed handlers.
 static void OfficeDefaultTests(AppWindow* s) {
     const auto cats = detail::FileCategories();
     Check(!cats.empty() && cats.back().name == L"Office", "File types: Office comes last");
     bool rest = true;
     for (auto& c : cats) if (c.name != L"Office") rest &= CategoryOn(c.name.c_str());
-    Check(!CategoryOn(L"Office") && rest, "File types: only Office starts switched off");
+    Check(CategoryOn(L"Office") && rest, "File types: native Office starts enabled");
     auto file = [](const wchar_t* ext) { FileInfo f; f.name = std::wstring(L"a.") + ext; f.path = L"C:\\" + f.name; f.ext = ext; f.attrs = FILE_ATTRIBUTE_NORMAL; f.size = 1000; return f; };
     auto names = [](const FileInfo& f) { std::wstring n; for (auto* d : FindPreviewers(f)) n += std::wstring(d->name) + L" "; return n; };
+    Check(names(file(L"docx")).find(L"files.office") == 0 && names(file(L"docx")).find(L"files.handler") == std::wstring::npos,
+          "Native reading does not invoke installed handlers by default");
+    s->Select(detail::kSetTypes); Pump(60);
+    s->TestClick(L"Office"); Pump(60);
     for (auto* e : {L"docx", L"doc", L"rtf", L"xlsx", L"xls", L"pptx", L"odt", L"eml"}) {
         const std::wstring n = names(file(e));
         Check(n.find(L"files.office") == std::wstring::npos && n.find(L"files.handler") == std::wstring::npos && n.find(L"docs.") == std::wstring::npos &&
@@ -1007,8 +1011,7 @@ static void OfficeDefaultTests(AppWindow* s) {
     s->Select(detail::kSetTypes); Pump(60);
     s->TestClick(L"Office"); Pump(60);
     Check(CategoryOn(L"Office") && names(file(L"docx")).find(L"files.office") != std::wstring::npos, "Office on: documents are previewed");
-    s->TestClick(L"Office"); Pump(60);
-    Check(!CategoryOn(L"Office"), "Office can be switched off again");
+    Check(!CfgBool(L"office.handlers", false), "Toggling Office does not enable external handlers");
 }
 
 static int SelfTest() {

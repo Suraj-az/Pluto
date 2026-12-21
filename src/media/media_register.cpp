@@ -10,6 +10,7 @@ namespace {
 
 bool MatchVideo(const FileInfo& f) {
     if (f.isDir || f.ext.empty()) return false;
+    if (f.content != FileInfo::Content::Unknown) return f.content == FileInfo::Content::Transport;
     if (f.ext == L"ts") {
         // .ts is also TypeScript. MPEG-TS is a sequence of 188-byte packets (192 for M2TS-style);
         // a source file almost never has such a size, and real recordings are big.
@@ -59,8 +60,8 @@ void RegisterMediaPreviewers() {
                   L"(incl. iPhone 10-bit HDR), AV1, VP8/VP9, ProRes 422/4444 (with alpha), DNxHD/DNxHR, CineForm, MPEG-1/2/4, "
                   L"VC-1/WMV, Motion JPEG, QuickTime Animation, DV, HAP, FFV1 and more. Native control bar: play/pause, "
                   L"seek with live scrubbing, ±10 s, volume, speed, loop, audio track and subtitle selection (embedded "
-                  L"and side-by-side .srt/.ass), copy or save the current frame. .ts is only claimed when the file size looks "
-                  L"like MPEG-TS (so TypeScript sources open as text)."});
+                  L"and side-by-side .srt/.ass), copy or save the current frame. Pluto checks TS, MTS and TSV files "
+                  L"for video packets so source code and tables open in the right viewer."});
     AddPreviewer({L"media.audio", kPrioMedia, MatchAudio, CreateAv, L"Audio",
                   L"mp3 wav wave flac aac m4a m4b m4r ogg oga opus wma aif aiff aifc alac ape wv mka ac3 eac3 dts caf au "
                   L"snd tta dsf dff amr mpc spx mp2 mpa weba ra w64 rf64 thd mlp",

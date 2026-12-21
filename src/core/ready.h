@@ -36,7 +36,11 @@ inline MemoryState MemoryNow() {
     s.roomy = m.ullAvailPhys > std::max<DWORDLONG>(2 * GB, m.ullTotalPhys / 8) && m.ullAvailPageFile > 4 * GB;
     return s;
 }
-// Keep things loaded right now?
+// Query only while there is pending background work. No idle polling.
+inline bool OnConstrainedPower() {
+    SYSTEM_POWER_STATUS power{};
+    return GetSystemPowerStatus(&power) && (!power.ACLineStatus || power.SystemStatusFlag == 1);
+}
 inline bool KeepReady() {
     switch (ReadyMode()) {
     case Ready::Always: return true;

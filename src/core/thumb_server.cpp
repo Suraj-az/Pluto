@@ -65,6 +65,7 @@ bool CpuBusy() {
     static std::mutex mx;
     static ULONGLONG at = 0, idle0 = 0, all0 = 0;
     static bool busy = false;
+    static ULONGLONG relaxAfter = 0;
     std::lock_guard<std::mutex> l(mx);
     ULONGLONG now = GetTickCount64();
     if (now - at < 250) return busy;
@@ -72,7 +73,11 @@ bool CpuBusy() {
     if (!GetSystemTimes(&i, &k, &u)) return busy;
     auto n = [](const FILETIME& f) { return ULONGLONG(f.dwHighDateTime) << 32 | f.dwLowDateTime; };
     const ULONGLONG idle = n(i), all = n(k) + n(u);   // kernel time includes idle
-    if (at && all > all0) busy = double(idle - idle0) / double(all - all0) < 0.08;
+    if (at && all > all0) {
+        const double spare = double(idle - idle0) / double(all - all0);
+        if (spare < .08) { busy = true; relaxAfter = now + 1500; }
+        else if (spare > .16 && now >= relaxAfter) busy = false;
+    }
     at = now; idle0 = idle; all0 = all;
     return busy;
 }
@@ -156,8 +161,23 @@ private:
     int Limit(int lane) const {
         // Space comes first: nothing new starts while a preview opens (that takes a moment; longer ones don't hold up the folder).
         if (auto* p = PreviewOpening(ExeDir())) if (LONG64 at = *p; at && LONG64(GetTickCount64()) - at < kYieldMs) return 0;
-        if (MemoryNow().tight) return 1;
-        return CpuBusy() ? std::min(2, most_[lane]) : most_[lane];
+        // Per-lane caps still allow every decoder to start simultaneously.
+        // Budget local work together, keeping a stalled share independent.
+        bool tight = MemoryNow().tight;
+        if (lane == Remote) return tight ? 1 : most_[Remote];
+        if (tight || CpuBusy() || OnConstrainedPower()) {
+            const auto local = lanes_[Quick].since.size() + lanes_[Heavy].since.size() + lanes_[Helper].since.size();
+            if (local >= (tight ? 1u : 2u)) return 0;
+            // Give the oldest waiting lane a turn during sustained scrolling.
+            for (auto other : {Quick, Heavy, Helper}) {
+                const auto& q = lanes_[other];
+                if (other == lane || q.waiting.empty() || !q.since.empty()) continue;
+                if (GetTickCount64() - q.waiting.front()->asked >= kWaitedMs &&
+                    q.waiting.front()->asked < lanes_[lane].waiting.front()->asked) return 0;
+            }
+            return 1;
+        }
+        return most_[lane];
     }
 
     WorkPtr Next(Queue& q) {   // locked
@@ -184,7 +204,7 @@ private:
         std::unique_lock<std::mutex> l(mx_);
         for (;;) {
             WorkPtr w;
-            if (int(q.since.size()) < Limit(lane)) w = Next(q);
+            if (!q.waiting.empty() && int(q.since.size()) < Limit(lane)) w = Next(q);
             if (!w) {
                 ++q.idle;
                 cv_.wait_for(l, std::chrono::milliseconds(q.waiting.empty() ? 1000 : 30));
@@ -204,6 +224,7 @@ private:
             w->ok = ok;
             q.since.erase(mine);
             Finish(w);
+            cv_.notify_all();
         }
     }
 

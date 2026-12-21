@@ -2740,7 +2740,7 @@ private:
 };
 
 // ================================================================================================ registration
-bool MatchVideo(const FileInfo& f) { return !f.isDir && (InList(f.ext, kVideoExts) || f.ext == L"plutoedit"); }
+bool MatchVideo(const FileInfo& f) { return f.content != FileInfo::Content::Text && !f.isDir && (InList(f.ext, kVideoExts) || f.ext == L"plutoedit"); }
 bool MatchAudio(const FileInfo& f) { return !f.isDir && InList(f.ext, kAudioExts); }
 
 // A draft opens on the video it was made from; if that moved away, the user points to it once.

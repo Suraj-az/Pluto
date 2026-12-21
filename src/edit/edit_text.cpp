@@ -448,6 +448,7 @@ std::wstring JoinSorted(const std::unordered_set<std::wstring>& s) {
 }
 
 bool MatchText(const FileInfo& f) {
+    if (f.content == FileInfo::Content::Transport) return false;
     if (f.isDir) return false;
     if (!f.ext.empty() && TextExts().count(f.ext)) return true;
     return TextName(ToLower(f.name));

@@ -32,6 +32,19 @@ powershell -ExecutionPolicy Bypass -File tools\test-all.ps1 -Build build\Release
 
 Without `-Only` every suite runs, which takes about an hour. The tests open windows and use the clipboard, so a virtual machine or Windows Sandbox is a good place for them.
 
+### Preview coverage and timings
+
+Use a full build with the test dependencies above. Each run needs a fresh output directory.
+
+~~~powershell
+powershell -ExecutionPolicy Bypass -File tools\test-all.ps1 -Build build\Release -Python build\pyenv\Scripts\python.exe -Only format-inventory,format-samples,preview-contracts,preview-outcomes
+build\pyenv\Scripts\python.exe tools\measure-preview.py build\Release\Pluto.exe build\timings testdata\image\alpha.png testdata\docs\sample.pdf testdata\video\h264.mp4 --repeat 31
+~~~
+
+The inventory reads the actual preview, editor and thumbnail registrations. It checks the README and Guide, lists conditional formats and keeps installed Office handlers separate. A declared route cannot guarantee a decoder on every PC. Sample checks record the selected provider, input hash and image checks. Put an optional local camera sample at testdata\image\camera.dng. Keep customer files and raw reports private.
+
+The first cycle and warm cycles are separate. Provider ready, window visible and first canvas draw describe different events. A negative timestamp means no observation. The local CPU and transfer byte deltas cover selection through hide in the test process. Use -Extended with a marked routing test for PNG, code and FBX alongside PDF and video. Supply alpha.png, code_sample.cpp and cube_ascii.fbx in the fixtures directory. Video and 3D may draw into a separate window. To time marked copies of sample.pdf and h264.mp4, use tools\test-preview-routing.ps1 with -Measure as described in [the release guide](docs/releasing.md).
+
 ## Send a change
 
 1. Branch from `dev` and open the pull request against `dev`. `main` is what was released last.

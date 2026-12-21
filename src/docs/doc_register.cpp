@@ -76,8 +76,9 @@ bool MatchPdf(const FileInfo& f) { return !f.isDir && f.ext == L"pdf"; }
 bool MatchMarkdown(const FileInfo& f) {
     return !f.isDir && (f.ext == L"md" || f.ext == L"markdown" || f.ext == L"mdown" || f.ext == L"mkd" || f.ext == L"mdx");
 }
-bool MatchCsv(const FileInfo& f) { return !f.isDir && (f.ext == L"csv" || f.ext == L"tsv" || f.ext == L"tab"); }
+bool MatchCsv(const FileInfo& f) { return f.content != FileInfo::Content::Transport && !f.isDir && (f.ext == L"csv" || f.ext == L"tsv" || f.ext == L"tab"); }
 bool MatchText(const FileInfo& f) {
+    if (f.content == FileInfo::Content::Transport) return false;
     if (f.isDir) return false;
     if (!f.ext.empty() && TextExts().count(f.ext)) return true;
     return TextName(ToLower(f.name));

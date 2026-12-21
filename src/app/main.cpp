@@ -38,6 +38,7 @@
 #include "core/registry.h"
 #include "core/util.h"
 #include "core/thumbs.h"
+#include "core/thumb_types.h"
 #include "core/thumb_reg.h"
 #include "core/quick_actions.h"
 #include "ui/dialog.h"
@@ -313,10 +314,27 @@ void MemoryBreakdown() {
 }
 
 // ---------------------------------------------------------------- test driver (--snap / --bench)
+// Benchmark counters are local to the test process and never collected by
+// the resident. CPU is cumulative user + kernel time, IO is transfer bytes.
+struct TestCost {
+    ULONGLONG cpu = 0, read = 0;
+    bool valid = false;
+};
+TestCost ReadTestCost() {
+    FILETIME start{}, end{}, kernel{}, user{};
+    IO_COUNTERS io{};
+    if (!GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user) ||
+        !GetProcessIoCounters(GetCurrentProcess(), &io)) return {};
+    auto ticks = [](FILETIME f) { return (ULONGLONG(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+    return {ticks(kernel) + ticks(user), io.ReadTransferCount, true};
+}
+
 struct TestState {
+    TestCost cost;
     size_t fileIdx = 0;
     int rep = 0;
     double t0 = 0, readyAt = -1;
+    double visibleAt = -1;
     bool started = false;
     // --script: steps run after the preview is ready (+ --wait), then the final snap is taken.
     std::vector<std::wstring> steps;
@@ -336,8 +354,9 @@ std::vector<std::wstring> SplitSteps(const std::wstring& s) {
 }
 
 void StartTestFile() {
+    if (g_args.mode == Mode::Bench) g_test.cost = ReadTestCost();
     g_test.t0 = NowMs();
-    g_test.readyAt = -1;
+    g_test.readyAt = g_test.visibleAt = -1;
     g_test.started = true;
     if (g_args.grid) g_host.ShowGrid(g_args.files, 0, nullptr);
     else if (g_args.mode == Mode::Snap && g_args.files.size() > 1) g_host.Show(g_args.files, 0, nullptr);   // arrow keys move through them
@@ -347,6 +366,7 @@ void StartTestFile() {
 void CALLBACK TestTick(HWND, UINT, UINT_PTR, DWORD) {
     if (!g_test.started) return;
     double now = NowMs();
+    if (g_test.visibleAt < 0 && IsWindowVisible(g_host.Window())) g_test.visibleAt = now;
     if (g_test.readyAt < 0 && g_host.CurrentReady()) g_test.readyAt = now;
     bool ready = g_test.readyAt >= 0;
     bool timedOut = now - g_test.t0 > g_args.timeoutMs;
@@ -378,13 +398,19 @@ void CALLBACK TestTick(HWND, UINT, UINT_PTR, DWORD) {
                g_host.CurrentPreviewerName().c_str(), g_args.files[g_test.fileIdx].c_str());
         if (!ready) g_exit = 2;
         const auto provider = g_host.CurrentPreviewerName();
-        const double drawn = g_host.DrawnMs();
+        const double drawn = g_host.DrawnMs(), providerMs = g_host.ReadyMs();
         const double closeStart = NowMs();
         g_host.Hide();
-        Result(L"sample request=%zu rep=%d file_index=%zu provider=%s outcome=%s observed_ready_ms=%.1f first_canvas_ms=%.1f hide_ms=%.2f private_mb=%.1f",
+        const auto hideMs = NowMs() - closeStart;
+        const auto cost = ReadTestCost();
+        const bool measured = cost.valid && g_test.cost.valid;
+        Result(L"sample request=%zu rep=%d file_index=%zu provider=%s outcome=%s observed_ready_ms=%.1f first_canvas_ms=%.1f hide_ms=%.2f private_mb=%.1f provider_ms=%.1f visible_ms=%.1f cpu_ms=%.2f read_bytes=%lld",
                size_t(g_test.rep) * g_args.files.size() + g_test.fileIdx + 1, g_test.rep, g_test.fileIdx, provider.c_str(),
                !ready ? L"timeout" : (provider == L"core.info" || provider == L"files.info") ? L"metadata" : L"provider_ready",
-               ready ? g_test.readyAt - g_test.t0 : -1., drawn, NowMs() - closeStart, PrivateMB());
+               ready ? g_test.readyAt - g_test.t0 : -1., drawn, hideMs, PrivateMB(), providerMs,
+               g_test.visibleAt < 0 ? -1. : g_test.visibleAt - g_test.t0,
+               measured ? (cost.cpu - g_test.cost.cpu) / 10000. : -1.,
+               measured ? LONGLONG(cost.read - g_test.cost.read) : -1LL);
         if (++g_test.fileIdx >= g_args.files.size()) {
             g_test.fileIdx = 0;
             if (++g_test.rep >= g_args.repeat) {
@@ -412,6 +438,17 @@ int RunCapabilities() {
         g_outFile = CreateFileW(g_args.outFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
         if (g_outFile == INVALID_HANDLE_VALUE) return 1;
     }
+    // With no paths export the compiled declarations. No shell enumeration, codec
+    // activation, or settings-dependent filtering belongs in this inventory.
+    if (g_args.files.empty()) {
+        for (const auto& d : AllPreviewers())
+            Result(L"viewer\t%s\t%s\t%d\t%d\t%s", d.name, d.category ? d.category : L"",
+                   d.priority, !d.category || CategoryDefault(d.category), d.exts ? d.exts : L"");
+        for (const auto& d : AllEditors())
+            Result(L"editor\t%s\t%s\t%s\t%s", d.name, d.category, d.exts, d.features);
+        for (const auto& t : thumbs::Types())
+            Result(L"thumb\t%s\t%s\t%s", t.group ? t.group : L"", thumbs::DrawLabel(t.how), t.exts);
+    }
     for (const auto& path : g_args.files) {
         FileInfo f{};
         if (!MakeFileInfo(path, f)) {
@@ -420,6 +457,7 @@ int RunCapabilities() {
             const auto dot = f.name.find_last_of(L'.');
             if (dot != std::wstring::npos) f.ext = ToLower(f.name.substr(dot + 1));
         }
+        ProbeAmbiguousType(f);
         qa::Selection selection;
         selection.Add(f.isDir ? qa::kFolder : qa::KindOfName(f.name.c_str()));
         bool menuEdit = false;
@@ -434,7 +472,7 @@ int RunCapabilities() {
         Result(L"ext=%s editor=%s explorer_edit=%d candidates=%s", f.ext.c_str(), editor ? editor->name : L"none", menuEdit, candidates.c_str());
     }
     if (g_outFile != INVALID_HANDLE_VALUE) CloseHandle(g_outFile);
-    return g_args.files.empty() ? 1 : 0;
+    return 0;
 }
 
 int RunThumbTest() {
@@ -555,6 +593,7 @@ int RunEditProcess() {
     }
     size_t dot = fi.name.find_last_of(L'.');
     if (!fi.isDir && dot != std::wstring::npos && dot > 0) fi.ext = ToLower(fi.name.substr(dot + 1));
+    if (!review && !several) ProbeAmbiguousType(fi);
     const EditorDesc* ed = review ? nullptr : FindEditor(fi);
     if (several)   // only the video editor takes several files (pictures become the clips of a slideshow)
         for (auto& e : AllEditors()) if (!wcscmp(e.name, L"edit.video")) ed = &e;

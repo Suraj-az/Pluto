@@ -1,5 +1,6 @@
 # Run only the supplied build on disposable copies. No Explorer or resident required.
-param([Parameter(Mandatory=$true)][string]$Build, [Parameter(Mandatory=$true)][string]$Fixtures, [switch]$Measure)
+param([Parameter(Mandatory=$true)][string]$Build, [Parameter(Mandatory=$true)][string]$Fixtures, [switch]$Measure,
+      [switch]$Extended, [ValidateRange(1,40)][int]$Rounds = 5)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'msvc-env.ps1')
@@ -7,14 +8,14 @@ Initialize-PlutoMsvc
 $dir = Join-Path $root ('build\route-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 $test = Join-Path $dir 'routing.exe'
-& cl.exe /nologo /utf-8 /std:c++20 /EHsc /W3 /DUNICODE /D_UNICODE /I "$root\src" "/Fo$dir\routing.obj" "/Fe$test" "$PSScriptRoot\preview_route_test.cpp" user32.lib
+& cl.exe /nologo /utf-8 /std:c++20 /EHsc /W3 /DUNICODE /D_UNICODE /I "$root\src" "/Fo$dir\routing.obj" "/Fe$test" "$PSScriptRoot\preview_route_test.cpp" user32.lib psapi.lib
 if ($LASTEXITCODE) { throw 'Could not build worker test' }
 foreach ($name in 'Pluto.exe','pdfium.dll','libmpv-2.dll') {
     Copy-Item -LiteralPath (Join-Path $Build $name) -Destination $dir
 }
 $suffix = ''
-if ($Measure) {
-    $suffix = ' --measure'
+if ($Measure -or $Extended) {
+    $suffix = if ($Extended) { " --extended $Rounds" } else { " --measure $Rounds" }
     $video = Join-Path $dir 'h264.mp4'
     Copy-Item -LiteralPath (Join-Path $Fixtures 'h264.mp4') -Destination $video
     Set-Content -LiteralPath $video -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
@@ -22,13 +23,20 @@ if ($Measure) {
 foreach ($name in 'sample.pdf','alpha.png','cube_ascii.fbx') {
     Copy-Item -LiteralPath (Join-Path $Fixtures $name) -Destination $dir
 }
+if ($Extended) {
+    Copy-Item -LiteralPath (Join-Path $Fixtures 'code_sample.cpp') -Destination $dir
+    foreach ($name in 'alpha.png','cube_ascii.fbx','code_sample.cpp') {
+        Set-Content -LiteralPath (Join-Path $dir $name) -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
+    }
+}
 $pdf = Join-Path $dir 'sample.pdf'
 $hash = (Get-FileHash -LiteralPath $pdf).Hash
 Set-Content -LiteralPath $pdf -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $dir 'pluto.ini') -Value '[Pluto]','log=0','on_top=0','onboarded=1' -Encoding Ascii
 $p = Start-Process $test -ArgumentList ('"' + $dir + '\Pluto.exe" "' + $dir + '"' + $suffix) -NoNewWindow -PassThru
 $null = $p.Handle
-if (!$p.WaitForExit(60000)) {
+$timeout = if ($Extended) { 30000 + 12000 * $Rounds } elseif ($Measure) { 30000 + 6000 * $Rounds } else { 60000 }
+if (!$p.WaitForExit($timeout)) {
     Stop-Process -InputObject $p
     throw 'Worker test timed out'
 }

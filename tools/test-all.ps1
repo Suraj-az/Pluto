@@ -39,6 +39,8 @@ $jpeg = Get-ChildItem $TestData -Recurse -Filter *.jpg -File | Select-Object -Fi
 # name, interpreter (py | ps), arguments
 $suites = @(
     @('vendor-sources',      'py', @('tools\check-vendors.py')),
+    @('format-inventory',    'py', @('tools\format-inventory.py', $exe, "$out\formats.json", '--check')),
+    @('format-samples',      'py', @('tools\test-format-samples.py', $exe, $TestData, "$out\format-samples")),
     @('preview-contracts',   'py', @('tools\test-preview-contracts.py', $exe, $TestData)),
     @('preview-outcomes',    'py', @('tools\test-preview-outcomes.py', $exe, $TestData, "$out\outcomes")),
     @('fallback-a11y',       'ps', @('src\files\tools\test-fallback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\fallback")),

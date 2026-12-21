@@ -65,6 +65,7 @@ const std::vector<Pref>& Prefs() {
                         L"Fonts", L"Folders & shortcuts", L"Office"})
             v.push_back({CategoryKey(c), P::Bool, CategoryDefault(c) ? L"1" : L"0", L"", types});
         v.insert(v.end(), {
+            {L"office.handlers", P::Bool, L"0", L"", types},
             {L"log", P::Bool, L"1", L"", logs},
             {L"log_level", P::Number, L"1", L"0 2", logs},
 
