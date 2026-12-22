@@ -2641,7 +2641,9 @@ private:
             ed_.MainEnd(), ed_.ContentEnd(), ed_.minEnd, Dur(), OutputDuration(ed_, false, {}));
         if (cmd == L"layer_delay") { feeder_.TestDelay((int)num(0)); feeder_.Clear(); ovBmp_.clear(); return L"delay set"; }
         if (cmd == L"layers") return Format(L"timeline %.6f", CurTime()) + layerState_;
-        if (cmd == L"seek") {
+        if (cmd == L"seek" || cmd == L"reload_seek") {
+            // Force both operations into one UI turn to exercise the load/seek race.
+            if (cmd == L"reload_seek") LoadPlayer(0);
             testSeekTime_ = num(0); testHeadMs_ = testLayerMs_ = -1;
             testSeekAt_ = NowMs();
             SeekTo(testSeekTime_, true);

@@ -110,6 +110,19 @@ def scrub_warm_never_shows_lower_layer(c):
 
 
 @case()
+def seek_during_timeline_reload(c):
+    """The first restart is from loading the new timeline, not the requested seek."""
+    steps = ["wait:900"] + c.over(c.blue) + ["wait:1000", "x:reload_seek 4",
+             "wait:900", "snap:settled.png", "x:layers", "wait:650", "snap:later.png", "x:layers"]
+    s = c.session("reload-seek", c.red, steps)
+    times = [float(line.split()[1]) for line in s.replies("layers")]
+    assert len(times) == 2 and all(abs(t - 4) < 0.001 for t in times), times
+    for shot in ("settled.png", "later.png"):
+        frame = s.frame(shot)
+        assert frame == Mark("blue", 60), (shot, frame)
+
+
+@case()
 def settled_layer_frame_is_exact(c):
     _, late = scrub(c, "scrub-settled", seeks_in_layer(20, 3), 900, False)
     off = [(round(t, 3), want.number, m.number) for t, want, m in late if m != want]

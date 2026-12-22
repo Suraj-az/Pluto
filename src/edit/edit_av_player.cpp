@@ -109,6 +109,10 @@ struct Player::Core {
     // setting the handle and issuing the pending load.
     std::atomic<bool> ready{false};
     std::string pendingUrl, pendingOpts;  // under mx while mpv initializes
+    // UI thread only. A seek sent while loadfile replaces the timeline can
+    // land on the outgoing file. Keep the newest target until the new file plays.
+    double deferredSeek = -1;
+    bool deferredExact = false;
     std::function<void()> onFrame;                    // any thread
     std::function<void()> drain;                      // UI thread (Player::Drain)
     std::weak_ptr<Core> self;                         // for lambdas posted from mpv's callbacks
@@ -223,6 +227,7 @@ bool Player::StartImpl(const std::string& url, const std::string& fileOpts, std:
     c->onFrame = onFrame;
     c->drain = [this] { Drain(); };
     core_ = c;
+    st_.loaded = false;
     Player* self = this;
     auto fail = [c, self](const std::wstring& e) {
         c->Post([c, self, e] { if (!c->abandoned) { self->st_.error = e; if (self->onChange) self->onChange(); } });
@@ -392,6 +397,8 @@ void Player::SetProp(const char* name, const char* v) {
 
 void Player::Load(const std::string& url, const std::string& fileOpts) {
     if (!core_) return;
+    core_->deferredSeek = -1;
+    st_.loaded = false;
     if (!Ready()) {
         std::lock_guard<std::mutex> l(core_->mx);
         if (!core_->ready.load(std::memory_order_relaxed)) {
@@ -400,14 +407,23 @@ void Player::Load(const std::string& url, const std::string& fileOpts) {
             return;
         }
     }
-    st_.loaded = false;
     const char* a[] = {"loadfile", url.c_str(), "replace", "-1", fileOpts.c_str(), nullptr};
     Fns().mpv_command_async(core_->h, kReplyLoad, a);
 }
 
-void Player::Stop() { Cmd({"stop"}); }
+void Player::Stop() {
+    if (core_) core_->deferredSeek = -1;
+    Cmd({"stop"});
+}
 void Player::SetPause(bool p) { SetProp("pause", p ? "yes" : "no"); st_.paused = p; }
 void Player::Seek(double t, bool exact) {
+    if (!core_) return;
+    if (!st_.loaded || core_->deferredSeek >= 0) {
+        core_->deferredSeek = std::max(0.0, t);
+        core_->deferredExact = exact;
+        st_.seeking = true;
+        return;
+    }
     char buf[64];
     snprintf(buf, sizeof buf, "%.6f", std::max(0.0, t));
     Cmd({"seek", buf, exact ? "absolute+exact" : "absolute+keyframes"});
@@ -511,6 +527,16 @@ void Player::Drain() {
         }
         case MPV_EVENT_SHUTDOWN: st_.error = L"mpv shut down"; changed = true; break;
         default: break;
+        }
+    }
+    if (restart && core_->deferredSeek >= 0) {
+        // The first restart belongs to loadfile. Only the restart after our
+        // seek may release the editor's pending playhead or advance its queue.
+        restart = false;
+        if (st_.loaded) {
+            double t = core_->deferredSeek;
+            core_->deferredSeek = -1;
+            Seek(t, core_->deferredExact);
         }
     }
     if (ended && onEndFile) onEndFile();
