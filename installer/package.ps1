@@ -5,7 +5,7 @@
   PlutoSetup is the only way to install Pluto (no zip, no script installs any more). It installs a new copy,
   updates an older one, repairs / uninstalls the same version and migrates a Glimpse install (the name before 1.3).
   Its payload: Pluto.exe, libmpv-2.dll, pdfium.dll, ffmpeg.exe, ffprobe.exe, PlutoThumbs64.dll, PlutoHook64.dll, PlutoHook32.dll,
-  PlutoHook32.exe, THIRD-PARTY.txt, licenses\pdfium\*, licenses\ffmpeg\*.
+  PlutoHook32.exe, THIRD-PARTY.txt, licenses\* (PDFium, FFmpeg, media libraries and Draco).
 
     powershell -ExecutionPolicy Bypass -File installer\package.ps1 [-SkipBuild] [-BuildDir build\Release] [-VersionedSetup] [-NoUpdates]
 

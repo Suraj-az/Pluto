@@ -9,7 +9,7 @@ PINS = {
     "draco": "57d7c17e71a589b135fc1fea52acf174277982b1e781c1afbf9f83f6d8246fd8",
     "model/cgltf": "2dc3e57742e1ff22858c7cde59daea7fa881a4cb8ff511ad59a97463efc5b2d7",
     "model/tinyobj": "c852dc83f4a9629e313bcce9b5aa875424dabac1e1ec1b4f439892ec215108a8",
-    "mpv/include": "4abdbe57a9265454255c75eb34bf2bfcf7fcdad40a5f40e6626b971fd8af3555",
+    "mpv/include": "699c35b9b9ca53d04038682d32bdf0b879437ca0e03622e0c276354d5bb04f45",
 }
 
 

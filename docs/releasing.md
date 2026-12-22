@@ -41,7 +41,18 @@ Never change the files of a published release. Make a new version instead.
 
 ## Dependency sources
 
-For each release, match the actual shipped binaries against `installer/THIRD-PARTY.txt` and the build inputs. Check the source versions and build scripts again when upgrading dependencies. For 1.0.0 through 1.0.2 the ZIP contains these four files at its root.
+For each release, match the actual shipped binaries against `installer/THIRD-PARTY.txt` and the build inputs. Check the source versions and build scripts again when upgrading dependencies.
+
+## Media builds from 1.1.0
+
+1. Build the Windows x64 media fork with the reviewed lock file on a clean runner. Check every changed revision, upstream notice and workflow change. Use the binary and source ZIPs from a single passing run. Check the hashes from GitHub before inspecting the archives. Inspect each executable and library with dumpbin /dependents. Reject unexpected imports, including vendor GPU runtimes like vulkan-1.dll, even if they happen to be installed on the test PC.
+2. Run `python tools/media-notices.py Pluto-Dependency-Sources.zip build/media-notices.txt` with Python 3.11 or newer. Check all packages, headers, copyright statements and attribution requirements manually. Compare the result with `third_party/media/NOTICES.txt`. Keep the full Draco and GPL texts in Setup. Verify that BUILD.txt names the correct public commit, that its recipe and patches download, and that the source lock, binary inventory and runner outputs agree.
+3. Verify the media archive, update the product pins and headers, test a clean fetch and run the complete Windows release checks. Keep matching sources available with any distributed binaries in the media repository. Keep the three uploads in the Pluto repository. Rename the verified source artifact to `Pluto-Dependency-Sources.zip` without changing its bytes. Recheck the draft and public source ZIPs against the original digest and every entry. Keep links to the build scripts and the source archive together in the notes.
+4. Run `python tools/check-media.py pluto-x64.zip Pluto-Dependency-Sources.zip` against the two downloads. This checks the archive digests, revision, package inventory, headers, binaries, license pins and generated notices together. Repeat against the release downloads before announcing the build.
+
+## Historical inventory
+
+The 1.0.0 through 1.0.2 ZIPs have four files at their root. This inventory does not include the transitive media libraries. Never reuse it as the source set for a new build.
 
 | File | Covers |
 | --- | --- |

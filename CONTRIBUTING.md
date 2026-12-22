@@ -8,7 +8,7 @@ Thanks for helping. Bug reports, ideas, file types that don't work and pull requ
 
 ## Build Pluto
 
-You need 64-bit Windows 10 or 11 and the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**. No CMake, no package manager. On Windows 10, also install [7-Zip](https://www.7-zip.org): its built-in `tar` may not open the FFmpeg and mpv archives.
+You need 64-bit Windows 10 or 11 and the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**. No CMake, no package manager. The dependency script uses Windows tar.exe to extract the verified ZIP and tar.gz files.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1     # libmpv, PDFium and FFmpeg, checked by SHA-256

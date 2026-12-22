@@ -41,6 +41,7 @@ inline const std::vector<ChangelogEntry>& Changelog() {
             L"Switching between downloaded PDFs and videos can be faster. Each document still opens in a separate protected viewer",
             L"Arrow navigation is more reliable after interacting with a preview. A cached picture can appear while a large file is still opening",
             L"Thumbnails use fewer background jobs when your PC is busy or on battery power",
+            L"Playback and export now use the same version of FFmpeg. The release includes matching media sources and build instructions",
             L"File types has a separate option for installed Office preview handlers. If you previously turned Office previews off, they stay off",
         }},
         {L"1.0.2", L"20 December 2026", {

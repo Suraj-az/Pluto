@@ -1,23 +1,23 @@
 [
   {
     "path": "ffmpeg.exe",
-    "size": 110590976,
-    "sha256": "ED8F66CB877087A96F5BBB40A2944F0E764F2AD8870D5CB647360D912E62BC07",
-    "version": "Gyan 9.1 essentials",
+    "size": 96419328,
+    "sha256": "63720929A300EEB4607A816B9B2314F9AF308DCD55BEA461E5FFD332B3396EA5",
+    "version": "Pluto-media c8d2c413e349 at 724a7145ae20",
     "architecture": "x64"
   },
   {
     "path": "ffprobe.exe",
-    "size": 110374912,
-    "sha256": "DF0199F606FAA88E9AD192732A7C3987ACFB647663534C297772E17730611A08",
-    "version": "Gyan 9.1 essentials",
+    "size": 96216064,
+    "sha256": "097B80578337DFAB078D7AD188FF11C36B76A097A58A447544CCCE4AC8CD1866",
+    "version": "Pluto-media c8d2c413e349 at 724a7145ae20",
     "architecture": "x64"
   },
   {
     "path": "libmpv-2.dll",
-    "size": 121789952,
-    "sha256": "88504EE5560942A955405E99DFB5971368E4CF851321F36565BF2A667271DB1B",
-    "version": "mpv-winbuild 20261111 bcde6b93cc",
+    "size": 112337920,
+    "sha256": "98F82A47D57CB1F2F22E37DE95FCABFDFBE9AC9B110C11AFF600A38611BCD93A",
+    "version": "Pluto-media c8d2c413e349 at af4a2cd74959",
     "architecture": "x64"
   },
   {
@@ -29,8 +29,18 @@
   },
   {
     "path": "THIRD-PARTY.txt",
-    "size": 4630,
-    "sha256": "BB2820EBC2F0696CC52F1BE44980DBF50A90FE51028F73AC2CB9CE55A736F3E2"
+    "size": 3661,
+    "sha256": "B778EF81966230B3AE90AD67069AA86B15C9262C7A14EF8ED19444348249608F"
+  },
+  {
+    "path": "licenses\\Draco-Apache-2.0.txt",
+    "size": 13898,
+    "sha256": "D3709B0FB4B8A94BBB1D02B8A2E484F258B0D9C5C5A01F940391F3FE662CD1A4"
+  },
+  {
+    "path": "licenses\\Media-Notices.txt",
+    "size": 1365474,
+    "sha256": "F573045785280A4EA7D4E2491A80F8C7559317EF0B151F80B1EC5EEA639CED05"
   },
   {
     "path": "licenses\\ffmpeg\\LICENSE",

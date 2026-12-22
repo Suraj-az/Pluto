@@ -38,6 +38,7 @@ $jpeg = Get-ChildItem $TestData -Recurse -Filter *.jpg -File | Select-Object -Fi
 
 # name, interpreter (py | ps), arguments
 $suites = @(
+    @('media-tools',         'py', @('tools\test-media-tools.py', $bin)),
     @('vendor-sources',      'py', @('tools\check-vendors.py')),
     @('format-inventory',    'py', @('tools\format-inventory.py', $exe, "$out\formats.json", '--check')),
     @('format-samples',      'py', @('tools\test-format-samples.py', $exe, $TestData, "$out\format-samples")),

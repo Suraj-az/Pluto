@@ -78,6 +78,7 @@ inline bool LegacyPayloadName(const std::wstring& name) {
 inline bool InstallPayloadName(const std::wstring& name) {
     if (name.find(L'\0') != std::wstring::npos) return false;
     if (LegacyPayloadName(name) || name==L".pluto-repair") return true;
+    if (name == L"licenses\\Media-Notices.txt" || name == L"licenses\\Draco-Apache-2.0.txt") return true;
     std::wstring parent = ParentDir(name), leaf = LeafName(name);
     if (_wcsicmp(parent.c_str(), L"licenses\\pdfium") && _wcsicmp(parent.c_str(), L"licenses\\ffmpeg")) return false;
     if (leaf.empty() || leaf.back() == L'.' || leaf.back() == L' ') return false;

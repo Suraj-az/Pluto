@@ -12,28 +12,23 @@ PlutoSetup installs and updates these files together with Pluto. The versions be
 release comes with.
 
 
-libmpv-2.dll - mpv and FFmpeg (video and audio playback)
+Windows media - libmpv-2.dll, ffmpeg.exe and ffprobe.exe
 ---------------------------------------------------------
-libmpv-2.dll is the mpv media player library (https://mpv.io) built together with FFmpeg
-(https://ffmpeg.org) and other open-source libraries by the mpv-winbuild-cmake project,
-build 20261111 (git bcde6b93cc):
-    https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261111
+Pluto uses libmpv to play video and audio. Quick Edit runs FFmpeg and ffprobe
+as separate tools. All three files use the same FFmpeg revision. The build
+enables GPL and version 3 features. The GPL version 3 text is installed at
+licenses\ffmpeg\LICENSE. Component notices are in licenses\Media-Notices.txt.
 
-mpv is licensed under the GNU General Public License, version 2 or later (GPL), and parts
-of it under the GNU Lesser General Public License, version 2.1 or later (LGPL). FFmpeg is
-licensed under the LGPL 2.1 or later, with optional parts under the GPL 2 or later. Builds
-that include GPL components, like this one, are covered by the GPL as a whole.
+    mpv      https://github.com/mpv-player/mpv/commit/af4a2cd74959d5f734f3d772dae7362c661cf740
+    FFmpeg   https://github.com/FFmpeg/FFmpeg/commit/724a7145ae20b37f74770e026f674040292180d1
+    Build    https://github.com/Suraj-az/Pluto-media
 
-    GPL 2:    https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
-    LGPL 2.1: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
-
-Source code:
-    mpv:            https://github.com/mpv-player/mpv
-    FFmpeg:         https://ffmpeg.org/download.html  (https://git.ffmpeg.org/ffmpeg.git)
-    build scripts and the exact versions of every bundled library:
-                    https://github.com/shinchiro/mpv-winbuild-cmake
-
-The DLL is unmodified. You may replace it with any compatible libmpv-2.dll build.
+The media source for this version is available as Pluto-Dependency-Sources.zip
+alongside PlutoSetup at https://github.com/Suraj-az/Pluto/releases. BUILD.txt
+links to the exact Windows build recipes and patches in our fork of
+shinchiro/mpv-winbuild-cmake. The archive includes the input sources, revision
+inventory and instructions. See each project for its license terms.
+You may replace the media files with compatible builds.
 
 
 pdfium.dll - PDFium (PDF rendering)
@@ -48,19 +43,6 @@ licenses\pdfium folder:
     licenses\pdfium\*.txt        bundled libraries (FreeType, HarfBuzz, ICU, libjpeg-turbo,
                                  libpng, OpenJPEG, Little CMS, zlib, abseil, ...)
     licenses\pdfium\LICENSE      the pdfium-binaries build scripts (MIT)
-
-
-ffmpeg.exe, ffprobe.exe - FFmpeg command-line tools (Quick Edit: video and audio export)
------------------------------------------------------------------------------------------
-FFmpeg 9.1 "essentials" build by Gyan Doshi (https://www.gyan.dev/ffmpeg/builds/), unmodified.
-Pluto runs these programs as separate processes when you export from the video/audio editor.
-This build is configured with --enable-gpl --enable-version3 and is licensed under the GNU
-General Public License, version 3 (full text in licenses\ffmpeg\LICENSE).
-
-    GPL 3:    https://www.gnu.org/licenses/gpl-3.0.html
-Source code:
-    FFmpeg:   https://ffmpeg.org/download.html  (https://git.ffmpeg.org/ffmpeg.git)
-    build:    https://www.gyan.dev/ffmpeg/builds/  (source and build configuration per release)
 
 
 Compiled into Pluto.exe - 3D model loaders (MIT License)
@@ -78,4 +60,4 @@ Compiled into Pluto.exe - 3D model loaders (MIT License)
     Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 
 Draco 1.5.7 (decoder only)  -  https://github.com/google/draco  -  Apache License 2.0
-  Reads Draco-compressed glTF models. Compiled into Pluto.exe. The license text is at http://www.apache.org/licenses/LICENSE-2.0
+  Reads Draco-compressed glTF models. Compiled into Pluto.exe. The license text is in licenses\Draco-Apache-2.0.txt.

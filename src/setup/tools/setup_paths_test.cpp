@@ -9,6 +9,11 @@ int wmain() {
     check(!glimpse::menureg::OwnServer(L"E:\\Pluto\\PlutoMenu64.dll",L"D:\\Pluto"));
     check(!glimpse::menureg::OwnServer(L"D:\\Pluto\\Other.dll",L"D:\\Pluto"));
     check(InstallPayloadName(glimpse::menureg::kDll));
+    check(InstallPayloadName(L"licenses\\Media-Notices.txt"));
+    check(InstallPayloadName(L"licenses\\Draco-Apache-2.0.txt"));
+    check(!InstallPayloadName(L"licenses\\notes.txt"));
+    check(!InstallPayloadName(L"licenses\\..\\Media-Notices.txt"));
+    check(!InstallPayloadName(L"licenses\\Media-Notices.txt:stream"));
     check(ParentDir(L"D:\\Pluto")==L"D:\\");
     check(ParentDir(L"D:\\Apps\\Pluto")==L"D:\\Apps");
     check(ParentDir(L"licenses\\file")==L"licenses");

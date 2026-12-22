@@ -17,7 +17,7 @@ struct DepInfo {
     const wchar_t* name = L"";       // "FFmpeg"
     const wchar_t* file = L"";       // "ffmpeg.exe"
     const wchar_t* purpose = L"";    // "Quick Edit: video / audio export, pro image formats"
-    const wchar_t* wingetId = L"";   // "Gyan.FFmpeg" ("" = not on winget)
+    const wchar_t* wingetId = L"";   // empty for components repaired by Setup
     const wchar_t* url = L"";        // download / project page
     bool required = false;           // Pluto can't preview its core types without it
     bool found = false;

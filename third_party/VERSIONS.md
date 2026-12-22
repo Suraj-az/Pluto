@@ -13,9 +13,8 @@
 
 The download script [pins upstream archives](../tools/fetch-deps.ps1) and [the release inventory](../installer/release-inputs.json) pins the shipped bytes. Review both together.
 
-* libmpv comes from mpv-winbuild-cmake 20261111, [mpv source](https://github.com/mpv-player/mpv/tree/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e).
+* libmpv, FFmpeg and ffprobe are built together in [Pluto-media](https://github.com/Suraj-az/Pluto-media). Check the build revision, artifact hashes and complete source lock in the [media inventory](media/build.json) before changing a binary. The release source ZIP includes the exact mpv and FFmpeg inputs.
 * PDFium comes from pdfium-binaries chromium/8165.
-* FFmpeg and ffprobe come from Gyan's 9.1 essentials build.
 
 ## Maintenance
 

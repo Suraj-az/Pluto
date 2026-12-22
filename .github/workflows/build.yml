@@ -15,7 +15,7 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: third_party/_dl
-          key: deps-${{ hashFiles('tools/fetch-deps.ps1') }}
+          key: deps-${{ hashFiles('tools/fetch-deps.ps1', 'third_party/media/build.json') }}
       - name: Check vendored sources
         run: python tools/check-vendors.py
       - name: Third-party binaries
