@@ -126,6 +126,27 @@ double ZoomView::FitZoom() const {
     return std::min({1.0, w * s / RotW(), h * s / RotH()});
 }
 
+std::vector<double> ZoomView::SaveView() {
+    if (!HasNaturalSize()) return {};
+    return {double(rot_), fit_ ? 1.0 : 0.0, zoom_ * RotW(), cx_ / RotW(), cy_ / RotH()};
+}
+// The same part of the picture at the same size on screen, also when it has more pixels now.
+void ZoomView::RestoreView(const std::vector<double>& v) {
+    if (v.size() != 5 || !HasNaturalSize()) return;
+    rot_ = int(v[0]) & 3;
+    fit_ = v[1] != 0;
+    if (!fit_) {
+        zoom_ = v[2] / RotW();
+        cx_ = v[3] * RotW();
+        cy_ = v[4] * RotH();
+    }
+    StopAnim();
+    haveDisplay_ = false;
+    UpdateStatus();
+    OnViewChanged();
+    host.Invalidate();
+}
+
 void ZoomView::Clamp() {
     double s = host.Scale(), kd = zoom_ / s;
     auto axis = [kd](double& c, double r, double v) {

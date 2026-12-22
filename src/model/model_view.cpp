@@ -222,6 +222,18 @@ public:
     void OnMenu(UINT id) override;
     void BuildInfo(std::vector<InfoSection>& out) override;
     void OnDeviceLost() override;
+    std::vector<double> SaveView() override {
+        if (!haveCam_) return {};
+        return {cam_.yaw, cam_.pitch, cam_.dist, cam_.target.x, cam_.target.y, cam_.target.z, cam_.fovY};
+    }
+    void RestoreView(const std::vector<double>& v) override {
+        if (v.size() != 7 || !haveCam_) return;
+        cam_.yaw = float(v[0]); cam_.pitch = float(v[1]); cam_.dist = float(v[2]);
+        cam_.target = Vec3(float(v[3]), float(v[4]), float(v[5]));
+        cam_.fovY = float(v[6]);
+        view_ = cam_;
+        if (wnd_) InvalidateRect(wnd_, nullptr, FALSE);
+    }
     void Close() override;
 
     LRESULT OnViewMsg(HWND w, UINT msg, WPARAM wp, LPARAM lp);

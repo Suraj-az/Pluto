@@ -361,6 +361,8 @@ private:
                    });
         b.Toggle(0xE8B3, L"Follow the Explorer selection", L"Update the open preview when you select another file in Explorer",
                  CfgBool(L"follow_selection", true), [](bool on) { SetBool(L"follow_selection", on); });
+        b.Toggle(0xE72C, L"Update when the file changes", L"Show the new content when the previewed file is saved again. Zoom, page and playback position stay",
+                 CfgBool(L"live_refresh", true), [](bool on) { SetBool(L"live_refresh", on); });
         Thumbnails(b, dev);
         Appearance(b);
         b.Section(L"Your settings");

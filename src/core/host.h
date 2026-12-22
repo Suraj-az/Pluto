@@ -153,6 +153,29 @@ private:
     TaskQueue metadata_;
     std::atomic<UINT> selectionGen_{0};
     void StartCandidate();
+    // the open preview follows its file (host_live.cpp)
+    static constexpr UINT_PTR kTimerLive = 22;
+    struct FileStamp {
+        uint64_t size = 0;
+        FILETIME time{};
+        bool operator==(const FileStamp& o) const { return size == o.size && !CompareFileTime(&time, &o.time); }
+    };
+    struct Live {
+        FileStamp seen;                  // at the last look
+        int same = 0, tries = 0;         // looks without a change; failed reads of the new content
+        double since = 0, retryAt = 0;   // first look that differed; when to read again
+        bool asking = false, reloading = false, mine = false, keep = false;
+        std::wstring viewer;             // what showed the old content, and its view
+        std::vector<double> view;
+        ComPtr<ID2D1Bitmap1> old;        // the old picture, until the new content is ready
+    } live_;
+    void WatchFile();
+    void LiveTick();
+    void LiveSeen(const FileStamp& now);
+    void Reload();
+    bool RetryReload();
+    void ReloadDone();
+    void ForgetReload();
     void CloseCurrent();
     void Navigate(int delta, bool repeat);
     void ToggleFullscreen();

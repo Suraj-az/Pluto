@@ -795,6 +795,7 @@ static void Opening(bool on) {
 }
 
 void PreviewHost::CloseCurrent() {
+    if (!live_.mine) ForgetReload();
     Opening(false);
     filedrag::Cancel(canvas_);
     filedrag::Cancel(title_);
@@ -883,6 +884,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
 }
 
 void PreviewHost::OpenResolved(bool deferPreviewer) {
+    if (live_.reloading && !file_.attrs && RetryReload()) return;   // just being replaced
     const bool metadataOnly = !file_.attrs || OnlineOnly(file_);
     cands_ = FindPreviewers(file_, metadataOnly);
     candIdx_ = 0;
@@ -891,7 +893,7 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     editor_ = metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
     if (!metadataOnly && !readOnlyPreview) {
         DetectSequenceAsync();
-        FetchPlaceholder();
+        if (!live_.reloading) FetchPlaceholder();
     }
     // Info panel: new file, start at the top; the shell type name comes from the STA (it may touch the registry).
     infoSel_ = infoHover_ = -1;
@@ -1124,6 +1126,7 @@ void PreviewHost::SetContentSize(int w, int h) {
     if (contentSize_.cx == w && contentSize_.cy == h) return;
     contentSize_ = {w, h};
     if (pendingShow_) ShowNow();
+    else if (live_.reloading) return;      // the same file, saved again: the window stays as it is
     else if (fullscreen_) refit_ = true;   // another file or size: fitted when the window comes back
     else if (visible_ && !userSized_ && !IsZoomed(hwnd_)) {
         RECT r = FitRect();
@@ -1203,6 +1206,7 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     RebuildInfo();
     if (pendingShow_) ShowNow();
     RunPendingAction();   // a quick action waiting for this previewer (Load full scene)
+    ReloadDone();
     if (onReady) onReady();
     // Do not enumerate shell handlers or load all their icons for files
     // skipped during navigation. The dropdown also starts this on demand.
@@ -1957,6 +1961,11 @@ void PreviewHost::PaintTitle() {
 }
 
 void PreviewHost::DrawPlaceholder(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
+    if (live_.reloading && live_.old) {   // what was there before the file changed, until the new content can be drawn
+        const D2D1_SIZE_U px = live_.old->GetPixelSize();
+        dc->DrawBitmap(live_.old.Get(), D2D1::RectF(0, 0, px.width / scale_, px.height / scale_), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        return;
+    }
     if (phShow_ && phWic_ && !phBmp_) dc->CreateBitmapFromWicBitmap(phWic_.Get(), nullptr, &phBmp_);
     float cx = (rc.left + rc.right) / 2, cy = (rc.top + rc.bottom) / 2;
     if (phShow_ && phBmp_) {
@@ -1998,6 +2007,13 @@ void PreviewHost::PaintCanvas() {
         DrawPlaceholder(dc, r);
     }
     KeepShot(canvasSurf_);
+    if (live_.keep && rendered) {
+        dc->Flush();
+        const D2D1_SIZE_U sz = dc->GetPixelSize();
+        live_.old.Reset();
+        if (FAILED(dc->CreateBitmap(sz, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, dc->GetPixelFormat()), &live_.old)) ||
+            FAILED(live_.old->CopyFromRenderTarget(nullptr, dc, nullptr))) live_.old.Reset();
+    }
     HRESULT hr = dc->EndDraw();
     if (rendered && SUCCEEDED(hr) && drawnMs_ < 0) {
         drawnMs_ = NowMs() - openT0_;
@@ -2007,6 +2023,7 @@ void PreviewHost::PaintCanvas() {
         Log(L"render target lost; recreating");
         canvasSurf_ = {};
         phBmp_.Reset();
+        live_.old.Reset();
         if (cur_) { try { cur_->OnDeviceLost(); } catch (...) {} }
         InvalidateRect(canvas_, nullptr, FALSE);
     }
@@ -2401,6 +2418,7 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_TIMER:
         if (w == TIMER_SHOW) { ShowNow(); return 0; }
+        if (w == kTimerLive) { LiveTick(); return 0; }
         if (w == TIMER_PREV) { if (cur_) { try { cur_->OnTimer(); } catch (...) {} } return 0; }
         if (w == TIMER_LOADING) { KillTimer(h, TIMER_LOADING); Invalidate(); return 0; }
         if (w == TIMER_NAV) {
@@ -2435,7 +2453,11 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_HOST_FAIL:
         if ((UINT)w == serial_ && cur_) {
+            const bool again = live_.reloading && curName_ == live_.viewer && RetryReload();   // half written: the old picture stays
+            live_.mine = live_.reloading;
             CloseCurrent();
+            live_.mine = false;
+            if (again) return 0;
             ++candIdx_;
             StartCandidate();
         }

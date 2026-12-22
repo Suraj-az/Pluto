@@ -51,6 +51,8 @@ public:
     void OnMenu(UINT id) override;
     void OnDeviceLost() override;
     void Close() override;   // subclasses: call ZoomView::Close() (drops the overlay)
+    std::vector<double> SaveView() override;
+    void RestoreView(const std::vector<double>& v) override;
 
 protected:
     // Menu ids 1..99 belong to ZoomView; subclasses use 100+.

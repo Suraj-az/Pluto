@@ -417,6 +417,16 @@ public:
             });
     }
 
+public:
+    std::vector<double> SaveView() override { return {double(doc_.sheet), scroll_.y}; }
+    void RestoreView(const std::vector<double>& v) override {
+        if (v.size() != 2) return;
+        if (size_t(v[0]) != doc_.sheet && size_t(v[0]) < doc_.sheets.size()) LoadSheet(size_t(v[0]), false);
+        else scroll_.y = float(v[1]);   // kept inside the page when it is drawn
+        host.Invalidate();
+    }
+
+private:
     // PLUTO_TEST_DUMP_INFO=1 (tests): the words themselves, a picture says too little about them.
     void DumpForTest() {
         wchar_t v[4] = {};

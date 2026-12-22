@@ -16,6 +16,7 @@
 //   hwdec=1                GPU video decoding (falls back to CPU automatically)
 //   software_render=0      draw with the CPU (WARP) instead of the GPU
 //   follow_selection=1     update the preview when the Explorer selection changes
+//   live_refresh=1         show the new content when the open file is saved again
 //   keep_size=0            keep the window size the user chose instead of fitting each file
 //   warm_video=1           keep the video engine loaded after first use (faster next time)
 //   log=0

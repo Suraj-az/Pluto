@@ -1277,6 +1277,29 @@ private:
         if (!timerOn_) { host.StartTimer(15); timerOn_ = true; }
     }
 
+public:
+    std::vector<double> SaveView() override {
+        if (pages_.empty() || tops_.size() != pages_.size()) return {};
+        const int p = PageAt(scrollY_);
+        return {double(p), (scrollY_ - tops_[p]) / std::max(1.f, rowH_[p] + kGap), scrollX_, zoom_, fitPage_ ? 1.0 : 0.0};
+    }
+    void RestoreView(const std::vector<double>& v) override {
+        if (v.size() != 5 || pages_.empty() || viewW_ <= 0) return;
+        zoom_ = float(v[3]);
+        fitPage_ = false;
+        Relayout(false);
+        const int p = std::clamp(int(v[0]), 0, int(pages_.size()) - 1);
+        scrollY_ = tops_[p] + float(v[1]) * (rowH_[p] + kGap);
+        scrollX_ = float(v[2]);
+        Clamp();
+        if (v[4] != 0) ApplyFitPage(true);
+        settleAt_ = NowMs() + 60;
+        EnsureTimer();
+        UpdateStatus();
+        host.Invalidate();
+    }
+
+private:
     void Relayout(bool keepAnchor) {
         if (pages_.empty() || viewW_ <= 0) return;
         int anchor = 0;

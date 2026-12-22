@@ -16,7 +16,7 @@
 //   menu:<item text>              (applies to the NEXT menu: picks that item instead of showing it)
 //   poke                          (simulate mouse activity: overlays fade in)
 //   snap:<file.png>               expect:<substring of the title-bar status>
-//   log:<text>
+//   log:<text>                    view   (print the zoom, page, scroll or playback position)
 //   action:<id>                   run a host action (keymap id, e.g. info.toggle, view.grid; "open_with_list" = Open dropdown)
 //   when_ready:<action>           what an Explorer quick action asks the shown file for (PreviewHost::RunWhenReady: info, model.full_scene)
 //   flyout:<item text>            pick an item of the open flyout
@@ -204,6 +204,12 @@ int PreviewHost::ScriptStep(const std::wstring& stepIn) {
         return 0;
     }
     if (op == L"wait") return std::max(0, _wtoi(arg.c_str()));
+    if (op == L"view") {   // what live refresh would put back: zoom, page, scroll or playback position (Previewer::SaveView)
+        std::wstring v;
+        if (CurrentReady()) for (double d : cur_->SaveView()) v += Format(L" %.4f", d);
+        say(L"view" + v + (live_.old || live_.reloading ? L" (reloading)" : L""));
+        return 0;
+    }
     if (op == L"log") { say(L"log: " + arg); return 0; }
     if (op == L"poke") { PokeOverlays(); return 0; }
     if (op == L"menu") { SetMenuTestChoice(arg); say(L"menu choice armed: " + arg); return 0; }

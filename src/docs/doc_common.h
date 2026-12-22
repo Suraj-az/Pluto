@@ -6,6 +6,7 @@
 #include "core/util.h"
 #include "ui/overlay.h"
 #include "ui/ui.h"
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -220,6 +221,14 @@ public:
     void OnTimer() override;
     void OnMenu(UINT id) override;
     void Close() override { CloseFind(); }
+    std::vector<double> SaveView() override { return {double(top_), topOff_, scrollX_}; }
+    void RestoreView(const std::vector<double>& v) override {
+        if (v.size() != 3 || Count() <= 0) return;
+        ScrollToItem(std::clamp(int(v[0]), 0, Count() - 1), int(v[0]) < Count() ? float(v[1]) : 0.f);
+        scrollX_ = float(v[2]);
+        ClampX();
+        host.Invalidate();
+    }
 
 protected:
     // Subclass keys (after find-bar keys, before scrolling keys). Return true if handled.

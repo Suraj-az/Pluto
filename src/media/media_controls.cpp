@@ -1618,6 +1618,23 @@ void MediaPreviewer::Zoom(double delta, POINT anchor, bool atPoint) {
     if (zoomPill_) { zoomPill_->Invalidate(); zoomPill_->Poke(); }
 }
 
+std::vector<double> MediaPreviewer::SaveView() {
+    if (IsStill()) return {zoom_, panX_, panY_};
+    return {DisplayTime(), Engine::Get().Play().pause ? 1.0 : 0.0, dur_, 0};
+}
+void MediaPreviewer::RestoreView(const std::vector<double>& v) {
+    auto& e = Engine::Get();
+    if (v.size() == 3 && IsStill()) {
+        zoom_ = v[0]; panX_ = v[1]; panY_ = v[2];
+        e.SetDouble("video-zoom", zoom_);
+        e.SetDouble("video-pan-x", panX_);
+        e.SetDouble("video-pan-y", panY_);
+    } else if (v.size() == 4 && !IsStill()) {
+        const double now = dur_ > 0 ? dur_ : e.Play().duration;
+        if (v[0] > 0.2 && (now <= 0 || v[0] < now - 0.2)) SeekTo(v[0], true);   // shorter now: from the start
+        e.SetFlag("pause", v[1] != 0);
+    }
+}
 void MediaPreviewer::ResetZoom() {
     zoom_ = panX_ = panY_ = 0;
     auto& e = Engine::Get();

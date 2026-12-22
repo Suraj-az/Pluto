@@ -172,6 +172,8 @@ public:
     void BuildInfo(std::vector<InfoSection>& out) override;
     void OnDeviceLost() override;
     void Close() override;
+    std::vector<double> SaveView() override;
+    void RestoreView(const std::vector<double>& v) override;
 
     // ---- called by Engine (UI thread, only for the current file)
     void OnLoadError(const std::wstring& why, PreviewIssue issue = PreviewIssue::None);
