@@ -33,6 +33,18 @@ def test(folder, out):
         if missing:
             raise RuntimeError(f"Missing {report}: {missing}")
 
+    # Tight float rows in the Gaussian filter need not start on a SIMD
+    # boundary. Cover subsampled planes and the editor's full-resolution
+    # colour path, and verify that the blur produces two actual frames.
+    for fmt in ("yuv420p", "yuv444p", "yuv444p10le"):
+        path = out / (fmt + ".rgb")
+        run(ff, "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=270x480:rate=30",
+            "-vf", f"format={fmt},gblur=steps=3:sigma=1.2", "-frames:v", "2",
+            "-pix_fmt", "rgb24", "-f", "rawvideo", path)
+        if path.stat().st_size != 2 * 270 * 480 * 3 or len(set(path.read_bytes())) < 32:
+            raise ValueError(("portrait blur", fmt))
+        print("PASS portrait blur", fmt)
+
     def generate(name, source, options, kind, codec):
         path = out / name
         run(ff, "-v", "error", "-f", "lavfi", "-i", source, *options.split(), path)

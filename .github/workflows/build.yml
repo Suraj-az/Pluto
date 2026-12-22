@@ -29,6 +29,8 @@ jobs:
         run: |
           .\tools\test-hardening.ps1
           .\tools\test-model-readers.ps1
+          python tools/test-media-tools.py build/Release
+          if ($LASTEXITCODE) { throw "Media validation failed" }
           foreach ($t in 'src\core\tools\test_prefs.py', 'tools\test-changelog.py', 'installer\test-stage-verification.py') {
             python $t
             if ($LASTEXITCODE) { throw "$t failed" }

@@ -1,6 +1,6 @@
-Windows x64. Build recipe and patches pinned at c8d2c413e349b309cb7b55b7bd524f8276aa8b2b
-https://github.com/Suraj-az/Pluto-media/tree/c8d2c413e349b309cb7b55b7bd524f8276aa8b2b
-https://github.com/Suraj-az/Pluto-media/archive/c8d2c413e349b309cb7b55b7bd524f8276aa8b2b.zip
+Windows x64. Build recipe and patches pinned at 041c50a8e224520f1c87e54247ba61afdf3e14cb
+https://github.com/Suraj-az/Pluto-media/tree/041c50a8e224520f1c87e54247ba61afdf3e14cb
+https://github.com/Suraj-az/Pluto-media/archive/041c50a8e224520f1c87e54247ba61afdf3e14cb.zip
 See pluto/README.md. The tarballs capture inputs before applying the recipe patches.
 Media components and upstream notices
 
