@@ -32,7 +32,7 @@ namespace {
 
 HINSTANCE g_inst;
 LONG g_refs = 0;
-constexpr DWORD kTotalMs = 15000;
+constexpr DWORD kTotalMs = 23000;
 
 std::wstring DllDir() {
     std::wstring s(32768, L'\0');

@@ -56,6 +56,11 @@ t0 = time.time(); ok = ask(mp3)[0]; time.sleep(1.5); check("requests whose asker
 
 f = work + r"\change.png"; Image.new("RGB", (300, 200), (255, 0, 0)).save(f); a = ask(f); Image.new("RGB", (200, 300), (0, 0, 255)).save(f); b = ask(f)
 check("a changed file is drawn again", a[1] == (256, 171) and b[1] == (171, 256) and b[2][:3] == b"\xff\0\0")
+n0 = stat()[0]; v = shutil.copy(mp4, work + r"\sizes.mp4"); r = [ask(v, px) for px in (512, 256, 128, 96, 256)]
+check("four sizes of one video start ffmpeg once", stat()[0] - n0 == 1 and [x[1][0] for x in r] == [512, 256, 128, 96, 256] and r[1][2] == r[4][2], "%d starts, then %s ms" % (stat()[0] - n0, " ".join("%.0f" % x[3] for x in r[1:])))
+n0 = stat()[0]; big = ask(v, 1024); check("a larger size is drawn anew, not enlarged", stat()[0] - n0 == 1 and big[1][0] == 1024)
+os.rename(v, work + r"\renamed.mp4"); check("a renamed file: the old name has no picture, the new one does", not ask(v)[0] and ask(work + r"\renamed.mp4")[0])
+f = work + r"\later.png"; open(f, "wb").write(b"\x89PNG broken" * 9); a = ask(f)[0]; Image.new("RGB", (300, 200), (0, 200, 0)).save(f); check("a file that was broken a moment ago", not a and ask(f)[0])
 for name, msg in (("nothing", b""), ("rubbish", b"x" * 40), ("a huge path length", struct.pack("III", 0x31485450, 256, 0xFFFFFFFF)), ("half a request", struct.pack("III", 0x31485450, 256, 100) + b"abc")):
     h = connect(); g = W.DWORD(); msg and k.WriteFile(h, msg, len(msg), C.byref(g), None); k.CloseHandle(h)
 check("rubbish on the pipe is ignored", ask(jpg)[0] and p.poll() is None)

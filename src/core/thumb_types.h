@@ -1,8 +1,8 @@
 // Pluto - every file type Pluto can draw a thumbnail for. One table, used by what draws them (thumbs.cpp), the Explorer
 // registration (thumb_reg.h: Pluto.exe, Setup, the DLL), Settings and the coverage report (--thumb-plan). Header-only, no Pluto code.
 //
-// Types that keep their icon on purpose: text, Markdown, CSV and code (a folder view would read every private document), archives
-// (a list of names says nothing at this size), Premiere / After Effects projects (no picture inside).
+// Types that keep their icon on purpose: text, Markdown, CSV and code (a folder view would read every private document), archives of
+// anything but pictures (a list of names says nothing at this size), folders (Windows draws those itself), Premiere / After Effects projects (no picture inside).
 #pragma once
 #include <cstdint>
 #include <cwchar>
@@ -11,7 +11,7 @@
 
 namespace glimpse::thumbs {
 
-enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved };
+enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages };
 
 struct Group {
     const wchar_t* key;      // pluto.ini
@@ -24,13 +24,14 @@ inline const std::vector<Group>& Groups() {
     static const std::vector<Group> g = {
         {L"thumbs_photos", L"Photos and pictures", L"JPEG, PNG, WebP, HEIC, GIF, TIFF, icons and camera RAW", true, false},
         {L"thumbs_clips", L"Everyday video", L"MP4, MKV, WebM, AVI, WMV and others", true, false},
-        {L"thumbs_music", L"Music covers", L"The cover stored in MP3, M4A, FLAC, OGG, Opus and others", true, false},
+        {L"thumbs_music", L"Music covers", L"The cover stored in MP3, M4A, FLAC, OGG, Opus and others, else the shape of the sound", true, false},
+        {L"thumbs_sounds", L"Sound recordings", L"The shape of the sound in WAV and other recordings without a cover", true, false},
         {L"thumbs_office", L"Office documents", L"The picture saved inside Word, Excel, PowerPoint and OpenDocument files", true, false},
         {L"thumbs_fonts", L"Fonts", L"A sample of TrueType, OpenType and web fonts", true, false},
         {L"thumbs_models", L"3D models", L"glTF, GLB, FBX, OBJ, STL, PLY, 3MF, Blender", false, false},
         {L"thumbs_video", L"Pro video", L"MOV (also ProRes), MXF and other containers Windows draws no picture for", false, true},
         {L"thumbs_images", L"Production images", L"EXR, HDR, DPX, PSD, PSB, TGA, SVG, JPEG 2000, QOI and others", false, false},
-        {L"thumbs_docs", L"Documents", L"PDF, Illustrator, Motion Graphics templates, PureRef and Houdini", false, false},
+        {L"thumbs_docs", L"Documents", L"PDF, Illustrator, comic books, Motion Graphics templates, PureRef and Houdini", false, false},
         {L"thumbs_design", L"Design and CAD files", L"The picture saved in Krita, OpenRaster, Sketch, XD, Figma, Procreate, CorelDRAW, AutoCAD, SketchUp and others", false, false},
         {L"thumbs_unreal", L"Unreal Engine", L"Unreal assets and levels (.uasset, .umap)", false, false},
     };
@@ -49,20 +50,23 @@ inline const std::vector<Type>& Types() {
         {nullptr, Draw::Raw, L"raw"},
         {nullptr, Draw::Image, L"cur hif"},
         {L"thumbs_clips", Draw::Video, L"mp4 m4v mkv webm avi wmv asf mpg mpeg mpe m2v m2ts mts m2t 3gp 3g2 3gpp 3gp2 mp4v wm lrv insv divx ogm"},
-        {nullptr, Draw::Video, L"ts mk3d m1v tsv xvid rm rmvb y4m nut ivf hevc h264 264 265 vc1 mod tod mjpeg mjpg av1 obu bik"},
+        {nullptr, Draw::Video, L"ts tsv xvid rm rmvb nut vc1 mod tod av1 obu bik"},
         {L"thumbs_music", Draw::Cover, L"mp3 m4a m4b flac ogg oga opus wma aif aiff ape wv mka"},
-        {nullptr, Draw::Cover, L"wav m4r alac dsf aifc tta mpc"},
+        {L"thumbs_sounds", Draw::Cover, L"wav aifc m4r dsf tta mpc"},
+        {nullptr, Draw::Cover, L"alac"},
         {L"thumbs_office", Draw::Office, L"docx docm dotx dotm xlsx xlsm xltx pptx pptm ppsx potx odt ods odp odg vsdx"},
         {L"thumbs_fonts", Draw::Font, L"ttf otf ttc otc woff woff2"},
         {L"thumbs_models", Draw::Model, L"gltf glb fbx obj stl ply 3mf blend blend1 blend2"},
-        {L"thumbs_video", Draw::Video, L"mov qt mxf flv f4v ogv dv vob flc fli"},
+        {L"thumbs_video", Draw::Video, L"mov qt mxf flv f4v ogv dv vob flc fli mk3d m1v y4m ivf hevc h264 264 265 mjpeg mjpg"},
         {L"thumbs_images", Draw::Image, L"jxl"},     // needs the JPEG XL extension from the Microsoft Store
         {L"thumbs_images", Draw::Exr, L"exr"},
         {L"thumbs_images", Draw::Psd, L"psd psb"},
         {L"thumbs_images", Draw::Svg, L"svg"},
-        {L"thumbs_images", Draw::Still, L"hdr dpx cin tga jp2 j2k jpx qoi sgi pcx ppm pgm pbm pnm pam pfm iff lbm ilbm"},
-        {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm j2c jpc jpf jph fits fit fts pcd wbmp pic"},
+        {L"thumbs_images", Draw::Still, L"hdr dpx cin tga jp2 j2k jpx j2c jpc jpf jph fits qoi sgi pcx ppm pgm pbm pnm pam pfm iff lbm ilbm"},
+        {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm fit fts pcd wbmp pic"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},
+        {L"thumbs_docs", Draw::Pages, L"cbz"},
+        {nullptr, Draw::Pages, L"zip"},       // an archive of nothing but pictures; Windows shows .zip as a folder
         {L"thumbs_docs", Draw::Mogrt, L"mogrt"},
         {L"thumbs_docs", Draw::Pur, L"pur"},
         {L"thumbs_docs", Draw::Hip, L"hip hiplc hipnc"},
@@ -113,7 +117,8 @@ inline const wchar_t* DrawLabel(Draw d) {
     case Draw::Exr: return L"the default layer";
     case Draw::Svg: return L"the drawing";
     case Draw::Video: return L"a frame";
-    case Draw::Cover: return L"the stored cover";
+    case Draw::Cover: return L"the stored cover, else the shape of the sound";
+    case Draw::Pages: return L"the first page, or four pictures";
     case Draw::Pdf: return L"page 1";
     case Draw::Office: return L"the picture saved in the file";
     case Draw::Font: return L"a sample";

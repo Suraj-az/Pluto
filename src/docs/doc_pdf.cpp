@@ -2036,8 +2036,8 @@ void PdfEngineRun(std::function<void()> fn, bool low) { PdfEngine::Get().Push(st
 bool PdfEngineEnsure(std::wstring& err) { return PdfEngine::Get().Ensure(err); }   // engine thread only
 
 // First page as a picture (core/thumbs.h). Any thread but the engine's own.
-bool PdfThumb(const std::wstring& path, int px, thumbs::Pixels& out) {
-    struct Job { thumbs::Pixels px; bool ok = false; HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Job() { CloseHandle(done); } };
+bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    struct Job { thumbs::Pixels px; bool ok = false; std::atomic<bool> stop{false}; HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Job() { CloseHandle(done); } };
     auto job = std::make_shared<Job>();   // outlives a timed out wait
     PdfEngine::Get().Push([job, path, px] {
         struct Done { HANDLE e; ~Done() { SetEvent(e); } } done{job->done};
@@ -2066,16 +2066,24 @@ bool PdfThumb(const std::wstring& path, int px, thumbs::Pixels& out) {
         FPDF_BITMAP bmp = api.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRx, job->px.bgra.data(), w * 4);
         if (bmp) {
             api.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
-            api.FPDF_RenderPageBitmap(bmp, pg, 0, 0, w, h, 0, FPDF_ANNOT);
+            // A drawing with a hundred thousand lines: what is there after a second has to do, others are waiting.
+            struct Pause { IFSDK_PAUSE pause; Job* job; ULONGLONG end; } p{{1, [](IFSDK_PAUSE* q) -> FPDF_BOOL {
+                auto* s = reinterpret_cast<Pause*>(q);
+                return s->job->stop || GetTickCount64() > s->end;
+            }, nullptr}, job.get(), GetTickCount64() + 1000};
+            const int r = api.FPDF_RenderPageBitmap_Start(bmp, pg, 0, 0, w, h, 0, FPDF_ANNOT, &p.pause);
+            api.FPDF_RenderPage_Close(pg);
             api.FPDFBitmap_Destroy(bmp);
             for (size_t i = 3; i < job->px.bgra.size(); i += 4) job->px.bgra[i] = 255;
             job->px.w = w;
             job->px.h = h;
-            job->ok = true;
+            job->ok = r != FPDF_RENDER_FAILED && !job->stop;
         }
         api.FPDF_ClosePage(pg);
     }, true);
-    if (WaitForSingleObject(job->done, 10000) != WAIT_OBJECT_0 || !job->ok) return false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; WaitForSingleObject(job->done, 50) != WAIT_OBJECT_0;)
+        if ((cancelled && cancelled()) || GetTickCount64() > end) { job->stop = true; return false; }
+    if (!job->ok) return false;
     out = std::move(job->px);
     return true;
 }

@@ -3,6 +3,7 @@
 // nothing but that picture is looked at: no document text, no links, no macros, no Office.
 #include "fil_picture.h"
 #include "fil_zip.h"
+#include "core/registry.h"
 #include "core/thumbs.h"
 #include <shlwapi.h>
 #include <algorithm>
@@ -197,6 +198,66 @@ bool Mp4(const File& f, uint64_t from, uint64_t to, int depth, Bytes& pic) {
     return false;
 }
 
+// Matroska: the attached picture called "cover". The header says where the attachments are; clusters of video are never read.
+bool Matroska(const File& f, Bytes& pic) {
+    struct Item { uint32_t id = 0; uint64_t at = 0, n = 0; };
+    auto item = [&](uint64_t at, uint64_t end, Item& it) {
+        uint8_t h[12];
+        const size_t have = size_t(std::min<uint64_t>(12, at < end ? end - at : 0));
+        if (have < 2 || !f.Read(at, h, have) || !h[0]) return false;
+        size_t a = 1, b = 1;
+        while (a < 5 && !(h[0] >> (8 - a) & 1)) ++a;
+        if (a > 4 || a >= have || !h[a]) return false;
+        while (!(h[a] >> (8 - b) & 1)) ++b;
+        if (a + b > have) return false;
+        it.id = 0;
+        for (size_t i = 0; i < a; ++i) it.id = it.id << 8 | h[i];
+        uint64_t n = h[a] & (0xFF >> b), all = 0xFF >> b;
+        for (size_t i = 1; i < b; ++i) { n = n << 8 | h[a + i]; all = all << 8 | 0xFF; }
+        it.at = at + a + b;
+        it.n = n == all ? end - it.at : n;   // "unknown": to the end
+        return it.at <= end && it.n <= end - it.at;
+    };
+    Item seg, e;
+    for (uint64_t at = 0;; at = seg.at + seg.n) {
+        if (!item(at, f.size, seg)) return false;
+        if (seg.id == 0x18538067) break;
+    }
+    const uint64_t end = seg.at + seg.n;
+    uint64_t files = 0;
+    for (uint64_t at = seg.at, i = 0; i < 64 && !files && item(at, end, e); ++i, at = e.at + e.n) {
+        if (e.id == 0x1941A469) files = at;
+        if (e.id == 0x1F43B675) break;
+        if (e.id != 0x114D9B74) continue;
+        Item s, v;
+        for (uint64_t a = e.at, k = 0; k < 64 && item(a, e.at + e.n, s); ++k, a = s.at + s.n) {
+            uint32_t id = 0;
+            uint64_t pos = 0;
+            for (uint64_t c = s.at; item(c, s.at + s.n, v); c = v.at + v.n) {
+                uint8_t d[8];
+                if (v.n > 8 || !f.Read(v.at, d, size_t(v.n))) break;
+                uint64_t x = 0;
+                for (size_t q = 0; q < v.n; ++q) x = x << 8 | d[q];
+                if (v.id == 0x53AB) id = uint32_t(x);
+                if (v.id == 0x53AC) pos = x;
+            }
+            if (id == 0x1941A469 && pos < seg.n) files = seg.at + pos;
+        }
+    }
+    if (!files || !item(files, end, e) || e.id != 0x1941A469) return false;
+    Item one, v;
+    for (uint64_t at = e.at, k = 0; k < 64 && item(at, e.at + e.n, one); ++k, at = one.at + one.n) {
+        char name[6] = "";
+        Item data;
+        for (uint64_t c = one.at; item(c, one.at + one.n, v); c = v.at + v.n) {
+            if (v.id == 0x466E && v.n >= 5) f.Read(v.at, name, 5);
+            if (v.id == 0x465C) data = v;
+        }
+        if (!_stricmp(name, "cover") && data.n > 32 && data.n < kMaxPicture && f.Read(data.at, size_t(data.n), pic)) return true;
+    }
+    return false;
+}
+
 // AIFF / WAV: the ID3 tag in a chunk of its own.
 bool Chunked(const File& f, bool big, Bytes& pic) {
     uint64_t at = 12;
@@ -302,8 +363,66 @@ bool CoverThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const
     else if (!memcmp(h + 4, "ftyp", 4)) ok = Mp4(f, 0, f.size, 0, pic);
     else if (!memcmp(h, "FORM", 4)) ok = Chunked(f, true, pic);
     else if (!memcmp(h, "RIFF", 4)) ok = Chunked(f, false, pic);
+    else if (!memcmp(h, "\x1A\x45\xDF\xA3", 4)) ok = Matroska(f, pic);
     else if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0) known = false;   // else: plain MPEG frames, no tag
     return ok && !stop() && Decode(wic, pic.data(), pic.size(), px, out);
+}
+
+bool PosterThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    File f(path);
+    uint8_t h[12];
+    Bytes pic;
+    if (!f.Read(0, h, 12)) return false;
+    const bool ok = !memcmp(h + 4, "ftyp", 4) ? Mp4(f, 0, f.size, 0, pic) : !memcmp(h, "\x1A\x45\xDF\xA3", 4) && Matroska(f, pic);
+    return ok && !(cancelled && cancelled()) && Decode(wic, pic.data(), pic.size(), px, out);
+}
+
+bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    constexpr size_t kMost = 5000;
+    zip::Archive z;
+    if (!z.Open(path, kMost, nullptr, 16u << 20) || z.TotalEntries() >= kMost) return false;
+    const bool comic = ext == L"cbz";
+    std::vector<const zip::Entry*> pics;
+    for (auto& e : z.Entries()) {
+        const size_t slash = e.name.find_last_of(L'/'), dot = e.name.find_last_of(L'.');
+        const std::wstring name = ToLower(e.name.substr(slash == std::wstring::npos ? 0 : slash + 1));
+        if (e.isDir || name.empty() || name[0] == L'.' || e.name.rfind(L"__MACOSX/", 0) == 0 || name == L"thumbs.db" || name == L"desktop.ini") continue;
+        if (dot != std::wstring::npos && ExtIn(ToLower(e.name.substr(dot + 1)), {L"jpg", L"jpeg", L"png", L"webp", L"gif", L"bmp", L"tif", L"tiff", L"avif", L"heic"})) {
+            if (!(e.flags & 1) && !e.isLink) pics.push_back(&e);
+        } else if (!comic) {
+            return false;   // something other than pictures: the icon stays, and nothing inside is shown
+        }
+    }
+    if (pics.empty() || (!comic && pics.size() < 2)) return false;
+    const size_t want = comic || pics.size() < 4 ? 1 : 4;
+    std::partial_sort(pics.begin(), pics.begin() + std::min(want + 2, pics.size()), pics.end(),
+                      [](auto* a, auto* b) { return StrCmpLogicalW(a->name.c_str(), b->name.c_str()) < 0; });
+    std::vector<thumbs::Pixels> got;
+    for (size_t i = 0; i < std::min(want + 2, pics.size()) && got.size() < want; ++i) {   // two more, for damaged ones
+        if (cancelled && cancelled()) return false;
+        std::string data;
+        thumbs::Pixels one;
+        if (pics[i]->usize <= kMaxPicture && z.Extract(*pics[i], data, kMaxPicture) &&
+            Decode(wic, reinterpret_cast<const uint8_t*>(data.data()), data.size(), want == 1 ? px : px / 2, one)) got.push_back(std::move(one));
+    }
+    if (got.empty()) return false;
+    if (got.size() < 4) { out = std::move(got[0]); return true; }
+    // Four in a square, each cut to its cell.
+    const int gap = std::max(2, px / 48), cell = (px - gap) / 2;
+    out.w = out.h = cell * 2 + gap;
+    out.alpha = true;
+    out.bgra.assign(size_t(out.w) * out.h * 4, 0);
+    for (int i = 0; i < 4; ++i) {
+        ComPtr<IWICBitmap> src = thumbs::ToBitmap(wic, got[i]);
+        ComPtr<IWICBitmapScaler> sc;
+        const double k = double(cell) / std::min(got[i].w, got[i].h);
+        const int w = std::max(cell, int(got[i].w * k + .5)), h = std::max(cell, int(got[i].h * k + .5));
+        const WICRect mid{(w - cell) / 2, (h - cell) / 2, cell, cell};
+        if (w > cell * 64 || h > cell * 64 || !src || FAILED(wic->CreateBitmapScaler(&sc)) || FAILED(sc->Initialize(src.Get(), UINT(w), UINT(h), WICBitmapInterpolationModeFant))) continue;
+        const size_t at = (size_t((i / 2) * (cell + gap)) * out.w + (i % 2) * (cell + gap)) * 4;
+        sc->CopyPixels(&mid, UINT(out.w * 4), UINT(out.bgra.size() - at), out.bgra.data() + at);
+    }
+    return true;
 }
 
 bool OfficeThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {

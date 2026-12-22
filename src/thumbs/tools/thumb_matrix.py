@@ -48,6 +48,8 @@ made = {}
 def sample(ext):
     p = os.path.join(good, "s." + ext)
     if os.path.exists(p) and os.path.getsize(p) > 0: return p
+    if ext in ("cbz", "zip"): pages(p, [PIC, Image.new("RGB", (320, 200))]); return p
+    if ext in ("tta", "wv"): return p if ff(*TONE, p) else ""
     pil = {"jpg": "JPEG", "jpeg": "JPEG", "jpe": "JPEG", "jfif": "JPEG", "jfi": "JPEG", "jif": "JPEG", "pjp": "JPEG", "pjpeg": "JPEG", "insp": "JPEG", "png": "PNG", "apng": "PNG", "bmp": "BMP", "dib": "BMP", "gif": "GIF",
            "tif": "TIFF", "tiff": "TIFF", "webp": "WEBP", "avif": "AVIF", "jp2": "JPEG2000", "j2k": "JPEG2000", "j2c": "JPEG2000", "jpc": "JPEG2000",
            "jpx": "JPEG2000", "jpf": "JPEG2000", "dds": "DDS", "icb": "TGA", "vda": "TGA", "vst": "TGA", "tga": "TGA", "ppm": "PPM", "pcx": "PCX", "sgi": "SGI", "rgb": "SGI"}
@@ -168,7 +170,20 @@ COVERS = {"mp3": cover_mp3, "m4a": cover_mp4, "m4b": cover_mp4, "m4r": cover_mp4
           "ogg": cover_ogg("libvorbis"), "oga": cover_ogg("libvorbis"), "opus": cover_ogg("libopus"), "aif": lambda p: cover_chunk(p, "aiff", True),
           "aiff": lambda p: cover_chunk(p, "aiff", True), "aifc": lambda p: cover_chunk(p, "aiff", True), "wav": lambda p: cover_chunk(p, "wav", False),
           "wma": cover_ff("-c:a", "wmav2", "-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj444p", "-disposition:v:0", "attached_pic", "-f", "asf"), "mka": cover_mka}
+COVERS.update({"wv": cover_ogg("wavpack")} and {})
 OFFICE = {e for e, how, g in TYPES if how == "Office"}
+def pages(p, ims, more=()):   # a comic book, or an archive of pictures
+    with zipfile.ZipFile(p, "w") as z:
+        for i, im in enumerate(ims): z.writestr("pages/%d.jpg" % (i + 1), jpeg(im))
+        for n, d in more: z.writestr(n, d)
+    return True
+def woff(src, p):   # the same tables, each packed on its own
+    import zlib
+    d = open(src, "rb").read(); n = struct.unpack(">H", d[4:6])[0]; at = 44 + 20 * n; head = body = b""
+    for i in range(n):
+        tag, crc, off, ln = struct.unpack(">4sIII", d[12 + 16 * i:28 + 16 * i]); c = zlib.compress(d[off:off + ln]); c = c if len(c) < ln else d[off:off + ln]
+        head += tag + struct.pack(">IIII", at + len(body), len(c), ln, crc); body += c + b"\0" * (-len(c) % 4)
+    open(p, "wb").write(struct.pack(">4s4sIHHIHHIIIII", b"wOFF", d[:4], at + len(body), n, 0, len(d), 1, 0, 0, 0, 0, 0, 0) + head + body)
 
 # ---------------------------------------------------------------- drawing and checking
 def draw(path, px, name):
@@ -205,6 +220,11 @@ for e, of in SAME.items():
         p = os.path.join(good, "s." + e); shutil.copy(f, p); find.setdefault(e, []).append(p)
 for v in find.values(): v.sort(key=os.path.getsize)
 
+fonts = os.path.join(os.environ["WINDIR"], "Fonts")   # Windows' own collections, only read
+find.setdefault("ttc", [q for q in (os.path.join(fonts, f) for f in ("msgothic.ttc", "cambria.ttc", "simsun.ttc")) if os.path.exists(q)][:1])
+if not find["ttc"]: del find["ttc"]
+if "ttf" in find and "woff" not in find: woff(find["ttf"][0], os.path.join(good, "s.woff")); find["woff"] = [os.path.join(good, "s.woff")]
+
 rows, fails = [], []
 def one(t):
     ext, how, group = t
@@ -222,9 +242,9 @@ def one(t):
             if r != "ok": err.append("%d px: %s" % (px, r)); continue
             if max(im.size) > px: err.append("%d px: drawn at %dx%d" % (px, *im.size))
             if made:
-                if px == 1024 and max(im.size) > 360 and how not in ("Svg", "Office", "Raw", "Saved", "Pdf") and ext not in ("dv", "rm"): err.append("enlarged to %dx%d" % im.size)
+                if px == 1024 and max(im.size) > 360 and how not in ("Svg", "Office", "Raw", "Saved", "Pdf") and ext not in ("dv", "rm", "tta", "wv"): err.append("enlarged to %dx%d" % im.size)
                 if ext not in SQUARE and ext not in ("dv", "rm") and abs(im.size[0] / im.size[1] - 1.6) > .06: err.append("%d px: shape %dx%d" % (px, *im.size))
-                if ext not in NOCOLOUR: err += ["%d px: %s" % (px, e) for e in corners(im)]
+                if ext not in NOCOLOUR and ext not in ("tta", "wv"): err += ["%d px: %s" % (px, e) for e in corners(im)]
             note = "%dx%d" % im.size if px == 256 else note
     if ext in CODEC and all(e.endswith("none") for e in err) and err: return (t, "needs a codec", "", ms, [])
     return (t, "ok" if not err else "FAIL", note, ms, err)
@@ -275,7 +295,29 @@ if not only:
         p = os.path.join(deep, "deep." + e); shutil.copy(sample(e), "\\\\?\\" + p); r, got, _ = draw(p, 256, "deep_" + e); check("path of %d characters, .%s" % (len(p), e), r == "ok", r)
     for e, d in (("mp3", id3(4, True)), ("mp3", id3(2)), ("mp3", b"")):
         n = "id3_%d_%d.mp3" % (d[3] if d else 0, len(d)); q = os.path.join(good, n); raw = os.path.join(W, "t.mp3"); t = tone(raw, "-id3v2_version", "0"); open(q, "wb").write(d + t)
-        r, got, ms = draw(q, 256, n); check("ID3v2.%s cover" % d[3] if d else "song without a cover keeps its icon, no ffmpeg (%d ms)" % ms, (r == "ok" and not corners(got)) if d else r == "none", r)
+        r, got, ms = draw(q, 256, n); check("ID3v2.%s cover" % d[3] if d else "song without a cover shows its sound (%d ms)" % ms, r == "ok" and (not corners(got) if d else got.size == (256, 160) and got.getpixel((0, 0))[3] < 80), r)
+    blues = lambda im: float((np.asarray(im.convert("RGB")).astype(int)[:, :, 2] > 200).mean())
+    q = os.path.join(good, "burst.wav"); ff("-f", "lavfi", "-i", "sine=f=440:d=2", "-af", "volume='if(lt(t,1),0.02,1)':eval=frame", q); r, got, ms = draw(q, 256, "burst")
+    check("sound: the loud half is the tall half (%d ms)" % ms, r == "ok" and blues(got.crop((128, 0, 256, 160))) > 2 * blues(got.crop((0, 0, 128, 160))), r)
+    q = os.path.join(good, "silence.wav"); ff("-f", "lavfi", "-i", "anullsrc=d=1", q); check("silence keeps its icon", draw(q, 256, "silence")[0] == "none")
+    def clip(n, a, b, secs, *more):   # one colour for a second, then the four corners
+        q = os.path.join(good, n); return q if ff("-f", "lavfi", "-i", "color=%s:s=320x200:r=25:d=%s" % (a, secs), "-loop", "1", "-framerate", "25", "-t", str(b), "-i", PNG, "-filter_complex", "[0]format=yuv420p,setsar=1[a];[1]format=yuv420p,setsar=1[b];[a][b]concat", "-c:v", "libx264", "-g", "25", *more, q) else ""
+    for n, a, s, b in (("black.mp4", "black", 6, 30), ("white.mkv", "white", 6, 30), ("leader.mov", "gray", 5, 4)):
+        r, got, ms = draw(clip(n, a, b, s), 256, n); check("video that opens with a %s picture shows what follows (%d ms)" % (a, ms), r == "ok" and not corners(got), str(corners(got) if got else r))
+    q = os.path.join(good, "dark.mp4"); ff("-f", "lavfi", "-i", "color=black:s=320x200:r=25:d=12", "-pix_fmt", "yuv420p", "-c:v", "libx264", q); r, got, ms = draw(q, 256, "dark"); check("video that stays black is black (%d ms)" % ms, r == "ok" and np.asarray(got)[:, :, :3].max() < 30, r)
+    q = os.path.join(good, "short.mp4"); ff("-loop", "1", "-i", PNG, "-t", "0.2", "-pix_fmt", "yuv420p", "-c:v", "libx264", q); r, got, ms = draw(q, 256, "short"); check("video of a fifth of a second", r == "ok" and not corners(got), r)
+    q = os.path.join(good, "onekey.mp4"); ff("-f", "lavfi", "-i", "color=black:s=320x200:r=25:d=0.2", "-loop", "1", "-t", "20", "-i", PNG, "-filter_complex", "[0]setsar=1[a];[1]setsar=1,fps=25[b];[a][b]concat,format=yuv420p", "-c:v", "libx264", "-g", "9999", "-sc_threshold", "0", q)
+    r, got, ms = draw(q, 256, "onekey"); check("video with a single key frame draws (%d ms)" % ms, r == "ok", r)
+    red = Image.new("RGB", (300, 450), (200, 20, 20)); j = os.path.join(W, "poster.jpg"); open(j, "wb").write(jpeg(red))
+    q = os.path.join(good, "film.mkv"); ff("-i", base, "-c", "copy", "-attach", j, "-metadata:s:t", "mimetype=image/jpeg", "-metadata:s:t", "filename=cover.jpg", q); r, got, ms = draw(q, 256, "film_mkv")
+    check("film with a poster, Matroska (%d ms)" % ms, r == "ok" and got.size == (171, 256) and got.getpixel((80, 100))[0] > 150, str(got.size if got else r))
+    q = os.path.join(good, "font.mkv"); ff("-i", base, "-c", "copy", "-attach", j, "-metadata:s:t", "mimetype=image/jpeg", "-metadata:s:t", "filename=other.jpg", q); r, got, ms = draw(q, 256, "font_mkv"); check("another attachment is not a poster", r == "ok" and not corners(got), r)
+    q = os.path.join(good, "film.mp4"); ff("-i", base, "-i", j, "-map", "0:v", "-map", "1", "-c", "copy", "-disposition:v:1", "attached_pic", q); r, got, ms = draw(q, 256, "film_mp4"); check("film with a poster, MP4 (%d ms)" % ms, r == "ok" and got.size == (171, 256), str(got.size if got else r))
+    solid = [Image.new("RGB", (300, 200), c) for c in CORNERS.values()]; q = os.path.join(good, "four.zip"); pages(q, solid); r, got, ms = draw(q, 256, "four")
+    check("archive of pictures: four in reading order (%d ms)" % ms, r == "ok" and not corners(got) and got.getpixel((got.size[0] // 2, 9))[3] == 0, str(corners(got) if got else r))
+    for n, more, want in (("mixed.zip", [("letter.txt", b"private")], "none"), ("program.zip", [("a.exe", b"MZ")], "none"), ("mac.zip", [("__MACOSX/pages/._1.jpg", b"x"), ("Thumbs.db", b"x")], "ok")):
+        q = os.path.join(good, n); pages(q, solid, more); r = draw(q, 256, n)[0]; check("archive with %s: %s" % (more[0][0], "icon" if want == "none" else "pictures"), r == want, r)
+    q = os.path.join(good, "nopic.cbz"); pages(q, [], [("ComicInfo.xml", b"<x/>")]); check("comic without pages keeps its icon", draw(q, 256, "nopic")[0] == "none")
     with zipfile.ZipFile(os.path.join(good, "plain.docx"), "w") as z: z.writestr("word/document.xml", "<x/>")
     r, got, ms = draw(os.path.join(good, "plain.docx"), 256, "plain"); check("document without a stored picture keeps its icon", r == "none", r)
     open(os.path.join(good, "locked.xlsx"), "wb").write(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + bytes(4000)); r, got, ms = draw(os.path.join(good, "locked.xlsx"), 256, "locked"); check("password-protected document keeps its icon", r == "none", r)

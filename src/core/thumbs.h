@@ -31,6 +31,7 @@ Mode GroupMode(const wchar_t* group);   // pluto.ini: thumbs (all on/off), <grou
 
 // "Pluto.exe --thumbs": answers PlutoThumbs64.dll, leaves after 20 idle seconds.
 int RunServer();
+bool CpuBusy();   // another program uses nearly all of the processor
 
 } // namespace glimpse::thumbs
 
@@ -39,7 +40,7 @@ bool MakeThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wst
                const std::function<bool()>& cancelled, thumbs::Pixels& out);
 }
 namespace glimpse::docs {
-bool PdfThumb(const std::wstring& path, int px, thumbs::Pixels& out);
+bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 }
 namespace glimpse::img {
 bool PictureThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px,
@@ -49,6 +50,9 @@ bool SvgThumb(IWICImagingFactory* wic, const std::wstring& path, int px, thumbs:
 }
 namespace glimpse::fil {   // fil_thumbs.cpp, fil_saved.cpp, fil_font.cpp
 bool CoverThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out, bool& known);
+// The cover inside a video (MP4 tag, Matroska attachment). The first pages of a comic book, or the pictures of an archive of pictures.
+bool PosterThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
+bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 bool OfficeThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 bool FontThumb(IWICImagingFactory* wic, const std::wstring& path, int px, thumbs::Pixels& out);

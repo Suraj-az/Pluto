@@ -4,10 +4,11 @@
 // the work waits in lanes, each with its own limit:
 //   Quick    pictures, covers, documents, fonts: decoded in this process
 //   Helper   one ffmpeg per file (video, TGA, DPX ...)
-//   Heavy    3D models and PDF pages: one at a time
+//   Heavy    3D models: one at a time
+//   Paper    PDF pages: one at a time (PDFium can't do more in a process)
 //   Remote   anything on a network drive, so a share that doesn't answer never holds up local files
 // In a lane the newest request goes first (that is what is on screen now) unless one has waited long. The same file asked for twice at
-// the same time is drawn once. A request whose client went away (drag, closed window) is dropped, also in the middle of the work.
+// the same time is drawn once, and what was drawn a moment ago also answers for a smaller size. A request whose client went away (drag, closed window) is dropped, also in the middle of the work.
 // Priority: normal. Below normal (until 2.7.1) it got no time at all while a render used every core, and each icon waited 15 s for
 // nothing. Instead at most two run in each lane while the PC is busy, one when memory is short.
 #include "thumbs.h"
@@ -30,7 +31,8 @@ namespace {
 
 constexpr int kPipes = 16;                // requests at once; more wait for a free pipe in the DLL
 constexpr DWORD kIdleMs = 20000;          // the process leaves after this
-constexpr DWORD kRequestMs = 12000;       // the DLL waits 15 s
+constexpr DWORD kRequestMs = 20000;       // the DLL waits 23 s: a folder of large PDFs or models is drawn one by one
+constexpr DWORD kRemoteMs = 12000;        // a share that doesn't answer
 constexpr DWORD kWaitedMs = 2500;         // after this a request goes before newer ones
 constexpr DWORD kStuckMs = 20000;
 constexpr LONG64 kYieldMs = 1500;
@@ -45,20 +47,27 @@ const std::wstring& SlowFolder() {
 }
 bool IsSlow(const std::wstring& p) { return !SlowFolder().empty() && ToLower(p).find(SlowFolder()) != std::wstring::npos; }
 
-enum Lane { Quick, Helper, Heavy, Remote, kLanes };
+enum Lane { Quick, Helper, Heavy, Paper, Remote, kLanes };
+
+constexpr size_t kKeepBytes = 48u << 20, kKeepMost = 400;   // finished pictures kept for another size
+constexpr ULONGLONG kKeepNoneMs = 2000;                    // "no picture" is only remembered for the sizes asked for right away
 
 struct Work {
-    std::wstring path, ext, key;
+    std::wstring path, ext, id, key;
     int px = 0;
+    bool keep = false;
     Lane lane = Quick;
     ULONGLONG asked = 0;
     std::atomic<int> clients{1};
     HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     Pixels out;
     bool ok = false;
+    DWORD Limit() const { return lane == Remote ? kRemoteMs : kRequestMs; }
     ~Work() { if (done) CloseHandle(done); }
 };
 using WorkPtr = std::shared_ptr<Work>;
+
+} // namespace
 
 // Is another program using the processor? Our own limits leave room, so nearly full means somebody else.
 bool CpuBusy() {
@@ -82,6 +91,7 @@ bool CpuBusy() {
     return busy;
 }
 
+namespace {
 class Pool {
 public:
     ComPtr<IWICImagingFactory> wic;
@@ -91,8 +101,10 @@ public:
     Pool() {
         const int cores = std::max(1, int(std::thread::hardware_concurrency()));
         most_[Quick] = std::clamp(cores * 3 / 8, 2, 6);
-        most_[Helper] = std::clamp(cores / 5, 1, 3);
-        most_[Heavy] = 1;
+        most_[Helper] = std::clamp(cores / 4, 1, 4);
+        most_[Heavy] = most_[Paper] = 1;
+        wchar_t off[4] = L"";
+        keep_ = !GetEnvironmentVariableW(L"PLUTO_THUMB_CACHE", off, 4) || off[0] != L'0';   // "0": for comparisons
         most_[Remote] = 2;
     }
 
@@ -105,12 +117,26 @@ public:
         w->asked = GetTickCount64();
         const Draw how = DrawOf(w->ext);
         if (how == Draw::None || !w->done) return nullptr;
-        w->lane = IsRemote(path) || IsSlow(path) ? Remote : how == Draw::Model || how == Draw::Pdf ? Heavy : how == Draw::Video || how == Draw::Still ? Helper : Quick;
+        w->lane = IsRemote(path) || IsSlow(path) ? Remote : how == Draw::Pdf ? Paper : how == Draw::Model ? Heavy : how == Draw::Video || how == Draw::Still ? Helper : Quick;
         // The same version of the file only. Not asked of a share: the answer may take as long as the picture.
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if (w->lane != Remote) GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a);
-        w->key = ToLower(path) + Format(L"|%d|%u|%u|%u|%u", px, a.nFileSizeLow, a.nFileSizeHigh, a.ftLastWriteTime.dwLowDateTime, a.ftLastWriteTime.dwHighDateTime);
-        std::lock_guard<std::mutex> l(mx_);
+        w->id = ToLower(path) + Format(L"|%u|%u|%u|%u", a.nFileSizeLow, a.nFileSizeHigh, a.ftLastWriteTime.dwLowDateTime, a.ftLastWriteTime.dwHighDateTime);
+        w->key = w->id + Format(L"|%d", px);
+        // Not kept: shares (no safe identity) and what is drawn differently for each size.
+        w->keep = keep_ && w->lane != Remote && a.ftLastWriteTime.dwHighDateTime && how != Draw::Font && how != Draw::Svg && w->ext != L"ico" && w->ext != L"cur";
+        std::shared_ptr<const Pixels> had;
+        std::unique_lock<std::mutex> l(mx_);
+        if (w->keep && Kept(*w, had)) {
+            l.unlock();
+            if (had) {
+                if (had->w <= px && had->h <= px) { w->out = *had; w->ok = true; }
+                else { auto b = ToBitmap(wic.Get(), *had); w->ok = b && FromBitmap(b.Get(), px, wic.Get(), w->out); }
+            }
+            Log(L"thumbnail again %dx%d: %s", w->out.w, w->out.h, path.c_str());
+            SetEvent(w->done);
+            return w;
+        }
         auto it = live_.find(w->key);
         if (it != live_.end() && it->second->clients > 0) { ++it->second->clients; return it->second; }
         live_[w->key] = w;
@@ -140,6 +166,31 @@ public:
     }
 
 private:
+    struct Done { std::wstring id; int px = 0; ULONGLONG at = 0; std::shared_ptr<const Pixels> pic; };   // pic empty: there is no picture
+    std::list<Done> done_;                // newest first
+    size_t doneBytes_ = 0;
+    bool keep_ = true;
+
+    void Drop(std::list<Done>::iterator it) { if (it->pic) doneBytes_ -= it->pic->bgra.size(); done_.erase(it); }
+    // Locked. A picture drawn for this size or a larger one, of the same version of the file.
+    bool Kept(const Work& w, std::shared_ptr<const Pixels>& pic) {
+        for (auto it = done_.begin(); it != done_.end(); ++it) {
+            if (it->id != w.id) continue;
+            if (it->pic ? it->px < w.px : GetTickCount64() - it->at > kKeepNoneMs) return false;
+            pic = it->pic;
+            done_.splice(done_.begin(), done_, it);
+            return true;
+        }
+        return false;
+    }
+    void Keep(const WorkPtr& w) {   // locked
+        for (auto it = done_.begin(); it != done_.end(); ++it) if (it->id == w->id) { if (w->ok && it->pic && it->px > w->px) return; Drop(it); break; }
+        if (MemoryNow().tight) { done_.clear(); doneBytes_ = 0; return; }
+        done_.push_front({w->id, w->px, GetTickCount64(), w->ok ? std::make_shared<const Pixels>(w->out) : nullptr});
+        doneBytes_ += w->ok ? w->out.bgra.size() : 0;
+        while (done_.size() > kKeepMost || doneBytes_ > kKeepBytes) Drop(std::prev(done_.end()));
+    }
+
     struct Queue {
         std::list<WorkPtr> waiting;
         std::list<ULONGLONG> since;       // when each running one began
@@ -166,10 +217,10 @@ private:
         bool tight = MemoryNow().tight;
         if (lane == Remote) return tight ? 1 : most_[Remote];
         if (tight || CpuBusy() || OnConstrainedPower()) {
-            const auto local = lanes_[Quick].since.size() + lanes_[Heavy].since.size() + lanes_[Helper].since.size();
+            const auto local = lanes_[Quick].since.size() + lanes_[Heavy].since.size() + lanes_[Paper].since.size() + lanes_[Helper].since.size();
             if (local >= (tight ? 1u : 2u)) return 0;
             // Give the oldest waiting lane a turn during sustained scrolling.
-            for (auto other : {Quick, Heavy, Helper}) {
+            for (auto other : {Quick, Heavy, Paper, Helper}) {
                 const auto& q = lanes_[other];
                 if (other == lane || q.waiting.empty() || !q.since.empty()) continue;
                 if (GetTickCount64() - q.waiting.front()->asked >= kWaitedMs &&
@@ -182,7 +233,7 @@ private:
 
     WorkPtr Next(Queue& q) {   // locked
         for (auto it = q.waiting.begin(); it != q.waiting.end();) {
-            if ((*it)->clients > 0 && GetTickCount64() - (*it)->asked < kRequestMs) { ++it; continue; }
+            if ((*it)->clients > 0 && GetTickCount64() - (*it)->asked < (*it)->Limit()) { ++it; continue; }
             Finish(*it);
             it = q.waiting.erase(it);
         }
@@ -215,13 +266,15 @@ private:
             auto mine = std::prev(q.since.end());
             l.unlock();
             const double t0 = NowMs();
-            const ULONGLONG end = w->asked + kRequestMs;
+            const ULONGLONG end = w->asked + w->Limit();
             if (IsSlow(w->path)) Sleep(4000);
-            bool ok = MakeThumb(wic.Get(), w->path, w->ext, w->px, false, [&] { return w->clients <= 0 || GetTickCount64() > end; }, w->out);
+            bool gone = false;
+            bool ok = MakeThumb(wic.Get(), w->path, w->ext, w->px, false, [&] { return gone = gone || w->clients <= 0 || GetTickCount64() > end; }, w->out);
             Log(L"thumbnail %s %dx%d %.0f ms after %.0f: %s", ok ? L"ok" : w->clients <= 0 ? L"dropped" : L"none", w->out.w, w->out.h, NowMs() - t0,
                 double(GetTickCount64() - w->asked) - (NowMs() - t0), w->path.c_str());
             l.lock();
             w->ok = ok;
+            if (w->keep && !gone) Keep(w);
             q.since.erase(mine);
             Finish(w);
             cv_.notify_all();
@@ -265,7 +318,7 @@ void Serve(Pool& s, HANDLE h, HANDLE ev) {
     WorkPtr w = s.Ask(path, int(std::clamp<uint32_t>(rq.px, 16, kMaxPx)));
     bool done = false;
     if (w) {
-        for (ULONGLONG end = GetTickCount64() + kRequestMs; !done && GetTickCount64() < end;) {
+        for (ULONGLONG end = GetTickCount64() + w->Limit(); !done && GetTickCount64() < end;) {
             done = WaitForSingleObject(w->done, 50) == WAIT_OBJECT_0;
             DWORD n = 0;
             if (!done && !PeekNamedPipe(h, nullptr, 0, nullptr, &n, nullptr)) { s.Leave(w); return; }   // the client left

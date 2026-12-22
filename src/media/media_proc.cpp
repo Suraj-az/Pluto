@@ -84,7 +84,7 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
     QuoteArg(cmd, exe);
     for (auto& a : args) QuoteArg(cmd, a);
     PROCESS_INFORMATION pi{};
-    DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | (urgent ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS) | (attrOk ? EXTENDED_STARTUPINFO_PRESENT : 0);
+    DWORD flags = DETACHED_PROCESS | CREATE_SUSPENDED | (urgent ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS) | (attrOk ? EXTENDED_STARTUPINFO_PRESENT : 0);
     BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags, nullptr, nullptr, &si.StartupInfo, &pi);
     DWORD createErr = GetLastError();
     if (attrOk) DeleteProcThreadAttributeList(attrs);
