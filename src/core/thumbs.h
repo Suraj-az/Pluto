@@ -47,9 +47,10 @@ bool PictureThumb(IWICImagingFactory* wic, const std::wstring& path, const std::
 bool PsdThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 bool SvgThumb(IWICImagingFactory* wic, const std::wstring& path, int px, thumbs::Pixels& out);
 }
-namespace glimpse::fil {   // fil_thumbs.cpp, fil_font.cpp
+namespace glimpse::fil {   // fil_thumbs.cpp, fil_saved.cpp, fil_font.cpp
 bool CoverThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out, bool& known);
 bool OfficeThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
+bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 bool FontThumb(IWICImagingFactory* wic, const std::wstring& path, int px, thumbs::Pixels& out);
 }
 namespace glimpse::proj {

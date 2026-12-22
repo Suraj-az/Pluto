@@ -126,6 +126,7 @@ bool Make(IWICImagingFactory* wic, const std::wstring& path, const std::wstring&
         }
         case Draw::Office: return fil::OfficeThumb(wic, path, px, cancelled, out);
         case Draw::Font: return fil::FontThumb(wic, path, px, out);
+        case Draw::Saved: return fil::SavedPicture(wic, path, ext, px, cancelled, out);
 #endif
 #ifdef GLIMPSE_WITH_PROJECT
         case Draw::Hip: return proj::HipThumb(wic, path, px, cancelled, out);

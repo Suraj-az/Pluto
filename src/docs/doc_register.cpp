@@ -72,7 +72,8 @@ const ExtSet& BinaryExts() {
     return s;
 }
 
-bool MatchPdf(const FileInfo& f) { return !f.isDir && f.ext == L"pdf"; }
+// Illustrator saves its files as PDF inside ("Create PDF Compatible File"). One without it fails here and shows its details.
+bool MatchPdf(const FileInfo& f) { return !f.isDir && (f.ext == L"pdf" || f.ext == L"ai"); }
 bool MatchMarkdown(const FileInfo& f) {
     return !f.isDir && (f.ext == L"md" || f.ext == L"markdown" || f.ext == L"mdown" || f.ext == L"mkd" || f.ext == L"mdx");
 }
@@ -108,14 +109,14 @@ void RegisterDocPreviewers() {
     using namespace docs;
     PreviewerDesc pdf{L"docs.pdf", kPrioSpecific, MatchPdf, CreatePdfPreviewer};
     pdf.category = L"PDF";
-    pdf.exts = L"pdf";
+    pdf.exts = L"pdf ai";
     pdf.about = L"Rendered with PDFium, page by page at screen resolution, in a continuous scrolling view. "
                 L"Page pill: previous / next page, click the page number to type one, zoom out / in, click the "
                 L"percentage for actual size, fit width. Select text with the mouse (double-click selects a word) and "
                 L"copy it (Ctrl+C or right-click > Copy); links open in your browser, links inside the document jump to "
                 L"their page. Find (Ctrl+F) searches every page with PDFium and highlights the matches. Right-click: Copy, "
                 L"Select all on page, Find, Go to page (G), Fit width / Fit page, Zoom. "
-                L"Password-protected PDFs fall back to the info card.";
+                L"Password-protected PDFs fall back to the info card. Illustrator files (.ai) saved with PDF compatibility open the same way, to look at only.";
     AddPreviewer(pdf);
     // Markdown and CSV first: at the same priority the text view (registered after) is their fallback.
     PreviewerDesc md{L"docs.markdown", kPrioDocument, MatchMarkdown, CreateMarkdownPreviewer};

@@ -1,0 +1,81 @@
+"""Previews of the types added in 1.2.0: tracker music, Flic, IFF, Illustrator, saved previews of design files and camera RAW, plain-text mail.
+
+    python tools/test-more-types.py <Pluto.exe> <new work folder>
+
+Samples come from type_samples.py and the ffmpeg.exe beside Pluto. For every type: a good file opens in the right view, other content under
+the same name ends in the details card (never an error or a hang), and no source file changes.
+"""
+import argparse, concurrent.futures, hashlib, os, re, subprocess, sys, zipfile
+from pathlib import Path
+import numpy as np
+from PIL import Image
+import type_samples as ts
+
+CORNERS = ((220, 40, 40), (40, 180, 60), (40, 70, 220), (230, 200, 40))
+a = np.zeros((200, 320, 3), np.uint8)
+a[:100, :160], a[:100, 160:], a[100:, :160], a[100:, 160:] = CORNERS
+PIC = Image.fromarray(a)
+VIDEO = {"3gpp": ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "3gp"], "3gp2": ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "3g2"], "wm": ["-c:v", "wmv2", "-f", "asf"],
+         **{e: ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"] for e in ("mp4v", "lrv", "insv")}}
+
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument("exe", type=Path); ap.add_argument("work", type=Path); ap.add_argument("--only", default="")
+    o = ap.parse_args(); exe = o.exe.resolve(strict=True); d = o.work.resolve() / "files"; out = o.work.resolve() / "out"
+    d.mkdir(parents=True); out.mkdir(); sys.stdout.reconfigure(encoding="utf-8")
+    cases = []   # name, viewer, words in the report
+    def add(ext, viewer, words=(), make=None):
+        p = d / ("good." + ext)
+        if make: make(p)
+        elif not ts.make(ext, p, PIC): raise SystemExit("no sample for " + ext)
+        cases.append((p.name, viewer, words))
+        bad = d / ("other." + ext); bad.write_bytes((bytes(16) + bytes(range(256))) * 12); cases.append((bad.name, "info", ()))
+    PIC.save(o.work / "src.png")
+    def film(args): return lambda p: subprocess.run([str(exe.parent / "ffmpeg.exe"), "-v", "error", "-nostdin", "-loop", "1", "-r", "25", "-i", str(o.work / "src.png"), "-t", "1", *args, str(p)], check=True, timeout=60)
+    for e in ts.TRACKERS: add(e, "media.audio")
+    for e in ("flc", "fli"): add(e, "media.video")
+    for e, args in VIDEO.items(): add(e, "media.video", (), film(args))
+    for e in ("iff", "lbm", "ilbm"): add(e, "media.still")
+    for e in ("jfi", "jif", "pjp", "pjpeg", "insp"): add(e, "image.wic", (), lambda p: p.write_bytes(ts.jpeg(PIC)))
+    add("ai", "docs.pdf")
+    for e in ts.PACKAGE:
+        if e in ("ods", "odp", "odg", "vsdx"): add(e, "image.saved_office", ("saved preview",))
+        else: add(e, "image.saved", ("320 × 200", "saved preview"))
+    for e in ("dwg", "skp", "max", "sldprt", "sldasm", "slddrw"): add(e, "image.saved", ("saved preview",))
+    for e in ("doc", "xls", "ppt", "pps", "vsd"): add(e, "image.saved_office", ("saved preview",))
+    for e in ("cr2", "cr3", "nef", "raf", "rw2"): add(e, "image.wic", ("640 × 400",))
+    # .ai: a preview handler installed on this PC may take what the PDF view turns down
+    # the name alone doesn't decide
+    (d / "old.ai").write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n%%Creator: Adobe Illustrator\n" * 40); cases.append(("old.ai", "info", ()))
+    (d / "go.mod").write_text("module example.com/x\n\ngo 1.22\n"); cases.append(("go.mod", "docs.sniff", ()))
+    (d / "id.key").write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"); cases.append(("id.key", "docs.sniff", ()))
+    (d / "mail.eml").write_text("From: a@example.com\nSubject: Hi\n\nBody\n"); cases.append(("mail.eml", "docs.sniff", ()))
+    with zipfile.ZipFile(d / "nothing.kra", "w") as z: z.writestr("mimetype", "x")
+    cases.append(("nothing.kra", "info", ()))
+    with zipfile.ZipFile(d / "bomb.kra", "w", zipfile.ZIP_DEFLATED) as z: z.writestr("mergedimage.png", bytes(200 << 20))
+    cases.append(("bomb.kra", "info", ()))
+    state = lambda: {f.name: (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) for f in d.iterdir()}
+    before = state()
+
+    def run(c):
+        name, viewer, words = c; rep = out / (name + ".txt")
+        try: p = subprocess.run([str(exe), "--snap", str(d / name), str(out / (name + ".png")), "--out", str(rep), "--script", "wait:50"], timeout=60, capture_output=True)
+        except subprocess.TimeoutExpired: return c, ["hang"], ""
+        text = p.stdout.decode("utf-8", "replace") + (rep.read_text("utf-8-sig") if rep.exists() else "")
+        m = re.search(r"previewer=(\S+)", text); seen = m[1] if m else "none"
+        bad = [] if ((seen.endswith(".info") or (seen == "files.handler" and name.endswith(".ai"))) if viewer == "info" else seen == viewer) else ["viewer " + seen]
+        if p.returncode: bad.append("exit %d" % p.returncode)
+        if words and (out / (name + ".png")).exists() is False: bad.append("no picture")
+        return c, bad, text
+    failed = 0
+    todo = [c for c in cases if not o.only or c[0].rsplit(".")[-1] in o.only.split(",")]
+    with concurrent.futures.ThreadPoolExecutor(10) as ex:
+        for c, bad, text in ex.map(run, todo):
+            failed += bool(bad); print("FAIL" if bad else "PASS", c[0], c[1], "; ".join(bad), text[-200:] if bad else "")
+    same = state() == before; failed += not same
+    print("PASS sources unchanged" if same else "FAIL sources changed"); print("%d of %d" % (len(todo) + 1 - failed, len(todo) + 1))
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

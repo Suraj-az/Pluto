@@ -10,6 +10,8 @@ Needs Pillow, numpy; ffmpeg.exe next to Pluto.exe.
 import argparse, base64, concurrent.futures as cf, io, os, random, re, shutil, struct, subprocess, sys, time, zipfile
 import numpy as np
 from PIL import Image, ImageCms
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
+import type_samples
 
 Image.MAX_IMAGE_PIXELS = None
 ap = argparse.ArgumentParser()
@@ -25,6 +27,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 TYPES = []   # (ext, family, group)
 for g, how, exts in re.findall(r'\{(L"[^"]*"|nullptr), Draw::(\w+), L"([^"]+)"\}', open(SRC, encoding="utf-8").read()):
     TYPES += [(e, how, g.strip('L"') if g != "nullptr" else "") for e in exts.split()]
+how_of = {e: h for e, h, g in TYPES}
 only = set(filter(None, A.only.split(",")))
 
 # ---------------------------------------------------------------- the picture
@@ -45,7 +48,7 @@ made = {}
 def sample(ext):
     p = os.path.join(good, "s." + ext)
     if os.path.exists(p) and os.path.getsize(p) > 0: return p
-    pil = {"jpg": "JPEG", "jpeg": "JPEG", "jpe": "JPEG", "jfif": "JPEG", "png": "PNG", "apng": "PNG", "bmp": "BMP", "dib": "BMP", "gif": "GIF",
+    pil = {"jpg": "JPEG", "jpeg": "JPEG", "jpe": "JPEG", "jfif": "JPEG", "jfi": "JPEG", "jif": "JPEG", "pjp": "JPEG", "pjpeg": "JPEG", "insp": "JPEG", "png": "PNG", "apng": "PNG", "bmp": "BMP", "dib": "BMP", "gif": "GIF",
            "tif": "TIFF", "tiff": "TIFF", "webp": "WEBP", "avif": "AVIF", "jp2": "JPEG2000", "j2k": "JPEG2000", "j2c": "JPEG2000", "jpc": "JPEG2000",
            "jpx": "JPEG2000", "jpf": "JPEG2000", "dds": "DDS", "icb": "TGA", "vda": "TGA", "vst": "TGA", "tga": "TGA", "ppm": "PPM", "pcx": "PCX", "sgi": "SGI", "rgb": "SGI"}
     img = {"qoi": "qoi", "dpx": "dpx", "hdr": "hdr", "exr": "exr", "pam": "pam", "pnm": "ppm", "pfm": "pfm", "phm": "phm", "sun": "sunrast", "ras": "sunrast",
@@ -56,7 +59,7 @@ def sample(ext):
            "avi": mp4v, "divx": mp4v + ["-f", "avi"], "xvid": mp4v + ["-f", "avi"], "wmv": ["-c:v", "wmv2", "-q:v", "2"], "asf": ["-c:v", "wmv2", "-q:v", "2"],
            "mpg": mp2, "mpeg": mp2, "mpe": mp2 + ["-f", "mpeg"], "mod": mp2 + ["-f", "mpeg"], "vob": mp2 + ["-f", "vob"], "m2v": mp2 + ["-f", "mpeg2video"],
            "m1v": ["-c:v", "mpeg1video", "-q:v", "2", "-f", "mpeg1video"], "tsv": v264 + ["-f", "mpegts"], "tod": v264 + ["-f", "mpegts"],
-           "m2ts": v264, "mts": v264 + ["-f", "mpegts"], "m2t": mp2 + ["-f", "mpegts"], "ts": v264, "3gp": v264, "3g2": v264, "ogm": ["-c:v", "libtheora", "-q:v", "9", "-f", "ogg"],
+           "m2ts": v264, "mts": v264 + ["-f", "mpegts"], "m2t": mp2 + ["-f", "mpegts"], "ts": v264, "3gp": v264, "3g2": v264, "3gpp": v264 + ["-f", "3gp"], "3gp2": v264 + ["-f", "3g2"], "mp4v": v264 + ["-f", "mp4"], "lrv": v264 + ["-f", "mp4"], "insv": v264 + ["-f", "mp4"], "wm": ["-c:v", "wmv2", "-q:v", "2", "-f", "asf"], "ogm": ["-c:v", "libtheora", "-q:v", "9", "-f", "ogg"],
            "ogv": ["-c:v", "libtheora", "-q:v", "9"], "y4m": ["-pix_fmt", "yuv420p", "-t", "0.2"], "nut": v264, "ivf": ["-c:v", "libvpx"], "hevc": ["-c:v", "libx265", "-x265-params", "log-level=none"],
            "h265": ["-c:v", "libx265", "-x265-params", "log-level=none", "-f", "hevc"], "265": ["-c:v", "libx265", "-x265-params", "log-level=none", "-f", "hevc"],
            "h264": v264, "264": v264 + ["-f", "h264"], "mjpeg": ["-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"], "mjpg": ["-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p", "-f", "mjpeg"],
@@ -78,6 +81,7 @@ def sample(ext):
         ok = ff("-i", PNG, *(["-c:v", codec] if codec else []), *one, "-f", *(["fits"] if img[ext] == "fits" else ["image2", "-c:v", {"ppm": "ppm", "hdr": "hdr"}.get(img[ext], img[ext])]), p)
     elif ext in vid:
         ok = ff("-loop", "1", "-r", "25", "-i", PNG, "-t", "1.6", "-an", *vid[ext], p)
+    elif ext in type_samples.RAWS or how_of[ext] == "Saved" or ext in ("flc", "fli", "iff", "lbm", "ilbm", "ai", "vsdx"): ok = type_samples.make(ext, p, PIC)
     elif ext in ("ico", "cur"):
         n = [16, 32, 48, 256]; blobs = []
         for s in n: b = io.BytesIO(); PIC.resize((s, s)).convert("RGBA").save(b, "PNG"); blobs.append(b.getvalue())
@@ -205,7 +209,7 @@ rows, fails = [], []
 def one(t):
     ext, how, group = t
     if only and ext not in only: return None
-    gen = how not in ("Model", "Pdf", "Pur", "Hip", "Unreal", "Font")
+    gen = ext == "ai" or how not in ("Model", "Pdf", "Pur", "Hip", "Unreal", "Font")
     try: p = sample(ext) if gen else ""
     except Exception as x: print("  sample", ext, repr(x)); p = ""
     made = bool(p); src = [p] if p else find.get(ext, [])[:2]
@@ -218,7 +222,7 @@ def one(t):
             if r != "ok": err.append("%d px: %s" % (px, r)); continue
             if max(im.size) > px: err.append("%d px: drawn at %dx%d" % (px, *im.size))
             if made:
-                if px == 1024 and max(im.size) > 360 and how not in ("Svg", "Office") and ext not in ("dv", "rm"): err.append("enlarged to %dx%d" % im.size)
+                if px == 1024 and max(im.size) > 360 and how not in ("Svg", "Office", "Raw", "Saved", "Pdf") and ext not in ("dv", "rm"): err.append("enlarged to %dx%d" % im.size)
                 if ext not in SQUARE and ext not in ("dv", "rm") and abs(im.size[0] / im.size[1] - 1.6) > .06: err.append("%d px: shape %dx%d" % (px, *im.size))
                 if ext not in NOCOLOUR: err += ["%d px: %s" % (px, e) for e in corners(im)]
             note = "%dx%d" % im.size if px == 256 else note

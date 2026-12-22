@@ -10,8 +10,13 @@
 #include "image/img_compare.h"
 #include "image/img_psd.h"
 #include "img_exr.h"
+#include "img_raw.h"
+#ifdef GLIMPSE_WITH_FILES
+#include "files/fil_picture.h"
+#endif
 #include "core/quick_actions.h"
 #include "core/ready.h"
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <algorithm>
 #include <cmath>
@@ -36,13 +41,16 @@ bool IsRaw(const std::wstring& e) {
 
 std::wstring FormatLabel(const std::wstring& ext) {
     struct { const wchar_t* ext; const wchar_t* name; } map[] = {
-        {L"jpg", L"JPEG"}, {L"jpeg", L"JPEG"}, {L"jpe", L"JPEG"}, {L"jfif", L"JPEG"}, {L"png", L"PNG"},
+        {L"jpg", L"JPEG"}, {L"jpeg", L"JPEG"}, {L"jpe", L"JPEG"}, {L"jfif", L"JPEG"}, {L"jfi", L"JPEG"}, {L"jif", L"JPEG"}, {L"pjp", L"JPEG"}, {L"pjpeg", L"JPEG"}, {L"insp", L"JPEG"}, {L"png", L"PNG"},
         {L"apng", L"APNG"}, {L"bmp", L"BMP"}, {L"dib", L"BMP"}, {L"gif", L"GIF"}, {L"tif", L"TIFF"},
         {L"tiff", L"TIFF"}, {L"ico", L"ICO"}, {L"cur", L"CUR"}, {L"webp", L"WebP"}, {L"heic", L"HEIC"},
         {L"heif", L"HEIF"}, {L"avif", L"AVIF"}, {L"jxr", L"JPEG XR"}, {L"wdp", L"JPEG XR"}, {L"hdp", L"JPEG XR"},
         {L"dds", L"DDS"}, {L"jxl", L"JPEG XL"}, {L"psd", L"PSD"}, {L"psb", L"PSB"}, {L"dng", L"DNG"}};
     for (auto& m : map)
         if (ext == m.ext) return m.name;
+#ifdef GLIMPSE_WITH_FILES
+    if (const wchar_t* n = fil::SavedName(ext); *n) return n;
+#endif
     std::wstring u = ext;
     for (auto& c : u) c = (wchar_t)towupper(c);
     return IsRaw(ext) ? u + L" RAW" : u;
@@ -266,6 +274,28 @@ struct AnimShared {
     void Look(const AnimFrame& f) { if (!seeThrough && AnyTransparent(f.px.data(), f.px.size())) seeThrough = true; }
 };
 
+// The JPEG a camera stored in a RAW file, turned upright, at most box on its long side.
+ComPtr<IWICBitmap> RawBitmap(IWICImagingFactory* f, const std::wstring& path, UINT want, UINT box, const std::function<bool()>& stop) {
+    RawJpeg j;
+    ComPtr<IWICBitmap> bmp;
+#ifdef GLIMPSE_WITH_FILES
+    ComPtr<IStream> st;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> fr;
+    if (!ReadRawJpeg(path, want, stop, j)) return nullptr;
+    st.Attach(SHCreateMemStream(j.data.data(), UINT(j.data.size())));
+    if (!st || FAILED(f->CreateDecoderFromStream(st.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrame(0, &fr))) return nullptr;
+    const UINT orient = j.orient ? j.orient : ReadOrientation(fr.Get());
+    UINT tw = 0, th = 0;
+    FitInto(orient >= 5 ? j.h : j.w, orient >= 5 ? j.w : j.h, box, box, tw, th);
+    auto ctx = NonSrgbProfile(f, fr.Get());
+    if (FAILED(BuildBitmap(f, fr.Get(), orient >= 5 ? th : tw, orient >= 5 ? tw : th, orient, ctx.Get(), stop, &bmp, nullptr))) return nullptr;
+#else
+    (void)f; (void)path; (void)want; (void)box; (void)stop;
+#endif
+    return bmp;
+}
+
 // ---------------------------------------------------------------- previewer
 class StillPreviewer final : public ZoomView {
 public:
@@ -462,6 +492,7 @@ private:
         std::wstring err;
         ComPtr<IWICBitmap> bmp;
         bool anim = false, seeThrough = false;
+        const wchar_t* saved = nullptr;   // bmp is a picture stored in the file, not the file's own content: what it is
     };
 
     std::shared_ptr<StillPreviewer> Self() { return std::static_pointer_cast<StillPreviewer>(shared_from_this()); }
@@ -486,13 +517,28 @@ private:
         double t0 = NowMs();
         IWICImagingFactory* f = host.WIC();
         const std::wstring& ext = file_.ext;
+#ifdef GLIMPSE_WITH_FILES
+        if (fil::IsSaved(ext) || fil::IsSavedOffice(ext)) {
+            thumbs::Pixels p;
+            if (fil::SavedPicture(f, file_.path, ext, 4096, [this] { return Cancelled(); }, p)) r.bmp = thumbs::ToBitmap(f, p);
+            r.saved = L"The preview saved in the file";
+            r.hr = r.bmp ? S_OK : Cancelled() ? E_ABORT : E_FAIL;
+            if (!r.bmp) r.err = L"no saved preview in this file";
+            return;
+        }
+#endif
         if (((ext == L"png" || ext == L"apng") && IsAnimatedPng(file_.path)) || (ext == L"webp" && IsAnimatedWebp(file_.path))) {
             if (StartAnimation(r, nullptr)) return;
         }
         if (IsPsd(ext) && DecodePsdInitial(r)) return;
         ComPtr<IWICBitmapDecoder> dec;
         HRESULT hr = f->CreateDecoderFromFilename(file_.path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
-        if (FAILED(hr)) { r.hr = hr; r.err = Format(L"no WIC decoder (0x%08X)", hr); return; }
+        if (FAILED(hr)) {
+            r.hr = hr;
+            r.err = Format(L"no WIC decoder (0x%08X)", hr);
+            if (IsRaw(ext) && (r.bmp = RawBitmap(f, file_.path, 0xFFFFFF, std::max(boxW_, boxH_), [this] { return Cancelled(); }))) r.saved = L"The camera's preview (no RAW codec for this file)";
+            return;
+        }
         UINT count = 0;
         dec->GetFrameCount(&count);
         if (ext == L"gif" && count > 1 && StartAnimation(r, dec.Get())) return;
@@ -557,6 +603,7 @@ private:
 
     void InitialDone(Result& r) {
         if (r.anim) return;   // the first frame already made us ready
+        if (r.bmp && r.saved) { ShowSaved(r.bmp, r.saved); return; }
         if (r.bmp) {
             baseWic_ = r.bmp;
             seeThrough_ = r.seeThrough;
@@ -581,16 +628,21 @@ private:
                          self->host.Fail(err + L"; no shell thumbnail either");
                          return;
                      }
-                     self->thumbOnly_ = true;
-                     self->baseWic_ = *bmp;
-                     self->alpha_ = true;
-                     self->seeThrough_ = AnyTransparent(bmp->Get());
-                     self->SetNaturalSize((int)w, (int)h);
-                     self->SetStatusBase(Format(L"%u × %u · %s · %s · preview", w, h, self->label_.c_str(),
-                                                FormatSize(self->file_.size).c_str()));
-                     self->host.SetContentSize((int)w, (int)h);
-                     self->SetReady();
+                     self->ShowSaved(*bmp, L"Shell thumbnail (no WIC codec for this format)");
                  });
+    }
+    void ShowSaved(const ComPtr<IWICBitmap>& bmp, const wchar_t* what) {
+        UINT w = 0, h = 0;
+        bmp->GetSize(&w, &h);
+        thumbOnly_ = true;
+        savedWhat_ = what;
+        baseWic_ = bmp;
+        alpha_ = true;
+        seeThrough_ = AnyTransparent(bmp.Get());
+        SetNaturalSize((int)w, (int)h);
+        SetStatusBase(Format(L"%u × %u · %s · %s · saved preview", w, h, label_.c_str(), FormatSize(file_.size).c_str()));
+        host.SetContentSize((int)w, (int)h);
+        SetReady();
     }
 
     // ---- Photoshop documents: read directly (img_psd.h), so no codec is needed, with a layer list and "Show layer".
@@ -773,7 +825,7 @@ public:
         if (!HasNaturalSize()) return;
         // Until the metadata arrives (or for shell-thumbnail previews): what we already know.
         out.push_back({L"Image", {{L"Dimensions", Format(L"%d × %d px", NaturalW(), NaturalH())}, {L"Format", label_}}});
-        if (thumbOnly_) out.back().rows.push_back({L"Shown", L"Shell thumbnail (no WIC codec for this format)"});
+        if (thumbOnly_) out.back().rows.push_back({L"Shown", savedWhat_});
         if (psd_) out.push_back(PsdLayersSection());
     }
 
@@ -1001,6 +1053,7 @@ private:
     UINT boxW_ = 1920, boxH_ = 1080;
     bool alpha_ = false, seeThrough_ = false;
     bool thumbOnly_ = false, rawPreview_ = false;
+    std::wstring savedWhat_;
     std::shared_ptr<PsdDoc> psd_;           // PSD/PSB layer list (UI thread; workers get their own copy of the pointer)
     std::atomic<bool> psdOwn_{false};       // pixels come from img_psd (not a WIC codec); set by the first decode
     std::shared_ptr<const PsdDoc> psdForWorkers_;   // written once by the first decode, before psdOwn_
@@ -1074,6 +1127,10 @@ HRESULT DecodeComparisonStill(const std::wstring& path, UINT boxW, UINT boxH,
 bool PictureThumb(IWICImagingFactory* f, const std::wstring& path, const std::wstring& ext, int px,
                   const std::function<bool()>& cancelled, thumbs::Pixels& out) {
     auto stop = [&] { return cancelled && cancelled(); };
+    if (IsRaw(ext)) {   // the camera's own JPEG: no codec needed, and only that part of the file is read
+        auto jpeg = RawBitmap(f, path, UINT(std::max(px, 320)), UINT(px), stop);
+        if (jpeg || stop()) return jpeg && thumbs::FromBitmap(jpeg.Get(), px, f, out);
+    }
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> fr;
     UINT count = 0, w = 0, h = 0;
@@ -1121,10 +1178,15 @@ bool PsdThumb(IWICImagingFactory* f, const std::wstring& path, int px, const std
 
 bool MatchStill(const FileInfo& f) {
     if (f.isDir) return false;
-    return ExtIn(f.ext, {L"jpg", L"jpeg", L"jpe", L"jfif", L"png", L"apng", L"bmp", L"dib", L"gif", L"tif", L"tiff", L"ico",
+    return ExtIn(f.ext, {L"jpg", L"jpeg", L"jpe", L"jfif", L"jfi", L"jif", L"pjp", L"pjpeg", L"insp", L"png", L"apng", L"bmp", L"dib", L"gif", L"tif", L"tiff", L"ico",
                          L"cur", L"webp", L"heic", L"heif", L"avif", L"jxr", L"wdp", L"hdp", L"dds", L"jxl", L"psd", L"psb"}) ||
            IsRaw(f.ext);
 }
+
+#ifdef GLIMPSE_WITH_FILES
+bool MatchSaved(const FileInfo& f) { return !f.isDir && fil::IsSaved(f.ext); }
+bool MatchSavedOffice(const FileInfo& f) { return !f.isDir && fil::IsSavedOffice(f.ext); }
+#endif
 
 std::shared_ptr<Previewer> CreateStillPreviewer(IHost& h) { return std::make_shared<StillPreviewer>(h); }
 
@@ -1137,7 +1199,7 @@ void RegisterImagePreviewers() {
 #endif
     // exts must list exactly what MatchStill / MatchSvg accept (the RAW part is kRawExts).
     AddPreviewer({L"image.wic", kPrioSpecific, &img::MatchStill, &img::CreateStillPreviewer, L"Images",
-                  L"jpg jpeg jpe jfif png apng bmp dib gif tif tiff ico cur webp heic heif avif jxr wdp hdp dds jxl psd psb "
+                  L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng bmp dib gif tif tiff ico cur webp heic heif avif jxr wdp hdp dds jxl psd psb "
                   L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq",
                   L"Still images through Windows Imaging Component, decoded at display size (JPEG uses DCT scaling) and "
                   L"again at full resolution when you zoom in. EXIF orientation and embedded ICC profiles (Display P3, "
@@ -1146,6 +1208,16 @@ void RegisterImagePreviewers() {
                   L"the composite, read directly, with the layer list in Info and Show layer in the menu. Animated GIF, APNG and animated WebP play with pause and a frame counter. "
                   L"Wheel zooms, drag pans, double-click toggles fit / 100%; right-click to copy the image, rotate it or "
                   L"set it as the desktop background."});
+#ifdef GLIMPSE_WITH_FILES
+    AddPreviewer({L"image.saved", kPrioMediaAlt, &img::MatchSaved, &img::CreateStillPreviewer, L"Design files",
+                  L"kra ora sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw",
+                  L"The preview picture that Krita, OpenRaster, Sketch, Adobe XD, Figma, XMind, Procreate, Apple iWork, CorelDRAW, FreeCAD, AutoCAD, "
+                  L"SketchUp, 3ds Max and SolidWorks save inside their files. It is as large as the program made it, marked “saved preview”, "
+                  L"and shows how the file looked when it was last saved. Layers, artboards and geometry aren't read. A file saved without a preview shows its details."});
+    AddPreviewer({L"image.saved_office", kPrioMediaAlt, &img::MatchSavedOffice, &img::CreateStillPreviewer, L"Office",
+                  L"ods odp odg vsdx vsd ppt pps doc xls",
+                  L"The first page as LibreOffice, Visio, PowerPoint, Word or Excel saved it inside the document. Old Office files have one only when it was asked for while saving."});
+#endif
     AddPreviewer({L"image.svg", kPrioSpecific, &img::MatchSvg, &img::CreateSvgPreviewer, L"Images", L"svg",
                   L"SVG drawings rendered as vectors by Direct2D, so they stay sharp at every zoom level. Direct2D's SVG "
                   L"support covers shapes, paths, gradients, clipping and transforms, but not <text>, CSS style sheets, "

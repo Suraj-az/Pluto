@@ -1,6 +1,7 @@
 // Pluto "files" module - thumbnails from pictures stored inside other files: the cover in music files and the preview that
 // Word, Excel, PowerPoint and LibreOffice save with a document. Both are read in this process (no ffmpeg start per song) and
 // nothing but that picture is looked at: no document text, no links, no macros, no Office.
+#include "fil_picture.h"
 #include "fil_zip.h"
 #include "core/thumbs.h"
 #include <shlwapi.h>
@@ -10,56 +11,7 @@
 namespace glimpse::fil {
 namespace {
 
-using Bytes = std::vector<uint8_t>;
-constexpr size_t kMaxPicture = 32u << 20;
-
-class File {
-public:
-    explicit File(const std::wstring& path) {
-        h_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-        LARGE_INTEGER n{};
-        if (h_ != INVALID_HANDLE_VALUE && GetFileSizeEx(h_, &n)) size = uint64_t(n.QuadPart);
-    }
-    ~File() { if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_); }
-    File(const File&) = delete;
-    File& operator=(const File&) = delete;
-    bool Read(uint64_t at, void* to, size_t n) const {
-        if (at > size || n > size - at) return false;
-        for (size_t done = 0; done < n;) {
-            OVERLAPPED o{};
-            o.Offset = DWORD(at + done);
-            o.OffsetHigh = DWORD((at + done) >> 32);
-            DWORD got = 0;
-            if (!ReadFile(h_, static_cast<uint8_t*>(to) + done, DWORD(std::min<size_t>(n - done, 1u << 20)), &got, &o) || !got) return false;
-            done += got;
-        }
-        return true;
-    }
-    bool Read(uint64_t at, size_t n, Bytes& out) const {
-        if (at > size || n > size - at) return false;
-        out.resize(n);
-        return Read(at, out.data(), n);
-    }
-    uint64_t size = 0;
-
-private:
-    HANDLE h_ = INVALID_HANDLE_VALUE;
-};
-
-uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
-uint32_t Be24(const uint8_t* p) { return uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2]; }
-uint32_t Le32(const uint8_t* p) { return uint32_t(p[3]) << 24 | uint32_t(p[2]) << 16 | uint32_t(p[1]) << 8 | p[0]; }
 uint32_t Synch(const uint8_t* p) { return uint32_t(p[0] & 127) << 21 | uint32_t(p[1] & 127) << 14 | uint32_t(p[2] & 127) << 7 | (p[3] & 127); }
-
-bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out) {
-    if (n < 32 || n > kMaxPicture) return false;
-    ComPtr<IStream> st;
-    st.Attach(SHCreateMemStream(data, UINT(n)));
-    ComPtr<IWICBitmapDecoder> dec;
-    ComPtr<IWICBitmapFrameDecode> fr;
-    return st && SUCCEEDED(wic->CreateDecoderFromStream(st.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
-           SUCCEEDED(dec->GetFrame(0, &fr)) && thumbs::FromBitmap(fr.Get(), px, wic, out);
-}
 
 // "Unsynchronisation": a zero byte was put after every FF.
 void Resync(Bytes& b, size_t from, size_t to) {
@@ -258,11 +210,39 @@ bool Chunked(const File& f, bool big, Bytes& pic) {
     return false;
 }
 
+} // namespace
+
+bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out, UINT* w0, UINT* h0) {
+    if (n < 32 || n > kMaxPicture) return false;
+    ComPtr<IStream> st;
+    st.Attach(SHCreateMemStream(data, UINT(n)));
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> fr;
+    UINT w = 0, h = 0;
+    if (!st || FAILED(wic->CreateDecoderFromStream(st.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrame(0, &fr)) ||
+        FAILED(fr->GetSize(&w, &h)) || uint64_t(w) * h > 200000000 || !thumbs::FromBitmap(fr.Get(), px, wic, out)) return false;
+    if (w0) *w0 = w;
+    if (h0) *h0 = h;
+    return true;
+}
+
 bool DrawMetafile(const std::string& data, bool emf, int px, thumbs::Pixels& out) {
     const BYTE* p = reinterpret_cast<const BYTE*>(data.data());
     size_t n = data.size();
     if (!emf && n > 22 && Le32(p) == 0x9AC6CDD7) { p += 22; n -= 22; }   // "placeable" header
-    HENHMETAFILE m = emf ? SetEnhMetaFileBits(UINT(n), p) : SetWinMetaFileBits(UINT(n), p, nullptr, nullptr);
+    // An old metafile says its shape only in its "window" record. Without it Windows takes the shape of the screen.
+    METAFILEPICT mp{MM_ANISOTROPIC, 0, 0, nullptr};
+    for (size_t at = 18, i = 0; !emf && i < 200 && at + 10 <= n; ++i) {
+        const size_t words = Le32(p + at), kind = Le16(p + at + 4);
+        if (words < 3 || words > (n - at) / 2) break;
+        if (kind == 0x020C) {
+            const int h = std::abs(int(int16_t(Le16(p + at + 6)))), w = std::abs(int(int16_t(Le16(p + at + 8))));
+            if (w && h) { const double k = 20000.0 / std::max(w, h); mp.xExt = std::max(1L, LONG(w * k)); mp.yExt = std::max(1L, LONG(h * k)); }
+            break;
+        }
+        at += words * 2;
+    }
+    HENHMETAFILE m = emf ? SetEnhMetaFileBits(UINT(n), p) : SetWinMetaFileBits(UINT(n), p, nullptr, mp.xExt ? &mp : nullptr);
     if (!m) return false;
     ENHMETAHEADER h{};
     bool ok = false;
@@ -301,8 +281,6 @@ bool DrawMetafile(const std::string& data, bool emf, int px, thumbs::Pixels& out
     DeleteEnhMetaFile(m);
     return ok;
 }
-
-} // namespace
 
 // known: the container was read here, so there is no point in asking ffmpeg as well.
 bool CoverThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out, bool& known) {
