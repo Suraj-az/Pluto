@@ -1,158 +1,13 @@
 // Native Office reader: text-only reading view of docx / xlsx / pptx /
 // odt, extracted with the native zip reader and a tiny XML tag scanner.
-#include "fil_common.h"
+#include "fil_doc.h"
 #include "fil_zip.h"
 #include "core/menu.h"
-#include <string_view>
 
 namespace glimpse {
 namespace {
 
-constexpr size_t kMaxXml = 24u << 20;      // decompressed XML cap per part
-constexpr size_t kMaxChars = 400000;       // text shown
-constexpr size_t kMaxBlocks = 4000;
-constexpr int kMaxRows = 500, kMaxCols = 40;
-
-// ---------------------------------------------------------------- XML scanning
-struct Tag {
-    std::string_view qname, attrs;
-    bool close = false, self = false;
-};
-
-class Xml {
-public:
-    explicit Xml(const std::string& s) : s_(s) {}
-    // 0 end, 1 tag, 2 text (entity-encoded), 3 CDATA (raw)
-    int Next(Tag& t, std::string_view& text) {
-        const size_t n = s_.size();
-        while (p_ < n) {
-            if (s_[p_] != '<') {
-                size_t q = s_.find('<', p_);
-                if (q == std::string::npos) q = n;
-                text = std::string_view(s_).substr(p_, q - p_);
-                p_ = q;
-                return 2;
-            }
-            if (s_.compare(p_, 4, "<!--") == 0) {
-                size_t q = s_.find("-->", p_ + 4);
-                p_ = q == std::string::npos ? n : q + 3;
-                continue;
-            }
-            if (s_.compare(p_, 9, "<![CDATA[") == 0) {
-                size_t q = s_.find("]]>", p_ + 9);
-                if (q == std::string::npos) q = n;
-                text = std::string_view(s_).substr(p_ + 9, q - p_ - 9);
-                p_ = q == n ? n : q + 3;
-                return 3;
-            }
-            size_t q = s_.find('>', p_);
-            if (q == std::string::npos) { p_ = n; return 0; }
-            if (s_[p_ + 1] == '?' || s_[p_ + 1] == '!') { p_ = q + 1; continue; }
-            std::string_view in = std::string_view(s_).substr(p_ + 1, q - p_ - 1);
-            p_ = q + 1;
-            t = Tag{};
-            if (!in.empty() && in[0] == '/') { t.close = true; in.remove_prefix(1); }
-            if (!in.empty() && in.back() == '/') { t.self = true; in.remove_suffix(1); }
-            size_t e = in.find_first_of(" \t\r\n");
-            t.qname = in.substr(0, e);
-            t.attrs = e == std::string_view::npos ? std::string_view() : in.substr(e);
-            return 1;
-        }
-        return 0;
-    }
-
-private:
-    const std::string& s_;
-    size_t p_ = 0;
-};
-
-void AppendUtf8(std::string& o, uint32_t cp) {
-    if (cp < 0x80) o += char(cp);
-    else if (cp < 0x800) { o += char(0xC0 | (cp >> 6)); o += char(0x80 | (cp & 63)); }
-    else if (cp < 0x10000) { o += char(0xE0 | (cp >> 12)); o += char(0x80 | ((cp >> 6) & 63)); o += char(0x80 | (cp & 63)); }
-    else { o += char(0xF0 | (cp >> 18)); o += char(0x80 | ((cp >> 12) & 63)); o += char(0x80 | ((cp >> 6) & 63)); o += char(0x80 | (cp & 63)); }
-}
-
-void AppendText(std::string& o, std::string_view t) {
-    for (size_t i = 0; i < t.size(); ++i) {
-        char c = t[i];
-        if (c != '&') { o += c; continue; }
-        size_t semi = t.find(';', i);
-        if (semi == std::string_view::npos || semi - i > 10) { o += c; continue; }
-        std::string_view ent = t.substr(i + 1, semi - i - 1);
-        if (ent == "amp") o += '&';
-        else if (ent == "lt") o += '<';
-        else if (ent == "gt") o += '>';
-        else if (ent == "quot") o += '"';
-        else if (ent == "apos") o += '\'';
-        else if (!ent.empty() && ent[0] == '#') {
-            uint32_t cp = ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X')
-                ? uint32_t(strtoul(std::string(ent.substr(2)).c_str(), nullptr, 16))
-                : uint32_t(strtoul(std::string(ent.substr(1)).c_str(), nullptr, 10));
-            AppendUtf8(o, cp);
-        } else {
-            o.append(t.substr(i, semi - i + 1));
-        }
-        i = semi;
-    }
-}
-
-std::string Attr(std::string_view attrs, std::string_view name) {
-    size_t p = 0;
-    while ((p = attrs.find(name, p)) != std::string_view::npos) {
-        bool startOk = p == 0 || attrs[p - 1] == ' ' || attrs[p - 1] == '\t' || attrs[p - 1] == '\n' || attrs[p - 1] == '\r';
-        size_t e = p + name.size();
-        if (startOk && e + 1 < attrs.size() && attrs[e] == '=' && (attrs[e + 1] == '"' || attrs[e + 1] == '\'')) {
-            char quote = attrs[e + 1];
-            size_t end = attrs.find(quote, e + 2);
-            if (end == std::string_view::npos) return {};
-            std::string out;
-            AppendText(out, attrs.substr(e + 2, end - e - 2));
-            return out;
-        }
-        p = e;
-    }
-    return {};
-}
-
-// ---------------------------------------------------------------- document model
-struct Table {
-    std::vector<std::vector<std::wstring>> rows;
-    size_t cols = 0;
-    bool sheet = false;   // spreadsheet: draw A B C / 1 2 3 headers
-};
-
-struct Block {
-    enum Kind { Title, Heading, Sub, Label, Para, Rule, Grid } kind = Para;
-    std::wstring text;
-    int table = -1;
-};
-
-struct Doc {
-    std::vector<Block> blocks;
-    std::vector<Table> tables;
-    std::wstring status;
-    std::vector<std::wstring> sheets;
-    size_t sheet = 0;
-    size_t chars = 0;
-    bool truncated = false;
-    std::vector<InfoSection> info;   // document properties (fil::ReadOfficeInfo)
-
-    void Add(Block::Kind k, const std::string& utf8) {
-        if (blocks.size() >= kMaxBlocks || chars >= kMaxChars) { truncated = true; return; }
-        std::wstring w = Utf8ToWide(utf8.c_str(), utf8.size());
-        while (!w.empty() && (w.back() == L' ' || w.back() == L'\n')) w.pop_back();
-        if (w.empty() && k != Block::Rule) return;
-        chars += w.size();
-        blocks.push_back(Block{k, std::move(w), -1});
-    }
-    void AddTable(Table&& t) {
-        if (t.rows.empty()) return;
-        if (blocks.size() >= kMaxBlocks) { truncated = true; return; }
-        tables.push_back(std::move(t));
-        blocks.push_back(Block{Block::Grid, L"", int(tables.size() - 1)});
-    }
-};
+using namespace fil::doc;
 
 bool ReadPart(zip::Archive& z, const std::wstring& name, std::string& out) {
     const zip::Entry* e = z.Find(name.c_str());
@@ -492,14 +347,18 @@ bool IsNumber(const std::wstring& s) {
     return iswdigit(s[0]) || s[0] == L'-' || s[0] == L'.';
 }
 
+const wchar_t kDatabases[] = L"sqlite sqlite3 sqlitedb db db3 s3db sl3";
+bool IsDatabase(const std::wstring& e) { return ExtIn(e, {L"sqlite", L"sqlite3", L"sqlitedb", L"db", L"db3", L"s3db", L"sl3"}); }
+bool IsPackage(const std::wstring& e) { return !IsDatabase(e) && !ExtIn(e, {L"rtf", L"msg", L"vcf", L"contact"}); }
+
 class OfficePreviewer final : public Previewer {
 public:
     using Previewer::Previewer;
 
     void Open(const FileInfo& f) override {
         float s = host.Scale();
-        bool wide = ExtIn(f.ext, {L"xlsx", L"xlsm", L"pptx", L"pptm", L"ppsx"});
-        host.SetContentSize(int((wide ? 1040 : 900) * s), int((wide ? 760 : 1000) * s));
+        bool wide = ExtIn(f.ext, {L"xlsx", L"xlsm", L"pptx", L"pptm", L"ppsx"}) || IsDatabase(f.ext), card = ExtIn(f.ext, {L"vcf", L"contact"});
+        host.SetContentSize(int((wide ? 1040 : card ? 640 : 900) * s), int((wide || card ? 760 : 1000) * s));
         file_ = f;
         LoadSheet(0, true);
     }
@@ -509,10 +368,21 @@ public:
         auto doc = std::make_shared<Doc>();
         auto err = std::make_shared<std::wstring>();
         Async(
-            [doc, err, fi = file_, sheet] {
+            [doc, err, fi = file_, sheet, self = shared_from_this()] {
+                const Stop stop = [&] { return self->Cancelled(); };
+                bool ok = false;
+                const std::wstring& e = fi.ext;
+                if (!IsPackage(e)) {
+                    try {
+                        ok = e == L"rtf" ? ReadRtf(fi.path, *doc, *err, stop) : e == L"msg" ? ReadMsg(fi.path, *doc, *err, stop)
+                           : IsDatabase(e) ? ReadSqlite(fi.path, sheet, *doc, *err, stop) : ReadContacts(fi.path, e, *doc, *err, stop);
+                    } catch (const std::exception&) { ok = false; }
+                    if (!ok) { *doc = Doc{}; if (err->empty()) *err = L"not readable"; }
+                    else if (doc->blocks.empty()) *err = L"nothing to show";
+                    return;
+                }
                 zip::Archive z;
                 if (!z.Open(fi.path, 100000, err.get())) return;
-                const std::wstring& e = fi.ext;
                 if (ExtIn(e, {L"docx", L"docm", L"dotx", L"dotm"})) {
                     ParseDocx(z, *doc);
                     doc->status = L"Word document";
@@ -531,7 +401,7 @@ public:
                 loading_ = false;
                 if (doc->blocks.empty()) {
                     if (first) host.Fail(err->empty() ? L"not an Office document" : *err);
-                    else host.SetStatus(L"Could not read that worksheet");
+                    else host.SetStatus(L"Could not read it");
                     return;
                 }
                 lay_.clear();
@@ -540,10 +410,35 @@ public:
                 dragging_ = false;
                 anchor_ = focus_ = {};
                 doc_ = std::move(*doc);
-                host.SetStatus(doc_.status + L"  ·  text only" + (doc_.truncated ? L" (truncated)" : L""));
+                host.SetStatus(doc_.status + (doc_.textOnly ? L"  ·  text only" : L"") + (doc_.truncated ? L" (truncated)" : L""));
+                DumpForTest();
                 if (first) SetReady();
                 else host.Invalidate();
             });
+    }
+
+    // PLUTO_TEST_DUMP_INFO=1 (tests): the words themselves, a picture says too little about them.
+    void DumpForTest() {
+        wchar_t v[4] = {};
+        if (!GetEnvironmentVariableW(L"PLUTO_TEST_DUMP_INFO", v, 4) || v[0] != L'1') return;
+        auto flat = [](std::wstring s) { for (auto& c : s) if (c < L' ') c = c == L'\n' ? L'\x21B5' : L' '; return s.substr(0, 700); };
+        static const wchar_t* kinds[] = {L"title", L"heading", L"sub", L"label", L"para", L"rule", L"grid"};
+        Out(L"doc status = %s", doc_.status.c_str());
+        for (auto& s : doc_.sheets) Out(L"doc sheet = %s", s.c_str());
+        for (size_t i = 0; i < doc_.blocks.size() && i < 400; ++i) {
+            const Block& b = doc_.blocks[i];
+            if (b.kind != Block::Grid) { Out(L"doc %s = %s", kinds[b.kind], flat(b.text).c_str()); continue; }
+            const Table& t = doc_.tables[size_t(b.table)];
+            std::wstring h;
+            for (auto& c : t.heads) h += c + L" | ";
+            if (!h.empty()) Out(L"doc heads = %s", h.c_str());
+            for (size_t r = 0; r < t.rows.size() && r < 260; ++r) {
+                std::wstring l;
+                for (auto& c : t.rows[r]) l += c + L" | ";
+                Out(L"doc row = %s", flat(l).c_str());
+            }
+        }
+        fil::DumpInfoForTest(*this);
     }
 
     void BuildInfo(std::vector<InfoSection>& out) override { out.insert(out.end(), doc_.info.begin(), doc_.info.end()); }
@@ -635,7 +530,7 @@ public:
     enum : UINT { kMiCopy = 1, kMiSelectAll, kSheet = 100 };
     void BuildMenu(Menu& m) override {
         if (doc_.sheets.size() > 1) {
-            auto& sub = m.Sub(L"Worksheet", !loading_);
+            auto& sub = m.Sub(doc_.chooser, !loading_);
             for (UINT i = 0; i < doc_.sheets.size(); ++i)
                 sub.Radio(kSheet + i, doc_.sheets[i], i == doc_.sheet);
             m.Separator();
@@ -647,7 +542,7 @@ public:
         if (id == kMiCopy) CopySelection();
         else if (id == kMiSelectAll) SelectAll();
         else if (!loading_ && id >= kSheet && id - kSheet < doc_.sheets.size() && id - kSheet != doc_.sheet) {
-            host.SetStatus(L"Loading worksheet...");
+            host.SetStatus(L"Loading...");
             LoadSheet(id - kSheet, false);
         }
     }
@@ -803,7 +698,7 @@ private:
                 l.colX.push_back(gx);
                 l.colX.push_back(gx + numW);
                 for (size_t c = 0; c < t.cols; ++c) {
-                    size_t chars = 1;
+                    size_t chars = c < t.heads.size() ? t.heads[c].size() : 1;
                     for (size_t r = 0; r < t.rows.size() && r < 200; ++r)
                         if (c < t.rows[r].size()) chars = std::max(chars, t.rows[r][c].size());
                     float w = std::clamp(chars * 7.2f + 16.f, t.sheet ? 64.f : 80.f, 280.f);
@@ -857,12 +752,12 @@ private:
                 if (x0 > right) break;
                 D2D1_RECT_F cr = D2D1::RectF(x0 + 6, y, std::min(x1, right) - 6, y + rh);
                 if (isHead) {
-                    fil::DrawStr(dc, ColName(c), fHead_.Get(), D2D1::RectF(x0, y, std::min(x1, right), y + rh), ui_.br.Get(), th.textDim);
+                    fil::DrawStr(dc, c < t.heads.size() ? t.heads[c] : ColName(c), fHead_.Get(), D2D1::RectF(x0, y, std::min(x1, right), y + rh), ui_.br.Get(), th.textDim);
                     continue;
                 }
                 const auto& row = t.rows[r - hdr];
                 if (c < row.size() && !row[c].empty())
-                    fil::DrawStr(dc, row[c], IsNumber(row[c]) ? fCellNum_.Get() : fCell_.Get(), cr, ui_.br.Get(), th.text);
+                    fil::DrawStr(dc, row[c], t.sheet && IsNumber(row[c]) ? fCellNum_.Get() : fCell_.Get(), cr, ui_.br.Get(), th.text);
             }
             ui_.br->SetColor(th.border);
             dc->DrawLine(D2D1::Point2F(l.colX[0], y + rh - 0.5f), D2D1::Point2F(right, y + rh - 0.5f), ui_.br.Get(), 1.f);
@@ -1047,6 +942,21 @@ void RegisterOfficePreviewer() {
               L"slide's text, extracted natively from the file - nothing is launched. Drag to select text, double-click "
               L"a word, Ctrl+C or right-click to copy.";
     AddPreviewer(d);
+
+    auto make = [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<OfficePreviewer>(h); };
+    PreviewerDesc m{L"files.message", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"msg", L"rtf", L"vcf", L"contact"}); }, make};
+    m.category = L"Office";
+    m.exts = L"msg rtf vcf contact";
+    m.about = L"Outlook messages, rich text and contact cards without Office. A message shows who wrote it to whom and when, its text and the "
+              L"names and sizes of its attachments. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
+              L"text and tables, contact cards every name, number and address in the file.";
+    AddPreviewer(m);
+    PreviewerDesc q{L"files.sqlite", kPrioDocument, [](const FileInfo& f) { return !f.isDir && IsDatabase(f.ext); }, make};
+    q.category = L"Text & code";
+    q.exts = kDatabases;
+    q.about = L"SQLite databases, read with the SQLite that comes with Windows: the first 200 rows of a table, its columns and how it was "
+              L"created. Right-click > Table for another one. The file is opened for reading only and nothing is written beside it.";
+    AddPreviewer(q);
 }
 
 } // namespace glimpse
