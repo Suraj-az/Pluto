@@ -1,86 +1,94 @@
 <p align="center"><img src="docs/images/header.webp" width="100%" alt="Pluto. See what’s in any file. Just press Space."></p>
 
-<p align="center">
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
-<a href="#install"><img src="https://img.shields.io/badge/platform-Windows-blue" alt="Platform: Windows"></a>
-<a href="#how-its-built"><img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20"></a>
-<a href="https://github.com/Suraj-az/Pluto/releases/latest"><img src="https://img.shields.io/github/v/release/Suraj-az/Pluto?label=release&color=blue" alt="Latest release"></a>
-<a href="https://buymeacoffee.com/suraj.az"><img src="https://img.shields.io/badge/donate-Buy%20Me%20a%20Coffee-ffdd00" alt="Donate: Buy Me a Coffee"></a>
-</p>
+<p align="center"><a href="https://github.com/Suraj-az/Pluto/releases/latest"><img src="docs/images/download.svg" width="280" alt="Download Pluto for Windows"></a></p>
 
-<p align="center"><a href="#install">Install</a> · <a href="#what-it-can-preview">What it can preview</a> · <a href="#what-you-can-do">What you can do</a> · <a href="#how-its-built">How it’s built</a> · <a href="#support-pluto">Support</a></p>
+<p align="center">Free for 64-bit Windows 10 and 11. No administrator rights needed.</p>
 
-<table align="center">
-<tr>
-<td width="240" align="center"><b>470+ file types</b><br><sub>from ProRes to Photoshop to Blender</sub></td>
-<td width="240" align="center"><b>No browser inside</b><br><sub>native C++, drawn with Direct2D</sub></td>
-<td width="240" align="center"><b>Private</b><br><sub>your files never leave your PC</sub></td>
-</tr>
-</table>
+<p align="center"><a href="#install">Install help</a> · <a href="https://github.com/Suraj-az/Pluto/releases">What’s new</a> · <a href="#build-it-yourself">Build it yourself</a> · <a href="#support-pluto">Support Pluto</a></p>
 
-## Install
+<p align="center"><img src="docs/images/tile-native.svg" width="33.33%" alt="Native. C++ and Direct2D. No browser inside."><img src="docs/images/tile-private.svg" width="33.33%" alt="Private. Your files never leave your PC."><img src="docs/images/tile-safe.svg" width="33.33%" alt="Careful. Editing saves a copy. Replacing asks first."></p>
 
-Download **PlutoSetup** from the [latest release](https://github.com/Suraj-az/Pluto/releases/latest) and run it.
-
-<sub>64-bit Windows 10 or 11 · about 77 MB · no administrator rights needed · Pluto tells you when there’s an update</sub>
+<p align="center"><img src="docs/images/video.webp" width="100%" alt="Video. A coastline plays in the preview. Press E and the same clip opens in the editor, on a timeline with more clips and a title."></p>
 
 <details>
-<summary><b>Windows says “Windows protected your PC”?</b></summary>
+<summary>Everything for video</summary>
 <br>
-
-Pluto does not yet have an Authenticode publisher signature. Download Setup from this project's GitHub releases and check the published hash. If antivirus reports a threat, leave the file blocked and report the detection privately through [Security](SECURITY.md).
-
-Every release lists the SHA-256 checksum of its setup. To compare it with your download, run this in PowerShell:
-
-```powershell
-Get-FileHash .\PlutoSetup-1.0.2.exe
-```
-</details>
-
-<details>
-<summary><b>Build from source</b></summary>
-<br>
-
-You need Windows 10 or 11 and the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload.
-
-```powershell
-git clone https://github.com/Suraj-az/Pluto.git
-cd Pluto
-powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1
-powershell -ExecutionPolicy Bypass -File build.ps1
-.\build\Release\Pluto.exe
-```
-
-More in [CONTRIBUTING.md](CONTRIBUTING.md).
-</details>
-
-## What it can preview
 
 <table>
-<tr>
-<td width="33%" valign="top"><img src="docs/images/icons/video.svg" width="22" height="22" alt=""><br><b>Video</b><br><sub>MP4, MOV, MKV, WebM, AVI, MXF, MTS, FLV, MPEG, VOB. ProRes, DNxHR, CineForm, HEVC, AV1 and VP9 play right away.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/model.svg" width="22" height="22" alt=""><br><b>3D models</b><br><sub>Blender, FBX, glTF, GLB, OBJ, STL, PLY, 3MF. With textures, skeletons and animation.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/project.svg" width="22" height="22" alt=""><br><b>Project files</b><br><sub>Premiere Pro, After Effects, motion graphics templates, Unreal Engine, Houdini, PureRef.</sub></td>
-</tr>
-<tr>
-<td width="33%" valign="top"><img src="docs/images/icons/picture.svg" width="22" height="22" alt=""><br><b>Pictures</b><br><sub>JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, GIF, SVG, TIFF, and Photoshop files with their layers.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/camera.svg" width="22" height="22" alt=""><br><b>Camera RAW</b><br><sub>Canon, Nikon, Sony, Fujifilm, Panasonic, Olympus, Pentax, Hasselblad, Phase One, DNG.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/film.svg" width="22" height="22" alt=""><br><b>VFX images</b><br><sub>OpenEXR with passes and Cryptomatte, DPX, Cineon, HDR, TGA. Numbered frames play as video.</sub></td>
-</tr>
-<tr>
-<td width="33%" valign="top"><img src="docs/images/icons/audio.svg" width="22" height="22" alt=""><br><b>Audio</b><br><sub>MP3, WAV, FLAC, AAC, ALAC, Opus, OGG, AIFF, WMA, DSD, DTS, AC-3, TrueHD.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/pdf.svg" width="22" height="22" alt=""><br><b>PDF and Office</b><br><sub>PDF pages and a built-in reading view for modern Word, Excel, PowerPoint and OpenDocument text files.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/code.svg" width="22" height="22" alt=""><br><b>Text and code</b><br><sub>JSON, XML, Python, C++, shaders, logs, subtitles. Also Markdown and CSV tables.</sub></td>
-</tr>
-<tr>
-<td width="33%" valign="top"><img src="docs/images/icons/archive.svg" width="22" height="22" alt=""><br><b>Archives</b><br><sub>ZIP, 7z, RAR, TAR, GZ, XZ, ZST, ISO, CAB, APK, JAR. Look inside without extracting.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/font.svg" width="22" height="22" alt=""><br><b>Fonts</b><br><sub>TTF, OTF, TTC, OTC, WOFF, WOFF2. Type your own sample text.</sub></td>
-<td width="33%" valign="top"><img src="docs/images/icons/folder.svg" width="22" height="22" alt=""><br><b>Folders</b><br><sub>Look inside a folder, see free space on a drive, or check where a shortcut goes.</sub></td>
-</tr>
+<tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
+<tr><td valign="top"><ul><li>Plays at once, with no codec packs to install</li><li>Step through frames, or use J, K and L like in an editing app</li><li>Switch audio tracks and subtitles</li><li>Copy the current frame as a picture</li><li>Info on codec, frame rate, colour and timecode</li></ul></td><td valign="top"><ul><li>Trim, split and join clips on a timeline with several tracks</li><li>Titles, subtitles, layers, transitions, zoom and pan</li><li>Colour, speed, reverse, freeze frame, crop and rotate</li><li>Voice-over, music that dips under speech, volume and fades</li><li>Save a draft, or export MP4, MOV (ProRes), MKV, WebM or GIF</li><li>Simple cuts can keep the original quality</li></ul></td></tr>
 </table>
+</details>
+
+<p align="center"><img src="docs/images/pictures.webp" width="100%" alt="Pictures. A photo of mountains mirrored in a lake in the preview, with the picture editor behind it."></p>
 
 <details>
-<summary><b>Every file extension</b></summary>
+<summary>Everything for pictures</summary>
+<br>
+
+<table>
+<tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
+<tr><td valign="top"><ul><li>Zoom to the pixel and pan</li><li>Select and copy text inside a picture</li><li>Pick a colour and copy its hex value</li><li>Show one Photoshop layer at a time</li><li>Look through EXR passes, channels and Cryptomatte masks</li><li>Compare two pictures side by side</li></ul></td><td valign="top"><ul><li>Crop, straighten, fix perspective, resize</li><li>Light and colour, with a histogram</li><li>Arrows, callouts, numbered steps and text</li><li>Find and cover private details</li><li>Backgrounds, margins and round corners</li><li>Save as JPEG, PNG, WebP, AVIF or TIFF, or fit a file size</li><li>Make smaller copies of many pictures without location data</li></ul></td></tr>
+</table>
+</details>
+
+<p align="center"><img src="docs/images/pdf.webp" width="100%" alt="PDF. Two pages of a guide side by side in the preview, with the page editor behind it."></p>
+
+<details>
+<summary>Everything for PDF</summary>
+<br>
+
+<table>
+<tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
+<tr><td valign="top"><ul><li>One page or two side by side</li><li>Find, select and copy text</li><li>Read text from a scanned page</li></ul></td><td valign="top"><ul><li>Reorder, rotate, duplicate, insert and extract pages</li><li>Combine or split documents</li><li>Fill forms, add text, highlights, shapes and a handwritten mark</li><li>Search scans and make smaller copies of them</li></ul></td></tr>
+</table>
+</details>
+
+<p align="center"><img src="docs/images/model.webp" width="50%" alt="3D models. A leather flight helmet in the preview."><img src="docs/images/audio.webp" width="50%" alt="Audio. A large waveform in the audio editor."></p>
+
+<p align="center"><img src="docs/images/code.webp" width="50%" alt="Code and text. A C++ file with syntax colours."><img src="docs/images/archive.webp" width="50%" alt="Archives. The folders inside a ZIP file."></p>
+
+<details>
+<summary>Everything for 3D models</summary>
+<br>
+
+<table>
+<tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
+<tr><td valign="top"><ul><li>Turn, pan and zoom, with wireframe and grid</li><li>Play animations and show the skeleton</li><li>Find missing textures and connect them</li><li>See Blender scenes without having Blender</li></ul></td><td valign="top"><ul><li>Rotate, mirror, centre and set the real size in units</li><li>Convert to GLB, glTF, OBJ, STL or PLY</li><li>Export an animation as MP4, GIF, PNG frames or GLB</li><li>Save a picture or the current pose</li></ul></td></tr>
+</table>
+</details>
+
+<details>
+<summary>Everything for audio</summary>
+<br>
+
+<table>
+<tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
+<tr><td valign="top"><ul><li>Waveform or spectrogram you can click to jump</li><li>Cover art, tags, loudness, musical key and tempo</li></ul></td><td valign="top"><ul><li>Trim, split, fade and change speed without changing pitch</li><li>Set loudness for streaming or broadcast, bleep a word</li><li>Save chapters as separate files</li><li>Export MP3, WAV, AAC, FLAC or OGG</li></ul></td></tr>
+</table>
+</details>
+
+<details>
+<summary>Code, tables, Office, archives, fonts and the rest</summary>
+<br>
+
+| Type | In the preview | In the editor |
+| --- | --- | --- |
+| **Text and code** | Syntax colours, find, line numbers | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
+| **Markdown** | Formatted page | Write with the preview beside it |
+| **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
+| **Word, Excel, PowerPoint** | Text, tables and slides | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
+| **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
+| **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
+| **Fonts** | Your own sample text, every style | Check languages and symbols, edit font names, convert TTF, OTF and WOFF |
+| **Shortcuts** | Target and start folder | Repair the target, change the icon |
+| **Premiere, After Effects, Unreal, Houdini, PureRef** | Sequences, compositions, missing media, saved artwork | Preview only |
+</details>
+
+<p align="center"><img src="docs/images/types.svg" width="100%" alt="More than 470 file types, from ProRes to Photoshop to Blender."></p>
+
+<details>
+<summary>Every file extension</summary>
 <br>
 
 **Video**<br>
@@ -168,105 +176,62 @@ Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
 Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a viewer. Other readable text can open even without a known extension. Some images require Windows codecs, including JPEG XL. Camera RAW can use embedded previews. PSD and PSB show the composite and supported layers. Saved artwork, extracted text and an interactive viewer offer different levels of detail.
 </details>
 
-## What you can do
+<p align="center"><img src="docs/images/keys.svg" width="100%" alt="Space opens and closes the preview. Left and right arrows go to the next file. E edits, I shows file info, F is full screen, Tab shows a grid."></p>
 
-Every preview has an **Edit** button when Pluto can change that kind of file. Here is what you get for each one.
+<details>
+<summary>More that works in every preview</summary>
+<br>
 
-### <img src="docs/images/icons/video.svg" width="20" height="20" alt=""> Video
+- **Everywhere you pick files.** File Explorer, the desktop, Open and Save windows, and other file managers such as Total Commander and Directory Opus.
+- **Convert without an editor.** Right-click the preview to convert, compress, resize, merge or rotate one file or many.
+- **Grid view.** Select several files and press Space to see them all together.
+- **Follows your selection.** Click another file and the preview changes with it.
+- **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal and more.
+- **Info panel.** Press I for camera settings, codecs, page counts and everything else about the file.
+- **Your originals are safe.** Editing saves a copy unless you choose Replace original.
+- **Your keys.** Change any shortcut in Settings.
+- **Two more keys.** `Enter` opens the file in its usual app. `Ctrl+Shift+P` finds any action.
+</details>
 
-<table>
-<tr><th width="50%">In the preview</th><th width="50%">In the editor</th></tr>
-<tr><td><img src="docs/images/previews/video.webp" alt="Video in the preview"></td><td><img src="docs/images/previews/video-edit.webp" alt="Video in the editor"></td></tr>
-<tr><td valign="top"><ul><li>Plays at once, with no codec packs to install</li><li>Step through frames, or use J, K and L like in an editing app</li><li>Switch audio tracks and subtitles</li><li>Copy the current frame as a picture</li><li>Info on codec, frame rate, colour and timecode</li></ul></td><td valign="top"><ul><li>Trim, split and join clips on a timeline with several tracks</li><li>Titles, subtitles, layers, transitions, zoom and pan</li><li>Colour, speed, reverse, freeze frame, crop and rotate</li><li>Voice-over, music that dips under speech, volume and fades</li><li>Save a draft, or export MP4, MOV (ProRes), MKV, WebM or GIF</li><li>Simple cuts can keep the original quality</li></ul></td></tr>
-</table>
+## Install
 
-### <img src="docs/images/icons/picture.svg" width="20" height="20" alt=""> Pictures
+Download **PlutoSetup** from the [latest release](https://github.com/Suraj-az/Pluto/releases/latest) and run it. Then select a file and press Space. Pluto tells you when there’s an update.
 
-<table>
-<tr><th width="50%">In the preview</th><th width="50%">In the editor</th></tr>
-<tr><td><img src="docs/images/previews/picture.webp" alt="Pictures in the preview"></td><td><img src="docs/images/previews/picture-edit.webp" alt="Pictures in the editor"></td></tr>
-<tr><td valign="top"><ul><li>Zoom to the pixel and pan</li><li>Select and copy text inside a picture</li><li>Pick a colour and copy its hex value</li><li>Show one Photoshop layer at a time</li><li>Look through EXR passes, channels and Cryptomatte masks</li><li>Compare two pictures side by side</li></ul></td><td valign="top"><ul><li>Crop, straighten, fix perspective, resize</li><li>Light and colour, with a histogram</li><li>Arrows, callouts, numbered steps and text</li><li>Find and cover private details</li><li>Backgrounds, margins and round corners</li><li>Save as JPEG, PNG, WebP, AVIF or TIFF, or fit a file size</li><li>Make smaller copies of many pictures without location data</li></ul></td></tr>
-</table>
+<details>
+<summary>Windows says “Windows protected your PC”?</summary>
+<br>
 
-### <img src="docs/images/icons/pdf.svg" width="20" height="20" alt=""> PDF
+Pluto does not yet have an Authenticode publisher signature. Download Setup from this project's GitHub releases and check the published hash. If antivirus reports a threat, leave the file blocked and report the detection privately through [Security](SECURITY.md).
 
-<table>
-<tr><th width="50%">In the preview</th><th width="50%">In the editor</th></tr>
-<tr><td><img src="docs/images/previews/pdf.webp" alt="PDF in the preview"></td><td><img src="docs/images/previews/pdf-edit.webp" alt="PDF in the editor"></td></tr>
-<tr><td valign="top"><ul><li>One page or two side by side</li><li>Find, select and copy text</li><li>Read text from a scanned page</li></ul></td><td valign="top"><ul><li>Reorder, rotate, duplicate, insert and extract pages</li><li>Combine or split documents</li><li>Fill forms, add text, highlights, shapes and a handwritten mark</li><li>Search scans and make smaller copies of them</li></ul></td></tr>
-</table>
+Every release lists the SHA-256 checksum of its setup. To compare it with your download, run this in PowerShell:
 
-### <img src="docs/images/icons/audio.svg" width="20" height="20" alt=""> Audio
+```powershell
+Get-FileHash .\PlutoSetup-*.exe
+```
+</details>
 
-<table>
-<tr><th width="50%">In the preview</th><th width="50%">In the editor</th></tr>
-<tr><td><img src="docs/images/previews/audio.webp" alt="Audio in the preview"></td><td><img src="docs/images/previews/audio-edit.webp" alt="Audio in the editor"></td></tr>
-<tr><td valign="top"><ul><li>Waveform or spectrogram you can click to jump</li><li>Cover art, tags, loudness, musical key and tempo</li></ul></td><td valign="top"><ul><li>Trim, split, fade and change speed without changing pitch</li><li>Set loudness for streaming or broadcast, bleep a word</li><li>Save chapters as separate files</li><li>Export MP3, WAV, AAC, FLAC or OGG</li></ul></td></tr>
-</table>
+## Build it yourself
 
-### <img src="docs/images/icons/model.svg" width="20" height="20" alt=""> 3D models
+You need the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload.
 
-<table>
-<tr><th width="50%">In the preview</th><th width="50%">In the editor</th></tr>
-<tr><td><img src="docs/images/previews/model.webp" alt="3D models in the preview"></td><td><img src="docs/images/previews/model-edit.webp" alt="3D models in the editor"></td></tr>
-<tr><td valign="top"><ul><li>Turn, pan and zoom, with wireframe and grid</li><li>Play animations and show the skeleton</li><li>Find missing textures and connect them</li><li>See Blender scenes without having Blender</li></ul></td><td valign="top"><ul><li>Rotate, mirror, centre and set the real size in units</li><li>Convert to GLB, glTF, OBJ, STL or PLY</li><li>Export an animation as MP4, GIF, PNG frames or GLB</li><li>Save a picture or the current pose</li></ul></td></tr>
-</table>
+```powershell
+git clone https://github.com/Suraj-az/Pluto.git
+cd Pluto
+powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1
+powershell -ExecutionPolicy Bypass -File build.ps1
+.\build\Release\Pluto.exe
+```
 
-### <img src="docs/images/icons/edit.svg" width="20" height="20" alt=""> Everything else
-
-<table>
-<tr>
-<td width="50%" align="center"><img src="docs/images/previews/code.webp" alt="Source code in the preview"><br><sub>Code and text</sub></td>
-<td width="50%" align="center"><img src="docs/images/previews/archive.webp" alt="An archive in the preview"><br><sub>Inside an archive</sub></td>
-</tr>
-</table>
-
-| Type | In the preview | In the editor |
-| --- | --- | --- |
-| **Text and code** | Syntax colours, find, line numbers | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
-| **Markdown** | Formatted page | Write with the preview beside it |
-| **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
-| **Word, Excel, PowerPoint** (switch on first) | Text, tables and slides | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
-| **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
-| **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
-| **Fonts** | Your own sample text, every style | Check languages and symbols, edit font names, convert TTF, OTF and WOFF |
-| **Shortcuts** | Target and start folder | Repair the target, change the icon |
-| **Premiere, After Effects, Unreal, Houdini, PureRef** | Sequences, compositions, missing media, saved artwork | Preview only |
-
-### <img src="docs/images/icons/grid.svg" width="20" height="20" alt=""> In every preview
-
-<table>
-<tr><td width="50%" valign="top"><b>Everywhere you pick files.</b> File Explorer, the desktop, Open and Save windows, and other file managers such as Total Commander and Directory Opus.</td><td width="50%" valign="top"><b>Convert without an editor.</b> Right-click the preview to convert, compress, resize, merge or rotate one file or many.</td></tr>
-<tr><td width="50%" valign="top"><b>Grid view.</b> Select several files and press Space to see them all together.</td><td width="50%" valign="top"><b>Follows your selection.</b> Click another file and the preview changes with it.</td></tr>
-<tr><td width="50%" valign="top"><b>Pictures for your files.</b> Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal and more.</td><td width="50%" valign="top"><b>Info panel.</b> Press I for camera settings, codecs, page counts and everything else about the file.</td></tr>
-<tr><td width="50%" valign="top"><b>Your originals are safe.</b> Editing saves a copy unless you choose Replace original.</td><td width="50%" valign="top"><b>Your keys.</b> Change any shortcut in Settings.</td></tr>
-</table>
-
-### <img src="docs/images/icons/keys.svg" width="20" height="20" alt=""> Keyboard shortcuts
-
-| | | | |
-| --- | --- | --- | --- |
-| `Space` | Open or close the preview | `E` | Edit |
-| `← →` | Previous or next file | `I` | Show file info |
-| `Enter` | Open in the usual app | `Tab` | Grid of the selected files |
-| `F` | Full screen | `Ctrl+Shift+P` | Find any action |
-
-## How it’s built
+<details>
+<summary>How it’s built</summary>
+<br>
 
 Pluto is written in C++20 on plain Win32, with Direct2D and Direct3D for drawing. [libmpv](https://mpv.io) plays video and sound, [PDFium](https://pdfium.googlesource.com/pdfium/) reads PDFs and [FFmpeg](https://ffmpeg.org) exports. Previews run in their own process, so a broken file can’t take Pluto down with it.
 
-```powershell
-.\tools\fetch-deps.ps1     # download libmpv, PDFium and FFmpeg
-.\build.ps1                # build\Release\Pluto.exe
-```
-
 Pluto goes online for one thing: once a day it asks GitHub for the latest version number. You can switch that off in Settings > About.
+</details>
 
-More in [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture notes](docs/architecture.md). Found a bug? [Open an issue](https://github.com/Suraj-az/Pluto/issues/new/choose). Found a security problem? [Report it privately](SECURITY.md).
-
-## License
-
-Pluto is free software under the [GNU General Public License v3.0](LICENSE) or any later version. The parts it’s built on, and their licenses, are listed in [THIRD-PARTY.txt](installer/THIRD-PARTY.txt).
+[Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Report a bug](https://github.com/Suraj-az/Pluto/issues/new/choose) · [Report a security problem](SECURITY.md)
 
 ## Support Pluto
 
@@ -274,4 +239,6 @@ Pluto is free and open source, and it always will be. If it saves you a little t
 
 <a href="https://buymeacoffee.com/suraj.az"><img src="docs/images/buy-me-a-coffee.svg" height="48" alt="Buy me a coffee"></a>
 
-<p align="center"><br><img src="docs/images/pluto.svg" width="28" alt=""></p>
+<br>
+
+<p align="center"><img src="docs/images/pluto.svg" width="28" alt=""><br><br><sub><a href="LICENSE">GPL-3.0 or later</a> · <a href="installer/THIRD-PARTY.txt">Parts it’s built on</a> · <a href="docs/images/CREDITS.md">Picture credits</a></sub></p>
