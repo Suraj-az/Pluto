@@ -622,14 +622,20 @@ static void ToggleMotionTests(AppWindow* s, const std::wstring& shots = {}) {
         bool oneWay = true, rebuilt = false;
         Block* first = s->FindBlock(t);
         while (NowMs() - t0 < 400) {
-            double p0 = NowMs();
-            Pump(8);
-            if (NowMs() - p0 > 40) printf("  a pass of %.0f ms\n", NowMs() - p0);
+            // Sample immediately after the click and between messages. Draining the
+            // entire queue can miss most of a 150 ms transition on a busy system.
             float k = knob(t);
             rebuilt |= s->FindBlock(t) != first;
             oneWay &= to > from ? k >= last - 0.001f : k <= last + 0.001f;
             if (k != last) v.push_back(k);
             last = k;
+            MSG m;
+            if (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            } else {
+                MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
         }
         int mid = 0;
         for (float k : v) mid += k > 0.02f && k < 0.98f;
