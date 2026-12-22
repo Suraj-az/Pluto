@@ -790,6 +790,15 @@
         while (p < arg.size()) {
             while (p < arg.size() && arg[p] == L' ') ++p;
             if (p >= arg.size()) break;
+            // Test scripts may export into a worktree with spaces in its path.
+            if (w.size() == 1 && arg[p] == L'"') {
+                const size_t end = arg.find(L'"', p + 1);
+                if (end == std::wstring::npos || end == p + 1 ||
+                    (end + 1 < arg.size() && arg[end + 1] != L' ')) return L"FAIL invalid quoted export path";
+                w.push_back(arg.substr(p + 1, end - p - 1));
+                p = end + 1;
+                continue;
+            }
             size_t e = arg.find(L' ', p);
             if (e == std::wstring::npos) e = arg.size();
             w.push_back(arg.substr(p, e - p));

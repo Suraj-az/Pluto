@@ -148,7 +148,7 @@ def layer_boundaries(c):
     s = c.session("boundaries", c.red, ["wait:900"] + c.over(c.blue) + ["x:trimitem 1 2 3 0",
                   "x:seek 1.9667", "wait:700", "snap:a.png", "x:seek 2", "wait:700", "snap:b.png",
                   "x:seek 4.9667", "wait:700", "snap:c.png", "x:seek 5", "wait:700", "snap:d.png",
-                  f"x:export 1 {out} gpu=0", "waitjob"])
+                  f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     assert [s.frame(f"{k}.png").layer for k in "abcd"] == ["red", "blue", "blue", "red"]
     want = [Mark("blue", i - 60) if 60 <= i < 150 else Mark("red", i) for i in range(240)]
     got = c.marks(out)
@@ -170,9 +170,9 @@ def see_through_layers(c):
     }
     steps = list(common)
     for k, v in runs.items():
-        steps += v + ["x:seek 4", "wait:800", f"snap:{k}.png", f"x:export 1 {out}-{k}.mp4 gpu=0", "waitjob", "undo"]
+        steps += v + ["x:seek 4", "wait:800", f"snap:{k}.png", f"x:export 1 \"{out}-{k}.mp4\" gpu=0", "waitjob", "undo"]
     steps += ["x:addtrack video", "x:seek 1", "wait:300", "snap:cal3.png", f"x:additem V3 3 {c.green}", "x:itemmode 2 0", "x:seek 4", "wait:900", "snap:three.png",
-              f"x:export 1 {out}-three.mp4 gpu=0", "waitjob"]
+              f"x:export 1 \"{out}-three.mp4\" gpu=0", "waitjob"]
     s = c.session("see-through", c.red, steps)
     points = [(0.1, 0.15), (0.5, 0.2), (0.75, 0.62), (0.97, 0.15)]
     s.find_picture("cal.png")
@@ -193,7 +193,7 @@ def see_through_layers(c):
 @case()
 def layer_past_main_end_is_exported(c):
     out = c.out / "tail.mp4"
-    s = c.session("tail", c.red, ["wait:900"] + c.over(c.blue) + ["x:info", f"x:export 1 {out} gpu=0", "waitjob"])
+    s = c.session("tail", c.red, ["wait:900"] + c.over(c.blue) + ["x:info", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     assert s.items()[0][3:] == (2.0, 10.0), s.items()
     got = c.marks(out)
     want = [Mark("red", i) if i < 60 else Mark("blue", i - 60) for i in range(360)]
@@ -216,7 +216,7 @@ def appending_keeps_the_layer_length(c):
 def end_title_after_the_last_clip(c):
     out = c.out / "endtitle.mp4"
     c.session("endtitle", c.red, ["wait:900", "x:add_text title The_End", "x:text_done", "x:text_set 1 start 8", "x:text_set 1 dur 4", "x:info",
-              f"x:export 1 {out} gpu=0", "waitjob"])
+              f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     v = c.stream(out)
     c.note(frames=int(v["nb_read_packets"]))
     assert int(v["nb_read_packets"]) == 360, f"{v['nb_read_packets']} frames instead of 360"
@@ -230,7 +230,7 @@ def music_tail_keeps_the_sound(c):
     tone = c.media / "music.wav"
     c.ff("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=11", "-c:a", "pcm_s16le", tone)
     out = c.out / "musictail.mp4"
-    c.session("musictail", c.red, ["wait:900", "x:addtrack audio", f"x:additem A2 1 {tone}", "x:info", f"x:export 1 {out} gpu=0", "waitjob"])
+    c.session("musictail", c.red, ["wait:900", "x:addtrack audio", f"x:additem A2 1 {tone}", "x:info", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     v, a = c.stream(out), c.stream(out, "audio")
     c.note(video=float(v["duration"]), audio=float(a["duration"]))
     assert abs(float(v["duration"]) - 12) < 0.05 and abs(float(a["duration"]) - 12) < 0.05, (v["duration"], a["duration"])
@@ -316,12 +316,11 @@ def draft_opens_after_its_folder_moved(c):
     folder, red, blue, green, steps = draft_folder(c, "moving")
     hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()}
     draft = folder / "red8.plutoedit"
-    a = c.session("draft-save", red, steps + [f"x:save_draft {draft}", "waitjob", "x:draft", "x:info", "x:marker 6", "x:draft", "x:save_draft_again", "waitjob", "undo", "x:draft", "x:export 1 "
-                                              + str(c.out / "before.mp4") + " gpu=0", "waitjob"])
+    a = c.session("draft-save", red, steps + [f"x:save_draft {draft}", "waitjob", "x:draft", "x:info", "x:marker 6", "x:draft", "x:save_draft_again", "waitjob", "undo", "x:draft", f"x:export 1 \"{c.out / 'before.mp4'}\" gpu=0", "waitjob"])
     assert draft_state(a, 0)["dirty"] == "0" and draft_state(a, 1)["dirty"] == "1" and draft_state(a, 2)["dirty"] == "1", a.replies("draft")
     moved = c.out / "moved to ünother place"
     folder.rename(moved)
-    b = c.session("draft-open", moved / "red8.plutoedit", ["wait:2500", "x:draft", "x:info", "undo", "redo", "x:export 1 " + str(c.out / "after.mp4") + " gpu=0", "waitjob"])
+    b = c.session("draft-open", moved / "red8.plutoedit", ["wait:2500", "x:draft", "x:info", "undo", "redo", f"x:export 1 \"{c.out / 'after.mp4'}\" gpu=0", "waitjob"])
     st = draft_state(b)
     assert (st["missing"], st["clips"], st["items"], st["dirty"], st["draft"]) == ("0", "2", "2", "0", "red8.plutoedit"), st
     assert a.items() == b.items(), (a.items(), b.items())
@@ -343,8 +342,8 @@ def missing_files_keep_their_clips(c):
     blue.rename(away / blue.name)
     green.rename(away / green.name)
     s = c.session("missing-open", draft, ["wait:2500", "x:draft", "x:info", "x:seek 4", "wait:500", "snap:layer.png", "x:seek 9", "wait:700", "snap:main.png", "x:seek 7", "wait:300", "x:play", "wait:2500",
-                                          "x:pause", "x:info", f"x:export 1 {refused} gpu=0", "waitjob", f"x:relink_file {away / blue.name}", "waitjob", "wait:900", "x:draft", "x:seek 9", "wait:700",
-                                          "snap:again.png", f"x:export 1 {good} gpu=0", "waitjob", f"x:save_draft {folder / 'found.plutoedit'}", "waitjob"])
+                                          "x:pause", "x:info", f"x:export 1 \"{refused}\" gpu=0", "waitjob", f"x:relink_file {away / blue.name}", "waitjob", "wait:900", "x:draft", "x:seek 9", "wait:700",
+                                          "snap:again.png", f"x:export 1 \"{good}\" gpu=0", "waitjob", f"x:save_draft {folder / 'found.plutoedit'}", "waitjob"])
     first, last = draft_state(s, 0), draft_state(s, 1)
     assert first["gone"] == ["blue10.mp4", "green4.mp4"] and first["clips"] == "2" and first["items"] == "2", first
     assert not refused.exists(), "an export left out the missing files"
@@ -440,9 +439,9 @@ def edits_from_2_6_4_ask_about_the_tail(c):
     old = folder / "old.plutoedit"
     old.write_bytes(text.replace("{main}", esc(c.red)).replace("{layer}", esc(c.green)).encode("utf-8"))
     keep, cut = c.out / "old-keep.mp4", c.out / "old-cut.mp4"
-    s = c.session("old-keep", old, ["wait:2500", "x:draft", f"x:export 1 {keep} gpu=0", "waitjob"])
+    s = c.session("old-keep", old, ["wait:2500", "x:draft", f"x:export 1 \"{keep}\" gpu=0", "waitjob"])
     assert draft_state(s)["items"] == "2" and abs(float(draft_state(s)["end"]) - 16) < 0.01, draft_state(s)
-    s = c.session("old-cut", c.red, ["wait:900", "answer:end with the clips", f"x:open_draft {old}", "waitjob", "wait:500", "x:draft", f"x:export 1 {cut} gpu=0", "waitjob", "undo", "x:draft"])
+    s = c.session("old-cut", c.red, ["wait:900", "answer:end with the clips", f"x:open_draft {old}", "waitjob", "wait:500", "x:draft", f"x:export 1 \"{cut}\" gpu=0", "waitjob", "undo", "x:draft"])
     assert draft_state(s, 0)["items"] == "1" and abs(float(draft_state(s, 0)["end"]) - 10) < 0.01 and draft_state(s, 1)["items"] == "2", s.replies("draft")
     lengths = [len(c.marks(p)) for p in (keep, cut)]
     c.note(frames=lengths)
@@ -492,7 +491,7 @@ def export_click_commits_and_focuses_next_field(c):
              "type:180", "clickfield:Width", "x:export_info", "type:640", "key:Enter", "x:export_info",
              "set:Lock aspect=off", "clickfield:Height", "type:240", "clickfield:Width", "type:400",
              "clickfield:Height", "x:export_info", "type:300", "key:Esc", "x:export_info",
-             f"x:export 1 {out} gpu=0", "waitjob"]
+             f"x:export 1 \"{out}\" gpu=0", "waitjob"]
     s = c.session("click-custom-size", c.red, steps, seconds=30)
     sizes = [export_info(s, i)["size"] for i in range(len(s.replies("export_info")))]
     assert sizes == ["480x270", "320x180", "640x360", "400x240", "400x240"], sizes
@@ -509,7 +508,7 @@ def range_exports_in_every_kind_of_format(c):
     c.ff("-i", c.red, "-f", "lavfi", "-i", "sine=f=440:r=48000:d=8", "-c:v", "libx264", "-crf", "8", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sound)
     f = c.out / "range-files"
     f.mkdir()
-    ex = lambda fmt, name, more="": [f"x:export {fmt} {f / name} gpu=0 range=1 {more}".rstrip(), "waitjob"]
+    ex = lambda fmt, name, more="": [f"x:export {fmt} \"{f / name}\" gpu=0 range=1 {more}".rstrip(), "waitjob"]
     s = c.session("ranges", sound, ["wait:1500", "x:mark_range 2 5", "x:export_range", "wait:200", "x:export_info", "snap:panel.png"] + ex(0, "copy.mp4") + ["x:export_info"] + ex(1, "mp4.mp4")
                   + ex(1, "parts.mp4", "split=every:1") + ex(11, "anim.gif", "fps=10") + ex(15, "shot.jpg", "fps=5") + ex(19, "sound.wav")
                   + ["x:mark_range 2.5 5", "x:export_range", "x:export_quick 0"] + ex(0, "early.mp4"))
@@ -563,8 +562,8 @@ def exports_never_hit_a_source_or_a_busy_file(c):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         assert proc.stdout.readline().strip() == "locked"
-        s = c.session("refusals-run", main, ["wait:1500", "x:addtrack video", f"x:additem V2 1 {layer}"] + [x for p in (main, layer, other, locked, fixed) for x in (f"x:export 1 {p} gpu=0", "waitjob")]
-                      + [f"x:export 14 {f / 'nowhere' / 'a.png'}", "waitjob"], expect_fail=True)
+        s = c.session("refusals-run", main, ["wait:1500", "x:addtrack video", f"x:additem V2 1 {layer}"] + [x for p in (main, layer, other, locked, fixed) for x in (f"x:export 1 \"{p}\" gpu=0", "waitjob")]
+                      + [f"x:export 14 \"{f / 'nowhere' / 'a.png'}\"", "waitjob"], expect_fail=True)
     finally:
         proc.communicate("\n", timeout=20)
     os.chmod(fixed, stat.S_IWRITE)
@@ -572,7 +571,7 @@ def exports_never_hit_a_source_or_a_busy_file(c):
     notes = [l for l in s.log.splitlines() if "error: " in l]
     for words in ("main.mp4 is used in this edit", "layer.mp4 is used in this edit", "link.mp4 is used in this edit", "locked.mp4 is open in another program", "fixed.mp4 is read-only", "isn't there any more"):
         assert any(words in n for n in notes), (words, notes)
-    s = c.session("refusals-full", main, ["wait:1500", f"x:export 1 {small} gpu=0", "waitjob", "answer:export anyway", f"x:export 1 {small} gpu=0", "waitjob"], env={"PLUTO_TEST_FREE": "20000"}, expect_fail=True)
+    s = c.session("refusals-full", main, ["wait:1500", f"x:export 1 \"{small}\" gpu=0", "waitjob", "answer:export anyway", f"x:export 1 \"{small}\" gpu=0", "waitjob"], env={"PLUTO_TEST_FREE": "20000"}, expect_fail=True)
     assert any("not enough space" in l for l in s.log.splitlines()) and len(c.marks(small)) == 240
 
 
@@ -583,7 +582,7 @@ def cancelled_picture_export_preserves_only_reported_frames(c):
     f = c.out / "100%dframes"
     f.mkdir()
     (f / "old_0001.png").write_bytes(b"older frame")
-    cancelled = c.session("frames-cancel", long, ["wait:900", f"x:export 14 {f / 'new.png'}", "wait:1500", "cancel", "waitjob", "x:trim 0 1 1.2", f"x:export 14 {f / 'old.png'}", "waitjob"])
+    cancelled = c.session("frames-cancel", long, ["wait:900", f"x:export 14 \"{f / 'new.png'}\"", "wait:1500", "cancel", "waitjob", "x:trim 0 1 1.2", f"x:export 14 \"{f / 'old.png'}\"", "waitjob"])
     # The editor keeps already published frames for Retry unfinished. Cancellation
     # during rendering must still publish nothing. Check the actual committed
     # prefix, decode every file and keep the unrelated destination untouched.
@@ -604,7 +603,7 @@ def cancelled_picture_export_preserves_only_reported_frames(c):
             assert image.size == (1280,720)
         hashes[name] = hashlib.sha256((f/name).read_bytes()).digest()
     c.note(complete_frames=count)
-    c.session("frames-replace", long, ["wait:900", "x:trim 0 1 1.2", "answer:replace", f"x:export 14 {f / 'old.png'}", "waitjob"])
+    c.session("frames-replace", long, ["wait:900", "x:trim 0 1 1.2", "answer:replace", f"x:export 14 \"{f / 'old.png'}\"", "waitjob"])
     assert sorted(p.name for p in f.iterdir()) == prefix + [f"old_{i:04d}.png" for i in range(1, 7)]
     assert (f / "old_0001.png").stat().st_size > 1000
     assert all(hashlib.sha256((f/name).read_bytes()).digest() == h for name,h in hashes.items())
@@ -617,7 +616,7 @@ def cancelled_export_leaves_nothing_and_retries(c):
     folder = c.out / "cancelled"
     folder.mkdir()
     out = folder / "film.mp4"
-    c.session("cancel", long, ["wait:900", f"x:export 1 {out} gpu=0", "wait:700", "cancel", "waitjob", "x:trim 0 1 3", f"x:export 1 {folder / 'again.mp4'} gpu=0", "waitjob"])
+    c.session("cancel", long, ["wait:900", f"x:export 1 \"{out}\" gpu=0", "wait:700", "cancel", "waitjob", "x:trim 0 1 3", f"x:export 1 \"{folder / 'again.mp4'}\" gpu=0", "waitjob"])
     left = sorted(p.name for p in folder.rglob("*"))
     assert left == ["again.mp4"], left
     assert abs(float(c.stream(folder / "again.mp4")["duration"]) - 2) < 0.04
@@ -626,7 +625,7 @@ def cancelled_export_leaves_nothing_and_retries(c):
 @case()
 def clip_speed_and_reverse(c):
     out = c.out / "speed.mp4"
-    c.session("speed", c.green, ["wait:900", "x:clip_speed 0 2", f"x:add_clip {c.green}", "wait:300", "x:clip_reverse 1 1", "wait:3000", f"x:export 1 {out} gpu=0", "waitjob"])
+    c.session("speed", c.green, ["wait:900", "x:clip_speed 0 2", f"x:add_clip {c.green}", "wait:300", "x:clip_reverse 1 1", "wait:3000", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     got = c.marks(out)
     assert len(got) == 180, len(got)
     fast, back = [m.number for m in got[:60]], [m.number for m in got[60:]]
@@ -640,7 +639,7 @@ def parts_of_a_reversed_clip_take_the_right_section(c):
     folder = c.out / "part-files"
     folder.mkdir()
     c.session("parts", c.red, ["wait:900", "x:trim 0 0 1", f"x:add_clip {c.green}", "wait:300", "x:clip_reverse 1 1", "wait:3000",
-                               f"x:export 1 {folder / 'film.mp4'} gpu=0 split=every:1", "waitjob"])
+                               f"x:export 1 \"{folder / 'film.mp4'}\" gpu=0 split=every:1", "waitjob"])
     parts = sorted(folder.glob("*.mp4"))
     assert len(parts) == 5, [p.name for p in parts]
     shown = [[m.number for m in c.marks(p)][::29] for p in parts[1:]]
@@ -658,7 +657,7 @@ def joined(c, extra=()):
 @case()
 def exported_transition_keeps_the_time(c):
     out = c.out / "dissolve.mp4"
-    c.session("dissolve", c.red, joined(c, ["x:transition 1 dissolve 1"]) + ["x:expect:seqlen 8", f"x:export 1 {out} gpu=0", "waitjob"])
+    c.session("dissolve", c.red, joined(c, ["x:transition 1 dissolve 1"]) + ["x:expect:seqlen 8", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     v = c.stream(out)
     assert int(v["nb_read_packets"]) == 240, v["nb_read_packets"]
     at = lambda i: c.frame_pixels(out, i)[60, 320]
@@ -717,7 +716,7 @@ def live_transition_matches_the_export(c):
         steps = joined(c, [f"x:transition 1 {kind} 1", "x:seek 1", "wait:4000", "snap:cal.png", "x:joins"])
         for k, n in frames.items():
             steps += [f"x:seek {n / FPS:.4f}", "wait:1200", f"snap:{k}.png"]
-        s = c.session(f"live-{kind}", c.red, steps + [f"x:export 1 {out} gpu=0", "waitjob"])
+        s = c.session(f"live-{kind}", c.red, steps + [f"x:export 1 \"{out}\" gpu=0", "waitjob"])
         s.find_picture("cal.png")
         for k, n in frames.items():
             px = c.frame_pixels(out, n)
@@ -764,7 +763,7 @@ def clip_sound_is_the_same_in_the_preview(c):
     a, b = c.numbered("loud8", RED, 8, tone=500), c.numbered("loud6", BLUE, 6, tone=500)
     out = c.out / "gain.mp4"
     s = c.session("gain", a, ["wait:900", "x:trim 0 0 4", f"x:add_clip {b}", "wait:500", f"x:add_clip {a}", "wait:500", "x:trim 2 0 2", "x:clip_prop 0 vol -6", "x:clip_prop 0 fadein 1",
-                              "x:clip_prop 1 fadeout 1.5", "x:clip_prop 2 mute 1", "x:transition 1 black 1", "wait:600", "x:join_filter", f"x:export 1 {out} gpu=0", "waitjob"])
+                              "x:clip_prop 1 fadeout 1.5", "x:clip_prop 2 mute 1", "x:transition 1 black 1", "wait:600", "x:join_filter", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     f = s.replies("join_filter")[0].removeprefix("filter ")
     assert f.startswith("volume="), f
     c.ff("-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=12", "-af", f, "-c:a", "pcm_f32le", c.out / "preview.wav")
@@ -781,7 +780,7 @@ def clip_sound_is_the_same_in_the_preview(c):
 def title_looks_the_same_in_the_export(c):
     out = c.out / "title.mp4"
     s = c.session("title", c.red, ["wait:900", "x:add_text title Hello_Pluto", "x:text_done", "x:text_set 1 start 1", "x:text_set 1 dur 3", "x:text_set 1 size 0.14", "x:text_set 1 pos 1",
-                  "x:seek 6", "wait:400", "snap:cal.png", "x:seek 2", "wait:500", "x:selitem 0", "snap:t.png", f"x:export 1 {out} gpu=0", "waitjob"])
+                  "x:seek 6", "wait:400", "snap:cal.png", "x:seek 2", "wait:500", "x:selitem 0", "snap:t.png", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     s.find_picture("cal.png")
     from PIL import Image
     shown = np.asarray(Image.fromarray(s.crop("t.png")).resize((W, H), Image.LANCZOS)).astype(int)
@@ -799,7 +798,7 @@ def see_through_text_is_the_same_in_the_export(c):
     out = c.out / "seethrough.mp4"
     s = c.session("seethrough", c.red, ["wait:900", "x:add_text title HIM", "x:text_done", "x:text_set 1 start 1", "x:text_set 1 dur 4", "x:text_set 1 size 0.25", "x:text_set 1 pos 1",
                   "x:text_set 1 outline 0.1", "x:text_set 1 shadow 0.8", "x:text_set 1 opacity 0.5", "x:text_set 1 fadein 2", "x:seek 6", "wait:400", "snap:cal.png", "x:selitem 0",
-                  "x:seek 2", "wait:500", "snap:fading.png", "x:seek 4", "wait:500", "snap:half.png", "x:tracklevel T1 0.4", "wait:200", "snap:row.png", f"x:export 1 {out} gpu=0", "waitjob"])
+                  "x:seek 2", "wait:500", "snap:fading.png", "x:seek 4", "wait:500", "snap:half.png", "x:tracklevel T1 0.4", "wait:200", "snap:row.png", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     s.find_picture("cal.png")
     from PIL import Image
     shown = lambda n: np.asarray(Image.fromarray(s.crop(n)).resize((W, H), Image.LANCZOS)).astype(int)[:120]
@@ -847,7 +846,7 @@ def sound_stays_in_place(c):
     tone = c.media / "beep.wav"
     c.ff("-f", "lavfi", "-i", "sine=frequency=2000:sample_rate=32000:duration=2", "-c:a", "pcm_s16le", tone)
     out = c.out / "sound.mov"
-    c.session("sound", base, ["wait:900", "x:addtrack audio", f"x:additem A2 3 {tone}", "x:itemprop 1 vol 6", f"x:export 1 {out} gpu=0", "waitjob"])
+    c.session("sound", base, ["wait:900", "x:addtrack audio", f"x:additem A2 3 {tone}", "x:itemprop 1 vol 6", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     y = c.sound(out)
     step = 480
     blocks = y[:len(y) // step * step].reshape(-1, step)
@@ -862,7 +861,7 @@ def sound_stays_in_place(c):
 # ==================================================================================== file types
 def open_seek_export(c, name, path, frames, seconds, at=1.0):
     out = c.out / f"{name}.mp4"
-    s = c.session(name, path, ["wait:1500", f"x:seek {at}", "wait:900", "snap:a.png", "x:expect:ready", "x:info", f"x:export 1 {out} gpu=0", "waitjob"])
+    s = c.session(name, path, ["wait:1500", f"x:seek {at}", "wait:900", "snap:a.png", "x:expect:ready", "x:info", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     v = c.stream(out)
     assert abs(int(v["nb_read_packets"]) - frames) <= 1, f"{name}: {v['nb_read_packets']} frames, expected {frames}"
     assert abs(float(v["duration"]) - seconds) < 0.06, (name, v["duration"])
@@ -895,7 +894,7 @@ def phone_clip(c):
     phone = c.media / "phone.mp4"
     c.ff("-display_rotation", "90", "-i", vfr, "-c", "copy", phone)
     out = c.out / "phone-out.mp4"
-    s = c.session("phone", phone, ["wait:1200", "x:info", "x:trim 0 1 3", f"x:export 1 {out} gpu=0", "waitjob"])
+    s = c.session("phone", phone, ["wait:1200", "x:info", "x:trim 0 1 3", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     v, a = c.stream(out), c.stream(out, "audio")
     c.note(size=f"{v['width']}x{v['height']}", video=float(v["duration"]), audio=float(a["duration"]), info=s.replies("info")[0][:80])
     assert (v["width"], v["height"]) == (H, W), (v["width"], v["height"])
@@ -907,7 +906,7 @@ def alpha_layer(c):
     """A see-through ProRes 4444 clip as a layer: the main clip shows through in the preview and in the export."""
     ghost = c.numbered("ghost", BLUE, 4, ext="mov", alpha=0, codec=["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"])
     out = c.out / "alpha.mp4"
-    s = c.session("alpha", c.red, ["wait:900"] + c.over(ghost) + ["x:seek 1", "wait:300", "snap:cal.png", "x:seek 4", "wait:1000", "snap:a.png", f"x:export 1 {out} gpu=0", "waitjob"])
+    s = c.session("alpha", c.red, ["wait:900"] + c.over(ghost) + ["x:seek 1", "wait:300", "snap:cal.png", "x:seek 4", "wait:1000", "snap:a.png", f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     s.find_picture("cal.png")
     px = c.frame_pixels(out, 120)
     assert near(px[60, 320], RED, 12), tuple(px[60, 320])
@@ -981,7 +980,7 @@ def parts_go_on_where_the_whole_is(c):
     a, b = c.numbered("tone8", RED, 8, tone=500), c.numbered("tone6", BLUE, 6, tone=700)
     music = c.media / "music.wav"
     c.ff("-f", "lavfi", "-i", "sine=f=900:r=48000:d=8", music)
-    ex = lambda name, more="": [f"x:export 1 {f / name} gpu=0 q=95 {more}".rstrip(), "waitjob"]
+    ex = lambda name, more="": [f"x:export 1 \"{f / name}\" gpu=0 q=95 {more}".rstrip(), "waitjob"]
     shots = [3.9, 4.2, 1.5, 6.5, 9.5, 11.8]
     ranges = [(1.5, 3), (4, 6), (3.8, 4.1), (6.2, 8.2), (9, 11.5)]
     steps = ["wait:900", "x:trim 0 1 5", f"x:add_clip {b}", "wait:400", "x:trim 1 1 5", f"x:add_clip {a}", "wait:400", "x:trim 2 2 6", "x:transition 1 dissolve 1", "x:transition 2 black 1",
@@ -1031,7 +1030,7 @@ def trimmed_project_keeps_its_picture(c):
     """Trim project to a length inside a zoom, just past a transition: the rest looks the same, Undo brings all of it back."""
     f = c.out / "trim-files"
     f.mkdir()
-    ex = lambda name: [f"x:export 1 {f / name} gpu=0 q=95", "waitjob"]
+    ex = lambda name: [f"x:export 1 \"{f / name}\" gpu=0 q=95", "waitjob"]
     s = c.session("trimmed", c.red, joined(c, ["x:transition 1 dissolve 1", "x:clip_kb 1 0.4 0.4 1 0.6 0.6 1.6", "x:clip_prop 1 fadeout 1", "wait:300"]) + ex("whole.mp4")
                   + ["x:shorten 6 2", "wait:300", "x:ends"] + ex("short.mp4") + ["x:shorten 4.1 2", "wait:300", f"x:add_clip {c.green}", "wait:500", "x:ends"] + ex("longer.mp4")
                   + ["ckey:z", "ckey:z", "ckey:z", "wait:300", "x:ends", "x:expect:seqlen 8"], seconds=120)
@@ -1063,7 +1062,7 @@ def sound_of_a_layer_becomes_its_own(c):
     """Add sound from video: it starts with its picture, both move together, and the export has it there."""
     loud, out = c.numbered("loud4", GREEN, 4, tone=500), c.out / "layersound.mp4"
     s = c.session("layersound", c.red, ["wait:900"] + c.over(loud) + ["x:selitem 1", "x:layer_audio", "x:info", "x:layer_audio", "x:info", "ckey:z", "x:info", "ckey:y", "x:info",
-                  f"x:export 1 {out} gpu=0", "waitjob"])
+                  f"x:export 1 \"{out}\" gpu=0", "waitjob"])
     assert [n for _, n in picked(s.log)] == [2, 2, 1, 2], picked(s.log)
     env = envelope(c.sound(out))
     on = np.flatnonzero(env > env.max() * 0.3) * 0.02
@@ -1077,7 +1076,7 @@ def long_empty_time_plays_and_exports(c):
     out = c.out / "longgap.mp4"
     s = c.session("longgap", c.red, ["wait:900", "x:add_text title Late", "x:text_done", "x:text_set 1 start 75", "x:text_set 1 dur 5", "wait:2500", "x:seek 2", "wait:400", "snap:cal.png",
                   "x:seek 67", "wait:500", "x:info", "x:play", "wait:2500", "x:info", "x:pause", "x:seek 77", "wait:600", "snap:title.png", "x:seek 30", "wait:500", "snap:empty.png",
-                  f"x:export 1 {out} gpu=0", "waitjob"], seconds=120)
+                  f"x:export 1 \"{out}\" gpu=0", "waitjob"], seconds=120)
     s.find_picture("cal.png")
     at = [float(t) for t in re.findall(r" t=([\d.]+)", s.log)][-2:]
     assert abs(at[0] - 67) < 0.05 and at[1] - at[0] > 1.2, f"playing from 67 s went to {at}"
@@ -1094,7 +1093,7 @@ def transition_next_to_a_gap(c):
     out = c.out / "joingap.mp4"
     s = c.session("joingap", c.red, joined(c, [f"x:add_clip {c.green}", f"x:add_clip {c.red}", "wait:600", "x:transition 1 dissolve 1", "x:select_clip 2", "x:leave_gap", "wait:2500", "x:info",
                   "x:seek 1", "wait:500", "snap:cal.png", "x:seek 4", "wait:900", "snap:mid.png", "x:seek 10", "wait:500", "snap:gap.png", "x:seek 13", "wait:700", "snap:after.png",
-                  f"x:export 1 {out} gpu=0", "waitjob"]))
+                  f"x:export 1 \"{out}\" gpu=0", "waitjob"]))
     s.find_picture("cal.png")
     v = c.stream(out)
     assert int(v["nb_read_packets"]) == 20 * FPS, v["nb_read_packets"]
@@ -1274,7 +1273,7 @@ def overlay_transform_matches_export(c):
     s = c.session("layer-transform", c.red, ["wait:1200", "x:seek 1", "wait:500", "snap:cal.png"] +
         c.over(grid, 2, 1) + ["x:item_transform 1 25 0 0 0 1 1 0", "undo", "redo", "x:seek 3", "wait:1100",
         "snap:grid.png", f"x:extract_frame {after}", "waitjob", f"x:save_draft {draft}", "waitjob",
-        f"x:export 1 {movie} gpu=0", "waitjob"])
+        f"x:export 1 \"{movie}\" gpu=0", "waitjob"])
     c.session("grid-reopen", draft, ["wait:2500", "x:seek 3", "wait:750", f"x:extract_frame {restored}", "waitjob"])
     s.find_picture("cal.png")
     for frame in [s.crop("grid.png"), c.frame_pixels(after, 0), c.frame_pixels(restored, 0), c.frame_pixels(movie, 3 * FPS)]:
@@ -1324,7 +1323,7 @@ def timeline_bleep_uses_export_expression(c):
     source = c.numbered("tone4", GREEN, 4, tone=500)
     output = c.out / "bleep.mp4"
     s = c.session("live-bleep", source, ["wait:1700", "x:bleep 1 2", "wait:400", "x:live_audio",
-        "x:bleep_sound silence", "wait:400", "x:live_audio", f"x:export 1 {output} gpu=0", "waitjob",
+        "x:bleep_sound silence", "wait:400", "x:live_audio", f"x:export 1 \"{output}\" gpu=0", "waitjob",
         "undo", "undo", "wait:400", "x:live_audio"])
     graphs = re.findall(r"audio graph([^\r\n]*)", s.log)
     assert len(graphs) == 3 and "sin(2*PI*1000*t)" in graphs[0] and "aeval" in graphs[1] and "sin(" not in graphs[1], graphs
