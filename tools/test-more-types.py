@@ -3,7 +3,8 @@
     python tools/test-more-types.py <Pluto.exe> <new work folder>
 
 Samples come from type_samples.py and the ffmpeg.exe beside Pluto. For every type: a good file opens in the right view, other content under
-the same name ends in the details card (never an error or a hang), and no source file changes.
+the same name ends in the details card (never an error or a hang), and no source file changes. The good files, and older pictures that need
+the media engine, also open in the protected viewer for downloads (--isolation-test: 0 = shown, 46 = details card only).
 """
 import argparse, concurrent.futures, hashlib, os, re, subprocess, sys, zipfile
 from pathlib import Path
@@ -72,6 +73,17 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(10) as ex:
         for c, bad, text in ex.map(run, todo):
             failed += bool(bad); print("FAIL" if bad else "PASS", c[0], c[1], "; ".join(bad), text[-200:] if bad else "")
+    for e in ("tga", "pcx", "jp2", "ppm", "sgi"):
+        subprocess.run([str(exe.parent / "ffmpeg.exe"), "-v", "error", "-nostdin", "-i", str(o.work / "src.png"), "-frames:v", "1", "-pix_fmt", "gray" if e == "pcx" else "rgb24", str(o.work / ("old." + e))], check=True, timeout=60)
+    def shield(p):
+        try: return p, subprocess.run([str(exe), "--isolation-test", str(p)], timeout=60).returncode & 0xFFFFFFFF
+        except subprocess.TimeoutExpired: return p, "hang"
+    marked = [d / c[0] for c in todo if c[0].startswith("good.") or c[0] == "nopdf.ai"] + ([] if o.only else [o.work / ("old." + e) for e in ("tga", "pcx", "jp2", "ppm", "sgi")])
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        for p, code in ex.map(shield, marked):
+            todo.append(p)
+            if code == 0xC0000142: print("skip protected viewer: app containers can't use this desktop", p.name); continue
+            failed += code != 0; print("PASS" if code == 0 else "FAIL", "protected viewer", p.name, "" if code == 0 else code)
     same = state() == before; failed += not same
     print("PASS sources unchanged" if same else "FAIL sources changed"); print("%d of %d" % (len(todo) + 1 - failed, len(todo) + 1))
     return failed

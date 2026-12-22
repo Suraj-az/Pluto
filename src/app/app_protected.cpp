@@ -123,6 +123,13 @@ struct Staging {
 // reuse a profile or change the ACL of anything in the installation.
 // The file stays open without write/delete sharing. Only a fresh package
 // SID and the owner/SYSTEM can read this copy on the next launch.
+// Does the registered previewer `name` list this extension? Types are added there, so the engine to copy follows by itself.
+bool Lists(const wchar_t* name, const std::wstring& ext) {
+    for (auto& d : AllPreviewers())
+        if (!wcscmp(d.name, name)) return d.exts && !ext.empty() && qa::InList(d.exts, ext.c_str(), ext.size());
+    return false;
+}
+
 struct EngineSlot {
     std::wstring dir, file;
     HANDLE pin = INVALID_HANDLE_VALUE;
@@ -392,7 +399,10 @@ DWORD Run(const Active& r) {
     if (err) return err;
     const auto kind = qa::KindOfName(name.c_str());
     const auto ext = ToLower(name.substr(name.find_last_of(L'.') + 1));
-    bool video = kind == qa::kVideo;
+    // Pictures need the media engine when Windows' decoder doesn't take them, or may not have the codec.
+    const bool pdf = Lists(L"docs.pdf", ext) || kind == qa::kPdf;
+    const bool still = Lists(L"media.still", ext) && (!Lists(L"image.wic", ext) || ExtIn(ext, {L"dds", L"heic", L"heif", L"avif", L"jxl"}));
+    bool video = kind == qa::kVideo || Lists(L"media.video", ext);
     if (ExtIn(ext, {L"ts", L"mts", L"tsv"})) {
         // The extension alone misclassifies marked source files and recorder
         // streams. Inspect only the immutable snapshot on this worker thread.
@@ -403,8 +413,8 @@ DWORD Run(const Active& r) {
                 video = file.content == FileInfo::Content::Transport;
         }
     }
-    const wchar_t* lib = kind == qa::kPdf ? L"pdfium.dll" :
-        kind == qa::kAudio || video || ext == L"exr" || ext == L"dpx" || ext == L"hdr"
+    const wchar_t* lib = pdf ? L"pdfium.dll" :
+        kind == qa::kAudio || video || still || Lists(L"media.audio", ext)
         ? L"libmpv-2.dll" : nullptr;
     if (lib && !r->sequence) {
         Handle file(CreateFileW((ExeDir() + L"\\" + lib).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
@@ -413,8 +423,8 @@ DWORD Run(const Active& r) {
         if (r->receiver) {
             // Alternating PDFs and movies must not recopy the large media DLL
             // every time. Each slot still validates identity and resets both ACLs.
-            static thread_local EngineSlot pdf, media;
-            err = (kind == qa::kPdf ? pdf : media).Prepare(stage, file.h, lib, r);
+            static thread_local EngineSlot pages, media;
+            err = (pdf ? pages : media).Prepare(stage, file.h, lib, r);
         } else err = stage.Copy(file.h, stage.dir + L"\\" + lib, r, false);
         if (err) return err;
     }

@@ -45,6 +45,7 @@ inline const std::vector<ChangelogEntry>& Changelog() {
             L"Video thumbnails skip black openings and show a film's own poster if it has one. Sound without a cover shows its shape",
             L"New thumbnail groups for design files and sound recordings, more video and picture types, and comic book covers. Pluto still only fills in types that no other program draws, unless you choose otherwise",
             L"Camera RAW files show the camera's own preview when Windows has no codec for them",
+            L"Downloaded TGA, PCX, JPEG 2000, QOI and other less common pictures open in the protected viewer instead of showing only their details",
             L"Changing the icon size in Explorer reuses pictures Pluto has just drawn, so the folder fills sooner",
             L"A PDF page that is slow to draw shows what is ready instead of no thumbnail",
         }},

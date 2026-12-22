@@ -633,6 +633,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         if (g_args.files.size() != 1 || g_args.files[0].empty()) return ERROR_INVALID_PARAMETER;
         if (g_args.mode == Mode::Protected)
             return protected_view::Child(inst, g_args.files[0], g_args.passive, g_args.test);
+        RegisterAllPreviewers();   // as the preview worker does: they decide which engine the viewer gets
         auto r = std::make_shared<protected_view::Request>();
         r->test = true;
         r->sequence = g_args.sequenceTest;
