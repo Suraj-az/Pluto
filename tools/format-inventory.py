@@ -44,11 +44,12 @@ def inventory(exe):
         for e in exts.split():
             entry(e)["preview"].append(dict(provider=name, priority=int(priority), category=category,
                                              default=bool(int(enabled))))
-    native = {e for e, r in rows.items() if any(p["provider"] == "files.office" for p in r["preview"])}
+    native = {e for e, r in rows.items() if any(p["provider"] in ("files.office", "files.message") for p in r["preview"])}
+    saved = {e for e, r in rows.items() if any(p["provider"].startswith("image.saved") for p in r["preview"])} - native
     office = office_extensions()
     if not native or not native <= office:
         raise ValueError("Review Office handler policy against the native formats")
-    handlers = office - native
+    handlers = office - native - saved
     for e in handlers:
         entry(e)["requires_handler"] = True
     for e, row in rows.items():
@@ -59,19 +60,22 @@ def inventory(exe):
             row["conditions"].append("requires enabled installed handler")
         if e in native:
             row["level"] = "extracted text and tables"
+        if e in saved:
+            row["level"] = "picture saved in the file"
+            row["conditions"].append("only when the program saved one")
         if e in ("hip", "hipnc", "hiplc", "uasset", "umap"):
             row["level"] = "saved preview or summary"
         if e in ("psd", "psb"):
             row["level"] = "composite and supported layers"
         if e in ("heic", "heif", "hif", "jxl", "avif"):
             row["conditions"].append("codec dependent")
-        if e in ("ts", "mts", "tsv"):
+        if e in ("ts", "mts", "tsv", "mod", "ai", "db"):
             row["conditions"].append("content dependent")
         if e in ("psd", "psb"):
             row["conditions"].append("composite and supported layers")
         if e in ("hip", "hipnc", "hiplc"):
             row["conditions"].append("saved preview or summary")
-        if any(p["provider"] == "files.office" for p in row["preview"]):
+        if e in native:
             row["conditions"].append("extracted reading view")
         if row["thumbnail"] and "camera" in row["thumbnail"]["content"]:
             row["conditions"].append("embedded camera preview")

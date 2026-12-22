@@ -1008,15 +1008,17 @@ static void OfficeDefaultTests(AppWindow* s) {
           "Native reading does not invoke installed handlers by default");
     s->Select(detail::kSetTypes); Pump(60);
     s->TestClick(L"Office"); Pump(60);
-    for (auto* e : {L"docx", L"doc", L"rtf", L"xlsx", L"xls", L"pptx", L"odt", L"eml"}) {
+    for (auto* e : {L"docx", L"doc", L"rtf", L"xlsx", L"xls", L"pptx", L"odt", L"eml", L"msg", L"vcf"}) {
         const std::wstring n = names(file(e));
         Check(n.find(L"files.office") == std::wstring::npos && n.find(L"files.handler") == std::wstring::npos && n.find(L"docs.") == std::wstring::npos &&
-              n.find(L"info") != std::wstring::npos, std::wstring(L"Office off: only the details card for ") + e);
+              n.find(L"files.message") == std::wstring::npos && n.find(L"image.saved") == std::wstring::npos && n.find(L"info") != std::wstring::npos, std::wstring(L"Office off: only the details card for ") + e);
     }
     Check(!SwitchedOff(file(L"pdf")) && !SwitchedOff(file(L"txt")) && names(file(L"pdf")).find(L"docs.pdf") == 0, "Office off: other documents stay as they are");
     s->Select(detail::kSetTypes); Pump(60);
     s->TestClick(L"Office"); Pump(60);
     Check(CategoryOn(L"Office") && names(file(L"docx")).find(L"files.office") != std::wstring::npos, "Office on: documents are previewed");
+    Check(names(file(L"rtf")).find(L"files.message") == 0 && names(file(L"doc")).find(L"image.saved_office") == 0 && names(file(L"eml")).find(L"files.handler") == std::wstring::npos,
+          "Office on: rich text is read, an old document shows its saved picture, no handler runs");
     Check(!CfgBool(L"office.handlers", false), "Toggling Office does not enable external handlers");
 }
 

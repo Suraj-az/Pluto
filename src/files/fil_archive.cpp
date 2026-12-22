@@ -31,7 +31,7 @@ struct RawEntry {
 };
 
 bool IsZipFamily(const std::wstring& ext) {
-    return ExtIn(ext, {L"zip", L"jar", L"apk", L"xpi", L"nupkg", L"whl", L"aab", L"vsix", L"appx", L"msix"});
+    return ExtIn(ext, {L"zip", L"jar", L"apk", L"xpi", L"nupkg", L"whl", L"aab", L"vsix", L"appx", L"msix", L"cbz"});
 }
 
 std::wstring KindName(const FileInfo& f) {
@@ -45,6 +45,7 @@ std::wstring KindName(const FileInfo& f) {
     if (e == L"whl") return L"Python wheel";
     if (e == L"vsix") return L"VSIX package";
     if (e == L"appx" || e == L"msix") return L"App package";
+    if (e == L"cbz" || e == L"cbr" || e == L"cb7" || e == L"cbt") return L"Comic book";
     if (e == L"7z") return L"7-Zip archive";
     if (e == L"rar") return L"RAR archive";
     if (e == L"tar") return L"Tar archive";
@@ -1115,11 +1116,11 @@ void RegisterArchivePreviewer() {
                     [](const FileInfo& f) {
                         return !f.isDir && (IsZipFamily(f.ext) ||
                                             ExtIn(f.ext, {L"7z", L"rar", L"tar", L"gz", L"tgz", L"bz2", L"tbz2", L"tbz",
-                                                          L"xz", L"txz", L"zst", L"tzst", L"lz4", L"cab", L"iso"}));
+                                                          L"xz", L"txz", L"zst", L"tzst", L"lz4", L"cab", L"iso", L"cbr", L"cb7", L"cbt"}));
                     },
                     [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<ArchivePreviewer>(h); }};
     d.category = L"Archives";
-    d.exts = L"zip jar apk xpi nupkg whl aab vsix appx msix 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4 cab iso";
+    d.exts = L"zip jar apk xpi nupkg whl aab vsix appx msix 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4 cab iso cbz cbr cb7 cbt";
     d.about = L"Contents as a folder tree without unpacking anything: ZIP-family files (zip, jar, apk, nupkg, whl, vsix, "
               L"appx/msix...) are read straight from the central directory, everything else (7z, rar, tar and its "
               L"gzip/bzip2/xz/zstd/lz4 variants, cab, iso) is listed by the tar.exe that ships with Windows. Click a "

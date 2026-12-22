@@ -77,7 +77,9 @@
 | **Text and code** | Syntax colours, find, line numbers | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
-| **Word, Excel, PowerPoint** | Text, tables and slides | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
+| **Word, Excel, PowerPoint** | Text, tables and slides. Also Outlook messages, rich text and contacts | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
+| **SQLite databases** | Tables and their first rows, read only | Preview only |
+| **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
 | **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
 | **Fonts** | Your own sample text, every style | Check languages and symbols, edit font names, convert TTF, OTF and WOFF |
@@ -85,35 +87,36 @@
 | **Premiere, After Effects, Unreal, Houdini, PureRef** | Sequences, compositions, missing media, saved artwork | Preview only |
 </details>
 
-<p align="center"><img src="docs/images/types.svg" width="100%" alt="More than 470 file types, from ProRes to Photoshop to Blender."></p>
+<p align="center"><img src="docs/images/types.svg" width="100%" alt="More than 520 file types, from ProRes to Photoshop to Blender."></p>
 
 <details>
 <summary>Every file extension</summary>
 <br>
 
 **Video**<br>
-MPEG-4 / QuickTime: `mp4`, `m4v`, `mov`, `qt`, `3gp`, `3g2`, `f4v`<br>
+MPEG-4 / QuickTime: `mp4`, `m4v`, `mp4v`, `mov`, `qt`, `3gp`, `3gpp`, `3g2`, `3gp2`, `f4v`<br>
 Matroska / WebM: `mkv`, `mk3d`, `webm`<br>
-Professional & camera: `mxf`, `dv`, `mts`, `m2ts`, `m2t`, `mod`, `tod`<br>
+Professional & camera: `mxf`, `dv`, `mts`, `m2ts`, `m2t`, `mod`, `tod`, `lrv`, `insv`<br>
 MPEG & broadcast: `mpg`, `mpeg`, `mpe`, `m1v`, `m2v`, `vob`, `ts`, `tsv`<br>
-Windows & legacy: `avi`, `wmv`, `asf`, `divx`, `xvid`, `flv`, `rm`, `rmvb`, `bik`, `ogv`, `ogm`<br>
+Windows & legacy: `avi`, `wmv`, `wm`, `asf`, `divx`, `xvid`, `flv`, `rm`, `rmvb`, `bik`, `ogv`, `ogm`, `flc`, `fli`<br>
 Raw streams: `h264`, `264`, `hevc`, `265`, `av1`, `obu`, `ivf`, `vc1`, `y4m`, `nut`, `mjpeg`, `mjpg`
 
 **Audio**<br>
 Everyday: `mp3`, `m4a`, `aac`, `wav`, `wave`, `flac`, `ogg`, `oga`, `opus`, `wma`, `weba`<br>
 Lossless & hi-res: `alac`, `aif`, `aiff`, `aifc`, `caf`, `ape`, `wv`, `tta`, `dsf`, `dff`, `w64`, `rf64`<br>
+Tracker music: `mod`, `xm`, `it`, `s3m`, `stm`, `mtm`, `669`<br>
 Surround & film: `ac3`, `eac3`, `dts`, `thd`, `mlp`, `mka`<br>
 Audiobooks & ringtones: `m4b`, `m4r`<br>
 Other: `mp2`, `mpa`, `amr`, `mpc`, `spx`, `au`, `snd`, `ra`
 
 **Images**<br>
-Everyday: `jpg`, `jpeg`, `jpe`, `jfif`, `png`, `apng`, `gif`, `bmp`, `dib`, `webp`, `tif`, `tiff`, `ico`, `cur`<br>
+Everyday: `jpg`, `jpeg`, `jpe`, `jfif`, `jfi`, `jif`, `pjp`, `pjpeg`, `insp`, `png`, `apng`, `gif`, `bmp`, `dib`, `webp`, `tif`, `tiff`, `ico`, `cur`<br>
 Modern: `heic`, `heif`, `hif`, `avif`, `jxl`, `jxr`, `wdp`, `hdp`, `qoi`<br>
 Vector: `svg`<br>
 Pro / VFX: `exr`, `dpx`, `cin`, `hdr`, `pic`, `tga`, `icb`, `vda`, `vst`, `psd`, `psb`, `dds`, `sgi`, `rgb`, `rgba`, `bw`, `pfm`, `phm`<br>
 Camera RAW: `cr2`, `cr3`, `crw`, `nef`, `nrw`, `arw`, `srf`, `sr2`, `dng`, `orf`, `rw2`, `raf`, `pef`, `srw`, `x3f`, `3fr`, `erf`, `kdc`, `mos`, `mrw`, `raw`, `rwl`, `iiq`<br>
 JPEG 2000: `jp2`, `j2k`, `j2c`, `jpc`, `jpx`, `jpf`, `jph`<br>
-Classic & scientific: `pcx`, `ras`, `sun`, `im1`, `im8`, `im24`, `im32`, `xwd`, `pbm`, `pgm`, `ppm`, `pnm`, `pam`, `pcd`, `wbmp`, `xbm`, `xpm`, `fits`, `fit`, `fts`
+Classic & scientific: `pcx`, `ras`, `sun`, `im1`, `im8`, `im24`, `im32`, `xwd`, `pbm`, `pgm`, `ppm`, `pnm`, `pam`, `pcd`, `wbmp`, `xbm`, `xpm`, `fits`, `fit`, `fts`, `iff`, `lbm`, `ilbm`
 
 **3D models**<br>
 Blender: `blend`, `blend1`, `blend2`<br>
@@ -130,8 +133,16 @@ Unreal Engine: `uasset`, `umap`<br>
 PureRef: `pur`<br>
 Houdini: `hip`, `hiplc`, `hipnc`
 
+**Design files**<br>
+Pluto shows the picture these programs save inside the file.<br>
+Painting & layout: `kra`, `ora`, `procreate`, `cdr`<br>
+Interface design: `sketch`, `xd`, `fig`<br>
+CAD & 3D: `dwg`, `skp`, `max`, `fcstd`, `sldprt`, `sldasm`, `slddrw`<br>
+Documents & maps: `pages`, `numbers`, `key`, `xmind`
+
 **PDF**<br>
-Documents: `pdf`
+Documents: `pdf`<br>
+Adobe Illustrator (saved with PDF compatibility, the default): `ai`
 
 **Text & code**<br>
 Plain text & logs: `txt`, `text`, `log`, `out`, `err`, `nfo`, `diz`, `readme`, `license`<br>
@@ -145,7 +156,8 @@ Data & config: `json`, `jsonc`, `json5`, `jsonl`, `ndjson`, `geojson`, `xml`, `x
 Query & schema: `sql`, `psql`, `pgsql`, `graphql`, `gql`, `proto`<br>
 Build & project: `cmake`, `mk`, `mak`, `makefile`, `dockerfile`, `csproj`, `vcxproj`, `vbproj`, `fsproj`, `sln`, `props`, `targets`, `filters`, `nuspec`, `natvis`, `user`, `ruleset`, `code-workspace`, `storyboard`, `xib`, `wxs`, `fcpxml`, `service`, `desktop`<br>
 Docs & patches: `tex`, `sty`, `cls`, `ltx`, `bib`, `rst`, `adoc`, `asciidoc`, `diff`, `patch`, `rej`<br>
-Subtitles: `srt`, `vtt`, `ass`, `ssa`
+Subtitles: `srt`, `vtt`, `ass`, `ssa`<br>
+Databases: `sqlite`, `sqlite3`, `sqlitedb`, `db`, `db3`, `s3db`, `sl3`
 
 **Markdown & CSV**<br>
 Markdown: `md`, `markdown`, `mdown`, `mkd`, `mdx`<br>
@@ -154,7 +166,8 @@ Tables: `csv`, `tsv`, `tab`
 **Archives**<br>
 ZIP family: `zip`, `jar`, `apk`, `aab`, `xpi`, `nupkg`, `whl`, `vsix`, `appx`, `msix`<br>
 Other archives: `7z`, `rar`, `tar`, `gz`, `tgz`, `bz2`, `tbz2`, `tbz`, `xz`, `txz`, `zst`, `tzst`, `lz4`<br>
-Disc & installer images: `iso`, `cab`
+Disc & installer images: `iso`, `cab`<br>
+Comic books: `cbz`, `cbr`, `cb7`, `cbt`
 
 **Fonts**<br>
 Desktop fonts: `ttf`, `otf`, `ttc`, `otc`<br>
@@ -164,11 +177,11 @@ Web fonts: `woff`, `woff2`
 Shortcuts: `lnk`, `url`
 
 **Office**<br>
-Pluto reads text, tables, worksheets and slide text in modern Word, Excel, PowerPoint and ODT files by default. Right-click a workbook and choose **Worksheet** to switch between the first 128 visible worksheets. Pluto shows up to 500 rows and 40 columns per sheet. A saved Office opt-out is preserved. For original layout, older binary documents, RTF, mail, contacts and other Office formats, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
+Pluto reads text, tables, worksheets and slide text in modern Word, Excel, PowerPoint and ODT files, plus Outlook messages, rich text and contact cards. Right-click a workbook and choose **Worksheet** to switch between the first 128 visible worksheets. Pluto shows up to 500 rows and 40 columns per sheet. A saved Office opt-out is preserved. Older documents show the picture saved in them, if there is one. For their full layout, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
 Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`<br>
 Excel & spreadsheets: `xlsx`, `xlsm`, `xltx`, `xls`, `xlsb`, `ods`<br>
 PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `potx`, `ppt`, `pps`, `odp`<br>
-Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
+Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`, `odg`
 
 **Dotfiles**<br>
 `.babelrc` `.bash_profile` `.bashrc` `.clang-format` `.clang-tidy` `.dockerignore` `.editorconfig` `.eslintrc` `.gitattributes` `.gitconfig` `.gitignore` `.gitmodules` `.npmignore` `.npmrc` `.prettierrc` `.profile` `.zshrc`
@@ -186,7 +199,8 @@ Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a
 - **Convert without an editor.** Right-click the preview to convert, compress, resize, merge or rotate one file or many.
 - **Grid view.** Select several files and press Space to see them all together.
 - **Follows your selection.** Click another file and the preview changes with it.
-- **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal and more.
+- **Follows your work.** Save or render the file again and the open preview updates. Zoom, page and playback position stay.
+- **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal, comic books, sound recordings and more.
 - **Info panel.** Press I for camera settings, codecs, page counts and everything else about the file.
 - **Your originals are safe.** Editing saves a copy unless you choose Replace original.
 - **Your keys.** Change any shortcut in Settings.
