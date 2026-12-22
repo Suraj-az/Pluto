@@ -34,6 +34,20 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.2.0", L"23 December 2026", {
+            L"The open preview follows your work. Save, render or export the file again and Pluto shows the new version, with your zoom, page and playback position kept. Turn it off in Settings > General",
+            L"Outlook messages, rich text and contact cards open as a clean reading view without Office",
+            L"Krita, OpenRaster, Sketch, Adobe XD, Figma, Procreate, CorelDRAW, AutoCAD, SketchUp, 3ds Max, SolidWorks, FreeCAD, XMind, Pages, Numbers and Keynote files show the picture saved in them",
+            L"Adobe Illustrator files open like a PDF when they were saved with PDF compatibility, which is the default. Others show the picture saved in them",
+            L"Look inside SQLite databases. See each table and its first 200 rows. Right-click and choose Table to switch",
+            L"More types open: comic books, tracker music, Flic animations, Amiga pictures and action camera videos",
+            L"Explorer thumbnails for videos take about half the time, and folders full of 3D models and PDFs no longer leave icons without a picture",
+            L"Video thumbnails skip black openings and show a film's own poster if it has one. Sound without a cover shows its shape",
+            L"New thumbnail groups for design files and sound recordings, more video and picture types, and comic book covers. Pluto still only fills in types that no other program draws, unless you choose otherwise",
+            L"Camera RAW files show the camera's own preview when Windows has no codec for them",
+            L"Changing the icon size in Explorer reuses pictures Pluto has just drawn, so the folder fills sooner",
+            L"A PDF page that is slow to draw shows what is ready instead of no thumbnail",
+        }},
         {L"1.1.0", L"22 December 2026", {
             L"Read modern Word, Excel, PowerPoint and OpenDocument text files without installing Office. Right-click an Excel preview and choose Worksheet to switch sheets",
             L"Use Edit or your Quick Edit shortcut to open a downloaded file directly when Pluto can verify your input",

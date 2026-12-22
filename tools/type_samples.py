@@ -73,6 +73,23 @@ def compound(path, im, how):
 COMPOUND = {"sldprt": "png", "sldasm": "png", "slddrw": "dib", "max": "wmf", "ppt": "wmf", "pps": "jpeg", "doc": "wmf", "xls": "dib", "vsd": "wmf"}
 
 # ---------------------------------------------------------------- packages: (small picture, large picture)
+def ai_without_pdf(im):
+    """What Illustrator writes with "Create PDF Compatible File" off: one page that says so, and a small JPEG in the XMP packet."""
+    import base64, io
+    b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=95); t = base64.b64encode(b.getvalue()).decode()
+    xmp = ("<?xpacket begin=''?><x:xmpmeta xmlns:x='adobe:ns:meta/'><xmp:Thumbnails><rdf:Alt><rdf:li><xmpGImg:format>JPEG</xmpGImg:format><xmpGImg:image>"
+           + "&#xA;".join(t[i:i + 76] for i in range(0, len(t), 76)) + "</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails></x:xmpmeta>").encode()
+    text = b"BT /F1 12 Tf 40 700 Td (This is an Adobe Illustrator File that was) Tj 0 -14 Td (saved without PDF Content.) Tj ET"
+    objs = [b"<</Type/Catalog/Pages 2 0 R/Metadata 6 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+            b"<</Length %d>>stream\n%s\nendstream" % (len(text), text), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            b"<</Type/Metadata/Subtype/XML/Length %d>>stream\n%s\nendstream" % (len(xmp), xmp)]
+    out, at = b"%PDF-1.5\n", []
+    for i, o in enumerate(objs): at.append(len(out)); out += b"%d 0 obj\n%s\nendobj\n" % (i + 1, o)
+    x = len(out)
+    return out + b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer<</Size 7/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % x
+
+
 PACKAGE = {"kra": ("preview.png", "mergedimage.png"), "ora": ("Thumbnails/thumbnail.png", "mergedimage.png"), "sketch": (None, "previews/preview.png"),
            "xd": ("thumbnail.png", "preview.png"), "fig": (None, "thumbnail.png"), "xmind": (None, "Thumbnails/thumbnail.png"),
            "procreate": (None, "QuickLook/Thumbnail.png"), "pages": ("preview-micro.jpg", "preview.jpg"), "numbers": ("preview-web.jpg", "preview.jpg"),

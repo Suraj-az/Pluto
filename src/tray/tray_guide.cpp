@@ -113,7 +113,7 @@ const std::vector<Category>& Table() {
          {{L"Documents", L"pdf"}, {L"Adobe Illustrator", L"ai"}}, {},
          {{0xE8A3, L"Zoom and pages", L"Use the zoom controls to read fine print. Scroll to move between pages."},
           {0xE72E, L"Protected files", L"Password-protected PDFs show the file's info card instead."},
-          {0xE8A5, L"Illustrator", L"Illustrator files open when they were saved with \"Create PDF Compatible File\", which is its default."}}},
+          {0xE8A5, L"Illustrator", L"Illustrator files open when they were saved with \"Create PDF Compatible File\", which is its default. Others show the small picture saved in them."}}},
         {L"Text & code", 0xE943, L"TXT, LOG, JSON, XML, C++, C#, Python, JavaScript and other source files",
          L"Review replacements, check JSON or time subtitles.",
          {{L"Plain text & logs", L"txt text log out err nfo diz readme license"},
@@ -301,7 +301,7 @@ private:
         b.Para(L"Try this with a picture in File Explorer. Keep the folder open so you can move between files.");
         b.Step(1, L"Select a file and press " + TriggerKey(), L"Click the file once. Move the pointer over the preview to see its controls.");
         b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the Explorer selection enabled, click another file to switch previews. "
-               L"To compare several files, select them together before opening the preview.");
+               L"To compare several files, select them together before opening the preview. Save or export the open file again and its preview updates by itself.");
         b.Step(3, WithKey(L"quick_edit", L"Choose Edit"), L"Try a crop. Choose Save a copy and a new name to keep the original. "
                L"No Edit button? See Supported files for the tools available for that format.");
         b.Step(4, WithKey(L"close", L"Close the preview"), L"Use the close button in the title bar. During playback, the same key may pause the video.");
@@ -472,6 +472,11 @@ private:
                    L"Coverage checks individual characters. Test shaping and spacing in your design app.");
             b.Step(2, L"Keep the original", L"Review family and style before exporting a copy. Metadata edits leave glyph outlines alone. "
                    L"Collections and WOFF2 are for preview only.");
+        } else if (cat == L"Design files") {
+            b.Para(L"See what is in a drawing or project without opening its program. Pluto shows the picture the program saved in the file, so it can be small "
+                   L"and shows the last save.");
+            b.TextCard(0xE946, L"No picture?", L"Some programs only save one when an option is on. Look for a preview or thumbnail option in the program's save settings, "
+                       L"then save the file again.");
         } else {
             b.Para(L"Pluto checks for a compatible preview handler or readable text. If neither is available, use the details card to identify the file.");
             Jump(b, TroublePage(), 0xE90F, L"Check a missing preview", L"Find out whether the type is enabled and the component is available.");
@@ -708,7 +713,8 @@ private:
                    L"If the issue continues, review a diagnostic report.");
         b.Section(L"Make Explorer thumbnails useful");
         b.TextCard(0xE8B9, L"Choose a provider", L"In General, Fill missing keeps existing providers. For more coverage, review Use Pluto for all supported types "
-                   L"or choose Always use Pluto for one group. Off disables Pluto for that group. Windows policy and other apps can limit coverage.");
+                   L"or choose Always use Pluto for one group. Off disables Pluto for that group. Windows policy and other apps can limit coverage. "
+                   L"If a new picture does not appear, press F5 in the folder. Windows keeps older pictures and icons in its own cache.");
         b.TextCard(0xE790, L"Appearance", L"Use Transparency effects for subtle window backgrounds. Choose Animations to adjust transitions and switches. "
                    L"Windows accessibility preferences can limit effects. Pictures and pages keep their own colours.");
         b.Keys({{Caps(keys::Get(L"fun.confetti")), L"Confetti. Press again to add a burst. A Ctrl+Alt+Shift binding works outside Pluto."}});

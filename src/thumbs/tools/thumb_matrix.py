@@ -318,6 +318,7 @@ if not only:
     for n, more, want in (("mixed.zip", [("letter.txt", b"private")], "none"), ("program.zip", [("a.exe", b"MZ")], "none"), ("mac.zip", [("__MACOSX/pages/._1.jpg", b"x"), ("Thumbs.db", b"x")], "ok")):
         q = os.path.join(good, n); pages(q, solid, more); r = draw(q, 256, n)[0]; check("archive with %s: %s" % (more[0][0], "icon" if want == "none" else "pictures"), r == want, r)
     q = os.path.join(good, "nopic.cbz"); pages(q, [], [("ComicInfo.xml", b"<x/>")]); check("comic without pages keeps its icon", draw(q, 256, "nopic")[0] == "none")
+    q = os.path.join(good, "nopdf.ai"); open(q, "wb").write(type_samples.ai_without_pdf(PIC)); r, got, ms = draw(q, 256, "nopdf"); check("Illustrator file without PDF data shows its saved picture (%d ms)" % ms, r == "ok" and not corners(got), str(corners(got) if got else r))
     with zipfile.ZipFile(os.path.join(good, "plain.docx"), "w") as z: z.writestr("word/document.xml", "<x/>")
     r, got, ms = draw(os.path.join(good, "plain.docx"), 256, "plain"); check("document without a stored picture keeps its icon", r == "none", r)
     open(os.path.join(good, "locked.xlsx"), "wb").write(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + bytes(4000)); r, got, ms = draw(os.path.join(good, "locked.xlsx"), 256, "locked"); check("password-protected document keeps its icon", r == "none", r)

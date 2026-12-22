@@ -22,8 +22,8 @@ Write-Host "AddressSanitizer $asan"
 & $cl /nologo /std:c++20 /utf-8 /EHsc /W3 /O2 /Zi /MD /MP /fsanitize=address /DUNICODE /D_UNICODE /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS "/I$src" "/Fo$out\\" "/Fd$out\\" "/Fe$out\reader_fuzz.exe" @files /link /DEBUG user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib windowscodecs.lib advapi32.lib
 if ($LASTEXITCODE) { throw 'reader_fuzz build failed' }
 Copy-Item "$(Split-Path $cl)\clang_rt.asan_dynamic-$asan.dll" $out -Force
-$kinds = 'mp3 flac ogg opus m4a wav aiff mka mkv mp4 docx odt cbz zip kra sketch fig xd xmind procreate dwg skp max doc vsd cdr fcstd cr2 cr3 nef arw dng raf rw2 orf pef srw crw rtf msg vcf contact' -split ' '
-$inputs = foreach ($k in $kinds) { Get-ChildItem $Samples -Recurse -File -Filter "*.$k" | Where-Object { $_.Extension -eq ".$k" -and $_.Length -gt 60 -and $_.Length -lt 1MB -and $_.BaseName -in 's', 'film', 'four', 'html', 'plain', 'rich', 'old', 'doc', 'people', 'win' } | Select-Object -First 2 -ExpandProperty FullName }
+$kinds = 'mp3 flac ogg opus m4a wav aiff mka mkv mp4 docx odt cbz zip kra sketch fig xd xmind procreate dwg skp max doc vsd cdr fcstd cr2 cr3 nef arw dng raf rw2 orf pef srw crw rtf msg vcf contact ai' -split ' '
+$inputs = foreach ($k in $kinds) { Get-ChildItem $Samples -Recurse -File -Filter "*.$k" | Where-Object { $_.Extension -eq ".$k" -and $_.Length -gt 60 -and $_.Length -lt 1MB -and $_.BaseName -in 's', 'film', 'four', 'html', 'plain', 'rich', 'old', 'doc', 'people', 'win', 'nopdf' } | Select-Object -First 2 -ExpandProperty FullName }
 if (-not $inputs) { throw 'No samples found' }
 $run = 1..$Jobs | ForEach-Object {
     Start-Process "$out\reader_fuzz.exe" -ArgumentList (@($Seconds, ($Seed + $_), "`"$out\work$_`"") + ($inputs | ForEach-Object { "`"$_`"" })) -NoNewWindow -PassThru -RedirectStandardOutput "$out\result$_.txt" -RedirectStandardError "$out\asan$_.txt"

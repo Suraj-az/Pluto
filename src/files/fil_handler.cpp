@@ -27,7 +27,7 @@ bool SkipExt(const std::wstring& e) {
     return ExtIn(e, {
         // images
         L"jpg", L"jpeg", L"jpe", L"jfif", L"png", L"gif", L"bmp", L"dib", L"tif", L"tiff", L"webp", L"heic", L"heif",
-        L"avif", L"ico", L"cur", L"svg", L"svgz", L"psd", L"jxl", L"jxr", L"wdp", L"hdp", L"dds", L"tga", L"exr", L"hdr",
+        L"avif", L"ico", L"cur", L"svg", L"svgz", L"psd", L"ai", L"jxl", L"jxr", L"wdp", L"hdp", L"dds", L"tga", L"exr", L"hdr",
         L"raw", L"cr2", L"cr3", L"nef", L"arw", L"dng", L"orf", L"rw2", L"raf", L"qoi",
         // video / audio
         L"mp4", L"m4v", L"mov", L"mkv", L"avi", L"wmv", L"webm", L"mpg", L"mpeg", L"ts", L"mts", L"m2ts", L"flv",

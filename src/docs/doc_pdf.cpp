@@ -220,6 +220,21 @@ struct PdfSession {
     }
 };
 
+// Without "Create PDF Compatible File" Illustrator writes one page that only says so. Its own small picture says more.
+bool NoArtwork(PdfApi& api, FPDF_DOCUMENT doc, const std::wstring& path) {
+    if (path.size() < 3 || _wcsicmp(path.c_str() + path.size() - 3, L".ai")) return false;
+    FPDF_PAGE pg = api.FPDF_LoadPage(doc, 0);
+    if (!pg) return false;
+    std::wstring t(400, L'\0');
+    if (FPDF_TEXTPAGE tp = api.FPDFText_LoadPage(pg)) {
+        api.FPDFText_GetText(tp, 0, int(t.size()) - 1, reinterpret_cast<unsigned short*>(t.data()));
+        api.FPDFText_ClosePage(tp);
+    }
+    api.FPDF_ClosePage(pg);
+    for (auto& c : t) if (c == L'\r' || c == L'\n') c = L' ';
+    return t.find(L"saved without PDF") != std::wstring::npos;
+}
+
 int GetBlock(void* param, unsigned long pos, unsigned char* buf, unsigned long size) {
     auto* s = static_cast<PdfSession*>(param);
     OVERLAPPED ov{};
@@ -838,6 +853,10 @@ private:
         FS_SIZEF s0{};
         if (s->pageCount <= 0 || !api.FPDF_GetPageSizeByIndexF(s->doc, 0, &s0) || s0.width <= 0 || s0.height <= 0) {
             s->ToUi<PdfPreviewer>([](PdfPreviewer* p) { p->OnFailed(L"pdf: no pages", PreviewIssue::Damaged); });
+            return;
+        }
+        if (NoArtwork(api, s->doc, s->path)) {
+            s->ToUi<PdfPreviewer>([](PdfPreviewer* p) { p->OnFailed(L"pdf: Illustrator file saved without PDF data", PreviewIssue::None); });
             return;
         }
         int count = s->pageCount;
@@ -2058,6 +2077,7 @@ bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& can
         s.doc = api.FPDF_LoadCustomDocument(&s.access, nullptr);
         FS_SIZEF ps{};
         if (!s.doc || api.FPDF_GetPageCount(s.doc) < 1 || !api.FPDF_GetPageSizeByIndexF(s.doc, 0, &ps) || ps.width <= 0 || ps.height <= 0) return;
+        if (NoArtwork(api, s.doc, path)) return;
         double k = double(px) / std::max(ps.width, ps.height);
         int w = std::max(1, int(ps.width * k + .5)), h = std::max(1, int(ps.height * k + .5));
         FPDF_PAGE pg = api.FPDF_LoadPage(s.doc, 0);

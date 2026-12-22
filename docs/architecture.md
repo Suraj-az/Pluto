@@ -59,20 +59,34 @@ For a file, the host takes every previewer that matches, best priority first. On
 | --- | --- |
 | 100 | a dedicated reader (pictures, PDF, projects, 3D) |
 | 90 | video and audio |
-| 60 | text, Markdown, archives, fonts, folders |
+| 60 | text, Markdown, SQLite, archives, fonts, folders |
 | 50 | Windows' preview handlers |
-| 40 | unusual pictures through FFmpeg |
+| 45 | reading views: Office documents, Outlook messages, rich text, contacts |
+| 40 | unusual pictures through FFmpeg, the picture a design program saved in its file |
 | 10 | anything that turns out to be text |
 | 0 | the details card |
 
-A category can be switched off in Settings > File types. `SwitchedOff()` in `src/core/registry.cpp` decides what that means: neither its own previewer nor Windows' handlers nor the text check take the file. Office is off from the start.
+A category can be switched off in Settings > File types. `SwitchedOff()` in `src/core/registry.cpp` decides what that means: neither its own previewer nor Windows' handlers nor the text check take the file. Windows' handlers for Office types are a separate choice (`office.handlers`) and off from the start.
 
 Rules for a previewer:
 
 - `Open` returns within 5 ms. Work goes to `Async()` (any worker) or `AsyncSta()` (the shell thread). Check `Cancelled()` in loops: the arrow keys can go through 30 files a second.
 - Decode at the size that is shown. Decode again when someone zooms in.
 - Free big buffers in `Close()`. An idle Pluto should be small.
+- Give `SaveView` and `RestoreView` the zoom, page or position. When the open file is saved again, the host opens it once more and hands the view back.
 - Keys are named actions from `src/core/keymap.h`, never fixed codes, so people can change them.
+
+### When the open file changes
+
+`src/core/host_live.cpp` asks for the size and time of the open file every 0.7 s (every 3 s on a network drive) while the preview is visible. It doesn't watch the folder, so the folder can still be renamed and a USB drive removed. Once the file has stopped changing it is opened again. The old picture stays until the new one is ready, and also when the new file can't be read.
+
+## Explorer thumbnails
+
+`src/core/thumb_types.h` is the one table: which types, which group in Settings, how each is drawn. Types without a group are drawn for Pluto's own grid and folder lists but never registered with Windows. `src/core/thumb_reg.h` works out what to register. By default it only fills gaps. A type that another program draws is taken over only when someone chooses **Always use Pluto**, the earlier provider is noted, and turning it off or uninstalling gives it back.
+
+`PlutoThumbs64.dll` is small and draws nothing. It asks a `Pluto.exe --thumbs` process over a pipe (`src/core/thumb_server.cpp`), so a damaged file can't take Explorer down. Work waits in lanes: 3D models and PDF pages one at a time, FFmpeg up to a quarter of the cores, the rest beside them. The newest request goes first, because that is what is on screen. A picture that was just drawn answers for smaller sizes too.
+
+Readers for covers, posters and saved pictures are written by hand and check every length. `tools/readers/fuzz.ps1` runs them on damaged files with AddressSanitizer. Run it after changing one.
 
 ## Editors
 

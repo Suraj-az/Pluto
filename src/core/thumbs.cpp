@@ -190,7 +190,7 @@ bool Make(IWICImagingFactory* wic, const std::wstring& path, const std::wstring&
         case Draw::Model: return model::MakeThumb(wic, path, ext, px, ownDevice, cancelled, out);
 #endif
 #ifdef GLIMPSE_WITH_DOCS
-        case Draw::Pdf: return docs::PdfThumb(path, px, cancelled, out);
+        case Draw::Pdf: return docs::PdfThumb(path, px, cancelled, out) || (ext == L"ai" && fil::SavedPicture(wic, path, ext, px, cancelled, out));
 #endif
 #ifdef GLIMPSE_WITH_IMAGE
         // Formats this PC has no codec for (HEIC, AVIF, JPEG XL ...) go to ffmpeg.

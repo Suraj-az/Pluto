@@ -44,7 +44,7 @@ def main():
     for e in ("dwg", "skp", "max", "sldprt", "sldasm", "slddrw"): add(e, "image.saved", ("saved preview",))
     for e in ("doc", "xls", "ppt", "pps", "vsd"): add(e, "image.saved_office", ("saved preview",))
     for e in ("cr2", "cr3", "nef", "raf", "rw2"): add(e, "image.wic", ("640 × 400",))
-    # .ai: a preview handler installed on this PC may take what the PDF view turns down
+    (d / "nopdf.ai").write_bytes(ts.ai_without_pdf(PIC)); cases.append(("nopdf.ai", "image.saved", ("saved preview",)))
     # the name alone doesn't decide
     (d / "old.ai").write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n%%Creator: Adobe Illustrator\n" * 40); cases.append(("old.ai", "info", ()))
     (d / "go.mod").write_text("module example.com/x\n\ngo 1.22\n"); cases.append(("go.mod", "docs.sniff", ()))
@@ -63,7 +63,7 @@ def main():
         except subprocess.TimeoutExpired: return c, ["hang"], ""
         text = p.stdout.decode("utf-8", "replace") + (rep.read_text("utf-8-sig") if rep.exists() else "")
         m = re.search(r"previewer=(\S+)", text); seen = m[1] if m else "none"
-        bad = [] if ((seen.endswith(".info") or (seen == "files.handler" and name.endswith(".ai"))) if viewer == "info" else seen == viewer) else ["viewer " + seen]
+        bad = [] if (seen.endswith(".info") if viewer == "info" else seen == viewer) else ["viewer " + seen]
         if p.returncode: bad.append("exit %d" % p.returncode)
         if words and (out / (name + ".png")).exists() is False: bad.append("no picture")
         return c, bad, text

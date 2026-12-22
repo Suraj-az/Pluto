@@ -23,8 +23,12 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 $in = Join-Path $Out 'in'
 New-Item -ItemType Directory -Force $in | Out-Null
 foreach ($f in 'video\h264.mp4', 'video\vp9.webm', 'video\h264_portrait.mp4', 'audio\tone.mp3', 'audio\tone.wav', 'misc\font.ttf',
-               'misc\archive.zip', 'misc\archive.tar.gz', 'misc\notepad.lnk', 'misc\missing-target.lnk', 'model\textured.glb',
+               'misc\archive.zip', 'misc\archive.tar.gz', 'model\textured.glb',
                'docs\sample.pdf', 'docs\landscape.pdf', 'image\photo.jpg', 'image\image.png', 'image\alpha.png') { Copy-Item (Join-Path $TestData $f) $in }
+$shell = New-Object -ComObject WScript.Shell
+foreach ($l in @('notepad.lnk', "$env:SystemRoot\System32\notepad.exe"), @('missing-target.lnk', (Join-Path $in 'not here.exe'))) {
+    $s = $shell.CreateShortcut((Join-Path $in $l[0])); $s.TargetPath = $l[1]; $s.Save()
+}
 # A JPEG with GPS and camera data (made here, like tools\test-image-pdf.ps1 does) for "Remove location and camera data".
 Add-Type -AssemblyName PresentationCore, WindowsBase
 $srcBmp = [Windows.Media.Imaging.BitmapDecoder]::Create([Uri](Join-Path $in 'image.png'), 'None', 'OnLoad').Frames[0]

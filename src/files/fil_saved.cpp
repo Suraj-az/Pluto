@@ -36,6 +36,7 @@ const Kind kDesign[] = {
     {L"sldprt", L"SolidWorks part", L""},
     {L"sldasm", L"SolidWorks assembly", L""},
     {L"slddrw", L"SolidWorks drawing", L""},
+    {L"ai", L"Adobe Illustrator", L""},   // only for files saved without PDF data; docs.pdf shows the others
 };
 const wchar_t kOpc[] = L"docProps/thumbnail.png|docProps/thumbnail.jpeg|docProps/thumbnail.jpg|docProps/thumbnail.emf|docProps/thumbnail.wmf";
 const Kind kDocs[] = {
@@ -94,6 +95,27 @@ struct Best {
         return Try(b.data(), b.size());
     }
 };
+
+// Adobe programs keep a small JPEG in the XMP packet near the start, as base64 with line breaks written out as "&#xA;".
+void Xmp(const File& f, Best& best) {
+    std::string d(size_t(std::min<uint64_t>(f.size, 2u << 20)), '\0');
+    if (d.empty() || !f.Read(0, d.data(), d.size())) return;
+    const char tag[] = "<xmpGImg:image>";
+    const size_t at = d.find(tag), end = at == std::string::npos ? at : d.find('<', at + sizeof tag - 1);
+    if (end == std::string::npos) return;
+    Bytes b;
+    uint32_t v = 0;
+    int bits = 0;
+    for (size_t i = at + sizeof tag - 1; i < end && d[i] != '='; ++i) {
+        const char c = d[i];
+        if (c == '&') { while (i < end && d[i] != ';') ++i; continue; }
+        const int n = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (n < 0) continue;
+        v = v << 6 | uint32_t(n);
+        if ((bits += 6) >= 8) b.push_back(uint8_t(v >> (bits -= 8)));
+    }
+    if (!b.empty()) best.Try(b.data(), b.size());
+}
 
 void Package(const std::wstring& path, const wchar_t* members, const std::function<bool()>& stop, Best& best) {
     zip::Archive z;
@@ -219,6 +241,7 @@ bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::
         if (!f.Read(0, h, 8)) return false;
         if (ext == L"dwg") Dwg(f, best);
         else if (ext == L"skp") Pngs(f, stop, best);
+        else if (ext == L"ai") Xmp(f, best);
     }
     if (*k->members) { if (h[0] == 'P' && h[1] == 'K') Package(path, k->members, stop, best); }
     else if (!best.side && !memcmp(h, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8)) Compound(path, stop, best);
