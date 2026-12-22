@@ -130,6 +130,7 @@ int Run(float dur) {
     unsigned seed = GetTickCount();
     int frames = -1;
     auto stop = [&] {   // a screen that can't be drawn on: nothing may stay queued for it
+        screen.reset();
         std::lock_guard lk(g_mx);
         g_queue.clear();
         g_running = false;
@@ -164,6 +165,10 @@ int Run(float dur) {
         auto age = [&](const Burst& b) { return float(double(now.QuadPart - b.start) / double(f.QuadPart)); };
         std::erase_if(air, [&](const Burst& b) { return age(b) > dur || (b.setup && !SetupInFront(b.setup)); });
         if (air.empty()) {
+            // Closing the window still leaves the graphics objects to release.
+            // Keep one renderer until teardown finishes. A last-moment press
+            // can queue while the driver is working, without blocking the UI.
+            screen.reset();
             std::lock_guard lk(g_mx);
             if (!g_queue.empty()) continue;   // pressed at the last moment
             g_running = false;

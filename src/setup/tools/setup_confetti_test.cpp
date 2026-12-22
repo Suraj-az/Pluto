@@ -117,7 +117,16 @@ static int Bursts(const std::wstring& pictures) {
     const double after = PrivateMB();
     printf("info  memory %.0f MB before, %.0f MB after 156 bursts\n", base, after);
     Check(after - base < 25, "no memory stays behind");
-    Check(Threads() <= threads + 2, "no threads stay behind");
+    // The graphics driver can finish its shutdown just after the window
+    // closes. Keep the same limit and bound how long cleanup may take.
+    int remaining = Threads();
+    const int immediate = remaining;
+    for (int i = 0; i < 50 && remaining > threads + 2; ++i) {
+        Sleep(10);
+        remaining = Threads();
+    }
+    printf("info  threads before %d, on close %d, after cleanup %d\n", threads, immediate, remaining);
+    Check(threads > 0 && remaining > 0 && remaining <= threads + 2, "no threads stay behind");
 
     // A press in the last moment of the one before it must not be lost.
     bool all = true;
