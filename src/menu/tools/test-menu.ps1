@@ -23,7 +23,7 @@ Initialize-PlutoMsvc
 $obj = Join-Path $Build 'obj\menu'
 New-Item -ItemType Directory -Force $obj | Out-Null
 $exe = Join-Path $Build 'menu_test.exe'
-& cl.exe /nologo /std:c++20 /utf-8 /EHsc /W3 /O1 /MT /DUNICODE /D_UNICODE /DNOMINMAX "/I$root\src" "/Fo$obj\" "/Fe$exe" "$root\src\menu\tools\menu_test.cpp" | Out-Null
+& cl.exe /nologo /std:c++20 /utf-8 /EHsc /W3 /O1 /MT /DUNICODE /D_UNICODE /DNOMINMAX "/I$root\src" "/Fo$obj\\" "/Fe$exe" "$root\src\menu\tools\menu_test.cpp" | Out-Null
 if ($LASTEXITCODE) { throw 'menu_test.exe failed to build' }
 $dll = Join-Path $Build 'PlutoMenu64.dll'
 

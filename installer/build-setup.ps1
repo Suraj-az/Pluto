@@ -89,7 +89,7 @@ $cpps = @(Get-ChildItem (Join-Path $src 'setup') -Filter *.cpp -File | ForEach-O
         @("$src\ui\ui.cpp", "$src\core\util.cpp")
 $cl = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/MP', '/Zi', '/FS', '/GS', '/guard:cf', '/Qspectre', '/sdl',
         '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', '/DPLUTO_SETUP',
-        "/I$src", "/Fo$objDir\", "/Fd$objDir\vc.pdb")
+        "/I$src", "/Fo$objDir\\", "/Fd$objDir\vc.pdb")
 if ($Config -eq 'Release') { $cl += @('/O2', '/Oi', '/Gy', '/Gw', '/MT', '/DNDEBUG') } else { $cl += @('/Od', '/MTd', '/RTC1', '/D_DEBUG') }
 & cl.exe @($cl + $cpps)
 if ($LASTEXITCODE) { throw 'compile failed (setup)' }

@@ -24,7 +24,7 @@ $files = @(
 $warn = if ($W4) { '/W4' } else { '/W3' }
 $cl = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', $warn, '/permissive-', '/Zc:__cplusplus', '/Zi', '/FS', '/GS', '/O2', '/MT', '/DNDEBUG',
         '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', '/DGLIMPSE_WITH_TRAY',
-        "/I$src", "/Fo$out\", "/Fd$out\vc.pdb", "/Fe$out\tray_harness.exe") + $files +
+        "/I$src", "/Fo$out\\", "/Fd$out\vc.pdb", "/Fe$out\tray_harness.exe") + $files +
       @('/link', '/SUBSYSTEM:CONSOLE', 'user32.lib', 'gdi32.lib', 'shell32.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib',
         'advapi32.lib', 'comctl32.lib', 'windowscodecs.lib', 'propsys.lib', 'shcore.lib', 'dbghelp.lib', 'version.lib')
 & cl.exe @cl

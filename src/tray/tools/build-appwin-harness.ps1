@@ -37,7 +37,7 @@ if ($ParserAsan) {
     }
 }
 $cl = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/Zi', '/FS', '/GS', '/O2', '/MT', '/DNDEBUG') + $defs +
-      @("/I$src", "/Fo$out\", "/Fd$out\vc.pdb", "/Fe$out\appwin_harness.exe", "$src\tray\tools\appwin_harness.cpp") + $objs + @($res) +
+      @("/I$src", "/Fo$out\\", "/Fd$out\vc.pdb", "/Fe$out\appwin_harness.exe", "$src\tray\tools\appwin_harness.cpp") + $objs + @($res) +
       @('/link', '/SUBSYSTEM:CONSOLE', '/MANIFEST:EMBED', "/MANIFESTINPUT:$src\app\pluto.manifest",
         'user32.lib', 'gdi32.lib', 'shell32.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib', 'advapi32.lib', 'comctl32.lib',
         'd2d1.lib', 'd3d11.lib', 'dxgi.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib', 'propsys.lib', 'psapi.lib', 'shcore.lib',

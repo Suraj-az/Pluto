@@ -56,7 +56,7 @@ foreach ($d in $dirs) {
     $objDir = Join-Path $Out "obj\$d"
     New-Item -ItemType Directory -Force $objDir | Out-Null
     if ($cpps.Count) {
-        $clArgs = $common + $defs + $incs + @("/Fo$objDir\", "/Fd$objDir\vc.pdb") + $cpps
+        $clArgs = $common + $defs + $incs + @("/Fo$objDir\\", "/Fd$objDir\vc.pdb") + $cpps
         # The AV editor's optimized C++ object exceeds the standard COFF section count.
         if ($d -eq 'edit') { $clArgs += '/bigobj' }
         & cl.exe @clArgs
@@ -67,7 +67,7 @@ foreach ($d in $dirs) {
     $cs = @(Get-ChildItem $dir -Filter *.c -File | ForEach-Object FullName)
     if ($cs.Count) {
         $cCommon = $common | Where-Object { $_ -notin '/std:c++20', '/permissive-', '/Zc:__cplusplus', '/EHsc' }
-        $clArgs = $cCommon + @('/std:c17', '/TC') + $defs + $incs + @("/Fo$objDir\", "/Fd$objDir\vc.pdb") + $cs
+        $clArgs = $cCommon + @('/std:c17', '/TC') + $defs + $incs + @("/Fo$objDir\\", "/Fd$objDir\vc.pdb") + $cs
         & cl.exe @clArgs
         if ($LASTEXITCODE) { throw "C compile failed in src\$d" }
         $objs += $cs | ForEach-Object { Join-Path $objDir ([IO.Path]::GetFileNameWithoutExtension($_) + '.obj') }
@@ -98,17 +98,17 @@ if ($Modules -contains 'shell') {
     $o86 = Join-Path $Out 'obj\shellhook\x86'
     New-Item -ItemType Directory -Force $o64, $o86 | Out-Null
     $hkFlags = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/O1', '/MT', '/GS', '/guard:cf', '/Qspectre', '/sdl', '/DNDEBUG') + $defs[0..5] + @("/I$src")
-    & cl.exe @hkFlags "/Fo$o64\" "/Fd$o64\vc.pdb" /LD "/Fe$Out\PlutoHook64.dll" "$hk\pluto_hook.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
+    & cl.exe @hkFlags "/Fo$o64\\" "/Fd$o64\vc.pdb" /LD "/Fe$Out\PlutoHook64.dll" "$hk\pluto_hook.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
     if ($LASTEXITCODE) { throw 'PlutoHook64.dll failed' }
     # x86: run the cross compiler through its own vcvars in a child cmd (keeps this session's x64 environment).
     $vcvars32 = Join-Path $env:VCINSTALLDIR 'Auxiliary\Build\vcvarsamd64_x86.bat'
-    $f = $hkFlags -join ' '
+    $f = ($hkFlags | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -join ' '
     $c1 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /LD /Fe`"$Out\PlutoHook32.dll`" `"$hk\pluto_hook.cpp`" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP"
     $c2 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /Fe`"$Out\PlutoHook32.exe`" `"$hk\pluto_hook32.cpp`" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /SUBSYSTEM:WINDOWS"
     cmd /d /c "`"$vcvars32`" >nul 2>nul && $c1 >nul && $c2 >nul"
     if ($LASTEXITCODE) { throw 'PlutoHook32 (x86) failed' }
     # Explorer thumbnail handler: the same idea, runs inside Explorer.
-    & cl.exe @hkFlags "/Fo$o64\" "/Fd$o64\vc-thumbs.pdb" /LD "/Fe$Out\PlutoThumbs64.dll" "$src\thumbs\pluto_thumbs.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
+    & cl.exe @hkFlags "/Fo$o64\\" "/Fd$o64\vc-thumbs.pdb" /LD "/Fe$Out\PlutoThumbs64.dll" "$src\thumbs\pluto_thumbs.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
     if ($LASTEXITCODE) { throw 'PlutoThumbs64.dll failed' }
     Remove-Item "$Out\PlutoThumbs*.exp", "$Out\PlutoThumbs*.lib", "$Out\PlutoHook*.exp", "$Out\PlutoHook*.lib" -ErrorAction SilentlyContinue
 }
