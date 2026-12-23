@@ -241,7 +241,7 @@ void MediaPreviewer::CreateOverlays() {
         else if (change >= 1 && change <= 101) {
             const int percent = change - 1;
             if (id == 3) {
-                double duration = engine.Play().duration > 0 ? engine.Play().duration : dur_;
+                double duration = Length();
                 if (duration > 0) SeekTo(duration * percent / 100.0, true);
             } else if (id == 4) {
                 engine.SetDouble("volume", percent);
@@ -274,9 +274,17 @@ bool MediaPreviewer::IsHostFullscreen() const {
     return EqualRect(&r, &mi.rcMonitor) != FALSE;
 }
 
+// How long the file is. The player's own number, unless decoding the sound showed that there is more: files that were
+// streamed to disk don't say how long they are, and the player then only counts what it has read so far.
+double MediaPreviewer::Length() const {
+    double d = Engine::Get().Play().duration > 0 ? Engine::Get().Play().duration : dur_;
+    if (audio_ && audio_->waveDone && !audio_->failed && audio_->seconds > d + 0.5) d = audio_->seconds;
+    return d;
+}
+
 double MediaPreviewer::DisplayTime() const {
     const auto& ps = Engine::Get().Play();
-    double dur = ps.duration > 0 ? ps.duration : dur_;
+    double dur = Length();
     if (bar_w_.seek.dragging && dur > 0) return bar_w_.seek.value * dur;
     if (ps.eof && dur > 0 && ps.timePos >= 0 && !(holdTime_ >= 0 && NowMs() < holdUntil_)) return dur;   // at the end: 0:06 / 0:06
     if (holdTime_ >= 0 && NowMs() < holdUntil_ && std::fabs(ps.timePos - holdTime_) > 0.35) return holdTime_;
@@ -310,7 +318,7 @@ void MediaPreviewer::LayoutBar(ui::Painter& p, D2D1_SIZE_F size) {
     b.pill = D2D1::RectF(BarGeo::Side, BarGeo::Band, size.width - BarGeo::Side, BarGeo::Band + BarGeo::PillHFor(barWave_));
     D2D1_RECT_F in = D2D1::RectF(b.pill.left + Tok::PillPad, b.pill.top + Tok::PillPad, b.pill.right - Tok::PillPad,
                                  b.pill.bottom - Tok::PillPad);
-    bool hours = std::max(Engine::Get().Play().duration, dur_) >= 3600;
+    bool hours = Length() >= 3600;
 
     // Seek row: current time / timecode (a button: click toggles) | seek slider | total.
     bool tc = tcMode_ && ExactFps() > 0;
@@ -401,7 +409,7 @@ bool MediaPreviewer::RenderBar(ID2D1RenderTarget* rt, D2D1_SIZE_F size) {
     LayoutBar(p, size);
     auto& b = bar_w_;
     const auto& ps = Engine::Get().Play();
-    double dur = ps.duration > 0 ? ps.duration : dur_;
+    double dur = Length();
     bool hours = dur >= 3600;
     bool tc = tcMode_ && ExactFps() > 0;
 
@@ -513,7 +521,7 @@ bool MediaPreviewer::BarMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     auto& b = bar_w_;
     auto& e = Engine::Get();
     const auto& ps = e.Play();
-    double dur = ps.duration > 0 ? ps.duration : dur_;
+    double dur = Length();
 
     if (msg == WM_MOUSEWHEEL) {
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
@@ -583,7 +591,8 @@ void MediaPreviewer::OnPlayState(uint64_t which) {
         break;
     case kObsTimePos: case kObsCache: case kObsDuration: {
         const auto& ps = Engine::Get().Play();
-        double dur = ps.duration > 0 ? ps.duration : dur_;
+        if (which == kObsDuration) LengthChanged();
+        double dur = Length();
         if (!bar_ || !bar_->Visible()) return;   // the next show re-renders anyway
         auto& b = bar_w_;
         if (dur <= 0) return;
@@ -631,7 +640,7 @@ void MediaPreviewer::TogglePause() {
 void MediaPreviewer::SeekTo(double t, bool exact, bool shuttle) {
     auto& e = Engine::Get();
     if (!shuttle && shuttle_.Reverse()) ShuttleStop(true);   // the user goes somewhere else
-    double dur = e.Play().duration > 0 ? e.Play().duration : dur_;
+    double dur = Length();
     if (dur > 0) t = std::clamp(t, 0.0, dur);
     else t = std::max(0.0, t);
     holdTime_ = t;
@@ -733,6 +742,7 @@ void MediaPreviewer::ReverseTick() {
 
 void MediaPreviewer::ToggleLoop() {
     auto& e = Engine::Get();
+    loopAuto_ = false;
     e.SetString("loop-file", e.Play().loop ? "no" : "inf");
     if (bar_) bar_->Poke();
 }
@@ -921,6 +931,12 @@ void MediaPreviewer::StartAnalysis() {
               if (closed_ || !*res) return;
               probe_ = *res;
               if (!probe_->ok) Log(L"media: no ffprobe details: %s", probe_->error.c_str());
+              // The player can miss what the file has: no track is selected when the sound device isn't there, and some
+              // containers get their length late.
+              bool late = false;
+              if (acodec_.empty() && !probe_->audioCodec.empty() && !IsStill()) { acodec_ = probe_->audioCodec; late = true; }
+              if (Length() <= 0 && probe_->duration > 0 && !IsStill()) { dur_ = probe_->duration; late = true; }
+              if (late) { UpdateStatus(); SyncWaveform(); }
               // Timecode readout: the user's last choice, else on when the file carries a source timecode.
               if (HasPicture()) tcMode_ = g_tcPref >= 0 ? g_tcPref == 1 : HasTimecode();
               if (LogEnabled()) {
@@ -935,17 +951,61 @@ void MediaPreviewer::StartAnalysis() {
               host.InfoChanged();
               if (bar_) bar_->Invalidate();
           });
-    // Loudness (+ the waveform's peaks) for music; for videos only while the waveform is shown.
+    // The waveform's peaks (+ the loudness of music). A video waits a moment, so that going through a folder with the
+    // arrow keys doesn't decode the sound of every file on the way.
+    waveAt_ = WaveKindAudio() ? 0 : NowMs() + 400;
     SyncWaveform();
+}
+
+// The length grew or arrived after the file was open.
+void MediaPreviewer::LengthChanged() {
+    double d = Length();
+    if (closed_ || !infoDone_ || IsStill() || d <= 0) return;
+    if (loopAuto_ && d >= 30) { loopAuto_ = false; Engine::Get().SetString("loop-file", "no"); }   // not a short video after all
+    if (std::fabs(d - dur_) < 0.5 && dur_ > 0) return;
+    bool first = dur_ <= 0;
+    dur_ = d;
+    UpdateStatus();
+    if (first) SyncWaveform();
 }
 
 bool MediaPreviewer::WavePref() const {
     bool audio = WaveKindAudio();
-    return CfgBool(audio ? L"waveform.audio" : L"waveform.video", audio);   // on for music, off for videos
+    return CfgBool(audio ? L"waveform.audio" : L"waveform.video", true);
+}
+
+// A big video on a network drive: drawing its sound would read all of it over the network while it plays. The plain
+// slider then, until the waveform is asked for (its key or menu item).
+bool MediaPreviewer::WaveCostly() const {
+    if (WaveKindAudio() || waveForced_ || file_.size < (2ull << 30)) return false;
+    wchar_t root[MAX_PATH] = L"";
+    if (!GetVolumePathNameW(file_.path.c_str(), root, MAX_PATH)) return false;
+    return GetDriveTypeW(root) == DRIVE_REMOTE;
 }
 
 bool MediaPreviewer::WaveOn() const {
-    return kind_ == Kind::Av && infoDone_ && !IsStill() && !acodec_.empty() && dur_ > 0 && !(audio_ && audio_->failed) && WavePref();
+    return kind_ == Kind::Av && infoDone_ && !IsStill() && !acodec_.empty() && !(audio_ && audio_->failed) && WavePref() && !WaveCostly();
+}
+
+std::function<void()> MediaPreviewer::AnalysisNotify() {
+    auto pending = std::make_shared<std::atomic<bool>>(false);
+    std::weak_ptr<Previewer> weak = weak_from_this();
+    IHost* h = &host;
+    return [pending, weak, h] {
+        if (pending->exchange(true)) return;
+        h->Post([pending, weak] {
+            pending->store(false);
+            auto sp = weak.lock();
+            if (sp && !sp->Cancelled()) static_cast<MediaPreviewer*>(sp.get())->OnAnalysisProgress();
+        });
+    };
+}
+
+// EBU R128 after the peaks: music has a line for it on its card, a video only in the info panel's Advanced part.
+void MediaPreviewer::SyncLoudness() {
+    if (!audio_ || loudStarted_ || !audio_->statsDone || audio_->failed || !(WaveKindAudio() || infoWanted_)) return;
+    loudStarted_ = true;
+    StartLoudness(audio_, file_.path, AnalysisNotify());
 }
 
 void MediaPreviewer::SyncWaveform() {
@@ -953,29 +1013,18 @@ void MediaPreviewer::SyncWaveform() {
     bool want = WaveOn();
     // The analysis decodes the whole audio track once (below normal priority): music always (the card's loudness, key
     // and tempo line), videos only while their waveform is shown or the info panel's Advanced part wants the music
-    // analysis. Never before the first frame (analysisStarted_ is set then).
-    bool need = analysisStarted_ && dur_ > 0 && !acodec_.empty() && (WaveKindAudio() || want || infoWanted_);
+    // analysis. Never before the first frame (analysisStarted_ is set then). An unknown length is fine.
+    bool need = analysisStarted_ && !acodec_.empty() && (WaveKindAudio() || want || infoWanted_);
+    if (need && !audio_ && !infoWanted_ && NowMs() < waveAt_) need = false;   // OnTimer calls again
     if (need && !audio_) {
-        auto pending = std::make_shared<std::atomic<bool>>(false);
-        std::weak_ptr<Previewer> weak = weak_from_this();
-        IHost* h = &host;
-        auto notify = [pending, weak, h] {
-            if (pending->exchange(true)) return;
-            h->Post([pending, weak] {
-                pending->store(false);
-                auto sp = weak.lock();
-                if (sp && !sp->Cancelled()) static_cast<MediaPreviewer*>(sp.get())->OnAnalysisProgress();
-            });
-        };
         audio_ = std::make_shared<AudioAnalysis>();
-        loudReported_ = musicReported_ = statsReported_ = false;
-        StartAudioAnalysis(audio_, file_.path, dur_, notify);
+        loudStarted_ = loudReported_ = musicReported_ = statsReported_ = waveReported_ = false;
+        StartAudioAnalysis(audio_, file_.path, Length(), AnalysisNotify());
         Log(L"media: audio analysis started (%s)", WaveKindAudio() ? L"music" : want ? L"waveform of a video" : L"info panel, a video's sound");
     } else if (!need && audio_ && !WaveKindAudio() && !audio_->waveDone) {
         // Hidden again before the peaks were done: stop decoding (shown again = start over).
         audio_->Stop();
         audio_.reset();
-        loudReported_ = musicReported_ = statsReported_ = false;
         host.InfoChanged();
         Log(L"media: audio analysis stopped (waveform hidden)");
     }
@@ -986,11 +1035,12 @@ void MediaPreviewer::SyncWaveform() {
         if (HWND v = Engine::Get().VideoWindow(); v && CardShown()) InvalidateRect(v, nullptr, FALSE);   // the card moves
     }
     if (bar_) bar_->Invalidate();
+    SyncLoudness();
     SyncSpectrogram();
 }
 
 bool MediaPreviewer::SpecOn() const {
-    return kind_ == Kind::Av && infoDone_ && WaveKindAudio() && !acodec_.empty() && dur_ > 0 && !(audio_ && audio_->failed) &&
+    return kind_ == Kind::Av && infoDone_ && WaveKindAudio() && !acodec_.empty() && !(audio_ && audio_->failed) &&
            CfgBool(L"spectrogram", false);
 }
 
@@ -1043,11 +1093,15 @@ void MediaPreviewer::DrawSpectrogram(ui::Painter& p, D2D1_RECT_F area) {
     const Theme& th = host.GetTheme();
     constexpr int C = AudioAnalysis::kSpecCols, R = AudioAnalysis::kSpecRows;
     int filled = 0, rate = 0;
+    double colSec = 0, dur = Length();
+    bool done = audio_ && audio_->waveDone;
     if (specPx_.size() != size_t(C) * R) { specPx_.assign(size_t(C) * R, SpecColour(0)); specPxFilled_ = 0; specBmp_.Reset(); }
     if (audio_) {
         std::lock_guard<std::mutex> lk(audio_->mx);
         filled = std::min(audio_->specFilled, C);
         rate = audio_->rate;
+        colSec = audio_->specColSec;
+        if (specPxRev_ != audio_->specRev) { specPxRev_ = audio_->specRev; specPxFilled_ = 0; std::fill(specPx_.begin(), specPx_.end(), SpecColour(0)); }
         if (filled != specPxFilled_ && audio_->spec.size() == size_t(C) * R) {
             for (int c = std::min(specPxFilled_, filled); c < filled; ++c)
                 for (int r = 0; r < R; ++r) specPx_[size_t(R - 1 - r) * C + size_t(c)] = SpecColour(audio_->spec[size_t(c) * R + size_t(r)]);
@@ -1067,7 +1121,14 @@ void MediaPreviewer::DrawSpectrogram(ui::Painter& p, D2D1_RECT_F area) {
     D2D1_RECT_F plot = D2D1::RectF(area.left + axisW, area.top, area.right, area.bottom);
     specRc_ = plot;
     p.FillRound(plot, 4.f, D2D1::ColorF(SpecColour(0) & 0xFFFFFF));
-    if (specBmp_) rt->DrawBitmap(specBmp_.Get(), plot, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    // The columns are time slices from the start: show as many as the track is long, or all there are of a longer one.
+    const double cols = dur > 0 && colSec > 0 ? std::max(1.0, dur / colSec) : C;
+    const float plotW = plot.right - plot.left;
+    if (specBmp_ && filled > 0) {
+        const float used = float(std::min({cols, double(C), done ? double(filled) : double(C)}));
+        rt->DrawBitmap(specBmp_.Get(), D2D1::RectF(plot.left, plot.top, plot.left + plotW * float(used / cols), plot.bottom), 1.f,
+                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1::RectF(0, 0, used, float(R)));
+    }
     // Frequency labels where they land on the log scale.
     if (rate > 0) {
         double lo = AudioAnalysis::kSpecLoHz, hi = rate / 2.0;
@@ -1082,8 +1143,8 @@ void MediaPreviewer::DrawSpectrogram(ui::Painter& p, D2D1_RECT_F area) {
         p.Text(L"Hz", D2D1::RectF(area.left, plot.top - 2, plot.left - 6, plot.top + 14), 11.f, th.textDim, 2);
     }
     // Not analysed yet: dim the rest.
-    if (filled < C) {
-        float x = plot.left + (plot.right - plot.left) * filled / C;
+    if (!done && filled < cols) {
+        float x = plot.left + plotW * float(filled / cols);
         p.FillRound(D2D1::RectF(x, plot.top, plot.right, plot.bottom), 0, ui::WithAlpha(th.bg, 0.55f));
     }
     double frac = std::clamp(double(bar_w_.seek.value), 0.0, 1.0);
@@ -1093,10 +1154,19 @@ void MediaPreviewer::DrawSpectrogram(ui::Painter& p, D2D1_RECT_F area) {
 
 void MediaPreviewer::ToggleWaveform() {
     if (IsStill() || !infoDone_ || kind_ != Kind::Av) return;
+    if (WavePref() && WaveCostly()) {   // only this file, the preference is on already
+        waveForced_ = true;
+        SyncWaveform();
+        if (bar_) bar_->Poke();
+        return;
+    }
     bool on = !WavePref();
+    waveForced_ = on;
+    waveAt_ = 0;
     CfgSetInt(WaveKindAudio() ? L"waveform.audio" : L"waveform.video", on ? 1 : 0);
     Log(L"media: waveform %s (%s)", on ? L"on" : L"off", WaveKindAudio() ? L"music" : L"video");
     if (on && acodec_.empty()) ShowToast(L"This file has no sound to draw", ui::Icon::Info);
+    else if (on && audio_ && audio_->failed) ShowToast(L"The sound could not be analysed", ui::Icon::Info);
     SyncWaveform();
     if (bar_) bar_->Poke();
 }
@@ -1110,16 +1180,22 @@ void MediaPreviewer::DrawWave(ui::Painter& p, const ui::Slider& s, double frac) 
     if (r <= l + 4) return;
     float cy = (s.rect.top + s.rect.bottom) / 2, half = (s.rect.bottom - s.rect.top) / 2 - 2;
     int filled = 0;
+    double bucketSec = 0;
+    const double dur = Length();
+    const bool done = audio_ && audio_->waveDone;
     if (audio_) {
         std::lock_guard<std::mutex> lk(audio_->mx);
         wavePeaks_.assign(audio_->peaks.begin(), audio_->peaks.end());   // capacity is kept: no allocation per frame
         filled = audio_->filled;
+        bucketSec = audio_->bucketSec;
     } else {
         wavePeaks_.clear();
     }
     const float step = 3.f, barW = 2.f;
     int cols = std::max(1, int((r - l + 1) / step));
-    int nb = (int)wavePeaks_.size();
+    int nb = bucketSec > 0 ? (int)wavePeaks_.size() : 0;
+    // Buckets shown over the whole width: as many as the track is long.
+    const double span = dur > 0 && bucketSec > 0 ? dur / bucketSec : std::max(1, filled);
     float hv = s.hoverAnim.Value();
     D2D1_COLOR_F played = th.accent;
     D2D1_COLOR_F rest = ui::WithAlpha(th.text, (th.dark ? 0.32f : 0.28f) + 0.1f * hv);
@@ -1130,8 +1206,8 @@ void MediaPreviewer::DrawWave(ui::Painter& p, const ui::Slider& s, double frac) 
         float v = 0;
         bool ready = false;
         if (nb > 0) {
-            int b0 = c * nb / cols, b1 = std::max(b0 + 1, (c + 1) * nb / cols);
-            ready = b1 <= filled;
+            int b0 = int(c * span / cols), b1 = std::max(b0 + 1, int((c + 1) * span / cols));
+            ready = done || b1 <= filled;
             for (int b = b0; b < b1 && b < nb; ++b) v = std::max(v, wavePeaks_[b]);
         }
         // Square-root scale: quiet passages stay visible next to peaks.
@@ -1150,6 +1226,17 @@ void MediaPreviewer::OnAnalysisProgress() {
     if (closed_ || !audio_) return;
     if (audio_->failed && barWave_) SyncWaveform();   // nothing to draw: back to the slider
     if (bar_ && barWave_) bar_->Invalidate();         // more peaks
+    if (audio_->waveDone && !audio_->failed && !waveReported_) {
+        waveReported_ = true;
+        LengthChanged();   // the real length is known now
+        if (LogEnabled()) {
+            float mx = 0;
+            { std::lock_guard<std::mutex> lk(audio_->mx); for (float v : audio_->peaks) mx = std::max(mx, v); }
+            Log(L"media: waveform ready, %d of %d buckets of %.4f s, sound %.2f s, length %.2f s, max peak %.3f", audio_->filled,
+                AudioAnalysis::kBuckets, audio_->bucketSec, audio_->seconds, Length(), mx);
+        }
+    }
+    SyncLoudness();
     if (audio_->failed) SyncSpectrogram();            // nothing to draw: the cover / card again
     else if (SpecOn() && CardShown()) InvalidateRect(Engine::Get().VideoWindow(), nullptr, FALSE);   // more columns
     if (audio_->musicDone && !musicReported_) {   // key / tempo after the first minutes: the card's line + the panel
@@ -1162,11 +1249,6 @@ void MediaPreviewer::OnAnalysisProgress() {
         loudReported_ = true;
         if (CardShown()) InvalidateRect(Engine::Get().VideoWindow(), nullptr, FALSE);   // the card's loudness line
         host.InfoChanged();
-        if (LogEnabled() && audio_->peaks.size()) {
-            float mx = 0;
-            for (float v : audio_->peaks) mx = std::max(mx, v);
-            Log(L"media: waveform %d buckets, max peak %.3f", (int)audio_->peaks.size(), mx);
-        }
     }
 }
 
@@ -1196,13 +1278,13 @@ void MediaPreviewer::BuildInfo(std::vector<InfoSection>& out) {
         if (probe_ && !probe_->ok && !probe_->error.empty()) out.push_back({L"Details", {{L"Note", probe_->error}}});
         else if (!probe_) out.push_back({L"Details", {{L"Note", L"Reading details…"}}});
     }
-    if (audio_) {
+    if (audio_ && (WaveKindAudio() || infoWanted_)) {
         InfoSection l{L"Loudness (EBU R128)", {}};
         if (audio_->loudDone && !audio_->failed && !std::isnan(audio_->lufs)) {
             l.rows.push_back({L"Integrated", Format(L"%.1f LUFS", audio_->lufs)});
             if (!std::isnan(audio_->truePeak)) l.rows.push_back({L"True peak", Format(L"%.1f dBTP", audio_->truePeak)});
             if (!std::isnan(audio_->lra)) l.rows.push_back({L"Loudness range", Format(L"%.1f LU", audio_->lra)});
-        } else if (audio_->failed) {
+        } else if (audio_->failed || audio_->loudDone) {
             l.rows.push_back({L"Note", FindTool(L"ffmpeg.exe").empty() ? MissingDepText(Dep::Ffmpeg) : L"Could not be measured"});
         } else {
             l.rows.push_back({L"Integrated", L"Measuring…"});
@@ -1392,7 +1474,7 @@ void MediaPreviewer::PaintCard(HDC dc, const RECT& rc) {
     if (audio_ && !audio_->failed) {
         if (audio_->loudDone && !std::isnan(audio_->lufs))
             loud = Format(L"%.1f LUFS  ·  %.1f dBTP  ·  LRA %.1f LU", audio_->lufs, audio_->truePeak, audio_->lra);
-        else loud = L"Measuring loudness…";
+        else if (!audio_->loudDone) loud = L"Measuring loudness…";
     }
     // key and tempo under the loudness line once the first minutes are analysed.
     std::wstring keyBpm;
@@ -1496,11 +1578,11 @@ bool MediaPreviewer::OnVideoMessage(HWND w, UINT msg, WPARAM wp, LPARAM lp, LRES
         return true;
     }
     case WM_LBUTTONDOWN:
-        if (CardShown() && SpecOn() && dur_ > 0) {
+        if (CardShown() && SpecOn() && Length() > 0) {
             // a click on the spectrogram seeks there.
             float s = host.Scale(), x = pt.x / s, y = pt.y / s;
             if (x >= specRc_.left && x <= specRc_.right && y >= specRc_.top && y <= specRc_.bottom && specRc_.right > specRc_.left) {
-                double t = (x - specRc_.left) / (specRc_.right - specRc_.left) * dur_;
+                double t = (x - specRc_.left) / (specRc_.right - specRc_.left) * Length();
                 SeekTo(t, true);
                 Log(L"media: spectrogram seek %.2f s", t);
                 specClick_ = true;

@@ -359,7 +359,7 @@ std::shared_ptr<ProbeResult> RunProbe(const std::wstring& path, const std::funct
             const JVal* disp = s.Get("disposition");
             bool pic = disp && disp->D("attached_pic") > 0;
             if (type == "video" && !pic) { ++nv; if (!video) video = &s; }
-            else if (type == "audio") { ++na; audios.push_back(&s); }
+            else if (type == "audio") { if (!na) r->audioCodec = s.S("codec_name"); ++na; audios.push_back(&s); }
             else if (type == "subtitle") ++ns;
             else if (type == "data") ++nd;
             // Source timecode: the video stream's tag, else a tmcd / data stream, else the container.
@@ -389,6 +389,7 @@ std::shared_ptr<ProbeResult> RunProbe(const std::wstring& path, const std::funct
         AddRow(g, L"Container", container);
     }
     double dur = fmt->D("duration");
+    r->duration = dur > 0 ? dur : 0;
     if (dur > 0) AddRow(g, L"Duration", FormatDuration(dur) + Format(L" (%.3f s)", dur));
     AddRow(g, L"Overall bitrate", Bitrate(fmt->D("bit_rate")));
     {

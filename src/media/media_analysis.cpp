@@ -754,7 +754,8 @@ void ParseLoudness(const std::string& err, double& lufs, double& lra, double& tr
 }
 
 // ===================================================================================== the decode
-bool RunPcmPipe(const std::wstring& path, bool loudness, double maxSeconds, const std::shared_ptr<ChildProc>& p,
+namespace {
+bool RunPcmOnce(const std::wstring& path, bool loudness, bool firstPair, double maxSeconds, const std::shared_ptr<ChildProc>& p,
                 const std::atomic<bool>& stop, PcmPipe& pipe) {
     std::wstring ff = FindTool(L"ffmpeg.exe");
     if (ff.empty() || !p) return false;
@@ -771,7 +772,9 @@ bool RunPcmPipe(const std::wstring& path, bool loudness, double maxSeconds, cons
                                  L"-map", L"[ao]", L"-map_metadata", L"-1", L"-c:a", L"pcm_f32le", L"-f", L"wav", L"-",
                                  L"-map", L"[lo]", L"-f", L"null", L"NUL"});
     } else {
-        args.insert(args.end(), {L"-filter_complex", L"[0:a:0]aformat=sample_fmts=flt:channel_layouts=mono|stereo[ao]",
+        args.insert(args.end(), {L"-filter_complex",
+                                 firstPair ? L"[0:a:0]pan=stereo|c0=c0|c1=c1,aformat=sample_fmts=flt[ao]"
+                                           : L"[0:a:0]aformat=sample_fmts=flt:channel_layouts=mono|stereo[ao]",
                                  L"-map", L"[ao]", L"-map_metadata", L"-1", L"-c:a", L"pcm_f32le", L"-f", L"wav", L"-"});
     }
     if (stop || !p->Start(ff, args, false, true)) return false;
@@ -829,6 +832,18 @@ bool RunPcmPipe(const std::wstring& path, bool loudness, double maxSeconds, cons
     p->Wait(5000);
     return true;
 }
+} // namespace
+
+bool RunPcmPipe(const std::wstring& path, bool loudness, double maxSeconds, const std::shared_ptr<ChildProc>& p,
+                const std::atomic<bool>& stop, PcmPipe& pipe) {
+    if (!RunPcmOnce(path, loudness, false, maxSeconds, p, stop, pipe)) return false;
+    // No downmix exists for some channel layouts (nine unnamed channels of a recorder): take the first two as they are.
+    if (!pipe.gotHeader && !stop) {
+        pipe.err.clear();
+        return RunPcmOnce(path, false, true, maxSeconds, p, stop, pipe);
+    }
+    return true;
+}
 
 // ===================================================================================== spectrogram
 // Mono mix -> 2048-point Hann frames taken from a ring of the latest samples every hop (about kFramesPerCol per column,
@@ -840,7 +855,7 @@ public:
     SpecBuilder(int rate, double duration)
         : rate_(rate), fft_(kN), win_(kN), frame_(kN), ring_(kN), pow_(kN / 2 + 1), acc_(AudioAnalysis::kSpecRows), last_(AudioAnalysis::kSpecRows) {
         for (int i = 0; i < kN; ++i) win_[size_t(i)] = float(0.5 - 0.5 * std::cos(2 * kPi * i / (kN - 1)));
-        perCol_ = std::max(1.0, duration * rate / AudioAnalysis::kSpecCols);
+        perCol_ = std::max(1.0, (duration > 0 ? duration * 1.01 : 10.24) * rate / AudioAnalysis::kSpecCols);
         hop_ = std::max<long long>(64, (long long)(perCol_ / kFramesPerCol));
         nextAt_ = hop_;   // the ring starts as silence, so the first columns get frames too
         // Band edges in FFT bins: kSpecRows log steps from kSpecLoHz to Nyquist.
@@ -872,6 +887,9 @@ public:
         return -1;
     }
     int Column() const { return col_; }
+    double ColumnSeconds() const { return perCol_ / rate_; }
+    // The sound is longer than the columns: from now on each covers twice the time (the caller merged the old ones).
+    void Halve() { perCol_ *= 2; hop_ *= 2; col_ /= 2; }
     void Emit(uint8_t* out) {
         for (int r = 0; r < AudioAnalysis::kSpecRows; ++r) {
             if (!frames_) { out[r] = last_[size_t(r)]; continue; }
@@ -923,7 +941,7 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
             a->musicDone = a->statsDone = true;
             if (notify) notify();
         };
-        if (FindTool(L"ffmpeg.exe").empty() || a->duration <= 0) { fail(); return; }
+        if (FindTool(L"ffmpeg.exe").empty()) { fail(); return; }
         auto p = std::make_shared<ChildProc>();
         {
             std::lock_guard<std::mutex> lk(a->mx);
@@ -935,17 +953,43 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
         double perBucket = 1;
         long long sample = 0;
         float cur = 0;
-        int bucket = 0;
+        int bucket = 0, channels = 1, rateHz = 0;
         double lastNotify = 0;
         PcmPipe pipe;
-        int channels = 1;
         pipe.onFormat = [&](int rate, int ch) {
             channels = ch;
+            rateHz = rate;
             an = std::make_unique<AudioAnalyzer>(rate, ch);
-            perBucket = std::max(1.0, a->duration * rate / AudioAnalysis::kBuckets);
+            perBucket = std::max(1.0, (a->duration > 0 ? a->duration * 1.01 : 16.0) * rate / AudioAnalysis::kBuckets);
             spec = std::make_unique<SpecBuilder>(rate, a->duration);
             std::lock_guard<std::mutex> lk(a->mx);
             a->rate = rate;
+            a->bucketSec = perBucket / rate;
+            a->specColSec = spec->ColumnSeconds();
+        };
+        // (A hundredth more than the file says: tracks often run a few milliseconds over.)
+        // Out of buckets / columns: merge pairs (max of two peaks, mean of two spectra).
+        auto mergePeaks = [&] {
+            constexpr int H = AudioAnalysis::kBuckets / 2;
+            std::lock_guard<std::mutex> lk(a->mx);
+            for (int i = 0; i < H; ++i) a->peaks[i] = std::max(a->peaks[2 * i], a->peaks[2 * i + 1]);
+            std::fill(a->peaks.begin() + H, a->peaks.end(), 0.f);
+            perBucket *= 2;
+            bucket = H;
+            a->filled = H;
+            a->bucketSec = perBucket / rateHz;
+        };
+        auto mergeSpec = [&] {
+            constexpr int H = AudioAnalysis::kSpecCols / 2;
+            constexpr size_t RR = AudioAnalysis::kSpecRows;
+            std::lock_guard<std::mutex> lk(a->mx);
+            for (size_t c = 0; c < size_t(H); ++c)
+                for (size_t r = 0; r < RR; ++r) a->spec[c * RR + r] = uint8_t((a->spec[2 * c * RR + r] + a->spec[(2 * c + 1) * RR + r] + 1) / 2);
+            std::fill(a->spec.begin() + size_t(H) * RR, a->spec.end(), uint8_t(0));
+            spec->Halve();
+            a->specFilled = H;
+            a->specColSec = spec->ColumnSeconds();
+            ++a->specRev;
         };
         pipe.onAudio = [&](const float* x, size_t frames) {
             if (a->stop) return false;
@@ -960,6 +1004,7 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
                     memcpy(&a->spec[size_t(col) * AudioAnalysis::kSpecRows], specCol, sizeof specCol);
                     a->specFilled = col + 1;
                 }
+                if (spec->Column() >= AudioAnalysis::kSpecCols) mergeSpec();
                 if (v > cur) cur = v;
                 ++sample;
                 int b = (int)(sample / perBucket);
@@ -971,6 +1016,7 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
                     }
                     bucket = b;
                     cur = 0;
+                    if (bucket >= AudioAnalysis::kBuckets) mergePeaks();
                 }
             }
             bool wasDone = an->MusicWindowDone();
@@ -990,22 +1036,25 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
             if (notify && now - lastNotify > 120) { lastNotify = now; notify(); }
             return true;
         };
-        if (!RunPcmPipe(path, true, 0, p, a->stop, pipe) || !pipe.gotHeader) {
-            if (!a->stop) fail();
+        if (!RunPcmPipe(path, false, 0, p, a->stop, pipe) || !pipe.gotHeader || sample == 0) {
+            if (!a->stop) {
+                size_t cut = pipe.err.find_last_not_of("\r\n ");
+                size_t from = cut == std::string::npos ? cut : pipe.err.find_last_of('\n', cut);
+                Log(L"media: the sound can't be drawn: %s", W(cut == std::string::npos ? std::string() : pipe.err.substr(from == std::string::npos ? 0 : from + 1, 300)).c_str());
+                fail();
+            }
             return;
         }
         {
             std::lock_guard<std::mutex> lk(a->mx);
             if (bucket < AudioAnalysis::kBuckets) a->peaks[bucket] = std::max(a->peaks[bucket], std::min(1.f, cur));
-            a->filled = AudioAnalysis::kBuckets;
+            a->filled = std::min(bucket + 1, AudioAnalysis::kBuckets);
+            a->seconds = double(sample) / rateHz;
             if (spec) {
                 int col = spec->Column();
                 spec->Emit(specCol);
                 if (col < AudioAnalysis::kSpecCols) memcpy(&a->spec[size_t(col) * AudioAnalysis::kSpecRows], specCol, sizeof specCol);
-                // The duration is ffprobe's estimate: columns it promised but the track didn't reach repeat the last one.
-                for (int c = col + 1; c < AudioAnalysis::kSpecCols && col >= 0; ++c)
-                    memcpy(&a->spec[size_t(c) * AudioAnalysis::kSpecRows], specCol, sizeof specCol);
-                a->specFilled = AudioAnalysis::kSpecCols;
+                a->specFilled = std::min(col + 1, AudioAnalysis::kSpecCols);
             }
         }
         a->waveDone = true;
@@ -1022,23 +1071,52 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
         SignalStats st;
         ParseSourceLine(pipe.err, st);
         an->FinishStats(st);
-        double lufs, lra, tp;
-        ParseLoudness(pipe.err, lufs, lra, tp);
         {
             std::lock_guard<std::mutex> lk(a->mx);
             a->stats = st;
+        }
+        a->statsDone = true;
+        const MusicInfo& m = a->music;
+        Log(L"media: audio analysis %.0f ms (analyser %.0f ms for %.0f s): key %s (%.0f%%), %s (%.0f%%), "
+            L"tuning %+.1f cents; %s %d ch %d Hz, bits %d of %d, cut-off %.0f Hz%s",
+            NowMs() - t0, an->CpuMs(), st.seconds, KeyText(m).c_str(), m.keyConfidence * 100,
+            BpmText(m.bpm).c_str(), m.bpmConfidence * 100, m.tuningCents, W(st.codec).c_str(), st.sourceChannels, st.rate,
+            st.effectiveBits, st.sourceBits, st.cutoffHz, st.lossySuspect ? L" (lossy source?)" : L"");
+        if (notify) notify();
+    }).detach();
+}
+
+void StartLoudness(const std::shared_ptr<AudioAnalysis>& a, const std::wstring& path, std::function<void()> notify) {
+    std::thread([a, path, notify] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        SetThreadDescription(GetCurrentThread(), L"pluto-loudness");
+        double t0 = NowMs();
+        std::string err;
+        // As it is; for channel layouts the filter doesn't know, the first two channels.
+        for (const wchar_t* graph : {L"[0:a:0]ebur128=peak=true:framelog=verbose[lo]", L"[0:a:0]pan=stereo|c0=c0|c1=c1,ebur128=peak=true:framelog=verbose[lo]"}) {
+            auto p = std::make_shared<ChildProc>();
+            {
+                std::lock_guard<std::mutex> lk(a->mx);
+                a->proc = p;
+            }
+            if (a->stop || !p->Start(FindTool(L"ffmpeg.exe"), {L"-hide_banner", L"-nostats", L"-nostdin", L"-v", L"info", L"-i", path, L"-filter_complex", graph,
+                                                              L"-map", L"[lo]", L"-f", L"null", L"NUL"}, false, true)) break;
+            if (a->stop) p->Kill();   // Stop() may have looked before Start had a process to end
+            err = p->ReadAllErr();
+            p->Wait(5000);
+            if (a->stop) return;
+            if (err.rfind("Summary:") != std::string::npos) break;
+        }
+        double lufs, lra, tp;
+        ParseLoudness(err, lufs, lra, tp);
+        {
+            std::lock_guard<std::mutex> lk(a->mx);
             a->lufs = lufs;
             a->lra = lra;
             a->truePeak = tp;
         }
-        a->statsDone = true;
         a->loudDone = true;
-        const MusicInfo& m = a->music;
-        Log(L"media: audio analysis %.0f ms (analyser %.0f ms for %.0f s): %.1f LUFS, %.1f dBTP, LRA %.1f LU; key %s (%.0f%%), %s (%.0f%%), "
-            L"tuning %+.1f cents; %s %d ch %d Hz, bits %d of %d, cut-off %.0f Hz%s",
-            NowMs() - t0, an->CpuMs(), st.seconds, a->lufs, a->truePeak, a->lra, KeyText(m).c_str(), m.keyConfidence * 100,
-            BpmText(m.bpm).c_str(), m.bpmConfidence * 100, m.tuningCents, W(st.codec).c_str(), st.sourceChannels, st.rate,
-            st.effectiveBits, st.sourceBits, st.cutoffHz, st.lossySuspect ? L" (lossy source?)" : L"");
+        Log(L"media: loudness %.0f ms: %.1f LUFS, %.1f dBTP, LRA %.1f LU", NowMs() - t0, lufs, tp, lra);
         if (notify) notify();
     }).detach();
 }

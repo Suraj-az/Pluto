@@ -232,12 +232,17 @@ private:
     std::wstring TimecodeAt(double t) const;
     double ExactFps() const;
     // 2.2 waveform in the control bar (it replaces the seek slider and is the seek bar). Remembered per kind:
-    // waveform.audio=1 (music, also with cover art), waveform.video=0. Peaks come from the audio analysis, which runs
+    // waveform.audio=1 (music, also with cover art), waveform.video=1. Peaks come from the audio analysis, which runs
     // for videos only while the waveform is shown; it never starts before the first frame.
     bool WaveKindAudio() const { return AudioOnly() || albumArt_; }
     bool WavePref() const;
     bool WaveOn() const;                 // preference on and something to draw (an audio track, a duration, no failure)
     void ToggleWaveform();
+    bool WaveCostly() const;
+    double Length() const;
+    void LengthChanged();
+    std::function<void()> AnalysisNotify();
+    void SyncLoudness();
     // 2.6 spectrogram of music (with or without cover art), in place of the card. Preference "spectrogram" (off).
     // Computed by the same analysis pass as the peaks (AudioAnalysis::spec). A click on it seeks.
     bool SpecOn() const;
@@ -319,7 +324,9 @@ private:
     bool specHidMpv_ = false, specClick_ = false;
     D2D1_RECT_F specRc_{};               // spectrogram plot in DIPs (for click-to-seek)
     std::vector<uint32_t> specPx_;       // BGRA, kSpecCols x kSpecRows, colour-mapped
-    int specPxFilled_ = 0;
+    int specPxFilled_ = 0, specPxRev_ = 0;
+    bool waveForced_ = false, waveReported_ = false, loudStarted_ = false, loopAuto_ = false;
+    double waveAt_ = 0;                  // a video's sound isn't decoded before this moment
     Microsoft::WRL::ComPtr<ID2D1Bitmap> specBmp_;   // on cardRt_
     std::vector<float> wavePeaks_;       // copy of the peaks for drawing (capacity kept: no allocation per frame)
 

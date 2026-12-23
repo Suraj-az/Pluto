@@ -199,6 +199,7 @@ void MediaPreviewer::OnTimer() {
             if (NowMs() - lastHouse_ < 240) return;
         }
         lastHouse_ = NowMs();
+        if (waveAt_ > 0 && lastHouse_ >= waveAt_) { waveAt_ = 0; SyncWaveform(); }
         // Light housekeeping while shown (250 ms): mpv may recreate its window (new VO after an
         // idle trim), the throttled seek may have a pending target, toasts expire.
         auto& e = Engine::Get();
@@ -368,8 +369,10 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
         infoDone_ = true;
         UpdateStatus();
         // "Loop short videos" preference (Settings > Video & audio).
-        if (kind_ == Kind::Av && hasVideo_ && !image_ && dur_ > 0 && dur_ < 30 && CfgBool(L"loop_short", true))
+        if (kind_ == Kind::Av && hasVideo_ && !image_ && dur_ > 0 && dur_ < 30 && CfgBool(L"loop_short", true)) {
             Engine::Get().SetString("loop-file", "inf");
+            loopAuto_ = true;
+        }
         if (!hasVideo_) {
             // Audio without cover art: a compact window; the card is drawn in our video window
             // (mpv's own, empty window is hidden on top of it) and the bar stays visible.

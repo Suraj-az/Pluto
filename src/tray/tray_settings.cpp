@@ -581,8 +581,8 @@ private:
         std::wstring wh = wk.empty() ? std::wstring() : L" (" + wk + L" in the player)";
         b.Toggle(0xE9E9, L"Waveform for music", L"The seek bar of songs and other audio shows the sound" + wh,
                  CfgBool(L"waveform.audio", true), [](bool on) { SetBool(L"waveform.audio", on); });
-        b.Toggle(0xE9E9, L"Waveform for videos", L"The seek bar of videos shows their sound; measured only while it is on" + wh,
-                 CfgBool(L"waveform.video", false), [](bool on) { SetBool(L"waveform.video", on); });
+        b.Toggle(0xE9E9, L"Waveform for videos", L"The seek bar of videos shows their sound" + wh,
+                 CfgBool(L"waveform.video", true), [](bool on) { SetBool(L"waveform.video", on); });
         b.Section(L"Engine");
         b.Toggle(0xE950, L"Hardware decoding", L"Decode video on the graphics card; falls back to the CPU automatically",
                  CfgBool(L"hwdec", true), [](bool on) { SetBool(L"hwdec", on); });

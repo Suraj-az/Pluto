@@ -42,6 +42,8 @@ struct ProbeResult {
     double fps = 0;                        // exact r_frame_rate of the first video stream
     bool vfr = false;
     std::wstring reel;
+    std::string audioCodec;                // the first audio stream's codec (empty = no sound)
+    double duration = 0;                   // seconds, 0 = the file doesn't say
 };
 // Blocking: runs ffprobe (and a second, first-frame-only pass for HDR side data when needed). Worker thread.
 // cancel: polled; kills ffprobe when it returns true.
@@ -52,16 +54,22 @@ InfoSection RunPacketProbe(const std::wstring& path, const std::function<bool()>
 
 // ---- audio analysis
 struct AudioAnalysis {
-    static constexpr int kBuckets = 1600;  // peaks over the whole duration
+    // Peaks from the start of the track, bucketSec each. The length a file states can be missing or wrong (recordings,
+    // streams saved to disk), so when the buckets run out, pairs are merged and every bucket covers twice the time.
+    static constexpr int kBuckets = 1600;
     std::mutex mx;
     std::vector<float> peaks;              // 0..1 max |sample| per bucket (filled progressively)
+    double bucketSec = 0;                  // under mx
+    double seconds = 0;                    // length of the sound that was decoded, set before waveDone
     int filled = 0;                        // buckets done
-    // 2.6 spectrogram: kSpecCols columns over the whole duration, kSpecRows log-spaced bands from kSpecLoHz to the
+    // 2.6 spectrogram: kSpecCols columns of specColSec each (merged like the peaks, then specRev counts up), kSpecRows log-spaced bands from kSpecLoHz to the
     // Nyquist frequency (row 0 = lowest), 0..255 = -96..0 dBFS. Filled progressively, under mx.
     static constexpr int kSpecCols = 1024, kSpecRows = 192;
     static constexpr double kSpecLoHz = 30;
     std::vector<uint8_t> spec;
     int specFilled = 0;
+    double specColSec = 0;
+    int specRev = 0;
     int rate = 0;                          // sample rate analysed (the bands' top is rate / 2)
     double duration = 0;
     std::atomic<bool> waveDone{false}, loudDone{false}, failed{false}, stop{false};
@@ -75,9 +83,12 @@ struct AudioAnalysis {
     void Stop();
 };
 // Starts a thread (media_analysis.cpp): ffmpeg decodes the first audio stream once, to float PCM at the source rate
-// for the peaks and the music analysis, and through ebur128=peak=true for loudness. notify() is called (any thread,
-// throttled) when there is something new.
+// for the peaks and the music analysis. notify() is called (any thread, throttled) when there is something new.
+// duration: what the file says, 0 = unknown.
 void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstring& path, double duration,
                         std::function<void()> notify);
+// The loudness (EBU R128 with true peak), once the peaks are done: measuring it takes several times as long as the
+// peaks, so a long recording must not wait for it to show its waveform.
+void StartLoudness(const std::shared_ptr<AudioAnalysis>& a, const std::wstring& path, std::function<void()> notify);
 
 } // namespace glimpse::media

@@ -23,7 +23,7 @@
 //   autostart=1            (tray) start with Windows
 //   update.auto=1          (tray) look for a new version once a day
 //   window.pos=center      center | remember: where the preview opens; window.x / window.y = the remembered centre
-//   waveform.audio=1       the player's seek bar is a waveform for music; waveform.video=0 the same for videos
+//   waveform.audio=1       the player's seek bar is a waveform for music; waveform.video=1 the same for videos
 //   onboarded              (tray) set when the welcome tour was shown; missing = show it at the next start
 #pragma once
 #include <string>

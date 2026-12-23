@@ -49,7 +49,7 @@ const std::vector<Pref>& Prefs() {
             {L"remember_volume", P::Bool, L"1", L"", av},
             {L"loop_short", P::Bool, L"1", L"", av},
             {L"waveform.audio", P::Bool, L"1", L"", av},
-            {L"waveform.video", P::Bool, L"0", L"", av},
+            {L"waveform.video", P::Bool, L"1", L"", av},
             {L"spectrogram", P::Bool, L"0", L"", av},
             {L"hwdec", P::Bool, L"1", L"", av},
 
