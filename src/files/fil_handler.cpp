@@ -33,6 +33,10 @@ bool SkipExt(const std::wstring& e) {
         L"mp4", L"m4v", L"mov", L"mkv", L"avi", L"wmv", L"webm", L"mpg", L"mpeg", L"ts", L"mts", L"m2ts", L"flv",
         L"3gp", L"mxf", L"ogv", L"vob", L"mp3", L"wav", L"flac", L"aac", L"m4a", L"ogg", L"oga", L"opus", L"wma",
         L"aif", L"aiff", L"alac", L"mid", L"midi",
+        // ... which Windows' own media preview would take when Pluto finds something else in them, such as a go.mod
+        L"qt", L"mk3d", L"asf", L"f4v", L"mpe", L"m1v", L"m2v", L"m2t", L"3g2", L"3gpp", L"3gp2", L"mp4v", L"ogm", L"dv", L"divx", L"xvid", L"rm",
+        L"rmvb", L"mod", L"tod", L"wm", L"lrv", L"insv", L"mjpeg", L"mjpg", L"mj2", L"wave", L"m4b", L"m4r", L"aifc", L"mka", L"mp2", L"mpa", L"au", L"snd",
+        L"amr", L"ac3", L"eac3", L"dts", L"weba",
         // pdf / text / code
         L"pdf", L"txt", L"log", L"md", L"markdown", L"json", L"xml", L"html", L"htm", L"xhtml", L"css", L"js", L"mjs",
         L"ts", L"tsx", L"jsx", L"c", L"cc", L"cpp", L"cxx", L"h", L"hpp", L"cs", L"py", L"ps1", L"psm1", L"bat", L"cmd",

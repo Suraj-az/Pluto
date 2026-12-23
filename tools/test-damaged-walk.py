@@ -54,7 +54,9 @@ def walk(n, types):
     if not (home / "last.png").exists(): errors.append("no last picture")
     else:
         px = np.asarray(Image.open(home / "last.png").convert("RGB")).astype(int); middle = px[px.shape[0] // 2 - 20:px.shape[0] // 2 + 20, px.shape[1] // 2 - 20:px.shape[1] // 2 + 20].reshape(-1, 3).mean(0)
-        if abs(middle - colour).max() > 12: errors.append(f"the healthy picture isn't shown: {middle.round()}")
+        if abs(middle - colour).max() > 12:
+            log = (home / "log.txt").read_text("utf-8-sig", "replace").splitlines() if (home / "log.txt").exists() else ["no log"]
+            errors.append(f"the healthy picture isn't shown: {middle.round()}; its log ends {[x[-160:] for x in log[-6:]]}")
     if peak > 2 << 30: errors.append(f"used {peak >> 20} MB")
     return errors, peak >> 20, len(children), types
 

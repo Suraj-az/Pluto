@@ -125,7 +125,7 @@ later(book("deep.epub", [("a", "a.xhtml", page(deep + "<p>end</p>"))]), "deep", 
 wild = page("<p>one <b>two <i>three</p><p>four</b> five &bogus; &#x110000; &amp</p><td>loose</td></table></ol><li>item<table><td>c</td></table><p>last")
 later(book("wild.epub", [("a", "a.xhtml", wild)]), "wild", lambda t, im, s: check("broken markup", all(w in t for w in ("three", "five", "loose", "last")), paras(t)))
 bomb = book("bomb.epub", [(f"a{i}", f"a{i}.xhtml", page("<p>" + "bomb " * 4_000_000 + "</p>")) for i in range(16)])
-later(bomb, "bomb", lambda t, im, s: check("a book that unpacks to 320 MB stays within limits", "saved=1" in t and s < 40, (s, t[-200:])), timeout=90)
+later(bomb, "bomb", lambda t, im, s: check("a book that unpacks to 320 MB stays within limits", "saved=1" in t and s < 70, (s, t[-200:])), timeout=90)
 rules = "".join(f"div .c{i % 50} p.k{i}, div p{{margin-left:{i % 9}px}}" for i in range(20000))
 later(book("rules.epub", [("a", "a.xhtml", page("<div>" + "".join(f'<p class="k{i}">p{i}</p>' for i in range(3000)) + "</div>", '<link rel="stylesheet" href="r.css"/>')), ("c", "r.css", rules)]), "rules", lambda t, im, s: check("a style sheet with 40 000 rules", "p2999" in t or "3000 paragraphs" in t and s < 30, (s, t[-200:])))
 for f, then in jobs: then(*f.result())

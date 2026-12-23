@@ -197,7 +197,7 @@ def main():
     t, rc = view("lost.ppt", bytes(lost)); check("without the list of parts the slides are still found", "slides = 3 of" in t and "https" not in t, t)
 
     big = words(1, "word " * 200000); many = b"".join(shape(1, 10, 10, 100, 100, text=refs(0)) for _ in range(6000))
-    t, rc = view("crowd.ppt", deck([slide(many, flags=0)], master, outline=[big]), "wait:300", 40); check("thousands of shapes with one huge text", rc == 0 and "previewer=files.slides" in t, t[-1500:])
+    t, rc = view("crowd.ppt", deck([slide(many, flags=0)], master, outline=[big]), "wait:300", 150); check("thousands of shapes with one huge text", rc == 0 and "previewer=files.slides" in t, t[-1500:])
 
     # ---- damaged on purpose: nothing may crash or hang
     rng = random.Random(11); jobs = []

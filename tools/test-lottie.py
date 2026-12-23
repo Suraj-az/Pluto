@@ -5,7 +5,7 @@
 The animations are written here, and what a frame must look like is worked out here too: positions between keys, holds, masks, mattes, trims,
 repeaters, gradients, nested compositions, time remapping and pictures.
 """
-import argparse, base64, concurrent.futures, gzip, io, json, os, re, subprocess, sys, time, zipfile
+import argparse, base64, concurrent.futures, ctypes, gzip, io, json, os, re, subprocess, sys, time, zipfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -100,7 +100,9 @@ def main():
     p = d / "moves.json"; p.write_text(json.dumps(mv)); before = p.read_bytes()
     t = view(p, "wait:300;key:K;key:PERIOD;key:PERIOD;key:COMMA;wait:60;action:info.toggle;wait:200;info")
     at = [int(x) for x in re.findall(r"key \d+ -> status \"[^\"]*frame (\d+) of 20", (d / "moves.json.txt").read_text("utf-8-sig"))]
-    check("previewer=image.lottie" in t and len(at) == 4 and at[1] == at[0] % 20 + 1 and at[2] == at[1] % 20 + 1 and at[3] == at[1], "pause and one frame on or back", str(at) + t[-600:])
+    moves = ctypes.c_int(1); ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(moves), 0)   # with Windows' animations off it opens paused, and K plays it
+    if not moves.value and len(at) == 3: at.insert(0, (at[0] - 2) % 20 + 1)
+    check("previewer=image.lottie" in t and len(at) == 4 and at[1] == at[0] % 20 + 1 and at[2] == at[1] % 20 + 1 and at[3] == at[1], "pause and one frame on or back", str(at) + str(re.findall(r"key \d+ -> .*", (d / "moves.json.txt").read_text("utf-8-sig"))))
     for w in ("40 × 40 · Lottie · 1.0 s", "Frames = 20 at 20 per second", "Length = 1.00 s", "Layers = 1"): check(w in t, "the panel says " + w, t[-900:])
     t = view(p, "menu:Show as text;rclick:60,60;wait:700;menu:Show as animation;rclick:60,60;wait:500", "-text")
     check("Show as animation" in t and "armed" in t and "previewer=image.lottie" in t, "text and back", t[-900:])

@@ -2,6 +2,7 @@
 Usage: python test-audio-cleanup.py <private Pluto.exe> <new output folder>"""
 from concurrent.futures import ThreadPoolExecutor
 import re
+import shutil
 import subprocess
 import sys
 import wave
@@ -9,11 +10,20 @@ import wave
 import numpy as np
 from PIL import Image
 
-from audio_checks import exe, root, session
+from audio_checks import exe, root, session as one_session
 
 R = 48000
 ffmpeg = exe.with_name("ffmpeg.exe")
 level = lambda x: 20 * np.log10(np.sqrt(np.mean(np.square(x))) + 1e-12)
+
+
+def session(source, name, steps):
+    """On a busy PC the first step can come before the sound is read. Pluto then says to wait, so wait and start over."""
+    for wait in (0, 2000, 8000):
+        if wait: shutil.rmtree(root / name)
+        log = one_session(source, name, ([f"wait:{wait}"] if wait else []) + steps)
+        if "Still reading the sound" not in log: break
+    return log
 
 
 def speech(seconds, rate=R, base=130.0):
