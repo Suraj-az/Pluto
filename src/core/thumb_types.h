@@ -64,7 +64,7 @@ inline const std::vector<Type>& Types() {
         {nullptr, Draw::Range, L"fit fts pic"},
         {L"thumbs_images", Draw::Psd, L"psd psb"},
         {L"thumbs_images", Draw::Svg, L"svg svgz emf wmf"},
-        {L"thumbs_images", Draw::Image, L"icns"},
+        {L"thumbs_images", Draw::Image, L"icns aseprite"},
         {L"thumbs_images", Draw::Still, L"dpx cin tga jp2 j2k jpx j2c jpc jpf jph qoi sgi pcx ppm pgm pbm pnm pam iff lbm ilbm"},
         {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm pcd wbmp"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},

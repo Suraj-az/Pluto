@@ -6,6 +6,7 @@
 // (JPEG DCT scaling via IWICBitmapSourceTransform, else a WIC scaler) and hands a small PBGRA
 // IWICBitmap to the UI thread, which turns it into an ID2D1Bitmap lazily in Render. Zooming past
 // the decoded resolution triggers a second, larger decode on a worker.
+#include "image/img_ase.h"
 #include "image/img_common.h"
 #include "image/img_compare.h"
 #include "image/img_psd.h"
@@ -45,7 +46,7 @@ std::wstring FormatLabel(const std::wstring& ext) {
     struct { const wchar_t* ext; const wchar_t* name; } map[] = {
         {L"jpg", L"JPEG"}, {L"jpeg", L"JPEG"}, {L"jpe", L"JPEG"}, {L"jfif", L"JPEG"}, {L"jfi", L"JPEG"}, {L"jif", L"JPEG"}, {L"pjp", L"JPEG"}, {L"pjpeg", L"JPEG"}, {L"insp", L"JPEG"}, {L"png", L"PNG"},
         {L"apng", L"APNG"}, {L"bmp", L"BMP"}, {L"dib", L"BMP"}, {L"gif", L"GIF"}, {L"tif", L"TIFF"},
-        {L"tiff", L"TIFF"}, {L"ico", L"ICO"}, {L"cur", L"CUR"}, {L"ani", L"Animated cursor"}, {L"icns", L"Mac icon"}, {L"webp", L"WebP"}, {L"heic", L"HEIC"},
+        {L"tiff", L"TIFF"}, {L"ico", L"ICO"}, {L"cur", L"CUR"}, {L"ani", L"Animated cursor"}, {L"aseprite", L"Aseprite"}, {L"ase", L"Aseprite"}, {L"icns", L"Mac icon"}, {L"webp", L"WebP"}, {L"heic", L"HEIC"},
         {L"heif", L"HEIF"}, {L"avif", L"AVIF"}, {L"jxr", L"JPEG XR"}, {L"wdp", L"JPEG XR"}, {L"hdp", L"JPEG XR"},
         {L"dds", L"DDS"}, {L"jxl", L"JPEG XL"}, {L"psd", L"PSD"}, {L"psb", L"PSB"}, {L"dng", L"DNG"}};
     for (auto& m : map)
@@ -347,12 +348,19 @@ public:
         baseWic_.Reset(); baseBmp_.Reset();
         hiWic_.Reset(); hiBmp_.Reset();
         animBmp_.Reset();
+        sprite_.reset();
+        order_.clear();
     }
 
 protected:
     bool ContentHasAlpha() const override { return alpha_; }
     // A format with an alpha channel is often fully opaque (most screenshots): nothing to offer a background for.
     bool SeeThrough() const override { return alpha_ && (anim_ ? anim_->seeThrough.load() : seeThrough_); }
+
+    // Pixel art: whole pixels, and large enough to see from the start.
+    static bool IsSprite(const std::wstring& ext) { return ext == L"aseprite" || ext == L"ase"; }
+    double PixelFit() const override { return IsSprite(file_.ext) && HasNaturalSize() ? std::clamp(std::floor(640.0 / std::max(NaturalW(), NaturalH())), 1.0, 32.0) : 1.0; }
+    D2D1_INTERPOLATION_MODE Sharp(double k) const { return IsSprite(file_.ext) && k >= 1 ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : PickInterpolation(k); }
 
     // ---- animation hooks (zoom pill play/pause + frame counter, K, menu)
     bool HasAnimation() const override { return anim_ != nullptr; }
@@ -436,11 +444,22 @@ protected:
         return !anim_ && !thumbOnly_ && ExtIn(file_.ext, {L"jpg", L"jpeg", L"jpe", L"jfif", L"png", L"bmp", L"dib"});
     }
     void AddMenuItems(Menu& m) override {
+        if (sprite_ && anim_ && !anim_->streaming && !sprite_->Tags().empty()) {
+            Menu& sub = m.Sub(L"Play the tag");
+            sub.Radio(kMiLayerAll, L"All frames", tag_ < 0);
+            sub.Separator();
+            for (size_t i = 0; i < std::min<size_t>(sprite_->Tags().size(), kMaxLayerItems); ++i) {
+                std::wstring name = sprite_->Tags()[i].name.empty() ? L"(unnamed)" : sprite_->Tags()[i].name;
+                for (auto& c : name) if (c == L'&') c = L'+';
+                sub.Radio(kMiLayerFirst + UINT(i), name, tag_ == int(i));
+            }
+        }
         m.Separator();
         AddLayerMenu(m);
         m.Add(kMiWallpaper, L"Set as desktop background", nullptr, CanSetWallpaper());
     }
     void OnSubMenu(UINT id) override {
+        if (sprite_ && id >= kMiLayerAll) { if (id - kMiLayerAll <= sprite_->Tags().size()) PlayTag(int(id - kMiLayerAll) - 1); return; }
         if (id == kMiLayerAll) { ShowPsdLayer(-1); return; }
         if (id >= kMiLayerFirst && psd_ && id - kMiLayerFirst < psd_->layers.size()) { ShowPsdLayer(int(id - kMiLayerFirst)); return; }
         if (id != kMiWallpaper || !CanSetWallpaper()) return;
@@ -485,7 +504,7 @@ protected:
         ID2D1Bitmap* b = hiBmp_ ? hiBmp_.Get() : baseBmp_.Get();
         if (!b) return;
         double k = DisplayZoom() * NaturalW() / std::max(1u, b->GetPixelSize().width);
-        dc->DrawBitmap(b, &dst, 1.f, PickInterpolation(k), nullptr, nullptr);
+        dc->DrawBitmap(b, &dst, 1.f, Sharp(k), nullptr, nullptr);
     }
 
     void OnViewChanged() override {
@@ -522,7 +541,8 @@ private:
             self->SetNaturalSize((int)w, (int)h);
             self->statusPlain_ = base;
             self->SetStatusBase(base);
-            self->host.SetContentSize((int)w, (int)h);
+            const double k = self->PixelFit();
+            self->host.SetContentSize(int(w * k), int(h * k));
         });
     }
 
@@ -545,6 +565,19 @@ private:
         if (((ext == L"png" || ext == L"apng") && IsAnimatedPng(file_.path)) || (ext == L"webp" && IsAnimatedWebp(file_.path))) {
             if (StartAnimation(r, nullptr)) return;
         }
+        if (IsSprite(ext)) {
+            auto s = Sprite::Open(file_.path, r.err);
+            r.hr = E_FAIL;
+            if (!s) return;
+            auto self = Self();
+            host.Post([self, s, about = s->About()] { if (!self->Cancelled()) { self->sprite_ = s; self->own_ = about; self->host.InfoChanged(); } });
+            if (s->Frames() > 1 && StartAnimation(r, nullptr, s)) return;
+            std::vector<uint32_t> px;
+            if (!s->Draw(0, px, [this] { return Cancelled(); })) { r.hr = E_ABORT; return; }
+            PostInfo(s->W(), s->H(), true, L"");
+            r.hr = f->CreateBitmapFromMemory(s->W(), s->H(), GUID_WICPixelFormat32bppPBGRA, s->W() * 4, UINT(px.size() * 4), reinterpret_cast<BYTE*>(px.data()), &r.bmp);
+            return;
+        }
         if (ext == L"ani" && StartAnimation(r, nullptr)) return;
         if (ext == L"ani" || ext == L"icns") {
             Icon icon;
@@ -556,7 +589,7 @@ private:
             PostInfo(w, h, true, icon.sizes.size() > 1 ? Format(L" · %zu pictures", icon.sizes.size()) : L"");
             auto self = Self();
             auto sizes = std::make_shared<InfoSection>(InfoSection{L"Pictures in the file", std::move(icon.sizes)});
-            host.Post([self, sizes] { if (!self->Cancelled()) { self->sizes_ = std::move(*sizes); self->host.InfoChanged(); } });
+            host.Post([self, sizes] { if (!self->Cancelled()) { self->own_ = {std::move(*sizes)}; self->host.InfoChanged(); } });
             r.bmp = icon.bmp;
             r.seeThrough = AnyTransparent(r.bmp.Get());
             r.hr = S_OK;
@@ -909,7 +942,7 @@ public:
         // Until the metadata arrives (or for shell-thumbnail previews): what we already know.
         out.push_back({L"Image", {{L"Dimensions", Format(L"%d × %d px", NaturalW(), NaturalH())}, {L"Format", label_}}});
         if (thumbOnly_) out.back().rows.push_back({L"Shown", savedWhat_});
-        if (!sizes_.rows.empty()) out.push_back(sizes_);
+        out.insert(out.end(), own_.begin(), own_.end());
         if (psd_) out.push_back(PsdLayersSection());
     }
 
@@ -978,8 +1011,8 @@ private:
     }
 
     // ---- animation (worker part)
-    bool StartAnimation(Result& r, IWICBitmapDecoder* gif) {
-        auto src = OpenAnimation(host.WIC(), file_.path, file_.ext, gif, boxW_, boxH_);
+    bool StartAnimation(Result& r, IWICBitmapDecoder* gif, const std::shared_ptr<Sprite>& sprite = nullptr) {
+        auto src = sprite ? OpenSprite(host.WIC(), sprite, boxW_, boxH_, [this] { return Cancelled(); }) : OpenAnimation(host.WIC(), file_.path, file_.ext, gif, boxW_, boxH_);
         if (!src) return false;
         auto sh = std::make_shared<AnimShared>();
         sh->outW = src->outW;
@@ -1055,9 +1088,9 @@ private:
         if (!anim_->streaming) {
             std::lock_guard<std::mutex> lk(anim_->mx);
             UINT total = std::max(anim_->total, 1u);
-            UINT next = (animIdx_ + 1) % total;
+            const size_t next = Following(1, total);
             if (next < anim_->frames.size()) {
-                animIdx_ = next;
+                Go(next, 1);
                 delay = anim_->frames[next].delayMs;
                 advanced = true;
             }
@@ -1119,11 +1152,74 @@ private:
             animDirty_ = false;
         }
         double k = DisplayZoom() * NaturalW() / std::max(1u, anim_->outW);
-        dc->DrawBitmap(animBmp_.Get(), &dst, 1.f, PickInterpolation(k), nullptr, nullptr);
+        dc->DrawBitmap(animBmp_.Get(), &dst, 1.f, Sharp(k), nullptr, nullptr);
+    }
+
+    // ---- the order of the frames: all of them, or those of a sprite's tag
+    size_t Following(int dir, size_t total) const {
+        if (order_.empty()) return (animIdx_ + total + size_t(ptrdiff_t(dir))) % total;
+        return order_[(orderAt_ + order_.size() + size_t(ptrdiff_t(dir))) % order_.size()];
+    }
+    void Go(size_t frame, int dir) {
+        animIdx_ = frame;
+        if (!order_.empty()) orderAt_ = (orderAt_ + order_.size() + size_t(ptrdiff_t(dir))) % order_.size();
+    }
+    void StepAnimation(int dir) override {
+        if (!anim_) return;
+        if (!paused_) { paused_ = true; host.StopTimer(); }
+        if (anim_->streaming) {   // frames are made as they are needed and not kept
+            if (dir < 0) { Note(L"This animation is too large to step back"); return; }
+            {
+                std::lock_guard<std::mutex> lk(anim_->mx);
+                if (anim_->queue.empty()) return;
+                curFrame_ = std::move(anim_->queue.front());
+                anim_->queue.pop_front();
+                streamIdx_ = (streamIdx_ + 1) % std::max(anim_->total, 1u);
+            }
+            PumpStream();
+        } else {
+            std::lock_guard<std::mutex> lk(anim_->mx);
+            const size_t next = Following(dir, std::max(anim_->total, 1u));
+            if (next >= anim_->frames.size()) return;   // still being put together
+            Go(next, dir);
+        }
+        animDirty_ = true;
+        UpdateAnimStatus();
+        host.Invalidate();
+    }
+    void PlayTag(int tag) {
+        if (!sprite_ || !anim_ || anim_->streaming) return;
+        order_.clear();
+        orderAt_ = 0;
+        tag_ = tag;
+        if (tag >= 0) {
+            const auto& t = sprite_->Tags()[size_t(tag)];
+            for (size_t i = t.from; i <= t.to; ++i) order_.push_back(i);
+            if (t.way == 1 || t.way == 3) std::reverse(order_.begin(), order_.end());
+            if (t.way >= 2 && order_.size() > 2) for (size_t i = order_.size() - 2; i > 0; --i) order_.push_back(order_[i]);
+        }
+        const size_t first = order_.empty() ? 0 : order_[0];
+        {
+            std::lock_guard<std::mutex> lk(anim_->mx);
+            if (first >= anim_->frames.size()) { order_.clear(); tag_ = -1; Note(L"Still reading the frames"); return; }
+            nextDue_ = NowMs() + anim_->frames[first].delayMs;
+        }
+        animIdx_ = first;
+        animDirty_ = true;
+        paused_ = false;
+        host.StartTimer(1);
+        UpdateAnimStatus();
+        host.Invalidate();
+    }
+    UINT FrameMs() {
+        std::lock_guard<std::mutex> lk(anim_->mx);
+        return anim_->streaming ? curFrame_.delayMs : animIdx_ < anim_->frames.size() ? anim_->frames[animIdx_].delayMs : 0;
     }
 
     void UpdateAnimStatus() {
-        SetStatusBase(paused_ ? statusPlain_ + L" · paused" : statusPlain_);
+        std::wstring s = statusPlain_;
+        if (tag_ >= 0 && sprite_) s += L" · " + (sprite_->Tags()[size_t(tag_)].name.empty() ? L"tag" : sprite_->Tags()[size_t(tag_)].name);
+        SetStatusBase(paused_ ? s + Format(L" · paused · %u ms frame", FrameMs()) : s);
         RefreshPill();
     }
 
@@ -1131,7 +1227,11 @@ private:
     UINT frameIdx_ = 0;                  // frame shown (biggest icon image); written by the worker before posting
     std::vector<InfoSection> info_;      // info panel, filled by RequestInfo
     bool infoReq_ = false;
-    InfoSection sizes_;                  // the pictures in a Mac icon
+    std::vector<InfoSection> own_;       // what the file says about itself: the pictures in a Mac icon, a sprite's layers
+    std::shared_ptr<Sprite> sprite_;     // UI thread: tags and times
+    int tag_ = -1;                       // the part being played, -1 = all
+    std::vector<size_t> order_;          // ... its frames in order
+    size_t orderAt_ = 0;
     InfoSection hist_;                   // 2.2 advanced histogram (lazy)
     bool histReq_ = false;
     std::wstring label_, statusPlain_;
@@ -1212,6 +1312,19 @@ HRESULT DecodeComparisonStill(const std::wstring& path, UINT boxW, UINT boxH,
 bool PictureThumb(IWICImagingFactory* f, const std::wstring& path, const std::wstring& ext, int px,
                   const std::function<bool()>& cancelled, thumbs::Pixels& out) {
     auto stop = [&] { return cancelled && cancelled(); };
+    if (ext == L"aseprite" || ext == L"ase") {   // enlarged in whole steps, so its pixels stay sharp
+        std::wstring err;
+        std::vector<uint32_t> s, d;
+        auto sprite = Sprite::Open(path, err);
+        const wchar_t* frame = _wgetenv(L"PLUTO_TEST_FRAME");   // tests compare each frame with a known export
+        if (!sprite || !sprite->Draw(frame ? UINT(_wtoi(frame)) : 0, s, stop)) return false;
+        const UINT w = sprite->W(), h = sprite->H(), k = std::max(1u, UINT(px) / std::max(w, h));
+        d.resize(size_t(w) * k * h * k);
+        for (size_t y = 0; y < size_t(h) * k; ++y) for (size_t x = 0; x < size_t(w) * k; ++x) d[y * w * k + x] = s[y / k * w + x / k];
+        ComPtr<IWICBitmap> b;
+        return SUCCEEDED(f->CreateBitmapFromMemory(w * k, h * k, GUID_WICPixelFormat32bppPBGRA, w * k * 4, UINT(d.size() * 4), reinterpret_cast<BYTE*>(d.data()), &b)) &&
+               thumbs::FromBitmap(b.Get(), px, f, out);
+    }
     if (ext == L"icns" || ext == L"ani") {
         Icon icon;
         return (ext == L"ani" ? ReadAniIcon(f, path, icon) : ReadIcns(f, path, UINT(px), icon)) && thumbs::FromBitmap(icon.bmp.Get(), px, f, out);
@@ -1308,6 +1421,9 @@ void RegisterImagePreviewers() {
                   L"ods odp odg vsdx vsd ppt pps doc xls",
                   L"The first page as LibreOffice, Visio, PowerPoint, Word or Excel saved it inside the document. Old Office files have one only when it was asked for while saving."});
 #endif
+    AddPreviewer({L"image.sprite", kPrioSpecific, [](const FileInfo& f) { return !f.isDir && (f.ext == L"aseprite" || f.ext == L"ase"); }, &img::CreateStillPreviewer, L"Images", L"aseprite ase",
+                  L"Aseprite sprites with their layers, groups, blend modes, tile maps and linked frames, played with the time of every frame. Small ones start enlarged and their pixels stay sharp. "
+                  L"Pause and step through the frames, or play one tag from the menu. Reference layers and slices aren't drawn. An .ase file that is a colour palette opens as one."});
     AddPreviewer({L"image.svg", kPrioSpecific, &img::MatchSvg, &img::CreateSvgPreviewer, L"Images", L"svg svgz",
                   L"SVG drawings, sharp at every zoom level. Simple ones are drawn by Direct2D, those with text, style sheets, filters, masks or "
                   L"patterns by resvg, with this PC's fonts. Nothing is loaded from the internet or from other files, scripts and animations don't "

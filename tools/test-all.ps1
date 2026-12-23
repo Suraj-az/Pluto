@@ -73,6 +73,7 @@ $suites = @(
     @('models',              'py', @('tools\test-models.py', $exe, "$out\models")),
     @('layers',              'py', @('tools\test-layers.py', $exe, "$out\layers")),
     @('range',               'py', @('tools\test-range.py', $exe, "$out\range")),
+    @('sprites',             'py', @('tools\test-sprites.py', $exe, "$out\sprites")),
     @('palettes',            'py', @('tools\test-palettes.py', $exe, "$out\palettes")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),
     @('live-refresh',        'py', @('tools\test-live-refresh.py', $exe, "$out\live")),

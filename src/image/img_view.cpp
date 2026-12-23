@@ -30,7 +30,7 @@ constexpr double kSteps[] = {0.02, 0.05, 0.1, 0.125, 1.0 / 6, 0.25, 1.0 / 3, 0.5
                              3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0};
 
 enum : UINT {
-    kMiCopy = 1, kMiZoomIn, kMiZoomOut, kMiFit, kMiActual, kMiRotL, kMiRotR, kMiPlay, kMiText, kMiCopySel, kMiCopyAll, kMiPick,
+    kMiCopy = 1, kMiZoomIn, kMiZoomOut, kMiFit, kMiActual, kMiRotL, kMiRotR, kMiPlay, kMiText, kMiCopySel, kMiCopyAll, kMiPick, kMiNextFrame, kMiPrevFrame,
     kMiBack,   // + BackKind, up to kMiBack + 4
 };
 
@@ -123,7 +123,8 @@ double ZoomView::FitZoom() const {
     ViewSizeDip(w, h);
     double s = host.Scale();
     // Never enlarge in fit mode: small images stay at 100%, centered.
-    return std::min({1.0, w * s / RotW(), h * s / RotH()});
+    const double most = PixelFit(), k = std::min({most, w * s / RotW(), h * s / RotH()});
+    return most > 1 && k > 1 ? std::floor(k) : k;
 }
 
 std::vector<double> ZoomView::SaveView() {
@@ -382,9 +383,9 @@ void ZoomView::ZoomAt(D2D1_POINT_2F pt, double z, double animMs) {
     vw_ = vw; vh_ = vh;
     double s = host.Scale(), fz = FitZoom();
     if (fit_) { zoom_ = fz; cx_ = RotW() / 2; cy_ = RotH() / 2; }
-    z = std::clamp(z, fz, std::max(kMaxZoom, fz));
+    z = std::clamp(z, std::min(1.0, fz), std::max(kMaxZoom, fz));
     if (std::abs(z - 1.0) < 0.03) z = 1.0;   // wheel steps snap onto 100%
-    if (z <= fz * 1.0001) { if (!fit_) SetFit(animMs); return; }
+    if (fz > 1 ? std::abs(z - fz) < 1e-3 * fz : z <= fz * 1.0001) { if (!fit_) SetFit(animMs); return; }
     if (!fit_ && std::abs(z - zoom_) < 1e-9) return;
     StartAnim(animMs);
     double kdOld = zoom_ / s;
@@ -406,9 +407,10 @@ void ZoomView::StepZoom(int dir) {
         next = kMaxZoom;
         for (double st : kSteps) if (st > z * 1.01) { next = st; break; }
     } else {
-        next = fz;
+        const double least = std::min(1.0, fz);
+        next = least;
         for (double st : kSteps) if (st < z / 1.01) next = st;
-        next = std::max(next, fz);
+        next = std::max(next, least);
     }
     ZoomAt(ViewCenter(), next, kAnimStepMs);
 }
@@ -416,7 +418,7 @@ void ZoomView::StepZoom(int dir) {
 void ZoomView::ToggleFitActual(D2D1_POINT_2F pt) {
     dragging_ = false;
     double fz = FitZoom();
-    if (fit_) ZoomAt(pt, fz >= 0.999 ? 2.0 : 1.0, kAnimToggleMs);   // already 100% in fit: go to 200%
+    if (fit_) ZoomAt(pt, fz >= 0.999 ? fz * 2.0 : 1.0, kAnimToggleMs);   // already 100% in fit: go to 200%
     else SetFit(kAnimToggleMs);
 }
 
@@ -478,6 +480,8 @@ bool ZoomView::OnKey(UINT vk, bool ctrl, bool shift) {
     if (keys::Is(L"image.rotate_left", vk, ctrl, shift)) { Rotate(false); return true; }
     if (keys::Is(L"image.rotate_right", vk, ctrl, shift)) { Rotate(true); return true; }
     if (HasAnimation() && keys::Is(L"image.play_pause", vk, ctrl, shift)) { ToggleAnimation(); RefreshPill(); return true; }
+    if (HasAnimation() && keys::Is(L"image.next_frame", vk, ctrl, shift)) { StepAnimation(1); RefreshPill(); return true; }
+    if (HasAnimation() && keys::Is(L"image.prev_frame", vk, ctrl, shift)) { StepAnimation(-1); RefreshPill(); return true; }
     return false;
 }
 
@@ -933,6 +937,8 @@ void ZoomView::BuildMenu(Menu& m) {
     if (HasAnimation()) {
         m.Separator();
         m.Add(kMiPlay, AnimationPaused() ? L"Play animation" : L"Pause animation", keys::First(L"image.play_pause"));
+        m.Add(kMiNextFrame, L"Next frame", keys::First(L"image.next_frame"));
+        m.Add(kMiPrevFrame, L"Previous frame", keys::First(L"image.prev_frame"));
     }
     AddMenuItems(m);
 }
@@ -957,6 +963,7 @@ void ZoomView::OnMenu(UINT id) {
     case kMiRotL: Rotate(false); return;
     case kMiRotR: Rotate(true); return;
     case kMiPlay: if (HasAnimation()) { ToggleAnimation(); RefreshPill(); } return;
+    case kMiNextFrame: case kMiPrevFrame: if (HasAnimation()) { StepAnimation(id == kMiNextFrame ? 1 : -1); RefreshPill(); } return;
     }
     if (id >= kMenuSubBase) OnSubMenu(id);
 }

@@ -85,6 +85,9 @@ protected:
     virtual bool HasAnimation() const { return false; }
     virtual bool AnimationPaused() const { return false; }
     virtual void ToggleAnimation() {}
+    virtual void StepAnimation(int dir) { (void)dir; }   // one frame, paused
+    // Pixel art: how far "fit" may enlarge a small picture, in whole steps. 1 = never.
+    virtual double PixelFit() const { return 1.0; }
     virtual void AnimationPosition(UINT& index, UINT& total) const { index = 0; total = 0; }
     // Clipboard / extra menu items.
     virtual void CopyImage() {}
@@ -261,6 +264,8 @@ bool IsAnimatedPng(const std::wstring& path);
 bool IsAnimatedWebp(const std::wstring& path);
 // gifDecoder: an already open WIC decoder for GIFs (null for APNG/WebP, which are parsed here).
 // Returns null if the file isn't animated (fewer than 2 frames) or can't be parsed.
+class Sprite;
+std::unique_ptr<AnimSource> OpenSprite(IWICImagingFactory* f, std::shared_ptr<Sprite> s, UINT boxW, UINT boxH, std::function<bool()> stop);
 std::unique_ptr<AnimSource> OpenAnimation(IWICImagingFactory* f, const std::wstring& path, const std::wstring& ext,
                                           IWICBitmapDecoder* gifDecoder, UINT boxW, UINT boxH);
 

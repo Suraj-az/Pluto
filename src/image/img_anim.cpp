@@ -2,6 +2,7 @@
 // GIF frames come from the WIC GIF decoder (+ its metadata). APNG and animated WebP are parsed
 // here: each frame is re-wrapped as a standalone PNG / WebP in memory and decoded by WIC, so we
 // only depend on the stock still-image codecs.
+#include "image/img_ase.h"
 #include "image/img_common.h"
 #include <algorithm>
 #include <cstring>
@@ -483,6 +484,19 @@ private:
     std::vector<std::pair<uint32_t, UINT>> steps_;     // icon, ms
 };
 
+// ---- Aseprite sprites: every frame comes finished
+class SpriteProvider final : public FrameProvider {
+public:
+    SpriteProvider(std::shared_ptr<Sprite> s, std::function<bool()> stop) : s_(std::move(s)), stop_(std::move(stop)) { canvasW = s_->W(); canvasH = s_->H(); count = s_->Frames(); }
+    HRESULT Get(UINT i, RawFrame& r) override {
+        r.w = canvasW; r.h = canvasH; r.delayMs = std::max(1u, s_->Delay(i)); r.blend = false;
+        return s_->Draw(i, r.px, stop_) ? S_OK : E_ABORT;
+    }
+private:
+    std::shared_ptr<Sprite> s_;
+    std::function<bool()> stop_;
+};
+
 // ================================================================ composer
 class Composer final : public AnimSource {
 public:
@@ -625,6 +639,10 @@ std::unique_ptr<AnimSource> OpenAnimation(IWICImagingFactory* f, const std::wstr
         boxW = w; boxH = h;
     }
     return std::make_unique<Composer>(f, std::move(p), boxW, boxH);
+}
+
+std::unique_ptr<AnimSource> OpenSprite(IWICImagingFactory* f, std::shared_ptr<Sprite> s, UINT boxW, UINT boxH, std::function<bool()> stop) {
+    return std::make_unique<Composer>(f, std::make_unique<SpriteProvider>(std::move(s), std::move(stop)), std::clamp(boxW, 1u, 4096u), std::clamp(boxH, 1u, 4096u));
 }
 
 } // namespace glimpse::img

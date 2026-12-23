@@ -296,6 +296,25 @@ def ani(pics, order=(0, 1, 0, 2), rates=(6, 12, 6, 30)):
     body += ck(b"LIST", b"fram" + b"".join(ck(b"icon", ico(p)) for p in pics)); return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
+def ase(size, frames, layers=(("Pixels", 1, 0, 255, 0),), depth=32, colours=(), tags=(), clear=0, ratio=(1, 1), extra=b""):
+    """An Aseprite sprite. frames: [(ms, [(layer, x, y, opacity, z, picture or frame number)])]; a picture is (w, h, bytes). layers: (name, flags, mode, opacity, level)."""
+    ck = lambda t, b: struct.pack("<IH", 6 + len(b), t) + b
+    s = lambda t: struct.pack("<H", len(t.encode())) + t.encode()
+    out = b""
+    for i, (ms, cels) in enumerate(frames):
+        c = []
+        if not i:
+            if colours: c.append(ck(0x2019, struct.pack("<III", len(colours), 0, len(colours) - 1) + bytes(8) + b"".join(struct.pack("<H4B", 0, *x) for x in colours)))
+            c += [ck(0x2004, struct.pack("<HHHHHHB3x", f, 0, lv, 0, 0, mode, op) + s(n)) for n, f, mode, op, lv in layers]
+            if tags: c.append(ck(0x2018, struct.pack("<H8x", len(tags)) + b"".join(struct.pack("<HHBH6x4x", a, b, w, 0)[:17] + s(n) for n, a, b, w in tags)))
+            if extra: c.append(extra)
+        for lay, x, y, op, z, pic in cels:
+            c.append(ck(0x2005, struct.pack("<HhhBHh5x", lay, x, y, op, 1 if isinstance(pic, int) else 2, z) + (struct.pack("<H", pic) if isinstance(pic, int) else struct.pack("<HH", *pic[:2]) + zlib.compress(pic[2]))))
+        body = b"".join(c); out += struct.pack("<IHHH2xI", 16 + len(body), 0xF1FA, len(c), ms, len(c)) + body
+    head = struct.pack("<IHHHHHIHIIB3xHBB", 128 + len(out), 0xA5E0, len(frames), *size, depth, 1, 100, 0, 0, clear, len(colours), *ratio)
+    return head.ljust(128, b"\0") + out
+
+
 def emf(im):
     """An enhanced metafile that only copies a bitmap, 160 x 100 mm."""
     w, h = im.size; d = dib(im); head, bits = d[:40], d[40:]

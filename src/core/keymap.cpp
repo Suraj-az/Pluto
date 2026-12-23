@@ -69,6 +69,8 @@ const std::vector<Action> kActions = {
     {L"image.rotate_right", L"Images", L"Rotate right",              L"R"},
     {L"image.rotate_left",  L"Images", L"Rotate left",               L"Shift+R"},
     {L"image.play_pause",   L"Images", L"Play / pause animation",    L"K"},
+    {L"image.prev_frame",   L"Images", L"Previous frame of an animation", L"Comma"},
+    {L"image.next_frame",   L"Images", L"Next frame of an animation", L"Period"},
     {L"image.copy",         L"Images", L"Copy the image / selected text", L"Ctrl+C"},
     {L"image.text",         L"Images", L"Select text in the image",  L"T"},
     {L"image.pick",         L"Images", L"Pick a colour (click copies it)", L"C"},
