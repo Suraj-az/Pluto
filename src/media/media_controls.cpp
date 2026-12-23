@@ -219,6 +219,10 @@ void MediaPreviewer::CreateOverlays() {
         zoomPill_ = host.CreateOverlay();
         zoomPill_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderZoomPill(rt, sz); };
         zoomPill_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w) { return ZoomPillMouse(m, p, w); };
+        zoomPill_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+            c = {{&pill_w_.minus, L"Zoom out"}, {&pill_w_.pct, Format(L"Zoom %d%%, fit or actual size", (int)std::lround(ZoomPercent()))},
+                 {&pill_w_.plus, L"Zoom in"}, {&pill_w_.fit, L"Fit to window"}};
+        };
         zoomPill_->Place(ui::Anchor::BottomRight, kZoomW, kZoomH, 10);
         zoomPill_->Poke();
         return;
@@ -226,6 +230,14 @@ void MediaPreviewer::CreateOverlays() {
     bar_ = host.CreateOverlay();
     bar_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderBar(rt, sz); };
     bar_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w) { return BarMouse(m, p, w); };
+    bar_->onControls = [this](std::vector<ui::Overlay::Control>& c) {   // play, sound, position and volume are below
+        auto& b = bar_w_;
+        const auto& ps = Engine::Get().Play();
+        b.loop.toggled = ps.loop;
+        c = {{&b.time, HasTimecode() ? L"Show source timecode" : L"Show timecode"}, {&b.back, L"Back 10 seconds"}, {&b.fwd, L"Forward 10 seconds"},
+             {&b.speed, Format(L"Playback speed, %g times", ps.speed)}, {&b.loop, L"Loop", true},
+             {&b.full, IsHostFullscreen() ? L"Exit full screen" : L"Full screen"}, {&b.more, L"Audio, subtitles and more"}};
+    };
     bar_->onAccess = [this] {
         if (accessibleBar_[0]) return;
         constexpr const wchar_t* labels[] = {L"Playback", L"Mute", L"Playback position (%)", L"Volume (%)"};

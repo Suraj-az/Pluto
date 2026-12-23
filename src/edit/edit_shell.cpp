@@ -20,6 +20,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <set>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -426,6 +427,9 @@ struct EditorWindow::Impl {
     bool hasPanel = false, canvasOnly = false;
     // chrome widgets
     ui::Button undoB, redoB, saveAsB, saveB, commandsB;
+    std::wstring saveText, copyText;       // what the two save buttons say
+    int keyAt = 0;                         // the control that has the keyboard (edit_shell_keys.h), 0 = the content
+    bool fromKeys = false;                 // Mouse() was called for a key
     float rnOffset = 0;
     std::vector<Tool> toolList;
     std::vector<ui::Button> toolB;
@@ -607,6 +611,8 @@ bool EditorWindow::Create(const EditorContext& ctx) {
     SetMenuDarkMode(theme_.dark, hwnd_);
     UpdateTitle();
     g_windows.push_back(this);
+    ui::DescribeWindow(hwnd_, {L"Pluto editor", ui::TreeKind::Window, [this](std::vector<ui::Node>& out) { Describe(out); },
+                               [this](int id, ui::NodeAct act, double number, const std::wstring& text) { ActOn(id, act, number, text); }});
     m_->toolList = Tools();
     m_->toolB.assign(m_->toolList.size(), ui::Button{});
     if (maximized) ShowWindow(hwnd_, SW_MAXIMIZE), ShowWindow(hwnd_, SW_HIDE);
@@ -915,6 +921,7 @@ void EditorWindow::Kick() {
 void EditorWindow::Paint() {
     if (!m_->shown) return;
     Draw(nullptr, true);
+    ui::DescriptionChanged(hwnd_);
 }
 
 bool EditorWindow::Draw(ID2D1Image* target, bool present) {
@@ -943,6 +950,7 @@ bool EditorWindow::Draw(ID2D1Image* target, bool present) {
         ui::Painter p(dc, theme_, g_dev.dw.Get());
         if (!m_->canvasOnly) DrawChrome(p);
         if (m_->hasPanel) DrawPanel(p);
+        DrawKeyboardFocus(p);
         DrawOverlay(p);
     }
     HRESULT hr = dc->EndDraw();
@@ -1015,6 +1023,8 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     const wchar_t* save = EditsInProject() ? L"Save project" : NewCopyOnly() ? L"Save a copy…" :
         HasDrafts() ? L"Save" : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes" :
         copies ? L"Choose output…" : L"Replace original";
+    m_->saveText = save;
+    m_->copyText = copy;
     wchar_t glyph = EditsInProject() ? ui::Icon::Save : separate && HasDrafts() ? ui::Icon::ChevronDown : 0;
     float right = m_->cmd.right - S4;
     float sw = p.TextButtonWidth(save, glyph), cw = separate ? p.TextButtonWidth(copy) : 0;
@@ -1732,6 +1742,7 @@ void EditorWindow::Note(const std::wstring& text, bool error) {
     m_->noteError = error;
     if (hwnd_) SetTimer(hwnd_, kTimerNote, error ? 9000 : 4500, nullptr);
     TLog((error ? L"error: " : L"note: ") + text);
+    ui::Announce(hwnd_, text);
     Invalidate();
 }
 void EditorWindow::SetHint(const std::wstring& text) {
@@ -2379,6 +2390,7 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
     };
     bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
     bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP;
+    if (down && !m_->fromKeys) m_->keyAt = 0;
     if (msg == WM_LBUTTONUP) m_->ReleaseStatus();
     // ---- modal job overlay: only Cancel works
     if (job_ && m_->jobFlags != JobFlags::Quiet) {
@@ -2429,7 +2441,7 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
                 for (size_t k = 0; k < it->nums.size() && k < it->sub.size(); ++k)
                     if (it->nums[k].label == m_->focusLabel && ui::InRect(it->sub[k], pt)) inField = true;
         }
-        if (!inField) Key(VK_RETURN, false, false);
+        if (!inField) LeaveField();
     }
     // ---- hover / tooltips
     std::wstring tip;
@@ -2694,6 +2706,7 @@ bool EditorWindow::Key(UINT vk, bool ctrl, bool shift, bool scriptedHistory) {
         return true;
     }
     if (m_->renaming) return RenameKey(vk, ctrl, shift);
+    if (ControlKey(vk, ctrl, shift)) { Invalidate(); return true; }
     if (auto action = InspectorAction(); action && keys::Is(action, vk, ctrl, shift)) {
         if (!keys::IsRepeat()) ToggleInspector();
         return true;
@@ -2793,6 +2806,8 @@ bool EditorWindow::Key(UINT vk, bool ctrl, bool shift, bool scriptedHistory) {
         if (t.action && keys::Is(t.action, vk, ctrl, shift)) { SetTool(t.id); return true; }
     return false;
 }
+
+#include "edit/edit_shell_keys.h"
 
 // ================================================================================ window procedure
 LRESULT CALLBACK EditorWindow::WndProcStatic(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -2951,6 +2966,7 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
             }
             return 0;
         }
+        if (m_->keyAt) return 0;   // the key belonged to a button
         if (ch >= 32 || ch == L'\r' || ch == L'\t') { try { if (OnChar(ch)) Invalidate(); } catch (...) {} }
         return 0;
     }
@@ -3576,6 +3592,66 @@ public:
             Write(Format(L"snap %s: %s (%.1f ms)", ok ? L"ok" : L"FAILED", p.c_str(), NowMs() - ts));
             if (!ok) ++fails;
             return 30;
+        }
+        if (cmd == L"describe") {   // what a screen reader gets, checked
+            std::vector<std::wstring> wrong;
+            const auto lines = ui::DescriptionLines(w->hwnd_, wrong);
+            if (arg == L"all") for (auto& line : lines) TLog(L"  item: " + line);
+            for (auto& line : wrong) TLog(L"  FAIL description: " + line);
+            fails += (int)wrong.size() + lines.empty();
+            TLog(Format(L"describe: %zu items, %zu wrong", lines.size(), wrong.size()));
+            return 20;
+        }
+        if (cmd == L"walk") {   // Tab reaches every control, and looking at them changes nothing
+            if (arg == L"tools") {   // every tool with its own properties
+                std::vector<std::wstring> more;
+                for (auto& t : w->m_->toolList) for (const std::wstring& s : {L"tool:" + t.label, std::wstring(L"waitjob"), std::wstring(L"describe"), std::wstring(L"walk")}) more.push_back(s);
+                steps.insert(steps.begin() + idx, more.begin(), more.end());
+                return 0;
+            }
+            const auto alive = w->m_->alive;
+            const bool dirty = w->Dirty();
+            auto now = [&] {
+                std::vector<ui::Node> all;
+                w->Describe(all);
+                all.erase(std::remove_if(all.begin(), all.end(), [](const ui::Node& n) { return !Reachable(n) || n.id == kIdContent; }), all.end());
+                return all;
+            };
+            auto all = now();
+            std::set<int> seen;
+            std::wstring wrong;
+            if (!all.empty()) {
+                w->KeyboardAt(all.front().id);
+                for (size_t i = 0; i < all.size() + 8 && *alive; ++i) {
+                    const int at = w->m_->keyAt;
+                    if (at) {
+                        if (!seen.insert(at).second) break;
+                        int marked = 0;
+                        for (auto& n : now()) if (n.focused) { marked = n.id; if (n.hidden) wrong += L" not in view: " + n.name + L";"; }
+                        if (marked != at) wrong += Format(L" focus on %d instead of %d;", marked, at);
+                        w->Key(VK_TAB, false, false);
+                    } else for (auto& n : now()) if (n.id > kIdContent && !seen.count(n.id)) { w->KeyboardAt(n.id); break; }   // past the content
+                    if (!w->m_->keyAt && !at) break;
+                    Pump(w);
+                }
+                for (auto& n : now()) if (!seen.count(n.id)) wrong += L" never reached: " + n.name + L";";
+                if (w->m_->keyAt) w->Key(VK_ESCAPE, false, false);
+                if (w->m_->keyAt) wrong += L" Esc keeps the control;";
+            }
+            if (w->Dirty() != dirty) wrong += L" the walk changed the file;";
+            fails += !wrong.empty();
+            TLog(Format(L"walk: %zu of %zu controls", seen.size(), all.size()) + (wrong.empty() ? L"" : L" FAIL" + wrong));
+            return 40;
+        }
+        if (cmd == L"control") {   // control=Name: that one has the keyboard; empty: the content
+            std::vector<ui::Node> all;
+            w->Describe(all);
+            std::wstring now;
+            for (auto& n : all) if (n.focused) now = n.id == kIdContent ? L"" : n.name;
+            const bool ok = arg.empty() ? now.empty() : now == arg || (arg.ends_with(L"*") && now.starts_with(arg.substr(0, arg.size() - 1)));
+            TLog(L"control: \"" + now + (ok ? L"\"" : L"\" FAIL, expected \"" + arg + L"\""));
+            fails += !ok;
+            return 20;
         }
         if (cmd == L"expect") {
             bool pass = true;

@@ -47,6 +47,7 @@ public:
     }
     size_t Count() { if (!filtered_) SetFilter(L""); return shown_.size(); }
     bool HasQuery() const { return !query_.empty(); }
+    bool Shows(const ChangelogEntry& e) const { return Matches(e, query_); }
     // Badges. An empty or unknown version marks nothing; the installed one wins when both name the same entry.
     void SetVersions(const std::wstring& installed, const std::wstring& target) {
         if (installed == installed_ && target == targetVer_) return;

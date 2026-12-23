@@ -15,6 +15,7 @@
 #include "registry.h"
 #include "thumb_reg.h"
 #include "ui/overlay.h"
+#include "ui/ui_tree.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -259,11 +260,23 @@ bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
                             WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN | WS_SYSMENU | WS_MAXIMIZEBOX | WS_MINIMIZEBOX,
                             CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700, nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
-    title_ = CreateWindowExW(0, L"PlutoTitle", nullptr, WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, hwnd_, nullptr, inst, this);
+    title_ = CreateWindowExW(0, L"PlutoTitle", L"Title bar", WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, hwnd_, nullptr, inst, this);
     canvas_ = CreateWindowExW(0, L"PlutoCanvas", nullptr, WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, hwnd_, nullptr, inst, this);
     content_ = CreateWindowExW(0, L"PlutoContent", nullptr, WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, hwnd_, nullptr, inst, this);
     info_ = CreateWindowExW(0, L"PlutoInfo", nullptr, WS_CHILD | (infoOpen_ ? WS_VISIBLE : 0), 0, 0, 10, 10, hwnd_, nullptr, inst, this);
 
+    ui::DescribeWindow(info_, {L"File details", ui::TreeKind::Window, [this](std::vector<ui::Node>& out) { DescribeInfo(out); },
+                               [this](int id, ui::NodeAct act, double, const std::wstring&) {
+                                   if (id < 1 || id > (int)infoHits_.size()) return;
+                                   if (act == ui::NodeAct::Focus) { SetFocus(info_); InfoFocusRow(id - 1); }
+                                   else if (act == ui::NodeAct::Press) InfoRowClicked(id - 1);
+                               }});
+    ui::DescribeWindow(canvas_, {L"Preview", ui::TreeKind::Window, [this](std::vector<ui::Node>& out) { DescribeCanvas(out); },
+                                 [this](int id, ui::NodeAct act, double, const std::wstring&) {
+                                     if (!gridMode_ || id < 100) return;
+                                     GridSelect(id - 100);
+                                     if (act == ui::NodeAct::Press) OpenFromGrid(gridSel_);
+                                 }});
     scale_ = GetDpiForWindow(hwnd_) / 96.f;
     if (float t = TestScale(); t > 0) scale_ = t;
     CreateTextFormats();
@@ -1220,6 +1233,7 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
         if (at > 0) { try { p->GoToPlace(at); } catch (...) {} }
     }
     ReloadDone();
+    ui::Announce(hwnd_, status_.empty() ? DisplayName() : DisplayName() + L", " + status_);
     if (onReady) onReady();
     // Do not enumerate shell handlers or load all their icons for files
     // skipped during navigation. The dropdown also starts this on demand.
@@ -1480,23 +1494,34 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     }
     if (a == L"quick.search") return SearchQuickActions();
     if (a == L"view.focus_controls") {
+        // The title buttons, the buttons in the content, each floating bar, the info panel, then the content again.
         EnsureTitleControls();
-        if (IsChild(title_, GetFocus())) {
-            HWND first = GetNextDlgTabItem(canvas_, nullptr, FALSE);
-            if (first && IsChild(canvas_, first) && IsWindowVisible(first) && IsWindowEnabled(first)) SetFocus(first);
-            else {
-                for (const auto& item : overlays_) if (auto overlay = item.lock(); overlay && overlay->FocusControls()) return true;
-                SetFocus(hwnd_);
-            }
-        } else {
-            for (int button : {1, 5, 4}) {
-                if (titleControls_[button] && IsWindowVisible(titleControls_[button])) {
-                    SetFocus(titleControls_[button]);
-                    return true;
+        const HWND now = GetFocus();
+        std::vector<std::shared_ptr<ui::Overlay>> bars;
+        for (const auto& item : overlays_) if (auto o = item.lock()) bars.push_back(std::move(o));
+        const int info = 3 + (int)bars.size();
+        int area = IsChild(title_, now) ? 1 : IsChild(canvas_, now) ? 2 : now == info_ ? info : 0;
+        for (size_t i = 0; i < bars.size(); ++i) if (IsChild(bars[i]->Hwnd(), now)) area = 3 + int(i);
+        const bool back = GetKeyState(VK_SHIFT) < 0;
+        const int areas = info + 1;
+        for (int step = 1; step < areas; ++step) {
+            const int to = (area + (back ? areas - step : step)) % areas;
+            if (to == 0) break;
+            if (to == 1) {
+                for (int button : {1, 5, 4}) {
+                    if (titleControls_[button] && IsWindowVisible(titleControls_[button])) {
+                        SetFocus(titleControls_[button]);
+                        return true;
+                    }
                 }
-            }
-            SetFocus(hwnd_);
+            } else if (to == 2) {
+                HWND first = GetNextDlgTabItem(canvas_, nullptr, FALSE);
+                if (first && IsChild(canvas_, first) && IsWindowVisible(first) && IsWindowEnabled(first)) { SetFocus(first); return true; }
+            } else if (to == info) {
+                if (infoOpen_ && IsWindowVisible(info_)) { SetFocus(info_); return true; }
+            } else if (bars[to - 3]->FocusControls()) return true;
         }
+        SetFocus(hwnd_);
         return true;
     }
     if (a == L"view.grid") {
@@ -1549,6 +1574,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
 void PreviewHost::SetStatusNote(const std::wstring& note) {
     note_ = note;
     if (scriptOut) scriptOut(L"note: " + note);
+    ui::Announce(hwnd_, note);
     SetTimer(hwnd_, TIMER_NOTE, 2000, nullptr);
     InvalidateRect(title_, nullptr, FALSE);
 }
@@ -2571,11 +2597,13 @@ LRESULT PreviewHost::OnTitle(UINT m, WPARAM w, LPARAM l) {
         break;
     }
     case WM_KEYDOWN: {
-        if ((w == VK_LEFT || w == VK_RIGHT) && GetKeyState(VK_CONTROL) >= 0) {
+        if (w == VK_ESCAPE) { SetFocus(hwnd_); InvalidateRect(title_, nullptr, FALSE); return 0; }
+        if ((w == VK_LEFT || w == VK_RIGHT || w == VK_TAB) && GetKeyState(VK_CONTROL) >= 0) {
+            const bool on = w == VK_RIGHT || (w == VK_TAB && GetKeyState(VK_SHIFT) >= 0);
             static constexpr int order[] = {6, 5, 1, 7, 4, 8, 2, 3};
             for (int i = 0; i < 8; ++i) if (titleControls_[order[i]] == GetFocus()) {
                 for (int n = 1; n < 8; ++n) {
-                    int id = order[(i + (w == VK_RIGHT ? n : 8 - n)) % 8];
+                    int id = order[(i + (on ? n : 8 - n)) % 8];
                     if (!IsRectEmpty(&btnRect_[id]) && titleControls_[id]) { SetFocus(titleControls_[id]); break; }
                 }
                 break;

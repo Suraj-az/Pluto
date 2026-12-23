@@ -1,6 +1,7 @@
 // Pluto - shared dialog. See dialog.h.
 #include "dialog.h"
 #include "ui.h"
+#include "ui_tree.h"
 #include "core/config.h"
 #include "core/util.h"
 #include <dwmapi.h>
@@ -341,6 +342,28 @@ struct Dlg {
         if (flipped) { /* state already toggled by Track */ }
         if (clicked >= 0) Press(clicked);
     }
+    // What a screen reader reads: the question, the file, the check box and the buttons.
+    void Describe(std::vector<Node>& out) {
+        auto add = [&](int id, NodeRole role, const std::wstring& name, const D2D1_RECT_F& r) -> Node& {
+            out.push_back({});
+            Node& n = out.back();
+            n.id = id; n.role = role; n.name = name; n.rect = NodeRect(r, scale);
+            return n;
+        };
+        add(1, NodeRole::Text, o->title, titleR).heading = 1;
+        if (!o->body.empty()) add(2, NodeRole::Text, o->body, bodyR);
+        if (!o->fileName.empty()) add(3, NodeRole::Text, o->fileName, fileR);
+        if (HasCheck()) {
+            Node& n = add(9, NodeRole::Toggle, o->check, chk.rect);
+            n.on = chk.checked;
+            n.focused = focus == N();
+        }
+        for (int i = 0; i < N(); ++i) {
+            Node& n = add(10 + i, NodeRole::Button, label[i], btn[i].rect);
+            n.focused = focus == i;
+            if (mnPos[i] >= 0) n.keys = std::wstring(L"Alt+") + (wchar_t)towupper(label[i][mnPos[i]]);
+        }
+    }
     LRESULT Proc(UINT msg, WPARAM w, LPARAM l);
 };
 
@@ -527,12 +550,22 @@ int ShowDialog(DialogOptions& o) {
         DwmExtendFrameIntoClientArea(d.hwnd, &mg);
     }
     d.shownAt = NowMs();
+    DescribeWindow(d.hwnd, {o.title, TreeKind::Dialog, [&d](std::vector<Node>& out) { d.Describe(out); },
+                            [&d](int id, NodeAct act, double, const std::wstring&) {
+                                const int at = id == 9 ? d.N() : id - 10;
+                                if (at < 0 || at >= d.Focusable()) return;
+                                d.focus = at;
+                                d.showFocus = true;
+                                if (act == NodeAct::Press) d.Activate();
+                                d.Invalidate();
+                            }});
 
     const bool disableOwner = owner && IsWindowEnabled(owner);
     if (disableOwner) EnableWindow(owner, FALSE);
     ShowWindow(d.hwnd, SW_SHOW);
     SetForegroundWindow(d.hwnd);
     SetFocus(d.hwnd);
+    DescriptionChanged(d.hwnd);
     d.Tick();   // runs the intro (timer only while it moves)
     UINT beep = o.icon == DialogIcon::Error ? MB_ICONERROR : o.icon == DialogIcon::Warning ? MB_ICONWARNING : o.icon == DialogIcon::Info ? MB_ICONINFORMATION : 0xFFFFFFFF;
     if (beep != 0xFFFFFFFF) MessageBeep(beep);

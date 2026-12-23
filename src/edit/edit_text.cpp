@@ -205,6 +205,15 @@ protected:
                       EncName(enc_), keepEndings_ ? layout_->Name() : crlf_ ? L"CRLF" : L"LF");
     }
 
+    std::wstring ContentText() override {
+#ifdef GLIMPSE_WITH_DOCS
+        if (mdMode_) return StatusText();
+#endif
+        if (!loaded_ || cueView_ || draftView_ || jsonPreview_) return StatusText();
+        const std::wstring line = area_.LineText(area_.Caret().line);
+        return line.empty() ? L"blank" : line;
+    }
+
     // Subtitles: the other subtitle format is the second type (Save as converts on the way out).
     bool Subtitles() const { std::wstring e = ToLower(ExtOf(Path())); return e == L"srt" || e == L"vtt"; }
     std::vector<SaveFormat> SaveFormats() override {

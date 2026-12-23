@@ -90,6 +90,7 @@
 #include "core/keymap.h"
 #include "core/util.h"
 #include "ui/ui.h"
+#include "ui/ui_tree.h"
 #include <d2d1_3.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -377,6 +378,8 @@ protected:
     virtual bool OnKeyUp(UINT vk) { (void)vk; return false; }
     virtual bool OnChar(wchar_t ch) { (void)ch; return false; }
     virtual std::wstring StatusText() { return {}; }      // right side of the status bar ("2400 × 1600 · 76%")
+    // What a screen reader says for the canvas: the line or cell at the cursor. Default: the status text.
+    virtual std::wstring ContentText() { return StatusText(); }
     virtual std::vector<SaveFormat> SaveFormats() = 0;
     // Format index used by Save (overwrite) for an extension, -1 = can't write it (Save turns into Save as).
     virtual int FormatForExt(const std::wstring& ext) = 0;
@@ -451,6 +454,15 @@ private:
     void ApplyCaption();
     void Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w);
     bool Key(UINT vk, bool ctrl, bool shift, bool scriptedHistory = false);
+    // Controls from the keyboard and for screen readers (edit_shell_keys.h)
+    void Describe(std::vector<ui::Node>& out);
+    void ActOn(int id, ui::NodeAct act, double number, const std::wstring& text);
+    void ShowInPanel(int id);
+    void KeyboardAt(int id);
+    void PressAt(int id);
+    void LeaveField();                 // what was typed counts; a value only looked at stays exactly as it is
+    bool ControlKey(UINT vk, bool ctrl, bool shift);
+    void DrawKeyboardFocus(ui::Painter& p);
     void Kick();
     void FinishJob();
     void StartSave(const SaveRequest& r, const EditFileRevision& expected);

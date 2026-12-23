@@ -23,7 +23,7 @@ $exe = Join-Path $Out 'setup_window_test.exe'
 $bat = Join-Path $Out 'build.cmd'
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib comctl32.lib windowscodecs.lib cabinet.lib ' +
         'd2d1.lib d3d11.lib dcomp.lib dxguid.lib dwrite.lib dwmapi.lib version.lib'
-$files = ('setup\tools\setup_interaction_test.cpp', 'setup\setup_changelog.cpp', 'setup\setup_engine.cpp', 'setup\setup_confetti.cpp', 'ui\ui.cpp', 'core\util.cpp',
+$files = ('setup\tools\setup_interaction_test.cpp', 'setup\setup_changelog.cpp', 'setup\setup_engine.cpp', 'setup\setup_confetti.cpp', 'ui\ui.cpp', 'ui\ui_tree.cpp', 'core\util.cpp',
           'core\keymap.cpp' | ForEach-Object { "`"$src\$_`"" }) -join ' '
 @(
     '@echo off',

@@ -349,7 +349,7 @@ private:
     bool measuring_ = false, crosshair_ = false;
     std::vector<Vec3> points_;                    // none, one or two
     std::shared_ptr<ui::Overlay> measOv_;
-    ui::Button bMeasure_, bMeasClose_;
+    ui::Button bMeasure_, bMeasClose_, bFullBar_;
     std::wstring PartName(size_t i) const { return pieces_[i].name.empty() ? Format(L"Part %zu", i + 1) : pieces_[i].name; }
     std::wstring PartShort(size_t i) const { std::wstring n = PartName(i); return n.size() > 40 ? n.substr(0, 39) + L"\u2026" : n; }
     bool PartShown(size_t i) const { return hidden_.empty() || !hidden_[i]; }
@@ -426,6 +426,11 @@ private:
     bool RenderLoading(ID2D1RenderTarget* rt, D2D1_SIZE_F sz);
     bool DarkBackground() const;
     std::wstring Tip(ui::Button* b) const;
+    std::wstring Spoken(ui::Button* b) const {   // a screen reader says on or off itself
+        std::wstring t = Tip(b);
+        for (const wchar_t* s : {L": on", L": off"}) if (size_t at = t.find(s); at != t.npos) t.erase(at, wcslen(s));
+        return t;
+    }
 
     FileInfo file_;
     std::shared_ptr<Renderer> r_;
@@ -988,6 +993,9 @@ void ModelPreviewer::ShowFullPanel() {
             if (msg == WM_LBUTTONUP) { ToggleFullScene(); return true; }
             return msg != WM_MOUSELEAVE;
         };
+        fullOv_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+            c = {{&bFullBar_, fullState_ == FullState::Running ? L"Blender is preparing the full scene, cancel" : L"Load the full scene with Blender"}};
+        };
     }
     // Above the missing files panel when both are there.
     float margin = (Bar() && ViewW() < 1500 ? 132.f : ViewW() < 1000 ? 76.f : kPillMargin) + (linkOv_ ? 58.f : 0.f);
@@ -1001,6 +1009,7 @@ bool ModelPreviewer::RenderFullPanel(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     const Theme& th = host.GetTheme();
     ui::Painter p(rt, th, host.DWrite());
     D2D1_RECT_F r = D2D1::RectF(kShL, kShT, sz.width - kShR, sz.height - kShB);
+    bFullBar_.rect = r;
     p.Panel(r, ui::Tok::Radius, 0.95f);
     bool run = fullState_ == FullState::Running, fail = fullState_ == FullState::Failed;
     D2D1_RECT_F ic = D2D1::RectF(r.left + ui::Tok::S3, r.top, r.left + ui::Tok::S3 + 20, r.bottom);
@@ -1201,6 +1210,12 @@ void ModelPreviewer::ShowLinkPanel(bool open) {
         if (!linkOv_) return;
         linkOv_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderLinkPanel(rt, sz); };
         linkOv_->onMouse = [this](UINT msg, D2D1_POINT_2F p, WPARAM wp) { return LinkMouse(msg, p, wp); };
+        linkOv_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+            const int left = int(MissingRefs().size());
+            c = {{linkOpen_ ? nullptr : &bLinkBar_, Format(L"Connect textures, %d missing", left)}, {linkOpen_ ? &bLinkClose_ : nullptr, L"Close"},
+                 {linkOpen_ ? &bLinkFolder_ : nullptr, L"Choose folder"}, {linkOpen_ ? &bLinkFiles_ : nullptr, L"Choose files"}};
+            if (linkOpen_) for (auto& r : rows_) c.push_back({r.b.enabled ? &r.b : nullptr, r.name + L", choose a file"});
+        };
     }
     PlaceLinkPanel();
     if (fullOv_) ShowFullPanel();   // moves up
@@ -2517,6 +2532,10 @@ void ModelPreviewer::EnsurePill() {
     if (!pill_) return;
     pill_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderPill(rt, sz); };
     pill_->onMouse = [this](UINT msg, D2D1_POINT_2F pt, WPARAM wp) { return PillMouse(msg, pt, wp); };
+    pill_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+        for (ui::Button* b : {&bFit_, &bWire_, &bTex_, &bGrid_, &bTurn_, &bMeasure_, &bBones_, &bLink_, &bFull_})
+            c.push_back({b, Spoken(b), b != &bFit_ && b != &bLink_ && b != &bFull_});
+    };
     // Width from the same Row the renderer lays out (MinWidth of the slots + padding + shadow margins).
     D2D1_RECT_F probe = D2D1::RectF(0, 0, 10000, ui::Tok::Btn);
     ui::Row row(probe);
@@ -2652,6 +2671,9 @@ void ModelPreviewer::EnsureTimeline() {
     if (!tl_) return;
     tl_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderTimeline(rt, sz); };
     tl_->onMouse = [this](UINT msg, D2D1_POINT_2F pt, WPARAM wp) { return TimelineMouse(msg, pt, wp); };
+    tl_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+        for (ui::Button* b : {&bPlay_, &bPrev_, &bNext_, &bClip_, &bLoop_}) c.push_back({path_ && b != &bPrev_ && b != &bNext_ ? nullptr : b, Spoken(b), b == &bLoop_});
+    };
     // Sits right above the pill: the pill panel's top edge + one group gap.
     float margin = kPillMargin + kShB + ui::Tok::PillH + ui::Tok::S2 - kShB;
     tl_->Place(ui::Anchor::BottomCenter, 0.f, kTipBand + kShT + ui::Tok::PillH + kShB, margin, 880.f);
@@ -2923,6 +2945,7 @@ void ModelPreviewer::SetMeasuring(bool on, bool byKey) {
     else if ((measOv_ = host.CreateOverlay())) {
         measOv_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderMeasure(rt, sz); };
         measOv_->onMouse = [this](UINT msg, D2D1_POINT_2F pt, WPARAM) { return MeasureMouse(msg, pt); };
+        measOv_->onControls = [this](std::vector<ui::Overlay::Control>& c) { c = {{&bMeasClose_, L"Stop measuring"}}; };
         measOv_->SetAutoHide(false);
         PlaceMeasure();
         measOv_->Keep(true);

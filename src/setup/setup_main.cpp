@@ -36,6 +36,7 @@
 #include "core/util.h"
 #include "core/version.h"
 #include "ui/ui.h"
+#include "ui/ui_tree.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -487,6 +488,56 @@ void Build() {
     for (size_t i = 0; i < g.ctls.size(); ++i) if (g.ctls[i].kind == Kind::Primary) g.focus = int(i);
 }
 
+void EndOpening();
+void OnCommand(const std::wstring& id);
+
+// What a screen reader gets: every text on the page and the controls, in reading order.
+void Describe(std::vector<ui::Node>& out) {
+    auto add = [&](int id, ui::NodeRole role, const std::wstring& name, const D2D1_RECT_F& r) -> ui::Node& {
+        out.push_back({});
+        ui::Node& n = out.back();
+        n.id = id; n.role = role; n.name = name; n.rect = ui::NodeRect(r, g.scale);
+        return n;
+    };
+    const Head hd = Header();
+    const float hy = g.top + g.mark;
+    add(1, ui::NodeRole::Text, hd.title, R(kPad, hy + 6, kW - kPad, hy + 46)).heading = 1;
+    const std::wstring line = hd.to.empty() ? hd.status : hd.from.empty() ? L"Version " + hd.to : L"Version " + hd.from + L" to " + hd.to;
+    if (!line.empty()) add(2, ui::NodeRole::Text, line, R(kPad, hy + 46, kW - kPad, hy + 68));
+    if (!hd.desc.empty()) add(3, ui::NodeRole::Text, hd.desc, R(kPad, hy + 68, kW - kPad, hy + 90));
+    if (g.page == Page::Progress) {
+        ui::Node& n = add(4, ui::NodeRole::Progress, g.status, g.progCard);
+        n.high = 100;
+        n.now = std::round(g.progShown * 100);
+        n.value = std::to_wstring(int(n.now)) + L"%";
+    }
+    if (g.page == Page::Error) add(5, ui::NodeRole::Text, g.error, g.errCard);
+    for (size_t i = 0; i < g.rows.size(); ++i) {
+        const RowSpec& r = g.rows[i];
+        const std::wstring v = r.isDir && r.value.empty() ? g.dir : r.value;
+        add(10 + int(i), ui::NodeRole::Text, v.empty() ? r.label : r.label + L": " + v, R(kCardL, r.top, kCardR, r.top + kRow));
+    }
+    if (!g.note.empty()) add(6, ui::NodeRole::Text, g.note, g.noteRect);
+    for (size_t i = 0; i < g.ctls.size(); ++i) {
+        const Ctl& c = g.ctls[i];
+        std::wstring name = c.text, about;
+        for (auto& r : g.rows) if (r.ctl == int(i)) { if (name.empty()) name = r.label; else about = r.label; }
+        ui::Node& n = add(100 + int(i), c.opt ? ui::NodeRole::Toggle : c.kind == Kind::Link ? ui::NodeRole::Link : ui::NodeRole::Button, name,
+                          c.hit.right > c.hit.left ? c.hit : c.rect);
+        n.on = c.opt && c.opt->on;
+        n.focused = int(i) == g.focus;
+        n.help = about;
+    }
+}
+void ActOn(int id, ui::NodeAct act) {
+    if (id < 100 || id - 100 >= int(g.ctls.size())) return;
+    if (g.openT0 >= 0) EndOpening();
+    g.focus = id - 100;
+    g.showFocus = true;
+    if (act == ui::NodeAct::Press) { const std::wstring what = g.ctls[size_t(id - 100)].id; OnCommand(what); }   // may rebuild the controls or close
+    if (g.hwnd && IsWindow(g.hwnd)) InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
 void Layout() {
     // Centre the whole group. Spend spare space above and below the cards.
     // Four-row moves and validation messages can borrow space from the mark.
@@ -509,7 +560,11 @@ void SetPage(Page p) {
     }
     g.pageShownAt = NowMs();
     g.snapped = false;
-    if (g.hwnd) InvalidateRect(g.hwnd, nullptr, FALSE);
+    if (g.hwnd) {
+        InvalidateRect(g.hwnd, nullptr, FALSE);
+        const Head hd = Header();
+        ui::Announce(g.hwnd, hd.title + (p == Page::Error ? L". " + g.error : hd.desc.empty() ? L"" : L". " + hd.desc));
+    }
 }
 
 // ---------------------------------------------------------------- rendering
@@ -1126,6 +1181,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // Animations are driven by the frame timer, not by invalidating from WM_PAINT: a WM_PAINT that is always
         // pending starves WM_TIMER (the test driver) and would spin the CPU. The timer only runs while something moves.
         bool anim = Render();
+        ui::DescriptionChanged(h);
         if (anim && !g.animTimer) { ui::SetFrameTimer(h, TIMER_ANIM); g.animTimer = true; }   // once per display frame
         else if (!anim && g.animTimer) { ui::KillFrameTimer(h, TIMER_ANIM); g.animTimer = false; }
         return 0;
@@ -1400,8 +1456,15 @@ int RunUiTest(int argc, wchar_t** argv, int at) {
     RenderMain(rt.Get(), icon.Get());
     if (FAILED(rt->EndDraw())) return 1;
     bool ok = WritePng(g.wic.Get(), bmp.Get(), png);
+    std::vector<ui::Node> nodes;
+    std::vector<std::wstring> wrong;
+    Describe(nodes);
+    const auto lines = ui::NodeLines(nodes, {LONG(kW * g.scale), LONG(kH * g.scale)}, wrong);
+    std::wstring said = L" said=" + std::to_wstring(lines.size()) + L" wrong=" + std::to_wstring(wrong.size());
+    for (auto& line : wrong) said += L"\r\nwrong " + line;
+    for (auto& line : lines) said += L"\r\n  " + line;
     writeReport(std::wstring(L"state=") + PageName(p) + L" ctls=" + std::to_wstring(g.ctls.size()) + L" fits=" + (g.bottom <= g.actions ? L"1" : L"0") +
-                L" spare=" + std::to_wstring(int(g.actions - g.bottom)));
+                L" spare=" + std::to_wstring(int(g.actions - g.bottom)) + said);
     return ok ? 0 : 1;
 }
 
@@ -1491,6 +1554,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     g.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Pluto Setup", style, CW_USEDEFAULT, CW_USEDEFAULT, 600, 460, nullptr, nullptr, inst, nullptr);
     if (!g.hwnd) return 1;
+    ui::DescribeWindow(g.hwnd, {L"Pluto Setup", ui::TreeKind::Window, Describe, [](int id, ui::NodeAct act, double, const std::wstring&) { ActOn(id, act); }});
     ApplyFrameTheme();
     SizeWindow(g.hwnd, GetDpiForWindow(g.hwnd), nullptr);
     // Centre on the work area of the monitor with the cursor.

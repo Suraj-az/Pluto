@@ -90,6 +90,7 @@ public:
     void SetText(const std::wstring& lfText);   // resets caret / scroll / groups (not the shell history)
     std::wstring GetText() const;               // '\n' joined
     size_t LineCount() const { return lines_.size(); }
+    std::wstring LineText(int line, size_t most = 4000) const { return line >= 0 && line < (int)lines_.size() ? lines_[line].substr(0, most) : std::wstring(); }
     size_t CharCount() const;
     TPos Caret() const { return caret_; }
     const std::vector<std::wstring>& Lines() const { return lines_; }

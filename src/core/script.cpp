@@ -55,6 +55,7 @@ UINT ParseVk(const std::wstring& s) {
         {L"apps", VK_APPS}, {L"f10", VK_F10}, {L"f11", VK_F11}, {L"backspace", VK_BACK}, {L"delete", VK_DELETE},
     };
     for (auto& n : names) if (_wcsicmp(s.c_str(), n.first) == 0) return n.second;
+    if (s.size() > 1 && towupper(s[0]) == L'F' && _wtoi(s.c_str() + 1) > 0) return VK_F1 + (UINT)_wtoi(s.c_str() + 1) - 1;
     return (UINT)_wtoi(s.c_str());
 }
 } // namespace

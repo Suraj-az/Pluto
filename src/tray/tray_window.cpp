@@ -340,6 +340,8 @@ bool AppWindow::Create() {
     dpi_ = TestScale() > 0 ? UINT(TestScale() * 96) : GetDpiForWindow(hwnd_);
     scale_ = dpi_ / 96.f;
     ApplyCaptionColors();
+    ui::DescribeWindow(hwnd_, {WindowTitle(), ui::TreeKind::Window, [this](std::vector<ui::Node>& out) { Describe(out); },
+                               [this](int id, ui::NodeAct act, double number, const std::wstring& text) { ActOn(id, act, number, text); }});
     nav_ = BuildNav();
     navHover_.assign(nav_.size(), ui::Anim{});
     g_windows.push_back(this);
@@ -1299,6 +1301,7 @@ void AppWindow::Paint() {
     HRESULT hr = PaintTo(rt_.Get());
     if (hr == D2DERR_RECREATE_TARGET) { rt_.Reset(); appIcon_.Reset(); coffee_.Reset(); brush_.Reset(); InvalidateRect(hwnd_, nullptr, FALSE); }
     if (animating_) Kick();
+    ui::DescriptionChanged(hwnd_);
 }
 
 HRESULT AppWindow::PaintTo(ID2D1RenderTarget* target) {
@@ -1426,6 +1429,155 @@ void AppWindow::ScrollTo(float y, bool animate) {
     scrollTarget_ = std::clamp(y, 0.f, MaxScroll());
     if (!animate) scroll_ = scrollTarget_;
     Kick();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// ================================================================ for screen readers (ui/ui_tree.h)
+// Ids: 1.. = pages in the navigation pane; 1000 + 64 * block + part = what the page shows.
+void AppWindow::Describe(std::vector<ui::Node>& out) {
+    using ui::NodeRole;
+    if (std::fabs(ContentWidth() - layoutW_) > 0.5f) Layout();
+    for (int i = 0; i < (int)nav_.size(); ++i) {
+        ui::Node n;
+        n.id = 1 + i;
+        n.role = NodeRole::Choice;
+        n.name = nav_[i].text;
+        n.on = i == page_;
+        n.focused = focus_ < 0 && i == page_;
+        if (nav_[i].dot) n.help = L"Something new";
+        n.rect = ui::NodeRect(NavItemRect(i), scale_);
+        out.push_back(std::move(n));
+    }
+    const float dy = kHeaderH - scroll_, bottom = kHeaderH + ViewHeight();
+    int fidx = 0;
+    for (size_t bi = 0; bi < blocks_.size(); ++bi) {
+        Block& b = *blocks_[bi];
+        const int base = 1000 + int(bi) * 64, focusAt = fidx;
+        fidx += b.FocusCount();
+        auto add = [&](int part, NodeRole role, const std::wstring& name, const D2D1_RECT_F& r, bool header = false) -> ui::Node& {
+            out.push_back({});
+            ui::Node& n = out.back();
+            n.id = base + part;
+            n.role = role;
+            n.name = name;
+            n.enabled = b.enabled || role == NodeRole::Text;
+            n.rect = ui::NodeRect(r, scale_, 0, header ? 0 : dy);
+            n.hidden = !header && (r.bottom + dy <= kHeaderH || r.top + dy >= bottom);
+            return n;
+        };
+        const D2D1_RECT_F whole = b.card.bottom > b.card.top ? b.card : D2D1::RectF(ContentLeft(), b.y, ContentLeft() + ContentWidth(), b.y + b.h);
+        const bool focused = focus_ == focusAt && b.FocusCount() > 0;
+        std::wstring name = b.title;
+        if (!b.status.empty()) name += (name.empty() ? L"" : L", ") + b.status;
+        switch (b.kind) {
+        case Block::Gap: break;
+        case Block::Title: add(0, NodeRole::Text, b.title, {ContentLeft(), 0, ContentLeft() + ContentWidth(), kHeaderH}, true).heading = 1; break;
+        case Block::Section: add(0, NodeRole::Text, b.title, whole).heading = 2; break;
+        case Block::Para: add(0, NodeRole::Text, b.text, whole); break;
+        case Block::TextCard: {
+            std::wstring s = b.badge.empty() ? b.title : b.badge + L". " + b.title;
+            if (!b.text.empty()) s += (s.empty() ? L"" : L". ") + b.text;
+            for (auto& x : b.bullets) s += (s.empty() ? L"" : L"\n") + x;
+            add(0, NodeRole::Text, s, whole);
+            break;
+        }
+        case Block::Chips: {
+            std::wstring s = b.title;
+            for (auto& x : b.chips) s += (s.empty() ? L"" : L", ") + x;
+            add(0, NodeRole::Text, s, whole);
+            break;
+        }
+        case Block::Keys:
+            for (size_t i = 0; i < b.keys.size() && i < 60; ++i) {
+                std::wstring s;
+                for (auto& k : b.keys[i].first) s += (s.empty() ? L"" : L" ") + k;
+                add(int(i), NodeRole::Text, s + L": " + b.keys[i].second, whole);
+            }
+            break;
+        case Block::Hero:
+            add(0, NodeRole::Text, b.title + L". " + b.text, whole);
+            if (b.ctl != Block::None && !b.btns.empty()) add(1, NodeRole::Button, L"Buy me a coffee", b.btns[0].rect).focused = focused;
+            break;
+        case Block::Buttons:
+            for (size_t i = 0; i < b.labels.size() && i < b.btns.size(); ++i) add(int(i), NodeRole::Button, b.labels[i], b.btns[i].rect).focused = focus_ == focusAt + int(i);
+            break;
+        case Block::Search: {
+            ui::Node& n = add(0, NodeRole::Edit, b.title.empty() ? L"Search" : b.title, b.ctlRect);
+            n.value = b.text;
+            n.focused = focused;
+            break;
+        }
+        case Block::Row: {
+            auto one = [&](NodeRole role, const std::wstring& what, const D2D1_RECT_F& r) -> ui::Node& {
+                ui::Node& n = add(0, role, what, r);
+                n.help = b.text;
+                n.focused = focused;
+                return n;
+            };
+            switch (b.ctl) {
+            case Block::None: add(0, NodeRole::Text, b.text.empty() ? name : name + L". " + b.text, whole); break;
+            case Block::Toggle: one(NodeRole::Toggle, name, whole).on = b.toggle.on; break;
+            case Block::Dropdown: one(NodeRole::Combo, name, whole).value = b.sel >= 0 && b.sel < (int)b.options.size() ? b.options[b.sel] : L""; break;
+            case Block::Slider: {
+                ui::Node& n = one(NodeRole::Slider, name, whole);
+                n.low = b.vmin; n.high = b.vmax; n.now = b.value; n.step = b.step;
+                n.value = b.valueText ? b.valueText(b.value) : std::to_wstring(b.value);
+                break;
+            }
+            case Block::Button: one(NodeRole::Button, name + L", " + b.buttonText, whole); break;
+            case Block::Link: one(NodeRole::Button, name, whole); break;
+            case Block::External: one(NodeRole::Link, name, whole); break;
+            case Block::Actions: case Block::Swatches:
+                add(63, NodeRole::Text, b.text.empty() ? name : name + L". " + b.text, whole);
+                for (size_t i = 0; i < b.labels.size() && i < b.btns.size() && i < 62; ++i) {
+                    ui::Node& n = add(int(i), b.ctl == Block::Swatches ? NodeRole::Choice : NodeRole::Button, b.labels[i] + L", " + b.title, b.btns[i].rect);
+                    n.on = b.ctl == Block::Swatches && b.sel == int(i);
+                    n.focused = focus_ == focusAt + int(i);
+                }
+                break;
+            case Block::Shortcut: {
+                std::wstring keys;
+                for (auto& c : b.chips) keys += (keys.empty() ? L"" : L" or ") + c;
+                if (b.capturing) keys = b.captureText;
+                ui::Node& n = one(NodeRole::Button, b.title + L", " + (keys.empty() ? L"no shortcut" : keys), whole);
+                n.help = b.text.empty() ? L"Press to add a shortcut" : b.text;
+                for (size_t i = 0; i < b.parts.size() && i < b.btns.size() && i < 60; ++i) {
+                    const auto [part, index] = b.parts[i];
+                    if (part == Block::PartChipX && index < (int)b.chips.size()) add(int(i) + 1, NodeRole::Button, L"Remove " + b.chips[index] + L" from " + b.title, b.btns[i].rect);
+                    else if (part == Block::PartLabel && index < (int)b.labels.size()) add(int(i) + 1, NodeRole::Button, b.labels[index] + L", " + b.title, b.btns[i].rect);
+                }
+                break;
+            }
+            }
+            break;
+        }
+        }
+    }
+}
+
+void AppWindow::ActOn(int id, ui::NodeAct act, double number, const std::wstring& text) {
+    if (id >= 1 && id <= (int)nav_.size()) {
+        focus_ = -1;
+        if (id - 1 != page_) Select(id - 1);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    const int bi = (id - 1000) / 64, part = (id - 1000) % 64;
+    if (id < 1000 || bi >= (int)blocks_.size()) return;
+    Block& b = *blocks_[bi];
+    int at = 0;
+    for (int i = 0; i < bi; ++i) at += blocks_[i]->FocusCount();
+    if (b.FocusCount()) { focus_ = at + (b.MultiButton() ? std::min(part, b.FocusCount() - 1) : 0); focusVisible_ = true; EnsureFocusVisible(); }
+    if (act == ui::NodeAct::Press) {
+        if (b.kind == Block::Row && b.ctl == Block::Shortcut && part) ClickPart(b, part - 1);
+        else Activate(b, part, true);
+    } else if (act == ui::NodeAct::SetNumber && b.ctl == Block::Slider) {
+        SlideBy(b, int(std::lround((number - b.value) / b.step)));
+    } else if (act == ui::NodeAct::SetText && b.kind == Block::Search) {
+        b.text = text;
+        if (b.onText) { auto f = b.onText; f(text); }
+        layoutW_ = -1;
+    }
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <algorithm>
+#include <mutex>
 
 namespace glimpse::ui {
 namespace {
@@ -25,9 +26,10 @@ class ButtonProvider final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IRawElementProviderSimple, IInvokeProvider, IToggleProvider, IRangeValueProvider> {
 public:
     static constexpr UINT kInvoke = WM_APP + 1;
-    ButtonProvider(HWND window, const wchar_t* label, AccessibleRole role, int value)
+    ButtonProvider(HWND window, const std::wstring& label, AccessibleRole role, int value)
         : window_(window), label_(label), role_(role), value_(value) {}
     void Update(int value) { value_.store(value); }
+    void Rename(const std::wstring& name) { std::lock_guard lock(mx_); label_ = name; }
     void Disconnect() { window_.store(nullptr); }
     IFACEMETHODIMP get_ProviderOptions(ProviderOptions* options) override {
         *options = ProviderOptions_ServerSideProvider;
@@ -52,7 +54,8 @@ public:
                 role_ == AccessibleRole::Toggle ? UIA_CheckBoxControlTypeId : UIA_ButtonControlTypeId;
         } else if (id == UIA_NamePropertyId) {
             value->vt = VT_BSTR;
-            value->bstrVal = SysAllocString(label_);
+            std::lock_guard lock(mx_);
+            value->bstrVal = SysAllocString(label_.c_str());
             if (!value->bstrVal) return E_OUTOFMEMORY;
         }
         return S_OK;
@@ -85,14 +88,15 @@ private:
     }
 private:
     std::atomic<HWND> window_;
-    const wchar_t* label_;
+    std::mutex mx_;   // questions arrive on other threads
+    std::wstring label_;
     AccessibleRole role_;
     std::atomic<int> value_;
 };
 
 
 struct ButtonState {
-    const wchar_t* label;
+    std::wstring label;
     AccessibleRole role;
     int value;
     Microsoft::WRL::ComPtr<ButtonProvider> provider;
@@ -153,6 +157,18 @@ HWND CreateAccessibleButton(HWND parent, const wchar_t* label, int id, Accessibl
         return nullptr;
     }
     return b;
+}
+void SetAccessibleName(HWND control, const std::wstring& name) {
+    DWORD_PTR ref = 0;
+    if (!GetWindowSubclass(control, AccessibleProc, 1, &ref)) return;
+    auto* state = reinterpret_cast<ButtonState*>(ref);
+    if (name == state->label) return;
+    state->label = name;
+    SetWindowTextW(control, name.c_str());
+    if (state->provider) {
+        state->provider->Rename(name);
+        NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, control, OBJID_CLIENT, CHILDID_SELF);
+    }
 }
 void SetAccessibleValue(HWND control, int value) {
     DWORD_PTR ref = 0;

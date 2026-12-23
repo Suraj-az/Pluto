@@ -38,7 +38,7 @@ try {
     while ($timer.ElapsedMilliseconds -lt 15000 -and !$proc.HasExited) {
         $h = [IntPtr]::Zero
         do {
-            $h = [PlaybackWindowLookup]::FindWindowEx([IntPtr]::Zero, $h, 'PlutoOverlay', '')
+            $h = [PlaybackWindowLookup]::FindWindowEx([IntPtr]::Zero, $h, 'PlutoOverlay', [NullString]::Value)
             if ($h -eq [IntPtr]::Zero) { break }
             [uint32]$pidFound = 0
             [void][PlaybackWindowLookup]::GetWindowThreadProcessId($h, [ref]$pidFound)

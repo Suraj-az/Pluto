@@ -988,6 +988,14 @@ protected:
     void Buttons() {
         SetStatusButtons({{ui::Icon::ZoomOut, L"Zoom out", [this] { Scaled(zoom_ - 1); }, L"", true}, {0, L"100%", [this] { Scaled(0); }, Format(L"%.0f%%", Z() * 100), true}, {ui::Icon::ZoomIn, L"Zoom in", [this] { Scaled(zoom_ + 1); }, L"", true}});
     }
+    std::wstring ContentText() override {
+        if (!book_) return {};
+        const Cell* c = book_->sheet.At(Main().r, Main().c);
+        std::wstring s = Address() + L", ", v = editing_ ? field_.text : c ? OneLine(book_->Shown(*c)) : L"";
+        s += v.empty() ? L"empty" : v;
+        if (!editing_ && c && c->formula) s += L", formula " + OneLine(TypedText(*book_, c));
+        return s;
+    }
     std::wstring StatusText() override {
         if (!book_) return {};
         const Sheet& s = book_->sheet;

@@ -36,10 +36,16 @@ static void Pages(const std::wstring& out) {
                 g = App{};
                 if (RunUiTest(int(v.size()), v.data(), 0) != 0 || g.bottom > kMeta) { fprintf(stderr, "FAIL page %ls %ls (%.0f > %.0f)\n", s, scale, g.bottom, kMeta); exit(1); }
                 for (auto& c : g.ctls) if (c.rect.left < 0 || c.rect.right > kW || c.rect.bottom > kH) { fprintf(stderr, "FAIL %ls: %ls is cut off\n", s, c.id.c_str()); exit(1); }
+                std::vector<ui::Node> nodes;
+                std::vector<std::wstring> wrong;
+                Describe(nodes);
+                if (ui::NodeLines(nodes, {LONG(kW * g.scale), LONG(kH * g.scale)}, wrong).size() < 3) wrong.push_back(L"hardly anything described");
+                for (auto& line : wrong) fprintf(stderr, "FAIL %ls for a screen reader: %ls\n", s, line.c_str());
+                if (!wrong.empty()) exit(1);
                 ++n;
             }
     g = App{};
-    printf("PASS %d pages fit\n", n);
+    printf("PASS %d pages fit and are described\n", n);
     for (int ms : {600, 1900, 3100, 3800, 4500}) {
         g = App{};
         std::wstring stamp = std::to_wstring(ms);
@@ -84,6 +90,11 @@ static void Window() {
     SendMessageW(g.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt);
     SendMessageW(g.hwnd, WM_LBUTTONUP, 0, pt);
     Require(g.tAutostart.on != was, "visible controls work after skipping");
+    for (auto act : {ui::NodeAct::Focus, ui::NodeAct::Press, ui::NodeAct::Press}) {   // from a screen reader
+        const bool before = g.tAutostart.on;
+        ActOn(101, act);
+        Require((g.tAutostart.on != before) == (act == ui::NodeAct::Press) && Focused() == g.ctls[1].id, "a screen reader moves the focus and flips the switch");
+    }
     for (UINT down : {WM_LBUTTONDBLCLK, WM_LBUTTONDOWN}) {
         const bool before = g.tAutostart.on;
         SendMessageW(g.hwnd, down, MK_LBUTTON, pt);

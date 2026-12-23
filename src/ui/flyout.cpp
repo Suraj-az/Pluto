@@ -1,6 +1,7 @@
 // Pluto - flyout list. See flyout.h.
 #include "flyout.h"
 #include "ui.h"
+#include "ui_tree.h"
 #include "core/util.h"
 #include <windowsx.h>
 #include <algorithm>
@@ -151,6 +152,27 @@ public:
         if (rt->EndDraw() == D2DERR_RECREATE_TARGET) { rt.Reset(); d2dIcons.clear(); }
         if (acrylic) PresentPopup(hwnd, memDc, pxW, pxH);
         Place();
+        if (IsWindowVisible(hwnd)) DescriptionChanged(hwnd);
+    }
+    void Describe(std::vector<Node>& out) const {
+        float y = padY + kPadV;
+        for (int i = 0; i < (int)items.size(); ++i) {
+            const FlyoutItem& it = items[i];
+            const float ih = ItemH(it);
+            if (!it.separator) {
+                Node n;
+                n.id = i + 1;
+                n.role = it.header ? NodeRole::Text : NodeRole::MenuItem;
+                n.name = it.text;
+                n.help = it.hint;
+                n.enabled = it.enabled;
+                n.on = it.checked;
+                n.focused = i == hot;
+                n.rect = {LONG(padX * scale), LONG(y * scale), LONG((padX + w) * scale), LONG((y + ih) * scale)};
+                out.push_back(std::move(n));
+            }
+            y += ih;
+        }
     }
     // The finished list at its place in the intro: also called alone for every intro frame (see PlacePopup).
     void Place() {
@@ -335,6 +357,13 @@ void Flyout::Show(IHost& host, HWND owner, const RECT& anchor, std::vector<Flyou
         f->hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"PlutoFlyout", L"", WS_POPUP,
                                   x, y, f->pxW, f->pxH, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!f->hwnd) return;
+    Impl* raw = f.get();
+    DescribeWindow(f->hwnd, {L"Choices", TreeKind::Menu, [raw](std::vector<Node>& out) { raw->Describe(out); },
+                             [raw](int id, NodeAct act, double, const std::wstring&) {
+                                 if (g_fly.get() != raw || !raw->Selectable(id - 1)) return;
+                                 if (act == NodeAct::Press) raw->Pick(id - 1);
+                                 else { raw->hot = id - 1; raw->Render(); }
+                             }});
     f->baseX = x; f->baseY = y;
     f->dir = y < anchor.top ? -1 : 1;
     // Shown invisible, then drawn, then the clock starts: the first visible frame is already the finished list.
@@ -345,6 +374,7 @@ void Flyout::Show(IHost& host, HWND owner, const RECT& anchor, std::vector<Flyou
     ShowWindow(g_fly->hwnd, SW_SHOWNOACTIVATE);
     if (g_fly->acrylic) g_fly->Render();
     g_fly->shownAt = NowMs();
+    DescriptionChanged(g_fly->hwnd);
     SetCapture(g_fly->hwnd);
     // With the capture held Windows no longer updates the pointer, so a resize arrow from a window edge would stay.
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));

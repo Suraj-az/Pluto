@@ -47,6 +47,7 @@ $suites = @(
     @('format-samples',      'py', @('tools\test-format-samples.py', $exe, $TestData, "$out\format-samples")),
     @('preview-contracts',   'py', @('tools\test-preview-contracts.py', $exe, $TestData)),
     @('preview-outcomes',    'py', @('tools\test-preview-outcomes.py', $exe, $TestData, "$out\outcomes")),
+    @('screen-reader',       'py', @('tools\test-screen-reader.py', $exe, $TestData, "$out\screen-reader")),
     @('fallback-a11y',       'ps', @('src\files\tools\test-fallback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\fallback")),
     @('playback-a11y',       'ps', @('src\media\tools\test-playback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\playback")),
     @('save',                'ps', @('src\edit\tools\test-save.ps1', '-Exe', $exe, '-OutParent', $out)),
@@ -96,6 +97,7 @@ $suites = @(
     @('thumbnail-service',   'py', @('src\thumbs\tools\test_thumb_service.py', $bin, $TestData, "$out\thumb-service")),
     @('window-size',         'py', @('tools\test-window.py', $bin, $TestData, "$out\window")),
     @('image-view',          'py', @('tools\test-image-view.py', $bin, $TestData, "$out\image-view")),
+    @('storage',             'ps', @('src\core\tools\test-storage.ps1', '-Out', "$out\storage")),
     @('settings-inventory',  'py', @('src\core\tools\test_prefs.py')),
     @('changelog',           'py', @('tools\test-changelog.py')),
     @('update',              'py', @('tools\test-update.py')),
@@ -122,6 +124,7 @@ foreach ($kind in 'pdf', 'csv', 'text', 'office', 'large', 'model', 'font') {
 foreach ($check in 'sheet_check', 'calc_check') { $suites += ,@("build-$($check.Replace('_', '-'))", 'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel, '-Source', "src\edit\tools\$check.cpp")) }
 $suites += ,@('workbook-editor',     'py', @('src\edit\tools\test-sheet-editor.py', $exe, "$out\workbooks", (Split-Path $harness)))
 $suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
+$suites += ,@('window-reader',       'py', @('src\tray\tools\test-window-reader.py', $harness, "$out\window-reader"))
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 
 # What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.

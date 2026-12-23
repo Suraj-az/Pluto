@@ -495,6 +495,13 @@ protected:
         return s + Format(L" · %zu rows · %zu columns · %s", rows_.size() - FirstData(), cols_, DelimName(delim_));
     }
 
+    std::wstring ContentText() override {
+        if (!loaded_ || import_ || NoMatches()) return StatusText();
+        if (textMode_) return text_->LineText(text_->Caret().line);
+        const std::wstring v = CellText(active_.row, active_.col);
+        return Format(L"%s%d, ", ColLetter(active_.col).c_str(), Slot(active_.row) - FirstData() + 1) + (v.empty() ? L"empty" : v);
+    }
+
     // ---------------------------------------------------------------- saving
     std::vector<SaveFormat> SaveFormats() override {
         return {{L"CSV (comma separated)", L"csv", L"Delimiter", {L"Same as now", L"Comma", L"Semicolon", L"Pipe"}, 0},

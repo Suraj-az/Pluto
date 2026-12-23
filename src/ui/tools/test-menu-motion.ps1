@@ -18,7 +18,7 @@ $exe = Join-Path $Out 'menu_motion_test.exe'
 $bat = Join-Path $Out 'build.cmd'
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib comctl32.lib windowscodecs.lib dxgi.lib ' +
         'd2d1.lib d3d11.lib dcomp.lib dxguid.lib dwrite.lib dwmapi.lib version.lib'
-$files = ('ui\tools\menu_motion_test.cpp', 'ui\popup_menu.cpp', 'ui\ui.cpp', 'core\util.cpp' | ForEach-Object { "`"$src\$_`"" }) -join ' '
+$files = ('ui\tools\menu_motion_test.cpp', 'ui\popup_menu.cpp', 'ui\ui.cpp', 'ui\ui_tree.cpp', 'core\util.cpp' | ForEach-Object { "`"$src\$_`"" }) -join ' '
 @(
     '@echo off',
     "call `"$vcvars`" >nul 2>nul || exit /b 1",

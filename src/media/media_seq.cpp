@@ -1299,6 +1299,10 @@ void SequencePreviewer::CreateBar() {
     bar_ = host.CreateOverlay();
     bar_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderBar(rt, sz); };
     bar_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w) { return BarMouse(m, p, w); };
+    bar_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+        c = {{&w_.fps, L"Frame rate, " + FpsText(fps_)}, {&w_.loop, L"Loop", true}, {&w_.prev, L"Previous frame"},
+             {&w_.play, playing_ || shuttle_.rate ? L"Pause" : L"Play"}, {&w_.next, L"Next frame"}, {&w_.full, L"Full screen"}, {&w_.more, L"More"}};
+    };
     bar_->Place(ui::Anchor::BottomCenter, 0, BarGeo::Height, BarGeo::Margin, BarGeo::MaxW);
     kept_ = false;
     UpdateKeep();

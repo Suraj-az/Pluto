@@ -1,6 +1,7 @@
 // Pluto - popup menu. See popup_menu.h.
 #include "popup_menu.h"
 #include "ui.h"
+#include "ui_tree.h"
 #include "core/util.h"
 #include <wincodec.h>
 #include <windowsx.h>
@@ -285,6 +286,27 @@ public:
         if (FAILED(rt_->EndDraw())) { rt_.Reset(); return; }
         if (acrylic) PresentPopup(hwnd, dc_, pxW, pxH);
         Place();
+        if (IsWindowVisible(hwnd)) DescriptionChanged(hwnd);
+    }
+    void Describe(std::vector<Node>& out, bool active) const {
+        for (int i = 0; i < (int)items.size(); ++i) {
+            const Item& it = items[i];
+            if (it.sep) continue;
+            Node n;
+            n.id = i + 1;
+            n.role = NodeRole::MenuItem;
+            n.name = it.text;
+            if (it.accel == L"●") n.help = L"New";
+            else n.keys = it.accel;
+            n.enabled = it.enabled;
+            n.on = it.checked;
+            n.popup = it.sub != nullptr;
+            n.focused = active && i == hot;
+            const float t = TopOf(i) - scroll;
+            n.hidden = t + H(it) <= 0 || t >= viewH;
+            n.rect = {LONG(pad * scale), LONG((pad + t) * scale), LONG((pad + w) * scale), LONG((pad + t + H(it)) * scale)};
+            out.push_back(std::move(n));
+        }
     }
     // The finished menu at its place in the intro: also called alone for every intro frame, so a frame costs next to nothing.
     void Place() {
@@ -350,7 +372,7 @@ public:
             if (m.message == WM_TIMER && m.hwnd == root.hwnd && m.wParam == kTimer) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-                if (pid != self && NowMs() - opened_ > 400) done_ = true;   // switched to another app
+                if (pid && pid != self && NowMs() - opened_ > 400) done_ = true;   // switched to another app
                 if (captured && GetCapture() != root.hwnd) done_ = true;
                 HoverSub();
                 continue;
@@ -451,7 +473,18 @@ private:
         ShowWindow(l->hwnd, SW_SHOWNOACTIVATE);
         if (l->acrylic) l->Render(res_);
         l->shownAt = NowMs();
+        Level* raw = l.get();
         levels_.push_back(std::move(l));
+        DescribeWindow(raw->hwnd, {L"Menu", TreeKind::Menu, [this, raw](std::vector<Node>& out) { raw->Describe(out, !levels_.empty() && levels_.back().get() == raw); },
+                                   [this, raw](int id, NodeAct act, double, const std::wstring&) {
+                                       for (size_t k = 0; k < levels_.size(); ++k) {
+                                           if (levels_[k].get() != raw || id < 1 || id > (int)raw->items.size()) continue;
+                                           if (act == NodeAct::Press) Choose(k, id - 1);
+                                           else if (raw->Selectable(id - 1)) { raw->hot = id - 1; raw->EnsureVisible(id - 1); raw->Render(res_); }
+                                           return;
+                                       }
+                                   }});
+        DescriptionChanged(raw->hwnd);
         opened_ = NowMs();
         if (levels_.size() > 1) { levels_.back()->animating = true; if (!animTimer_ && AnimationsEnabled()) { SetFrameTimer(levels_[0]->hwnd, kAnimTimer); animTimer_ = true; } }
         return true;

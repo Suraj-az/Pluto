@@ -6,6 +6,7 @@
 #include "config.h"
 #include "keymap.h"
 #include "menu.h"
+#include "ui/ui_tree.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <windowsx.h>
@@ -241,6 +242,52 @@ void PreviewHost::PaintInfo() {
     if (dc->EndDraw() == D2DERR_RECREATE_TARGET) { infoSurf_ = {}; InvalidateRect(info_, nullptr, FALSE); }
 }
 
+void PreviewHost::DescribeInfo(std::vector<ui::Node>& out) const {
+    if (!infoOpen_) return;
+    RECT rc{};
+    GetClientRect(info_, &rc);
+    int last = -1;
+    for (int i = 0; i < (int)infoHits_.size(); ++i) {
+        const auto& h = infoHits_[i];
+        if (h.sec >= (int)info_s_.size() || (h.sec >= 0 && h.row >= (int)info_s_[h.sec].rows.size())) break;
+        ui::Node n;
+        n.rect = ui::NodeRect(h.rc, scale_);
+        n.hidden = n.rect.bottom <= 0 || n.rect.top >= rc.bottom;
+        if (h.sec >= 0 && h.sec != last) {
+            ui::Node t = n;
+            t.id = 5000 + h.sec;
+            t.name = info_s_[h.sec].title;
+            t.heading = 2;
+            t.rect.bottom = t.rect.top;
+            t.rect.top -= LONG(28 * scale_);
+            out.push_back(std::move(t));
+            last = h.sec;
+        }
+        n.id = i + 1;
+        if (h.sec < 0) { n.role = ui::NodeRole::Button; n.name = infoAdv_ ? L"Hide advanced" : L"Show advanced"; }
+        else {
+            const InfoRow& r = info_s_[h.sec].rows[h.row];
+            n.role = r.link.empty() ? ui::NodeRole::Text : ui::NodeRole::Link;
+            n.name = r.key + L": " + r.value;
+        }
+        n.focused = i == infoSel_ && GetFocus() == info_;
+        out.push_back(std::move(n));
+    }
+}
+
+void PreviewHost::InfoFocusRow(int hit) {
+    if (infoHits_.empty()) return;
+    infoSel_ = std::clamp(hit, 0, (int)infoHits_.size() - 1);
+    RECT rc{};
+    GetClientRect(info_, &rc);
+    const D2D1_RECT_F& r = infoHits_[infoSel_].rc;
+    const float H = rc.bottom / scale_;
+    if (r.top < ui::Tok::S3) infoScroll_ += r.top - (infoSel_ == 0 ? 40.f : ui::Tok::S3);
+    else if (r.bottom > H - ui::Tok::S3) infoScroll_ += r.bottom - H + ui::Tok::S3;
+    infoScroll_ = std::clamp(infoScroll_, 0.f, std::max(0.f, infoContentH_ - H));
+    InvalidateRect(info_, nullptr, FALSE);
+}
+
 int PreviewHost::InfoHitAt(D2D1_POINT_2F pt) const {
     for (int i = 0; i < (int)infoHits_.size(); ++i)
         if (ui::InRect(infoHits_[i].rc, pt)) return i;
@@ -332,7 +379,31 @@ LRESULT PreviewHost::OnInfo(UINT m, WPARAM w, LPARAM l) {
         BeginPaint(h, &ps);
         PaintInfo();
         EndPaint(h, &ps);
+        ui::DescriptionChanged(h);
         return 0;
+    }
+    case WM_SETFOCUS:   // F6
+        if (infoSel_ < 0) InfoFocusRow(0);
+        return 0;
+    case WM_KEYDOWN: {
+        const bool plain = GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0;
+        const int n = (int)infoHits_.size();
+        if (plain && n) switch (w) {
+        case VK_UP: InfoFocusRow(infoSel_ - 1); return 0;
+        case VK_DOWN: InfoFocusRow(infoSel_ + 1); return 0;
+        case VK_HOME: InfoFocusRow(0); return 0;
+        case VK_END: InfoFocusRow(n - 1); return 0;
+        case VK_ESCAPE: infoSel_ = -1; SetFocus(hwnd_); InvalidateRect(h, nullptr, FALSE); return 0;
+        case VK_RETURN: case VK_SPACE:
+            if (infoSel_ >= 0 && infoSel_ < n) {
+                const auto hit = infoHits_[infoSel_];
+                if (hit.sec < 0) { const int at = infoSel_; ToggleInfoAdvanced(); infoSel_ = at; }
+                else if (!info_s_[hit.sec].rows[hit.row].link.empty()) InfoRowClicked(infoSel_);
+                else { CopyText(InfoRowText(infoSel_, false)); SetStatusNote(L"Copied"); }
+            }
+            return 0;
+        }
+        return SendMessageW(hwnd_, m, w, l);
     }
     case WM_ERASEBKGND: return 1;
     case WM_SIZE:

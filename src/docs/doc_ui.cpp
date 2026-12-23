@@ -3,6 +3,7 @@
 // (so Space / Esc / arrows don't close or navigate while the box has focus), OnChar() delivers the
 // layout-translated characters.
 #include "doc_common.h"
+#include "ui/ui_tree.h"
 #include <shellapi.h>
 #include <algorithm>
 #include <cmath>
@@ -246,9 +247,13 @@ void FindBar::Open(const std::wstring& seed) {
         ov_->Place(ui::Anchor::TopRight, kFindW, kFindH, ui::Tok::S2);
         ov_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return Render(rt, sz); };
         ov_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w) { return Mouse(m, p, w); };
+        ov_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+            c = {{&case_, L"Match case", true}, {&prev_, L"Previous result"}, {&next_, L"Next result"}, {&close_, L"Close find"}};
+        };
         ov_->SetAutoHide(false);
         ov_->Keep(true);
     }
+    ui::Announce(host_.Window(), L"Find");
     bool changed = !seed.empty() && seed != field_.text;
     if (!seed.empty()) field_.Set(seed);
     field_.SelectAll();
@@ -274,6 +279,8 @@ void FindBar::SetFocus(bool f) {
 }
 
 void FindBar::SetResult(int cur, int total, bool busy, bool capped) {
+    if (!busy && ov_ && !field_.text.empty() && (busy_ || cur != cur_ || total != total_))
+        ui::Announce(host_.Window(), total ? Format(L"%d of %d", cur + 1, total) : L"No results");
     cur_ = cur; total_ = total; busy_ = busy; capped_ = capped;
     if (ov_) ov_->Invalidate();
 }

@@ -8,7 +8,7 @@
 
   Payload (LZMS blocks, embedded as RCDATA "PAYLOAD"): Pluto.exe, libmpv-2.dll, pdfium.dll, THIRD-PARTY.txt,
   licenses\pdfium\*. The DLLs come from BuildDir, or from third_party\ if BuildDir doesn't have them.
-  The setup exe itself compiles src\setup\*.cpp + src\ui\ui.cpp + src\core\util.cpp + src\files\fil_zip.cpp
+  The setup exe itself compiles src\setup\*.cpp + src\ui\ui.cpp + src\ui\ui_tree.cpp + src\core\util.cpp + src\files\fil_zip.cpp
   (it is not part of build.ps1's module loop).
 
   Windows PowerShell 5.1 compatible; keep this file ASCII-only.
@@ -87,7 +87,7 @@ Initialize-PlutoMsvc
 $objDir = Join-Path $Out 'obj'
 New-Item -ItemType Directory -Force $objDir | Out-Null
 $cpps = @(Get-ChildItem (Join-Path $src 'setup') -Filter *.cpp -File | ForEach-Object FullName) +
-        @("$src\ui\ui.cpp", "$src\core\util.cpp")
+        @("$src\ui\ui.cpp", "$src\ui\ui_tree.cpp", "$src\core\util.cpp")
 $cl = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/MP', '/Zi', '/FS', '/GS', '/guard:cf', '/Qspectre', '/sdl',
         '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', '/DPLUTO_SETUP',
         "/I$src", "/Fo$objDir\\", "/Fd$objDir\vc.pdb")

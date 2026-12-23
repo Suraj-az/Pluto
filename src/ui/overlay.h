@@ -13,9 +13,13 @@
 #include "core/previewer.h"
 #include <wrl/client.h>
 #include <functional>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace glimpse::ui {
 
+struct Button;
 enum class Anchor { BottomCenter, BottomLeft, BottomRight, TopCenter, TopLeft, TopRight, Center };
 
 class Overlay {
@@ -37,6 +41,15 @@ public:
     void SetAutoHide(bool on) { autoHide_ = on; }   // default: true
     void Keep(bool keep);                           // force visible (paused video, dragging, find bar open)
     void Invalidate();                              // re-render on the next host tick
+    // The bar's buttons for F6 and screen readers. The overlay makes a control for each when something asks, keeps its name, state and
+    // place, and presses it through onMouse. Give the same buttons in the same order each time; an empty rectangle hides one.
+    struct Control {
+        const Button* button = nullptr;
+        std::wstring name;
+        bool toggle = false;
+        bool types = false;           // a press opens a text field: the keyboard goes back to the preview, which feeds it
+    };
+    std::function<void(std::vector<Control>&)> onControls;
     std::function<void()> onAccess;
     std::function<void(int, int)> onControl;
     bool FocusControls();
@@ -58,9 +71,14 @@ private:
     void Render();
     void PushAlpha();
     void SetShown(bool show);
+    void SyncControls();
+    void Press(int index);
+    bool Mouse(UINT msg, D2D1_POINT_2F at, WPARAM w, bool& handled);   // false: the overlay is gone
 
     IHost& host_;
-    HWND hwnd_ = nullptr;
+    HWND hwnd_ = nullptr, focus_ = nullptr;   // focus_: what had the keyboard at the last tick, for the ring
+    std::vector<HWND> controls_;
+    std::vector<RECT> controlAt_;
     Anchor anchor_ = Anchor::BottomCenter;
     float w_ = 300, h_ = 48, margin_ = 16, maxW_ = 0, scale_ = 1;
     RECT content_{};
@@ -70,6 +88,7 @@ private:
     double lastPoke_ = 0;
     float alpha_ = 0, alphaFrom_ = 0, alphaTo_ = 0;
     double fadeT0_ = 0;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // a click may close the bar it was made on
     HDC memDc_ = nullptr;
     HBITMAP dib_ = nullptr;
     void* bits_ = nullptr;

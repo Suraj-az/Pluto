@@ -6,6 +6,7 @@
 // documents), finally the file-type icon. Enter / double-click opens a cell in the normal single view over the same
 // items; Backspace or Tab comes back. Everything is dropped when the preview hides.
 #include "host.h"
+#include "ui/ui_tree.h"
 #include "file_drag.h"
 #include "config.h"
 #include "deps.h"
@@ -165,6 +166,7 @@ void PreviewHost::GridSelect(int i, bool ensureVisible) {
     if (ensureVisible) GridEnsureVisible();
     InvalidateRect(title_, nullptr, FALSE);
     Invalidate();
+    ui::Announce(hwnd_, Format(L"%s, %d of %d", grid_[gridSel_].name.c_str(), gridSel_ + 1, (int)grid_.size()));
 }
 
 void PreviewHost::GridEnsureVisible() {
@@ -176,6 +178,34 @@ void PreviewHost::GridEnsureVisible() {
     float top = m.pad + row * (m.cellH + m.gap), bottom = top + m.cellH;
     if (top - gridScroll_ < m.pad) gridScroll_ = std::max(0.f, top - m.pad);
     else if (bottom - gridScroll_ > H - m.pad) gridScroll_ = bottom - H + m.pad;
+}
+
+// The content for a screen reader: the file with its details, or the cells of the grid.
+void PreviewHost::DescribeCanvas(std::vector<ui::Node>& out) const {
+    RECT rc{};
+    GetClientRect(canvas_, &rc);
+    if (!gridMode_) {
+        ui::Node n;
+        n.id = 1;
+        n.role = ui::NodeRole::Content;
+        n.name = DisplayName();
+        n.value = status_;
+        n.rect = rc;
+        out.push_back(std::move(n));
+        return;
+    }
+    const GridMetrics m = GridLayout(rc.right / scale_);
+    for (int i = 0; i < (int)grid_.size(); ++i) {
+        const float x = m.x0 + (i % m.cols) * (m.cellW + m.gap), y = m.pad + (i / m.cols) * (m.cellH + m.gap) - gridScroll_;
+        ui::Node n;
+        n.id = 100 + i;
+        n.role = ui::NodeRole::Choice;
+        n.name = grid_[i].name;
+        n.on = n.focused = i == gridSel_;
+        n.rect = ui::NodeRect(D2D1::RectF(x, y, x + m.cellW, y + m.cellH), scale_);
+        n.hidden = n.rect.bottom <= 0 || n.rect.top >= rc.bottom;
+        out.push_back(std::move(n));
+    }
 }
 
 int PreviewHost::GridHit(D2D1_POINT_2F pt) const {

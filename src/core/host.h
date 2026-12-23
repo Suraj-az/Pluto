@@ -5,6 +5,7 @@
 #include "sequence.h"
 #include "util.h"
 #include "ui/ui.h"
+#include "ui/ui_tree.h"
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -346,6 +347,9 @@ private:
     void ToggleInfo();
     void RebuildInfo();
     void PaintInfo();
+    void DescribeInfo(std::vector<ui::Node>& out) const;
+    void InfoFocusRow(int hit);                    // picked with the keyboard: shown and read out
+    void DescribeCanvas(std::vector<ui::Node>& out) const;
     int InfoHitAt(D2D1_POINT_2F p) const;          // index into infoHits_, -1 = none
     std::wstring InfoRowText(int hit, bool withKey) const;
     std::wstring InfoAllText() const;

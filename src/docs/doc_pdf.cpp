@@ -1783,6 +1783,11 @@ private:
                      kPillShT + ui::Tok::PillH + kPillShB, ui::Tok::S2);
         pill_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderPill(rt, sz); };
         pill_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w) { return PillMouse(m, p, w); };
+        pill_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+            c = {{&prev_, L"Previous page"}, {&pageBtn_, Format(L"Page %d of %d, go to page", CurrentPage() + 1, (int)pages_.size()), false, true},
+                 {&next_, L"Next page"}, {&zoomOut_, L"Zoom out"}, {&pctBtn_, Format(L"Zoom %d%%, actual size", (int)std::lround(zoom_ * 100))},
+                 {&zoomIn_, L"Zoom in"}, {&fitBtn_, L"Fit to width"}, {&twoBtn_, L"Two pages", true}};
+        };
         field_.digitsOnly = true;
         field_.maxLen = 6;
     }

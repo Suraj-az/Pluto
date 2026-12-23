@@ -12,6 +12,7 @@
 #include "tray/tray_internal.h"
 #include "core/previewer.h"
 #include "ui/ui.h"
+#include "ui/ui_tree.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <functional>
@@ -206,6 +207,8 @@ private:
     D2D1_POINT_2F ToDip(LPARAM l) const;
     void OnMouse(UINT msg, D2D1_POINT_2F pt);
     void OnWheel(int delta, D2D1_POINT_2F pt);
+    void Describe(std::vector<ui::Node>& out);   // for screen readers (ui/ui_tree.h)
+    void ActOn(int id, ui::NodeAct act, double number, const std::wstring& text);
     bool OnKey(UINT vk);
     bool OnChar(wchar_t c);
     Block* FocusedBlock();

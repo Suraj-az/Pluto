@@ -3,6 +3,7 @@
 #include "core/changelog.h"
 #include "core/util.h"
 #include "ui/changelog_view.h"
+#include "ui/ui_tree.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <set>
@@ -291,6 +292,33 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+void Describe(std::vector<ui::Node>& out) {
+    Page& pg = w.page;
+    auto add = [&](int id, ui::NodeRole role, const std::wstring& name, const D2D1_RECT_F& r) -> ui::Node& {
+        out.push_back({});
+        ui::Node& n = out.back();
+        n.id = id; n.role = role; n.name = name; n.rect = ui::NodeRect(r, w.scale);
+        return n;
+    };
+    const float l = pg.colRect.left, r = pg.colRect.right;
+    add(1, ui::NodeRole::Text, L"Changelog", R(l, 22, r, 60)).heading = 1;
+    ui::Node& f = add(2, ui::NodeRole::Edit, L"Search versions and changes", pg.field);
+    f.value = pg.q;
+    f.focused = pg.fieldFocus;
+    if (!pg.q.empty()) add(3, ui::NodeRole::Button, L"Clear search", pg.clear);
+    if (!pg.view.Count()) add(4, ui::NodeRole::Text, L"No results", pg.view.rect);
+    int id = 10;
+    for (auto& e : Changelog()) {
+        const int at = id;
+        id += 2;
+        if (!pg.view.Shows(e)) continue;
+        add(at, ui::NodeRole::Text, std::wstring(L"Version ") + e.version + L", " + e.date, pg.view.rect).heading = 2;
+        std::wstring all;
+        for (auto* item : e.items) all += (all.empty() ? L"" : L". ") + std::wstring(item);
+        add(at + 1, ui::NodeRole::Text, all, pg.view.rect);
+    }
+}
+
 } // namespace
 
 HWND ShowChangelogWindow(const ChangelogEnv& env, HWND nearWnd) {
@@ -321,6 +349,12 @@ HWND ShowChangelogWindow(const ChangelogEnv& env, HWND nearWnd) {
     DWORD style = WS_OVERLAPPEDWINDOW;
     w.hwnd = CreateWindowExW(0, L"PlutoChangelogWindow", L"Pluto changelog", style, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, nullptr, nullptr, env.inst, nullptr);
     if (!w.hwnd) return nullptr;
+    ui::DescribeWindow(w.hwnd, {L"Pluto changelog", ui::TreeKind::Window, Describe, [](int id, ui::NodeAct act, double, const std::wstring& text) {
+        if (act == ui::NodeAct::SetText) { w.page.Clear(); w.page.Insert(text); }
+        else if (id == 3) w.page.Clear();
+        w.page.fieldFocus = id == 2 || id == 3;
+        Redraw();
+    }});
     ApplyFrame();
     UINT dpi = GetDpiForWindow(w.hwnd);
     w.scale = dpi / 96.f;

@@ -36,6 +36,8 @@
 #include "ui/changelog_view.h"
 #include "ui/dialog.h"
 #include "ui/popup_menu.h"
+#include "ui/ui_tree.h"
+#include <fstream>
 #include <thread>
 #include <atomic>
 #include <functional>
@@ -189,6 +191,7 @@ static int Shoot(const std::wstring& dir) {
     CreateDirectoryW(dir.c_str(), nullptr);
     int n = 0;
     for (const wchar_t* theme : {L"light", L"dark"}) {
+        if (const wchar_t* only = _wgetenv(L"PLUTO_SHOOT_THEME"); only && wcscmp(only, theme)) continue;
         CfgSet(L"theme", theme);
         for (int kind = 0; kind < 2; ++kind) {
             if (kind == 0) OpenSettings(); else OpenGuide();
@@ -203,6 +206,12 @@ static int Shoot(const std::wstring& dir) {
                 bool ok = w->SavePng(base + L".png");
                 n += ok;
                 if (!ok) wprintf(L"FAIL  png %s\n", base.c_str());
+                std::vector<std::wstring> wrong;   // the same page for a screen reader
+                const auto said = ui::DescriptionLines(w->Hwnd(), wrong);
+                for (auto& line : wrong) wprintf(L"FAIL  %s: %s\n", base.c_str(), line.c_str());
+                Check(wrong.empty() && said.size() > 8, "page described");
+                std::ofstream list(base + L".txt", std::ios::binary);
+                for (auto& line : said) list << WideToUtf8(line) << "\n";
                 if (w->ContentHeight() > w->ViewHeight() + 1) {
                     w->ScrollTo(1e6f, false);
                     Pump(250);
@@ -1334,6 +1343,51 @@ static int MenuTest() {
     return g_fail ? 1 : 0;
 }
 
+// "said <dialog|menu|settings|guide>": the real window, left open for a screen reader client in another process (test-window-reader.py).
+static int Said(const std::wstring& what) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"PlutoSaidOwner";
+    RegisterClassW(&wc);
+    HWND own = CreateWindowExW(0, L"PlutoSaidOwner", L"owner", WS_OVERLAPPEDWINDOW, 100, 100, 900, 600, nullptr, nullptr, wc.hInstance, nullptr);
+    if (what == L"dialog") {
+        ShowWindow(own, SW_SHOWNOACTIVATE);
+        ui::DialogOptions o;
+        o.owner = own;
+        o.title = L"Save changes?";
+        o.body = L"Your edits will be lost if you don't save them.";
+        o.buttons = {L"&Save", L"Do&n't save", L"Cancel"};
+        o.cancel = 2;
+        o.fileName = L"Landscape.png";
+        printf("result %d\n", ui::ShowDialog(o));
+    } else if (what == L"menu") {
+        ShowWindow(own, SW_SHOWNOACTIVATE);
+        HMENU sub = CreatePopupMenu(), m = CreatePopupMenu();
+        AppendMenuW(sub, MF_STRING, 21, L"&Left");
+        AppendMenuW(sub, MF_STRING | MF_CHECKED, 22, L"&Right");
+        AppendMenuW(m, MF_STRING, 1, L"&Open\tEnter");
+        AppendMenuW(m, MF_STRING | MF_GRAYED, 2, L"&Paste\tCtrl+V");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_POPUP, UINT_PTR(sub), L"&Turn");
+        printf("result %u\n", ui::TrackMenu(m, own, POINT{300, 300}, ui::PopupOptions{}));
+        DestroyMenu(m);
+    } else {
+        if (what == L"guide") OpenGuide(); else OpenSettings();
+        AppWindow* w = what == L"guide" ? detail::GuideWindow() : detail::SettingsWindow();
+        if (!w) return 1;
+        for (const ULONGLONG end = GetTickCount64() + 12000; GetTickCount64() < end;) {   // answers at once, unlike Pump
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        }
+        printf("follow_selection %ls\n", CfgStr(L"follow_selection", L"1").c_str());
+        CloseAll();
+    }
+    DestroyWindow(own);
+    return 0;
+}
+
 // "dialog": the real modal window, operated from another thread: keys, mouse, owner disabled meanwhile, focus back afterwards.
 static int DialogLive(const std::wstring& dir) {
     WNDCLASSW wc{};
@@ -2076,6 +2130,7 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring cmd = argv[1];
     int r = 2;
     if (cmd == L"shoot" && argc >= 3) r = Shoot(argv[2]);
+    else if (cmd == L"said" && argc >= 3) r = Said(argv[2]);
     else if (cmd == L"guide" && argc >= 3) r = GuideTasks(argv[2]);
     else if (cmd == L"switches" && argc >= 3) {
         CreateDirectoryW(argv[2], nullptr);

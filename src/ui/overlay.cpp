@@ -1,7 +1,11 @@
 #include "overlay.h"
 #include "flyout.h"
+#include "ui_accessible.h"
+#include "ui.h"
+#include "ui_tree.h"
 #include "core/util.h"
 #include <windowsx.h>
+#include <uiautomation.h>
 #include <algorithm>
 
 #pragma comment(lib, "msimg32.lib")
@@ -25,13 +29,15 @@ Overlay::Overlay(IHost& host, HWND owner) : host_(host) {
         return RegisterClassExW(&wc);
     }();
     (void)atom;
-    hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"", WS_POPUP, 0, 0, 1, 1, owner,
+    hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Preview controls", WS_POPUP, 0, 0, 1, 1, owner,
                             nullptr, GetModuleHandleW(nullptr), this);
     scale_ = host.Scale();
 }
 
 Overlay::~Overlay() {
+    *alive_ = false;
     rt_.Reset();
+    if (hwnd_ && IsChild(hwnd_, GetFocus())) SetFocus(host_.Window());   // the bar goes, the keyboard stays with the preview
     if (hwnd_) DestroyWindow(hwnd_);
     if (dib_) DeleteObject(dib_);
     if (memDc_) DeleteDC(memDc_);
@@ -113,11 +119,70 @@ void Overlay::HideNow() {
     ShowWindow(hwnd_, SW_HIDE);
 }
 
+namespace { constexpr int kFirstControl = 100; }   // ids below belong to onAccess / onControl
+void Overlay::SyncControls() {
+    if (!onControls) return;
+    std::vector<Control> now;
+    onControls(now);
+    while (controls_.size() < now.size()) {
+        const auto& c = now[controls_.size()];
+        controls_.push_back(CreateAccessibleButton(hwnd_, c.name.c_str(), kFirstControl + (int)controls_.size(), c.toggle ? AccessibleRole::Toggle : AccessibleRole::Button));
+        controlAt_.push_back({});
+    }
+    for (size_t i = 0; i < controls_.size(); ++i) {
+        HWND h = controls_[i];
+        if (!h) continue;
+        RECT r{};
+        if (i < now.size() && now[i].button) {
+            const auto& c = now[i];
+            const D2D1_RECT_F& b = c.button->rect;
+            if (b.right > b.left && b.bottom > b.top)
+                r = {LONG(b.left * scale_), LONG(b.top * scale_), LONG(b.right * scale_), LONG(b.bottom * scale_)};
+            SetAccessibleName(h, c.name);
+            SetAccessibleValue(h, c.toggle && c.button->toggled ? 1 : 0);
+            if ((IsWindowEnabled(h) != FALSE) != c.button->enabled) {
+                if (!c.button->enabled && GetFocus() == h) SetFocus(host_.Window());
+                EnableWindow(h, c.button->enabled);
+            }
+        }
+        if (EqualRect(&r, &controlAt_[i])) continue;
+        controlAt_[i] = r;
+        if (IsRectEmpty(&r)) {
+            if (GetFocus() == h) SetFocus(host_.Window());
+            ShowWindow(h, SW_HIDE);
+        } else SetWindowPos(h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+    }
+}
+
+void Overlay::Press(int index) {
+    if (index < 0 || index >= (int)controlAt_.size() || IsRectEmpty(&controlAt_[index]) || !onControls) return;
+    std::vector<Control> now;
+    onControls(now);
+    if (index < (int)now.size() && now[index].types) SetFocus(host_.Window());
+    const RECT r = controlAt_[index];
+    const D2D1_POINT_2F at{(r.left + r.right) / 2 / scale_, (r.top + r.bottom) / 2 / scale_};
+    bool handled = false;
+    for (UINT m : {UINT(WM_MOUSEMOVE), UINT(WM_LBUTTONDOWN), UINT(WM_LBUTTONUP)}) if (!Mouse(m, at, m == WM_LBUTTONDOWN ? MK_LBUTTON : 0, handled)) return;
+    if (!Mouse(WM_MOUSELEAVE, {-1e6f, -1e6f}, 0, handled)) return;
+    Poke();
+    Invalidate();
+}
+
+bool Overlay::Mouse(UINT msg, D2D1_POINT_2F at, WPARAM w, bool& handled) {
+    const auto alive = alive_;
+    const auto run = onMouse;   // the function must outlive its own call
+    if (run) { try { handled = run(msg, at, w); } catch (...) {} }
+    if (!*alive) return false;
+    dirty_ = true;
+    return true;
+}
+
 bool Overlay::FocusControls() {
-    if (!onAccess) return false;
-    onAccess();
+    if (!onAccess && !onControls) return false;
+    if (onAccess) onAccess();
     Poke();
     Render();
+    SyncControls();
     HWND child = GetNextDlgTabItem(hwnd_, nullptr, FALSE);
     if (!child || child == hwnd_ || !IsWindowEnabled(child)) return false;
     SetFocus(child);
@@ -127,6 +192,10 @@ bool Overlay::FocusControls() {
 bool Overlay::Tick() {
     if (!shown_) return false;
     double now = NowMs();
+    if (HWND f = GetFocus(); f != focus_) {
+        if (IsChild(hwnd_, f) || IsChild(hwnd_, focus_)) dirty_ = true;
+        focus_ = f;
+    }
     if (autoHide_ && !keep_ && !hovered_ && !IsChild(hwnd_, GetFocus()) && alphaTo_ > 0.5f && now - lastPoke_ > kIdleHideMs) {
         alphaFrom_ = alpha_; alphaTo_ = 0; fadeT0_ = now;
     }
@@ -172,11 +241,18 @@ void Overlay::Render() {
     bool anim = false;
     if (onRender) {
         try { anim = onRender(rt_.Get(), D2D1::SizeF(pxW_ / scale_, pxH_ / scale_)); } catch (...) {}
+        const HWND f = controls_.empty() ? nullptr : GetFocus();
+        for (size_t i = 0; f && i < controls_.size(); ++i)
+            if (controls_[i] == f && !IsRectEmpty(&controlAt_[i])) {
+                const RECT& c = controlAt_[i];
+                Painter(rt_.Get(), host_.GetTheme(), host_.DWrite()).FocusRing({c.left / scale_, c.top / scale_, c.right / scale_, c.bottom / scale_}, Tok::RadiusSm);
+            }
     }
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) rt_.Reset();
     animating_ = anim;
     dirty_ = false;
     PushAlpha();
+    if (!controls_.empty()) SyncControls();
 }
 
 void Overlay::PushAlpha() {
@@ -206,9 +282,18 @@ LRESULT CALLBACK Overlay::Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 LRESULT Overlay::OnMsg(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_GETOBJECT:
-        if (static_cast<LONG>(l) < 0 && onAccess) onAccess();
+        if (static_cast<LONG>(l) < 0) {
+            if (static_cast<LONG>(l) == UiaRootObjectId) ScreenReaderAsked();
+            if (onAccess) onAccess();
+            SyncControls();
+        }
         break;
     case WM_COMMAND:
+        if (LOWORD(w) >= kFirstControl && l && GetParent(reinterpret_cast<HWND>(l)) == hwnd_) {
+            if (Flyout::IsOpen()) { Flyout::RouteKey(VK_RETURN); return 0; }   // Enter or Space picks in the list, the focus stays here
+            Press(LOWORD(w) - kFirstControl);   // may close this bar
+            return 0;
+        }
         if (onControl && l && GetParent(reinterpret_cast<HWND>(l)) == hwnd_) {
             onControl(LOWORD(w), HIWORD(w));
             Poke();
@@ -218,8 +303,9 @@ LRESULT Overlay::OnMsg(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_KEYDOWN:
         if (Flyout::RouteKey(static_cast<UINT>(w))) return 0;
-        if (w == VK_LEFT || w == VK_RIGHT) {
-            HWND next = GetNextDlgTabItem(hwnd_, GetFocus(), w == VK_LEFT);
+        if (w == VK_ESCAPE) { SetFocus(host_.Window()); Invalidate(); return 0; }
+        if (w == VK_LEFT || w == VK_RIGHT || (w == VK_TAB && GetKeyState(VK_CONTROL) >= 0)) {
+            HWND next = GetNextDlgTabItem(hwnd_, GetFocus(), w == VK_LEFT || (w == VK_TAB && GetKeyState(VK_SHIFT) < 0));
             if (next) SetFocus(next);
             Invalidate();
             return 0;
@@ -250,8 +336,7 @@ LRESULT Overlay::OnMsg(UINT m, WPARAM w, LPARAM l) {
         if (m == WM_LBUTTONUP && GetCapture() == hwnd_) ReleaseCapture();
         D2D1_POINT_2F p = D2D1::Point2F(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_);
         bool handled = false;
-        if (onMouse) { try { handled = onMouse(m, p, w); } catch (...) {} }
-        dirty_ = true;
+        if (!Mouse(m, p, w, handled)) return 0;
         if (m == WM_RBUTTONUP && !handled) {
             // Let the preview window show its context menu.
             POINT sp{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
@@ -263,8 +348,8 @@ LRESULT Overlay::OnMsg(UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: {
         POINT sp{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(hwnd_, &sp);
-        if (onMouse) { try { onMouse(m, D2D1::Point2F(sp.x / scale_, sp.y / scale_), w); } catch (...) {} }
-        dirty_ = true;
+        bool handled = false;
+        if (!Mouse(m, D2D1::Point2F(sp.x / scale_, sp.y / scale_), w, handled)) return 0;
         Poke();
         return 0;
     }

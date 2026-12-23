@@ -48,6 +48,12 @@ public:
         ov_->Place(ui::Anchor::BottomCenter, 2 * kL + w + 2 * Tok::PillPad, kT + Tok::PillH + kB, Tok::S2);
         ov_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return Render(rt, sz); };
         ov_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w2) { return Mouse(m, p, w2); };
+        ov_->onControls = [this](std::vector<ui::Overlay::Control>& c) {
+            const State s = state();
+            c = {{&b_[0], L"Previous"}, {s.count < 2 && !pick ? nullptr : &b_[1], pick ? s.label + L", contents" : s.label + L", go to page", false, !pick},
+                 {&b_[2], L"Next"}, {&b_[3], L"Zoom out"}, {&b_[4], Format(L"Zoom %d%%, reset", s.percent)}, {&b_[5], L"Zoom in"}};
+            if (s.pages) { c.push_back({&b_[6], L"Fit to width", true}); c.push_back({&b_[7], L"Two pages", true}); }
+        };
         field_.digitsOnly = true;
         field_.maxLen = 6;
     }
