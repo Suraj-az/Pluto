@@ -1,6 +1,7 @@
 #include "fil_comic.h"
 #include "fil_common.h"
 #include "fil_doc.h"
+#include "fil_epub.h"
 #include <algorithm>
 #include <shlwapi.h>
 
@@ -24,6 +25,7 @@ bool IsFacts(const std::wstring& name) {
 std::wstring g_listed;
 unsigned g_listedIn = 0;
 
+bool IsBook(const std::wstring& path) { return path.size() > 5 && _wcsicmp(path.c_str() + path.size() - 5, L".epub") == 0; }
 bool IsComic(const std::wstring& ext) { return ExtIn(ext, {L"cbz", L"cbr", L"cb7", L"cbt"}); }
 
 bool IsPage(const std::wstring& name) {
@@ -74,6 +76,21 @@ std::shared_ptr<Book> Book::Open(const std::wstring& path, const Stop& stop, std
     size_t shut = 0;
     std::string facts;
     auto zip = std::make_unique<zip::Archive>();
+    if (IsBook(path)) {   // an e-book: only if it is nothing but pictures, in the order the book gives
+        opc::Package z(stop);
+        epub::Book e;
+        if (!z.z.Open(path, 100000, &err, 32u << 20) || !epub::Open(z, e, err, false)) return nullptr;
+        for (auto& part : epub::Pictures(z, e)) if (const auto* f = z.z.Find(part.c_str())) b->pages.push_back({part, 0, 0, false, size_t(f - z.z.Entries().data())});
+        if (b->pages.size() > kMostPages) b->pages.resize(kMostPages);
+        if (b->pages.empty() || !zip->Open(path, 100000, &err, 32u << 20)) { err = L"a book to read"; return nullptr; }
+        b->zip_ = std::move(zip);
+        b->kind = L"EPUB";
+        b->title = e.title;
+        b->rightToLeft = e.rightToLeft;
+        b->info = std::move(e.info);
+        for (size_t i = 0; i < b->pages.size(); ++i) b->byEntry_[b->pages[i].entry] = int(i);
+        return b;
+    }
     // By what is inside: many .cbr files are ZIP archives, and the other way round.
     if (zip->Open(path, 100000, nullptr, 32u << 20) && !zip->Entries().empty()) {
         const auto& all = zip->Entries();

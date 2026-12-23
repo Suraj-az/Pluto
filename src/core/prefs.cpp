@@ -88,6 +88,7 @@ const std::vector<LeftOut>& PrefsLeftOut() {
         {L"window.x", L"where the window last was on this PC"}, {L"window.y", L"where the window last was on this PC"},
         {L"window.w", L"a size for this PC's screen; the choice is keep_size"}, {L"window.h", L"a size for this PC's screen; the choice is keep_size"},
         {L"edit.window", L"where the editor window last was on this PC"},
+        {L"books.remember", L"a choice for this PC, in the preview's More menu"},
         {L"mute", L"how the player was last left, not a setting"},
         {L"volume.last", L"last playback level on this device"},
         {L"blender_path", L"a path on this PC"},

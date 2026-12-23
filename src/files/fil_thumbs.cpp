@@ -2,6 +2,7 @@
 // Word, Excel, PowerPoint and LibreOffice save with a document. Both are read in this process (no ffmpeg start per song) and
 // nothing but that picture is looked at: no document text, no links, no macros, no Office.
 #include "fil_comic.h"
+#include "fil_epub.h"
 #include "fil_zip.h"
 #include "core/registry.h"
 #include "core/thumbs.h"
@@ -378,6 +379,7 @@ bool PosterThumb(IWICImagingFactory* wic, const std::wstring& path, int px, cons
 }
 
 bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    if (ext == L"epub") return epub::Cover(wic, path, px, cancelled, out);
     if (comic::IsComic(ext)) return comic::Cover(wic, path, px, cancelled, out);
     constexpr size_t kMost = 5000;
     zip::Archive z;

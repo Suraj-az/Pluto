@@ -14,6 +14,7 @@ namespace glimpse::fil::comic {
 inline constexpr size_t kMostPages = 5000, kPageBytes = 64u << 20;
 
 bool IsComic(const std::wstring& ext);
+bool IsBook(const std::wstring& path);                        // .epub: a comic when it holds only pictures, else fil_epub.h
 bool IsPage(const std::wstring& name);                        // a picture that belongs to the book, by its name
 bool Before(const std::wstring& a, const std::wstring& b);    // natural order, a folder's own files before its subfolders
 bool PicSize(const std::string& head, UINT& w, UINT& h);      // from the first bytes of a JPEG, PNG, WebP, GIF or BMP

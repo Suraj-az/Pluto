@@ -78,6 +78,7 @@
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
 | **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
+| **E-books and comics** | EPUB with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Tables and their first rows, read only | Preview only |
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
@@ -145,6 +146,10 @@ Colour palettes and LUTs, shown by Pluto itself: `aco`, `ase`, `cube`
 Documents: `pdf`<br>
 Adobe Illustrator (saved with PDF compatibility, the default): `ai`
 
+**Books**<br>
+E-books: `epub`<br>
+Comic books: `cbz`, `cbr`, `cb7`, `cbt`
+
 **Text & code**<br>
 Plain text & logs: `txt`, `text`, `log`, `out`, `err`, `nfo`, `diz`, `readme`, `license`<br>
 C, C++ & C#: `c`, `h`, `cpp`, `cc`, `cxx`, `c++`, `hpp`, `hh`, `hxx`, `h++`, `inl`, `ipp`, `cu`, `cuh`, `ino`, `cs`, `csx`<br>
@@ -167,8 +172,7 @@ Tables: `csv`, `tsv`, `tab`
 **Archives**<br>
 ZIP family: `zip`, `jar`, `apk`, `aab`, `xpi`, `nupkg`, `whl`, `vsix`, `appx`, `msix`<br>
 Other archives: `7z`, `rar`, `tar`, `gz`, `tgz`, `bz2`, `tbz2`, `tbz`, `xz`, `txz`, `zst`, `tzst`, `lz4`<br>
-Disc & installer images: `iso`, `cab`<br>
-Comic books: `cbz`, `cbr`, `cb7`, `cbt`
+Disc & installer images: `iso`, `cab`
 
 **Fonts**<br>
 Desktop fonts: `ttf`, `otf`, `ttc`, `otc`<br>
@@ -201,7 +205,7 @@ Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a
 - **Grid view.** Select several files and press Space to see them all together.
 - **Follows your selection.** Click another file and the preview changes with it.
 - **Follows your work.** Save or render the file again and the open preview updates. Zoom, page and playback position stay.
-- **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal, comic books, sound recordings and more.
+- **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal, books and comics, sound recordings and more.
 - **Info panel.** Press I for camera settings, codecs, page counts and everything else about the file.
 - **Your originals are safe.** Editing saves a copy unless you choose Replace original.
 - **Your keys.** Change any shortcut in Settings.

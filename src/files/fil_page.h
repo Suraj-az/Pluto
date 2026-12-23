@@ -56,7 +56,10 @@ struct Table {
 struct Picture {
     std::wstring part;                          // inside the package
     float crop[4] = {};                         // left, top, right, bottom as a share
+    std::shared_ptr<std::string> data;          // instead of part: the picture itself
 };
+
+struct Chapter { std::wstring title; size_t leaf = 0; int depth = 0; };   // leaf: how many paragraphs come before it
 
 struct Page {
     std::vector<Block> blocks;
@@ -67,6 +70,8 @@ struct Page {
     size_t paragraphs = 0, chars = 0;
     float width = 624;                          // the text's column, DIPs
     bool plain = false;                         // from a reader without formatting
+    std::vector<Chapter> chapters;              // a book's table of contents, in reading order
+    bool book = false;
     std::wstring status, cut;
     std::vector<InfoSection> info;
 };

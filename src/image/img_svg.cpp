@@ -109,6 +109,9 @@ struct Drawing {
     bool Open(IWICImagingFactory* wic, ID2D1Factory* d2d, const std::wstring& path, std::wstring& err) {
         std::vector<uint8_t> file;
         if (!ReadWholeFile(path, file, kMaxSvgBytes) || file.empty()) { err = L"can't read SVG"; return false; }
+        return Take(wic, d2d, std::move(file), err);
+    }
+    bool Take(IWICImagingFactory* wic, ID2D1Factory* d2d, std::vector<uint8_t> file, std::wstring& err) {
         bytes = std::make_shared<std::vector<uint8_t>>(SvgSource(std::move(file), kMaxSvgBytes));
         if (bytes->empty()) { err = L"can't unpack SVG"; return false; }
         if (TooManySvgParts(*bytes)) { err = L"the drawing repeats itself too often"; return false; }
@@ -354,15 +357,23 @@ bool MatchSvg(const FileInfo& f) { return !f.isDir && (f.ext == L"svg" || f.ext 
 
 std::shared_ptr<Previewer> CreateSvgPreviewer(IHost& h) { return std::make_shared<SvgPreviewer>(h); }
 
-bool SvgThumb(IWICImagingFactory* wic, const std::wstring& path, int px, thumbs::Pixels& out) {
+static bool Small(IWICImagingFactory* wic, int px, thumbs::Pixels& out, const std::function<bool(Drawing&, ID2D1Factory*)>& open) {
     ComPtr<ID2D1Factory> d2d;
     Drawing d;
-    std::wstring err;
-    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, d2d.GetAddressOf())) || !d.Open(wic, d2d.Get(), path, err)) return false;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, d2d.GetAddressOf())) || !open(d, d2d.Get())) return false;
     double k = double(px) / std::max(d.w, d.h);
     ComPtr<IWICBitmap> wb;
     if (FAILED(d.Bitmap(wic, d2d.Get(), std::max(1u, UINT(d.w * k + .5)), std::max(1u, UINT(d.h * k + .5)), wb))) return false;
     return thumbs::FromBitmap(wb.Get(), px, wic, out);
+}
+bool SvgThumb(IWICImagingFactory* wic, const std::wstring& path, int px, thumbs::Pixels& out) {
+    std::wstring err;
+    return Small(wic, px, out, [&](Drawing& d, ID2D1Factory* f) { return d.Open(wic, f, path, err); });
+}
+bool SvgPicture(IWICImagingFactory* wic, const std::string& data, int px, thumbs::Pixels& out) {
+    std::wstring err;
+    if (data.empty() || data.size() > kMaxSvgBytes) return false;
+    return Small(wic, px, out, [&](Drawing& d, ID2D1Factory* f) { return d.Take(wic, f, std::vector<uint8_t>(data.begin(), data.end()), err); });
 }
 
 } // namespace glimpse::img

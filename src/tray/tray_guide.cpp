@@ -117,6 +117,13 @@ const std::vector<Category>& Table() {
          {{0xE8A3, L"Zoom and pages", L"Use the zoom controls to read fine print. Scroll to move between pages."},
           {0xE72E, L"Protected files", L"Password-protected PDFs show the file's info card instead."},
           {0xE8A5, L"Illustrator", L"Illustrator files open when they were saved with \"Create PDF Compatible File\", which is its default. Others show the small picture saved in them."}}},
+        {L"Books", 0xE82D, L"E-books and comic books",
+         L"Read chapter by chapter or page by page.",
+         {{L"E-books", L"epub"}, {L"Comic books", L"cbz cbr cb7 cbt"}}, {},
+         {{0xE8FD, L"Chapters", L"Move the mouse to show the bar. Click the chapter's name for the whole list, or use the arrows beside it. Backspace returns after a link to a note."},
+          {0xE736, L"Comic books", L"Turn pages with the wheel or Page Down. Fit a page to the window or its width, show two side by side, or right-click to read from right to left and to see the files inside."},
+          {0xE8A4, L"Remember page", L"Off by default. Choose Remember page in the More menu to reopen books and PDFs where you left them. Only numbers are kept, on this PC. Clear it there to delete them."},
+          {0xE72E, L"Protected books", L"Books locked by a shop's own reader (DRM) show their details instead."}}},
         {L"Text & code", 0xE943, L"TXT, LOG, JSON, XML, C++, C#, Python, JavaScript and other source files",
          L"Review replacements, check JSON or time subtitles.",
          {{L"Plain text & logs", L"txt text log out err nfo diz readme license"},
@@ -143,12 +150,11 @@ const std::vector<Category>& Table() {
          L"Read formatted notes or clean up table rows.",
          {{L"Markdown", L"md markdown mdown mkd mdx"}, {L"Tables", L"csv tsv tab"}}, {},
          {{0xE8C8, L"Copy", L"Select text or drag across cells, then use Copy."}}},
-        {L"Archives", 0xE7B8, L"ZIP, 7z, RAR, TAR, GZ, ISO, CAB, APK, comic books and more",
+        {L"Archives", 0xE7B8, L"ZIP, 7z, RAR, TAR, GZ, ISO, CAB, APK and more",
          L"Find a file, extract selected items or review changes.",
          {{L"ZIP family", L"zip jar apk aab xpi nupkg whl vsix appx msix"},
           {L"Other archives", L"7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4"},
-          {L"Disc & installer images", L"iso cab"},
-          {L"Comic books", L"cbz cbr cb7 cbt"}},
+          {L"Disc & installer images", L"iso cab"}},
          {}, {{0xE8B7, L"Browse inside", L"Click a folder to expand it; double-click a file to preview it."}}},
         {L"Fonts", 0xE8D2, L"TTF, OTF, TTC, WOFF, WOFF2",
          L"Check character coverage and edit font names.",
@@ -478,6 +484,9 @@ private:
             b.TextCard(0xE8A7, L"Repair a shortcut", L"Inspect the target and arguments first. For a local target choose Check locally. Browse to the intended file, "
                        L"verify the working folder and save a copy. A saved target can be missing or offline.");
             Jump(b, P_Grid, 0xF0E2, L"Folder side preview", L"Inspect a file without leaving the list.");
+        } else if (cat == L"Books") {
+            b.TextCard(0xE82D, L"What a book shows", L"Text, pictures, tables, notes and links in reading order, in one long page. Zoom changes the size of the letters. "
+                       L"Nothing inside a book runs, and nothing is fetched from the internet; sound and video are left out.");
         } else if (cat == L"Fonts") {
             b.Step(1, L"Try a phrase", L"Open Edit on a supported font. Type sample text, try Languages or Symbols and check for missing characters. "
                    L"Coverage checks individual characters. Test shaping and spacing in your design app.");

@@ -52,6 +52,7 @@ bool DecodeAny(IWICImagingFactory* wic, const std::string& data, int px, thumbs:
     }
     if (n > 44 && Le32(p) == 1 && !memcmp(p + 40, " EMF", 4)) return DrawMetafile(data, true, px, out);
     if (Le32(p) == 0x9AC6CDD7 || (Le16(p) <= 2 && Le16(p + 2) == 9 && Le16(p + 4) >= 0x100)) return DrawMetafile(data, false, px, out);
+    if (const std::string_view head(data.data(), std::min<size_t>(n, 4096)); (p[0] == '<' || p[0] == 0xEF || p[0] <= ' ') && head.find("<svg") != std::string_view::npos) return img::SvgPicture(wic, data, px, out);
     return Decode(wic, p, n, px, out);
 }
 
@@ -63,14 +64,15 @@ void Gallery::Open(const std::wstring& path, const std::vector<Picture>* picture
 }
 void Gallery::Kick() {
     if (busy_ || queue_.empty() || !all_) return;
-    struct Job { int i, px; std::wstring part; thumbs::Pixels out; bool ok = false; };
+    struct Job { int i, px; std::wstring part; std::shared_ptr<std::string> data; thumbs::Pixels out; bool ok = false; };
     auto jobs = std::make_shared<std::vector<Job>>();
-    for (size_t k = 0; k < queue_.size() && k < 4; ++k) jobs->push_back({queue_[k], items_[queue_[k]].size, (*all_)[size_t(queue_[k])].part, {}});
+    for (size_t k = 0; k < queue_.size() && k < 4; ++k) jobs->push_back({queue_[k], items_[queue_[k]].size, (*all_)[size_t(queue_[k])].part, (*all_)[size_t(queue_[k])].data, {}});
     queue_.erase(queue_.begin(), queue_.begin() + ptrdiff_t(jobs->size()));
     busy_ = true;
     async_([jobs, z = zip_, path = path_, wic = host_.WIC()] {
             if (z->Entries().empty() && !z->Open(path, 100000)) return;
             for (auto& j : *jobs) {
+                if (j.data) { try { j.ok = DecodeAny(wic, *j.data, j.px, j.out); } catch (const std::exception&) {} continue; }
                 std::string raw;
                 const zip::Entry* e = z->Find(j.part.c_str());
                 try { j.ok = e && e->usize <= kMaxPicture && z->Extract(*e, raw, kMaxPicture) && DecodeAny(wic, raw, j.px, j.out); } catch (const std::exception&) { j.ok = false; }
@@ -85,6 +87,7 @@ void Gallery::Kick() {
                     it.failed = !j.ok;
                     if (TestDump()) Out(L"doc picture = %s %d x %d", j.part.c_str(), j.out.w, j.out.h);
                     if (!j.ok) { Log(L"document picture %s can't be shown", j.part.c_str()); continue; }
+                    it.alpha = j.out.alpha;
                     it.px = std::move(j.out);
                     it.bmp.Reset();
                 }
@@ -130,6 +133,7 @@ void Gallery::Draw(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, int i, cons
     const float need = std::max((r.right - r.left) / cw, (r.bottom - r.top) / ch) * scale;
     if (ID2D1Bitmap* b = Get(dc, i, int(need))) {
         const auto s = b->GetSize();
+        if (paper && items_[i].alpha && host_.GetTheme().dark) { br->SetColor(D2D1::ColorF(0xF2F2F2)); dc->FillRectangle(r, br); }
         const D2D1_RECT_F src = D2D1::RectF(s.width * p.crop[0], s.height * p.crop[1], s.width * (p.crop[0] + cw), s.height * (p.crop[1] + ch));
         dc->DrawBitmap(b, r, opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, src);
         return;

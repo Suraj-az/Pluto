@@ -2,6 +2,8 @@
 //
 // One long column, as wide as the document's own text. Only what is near the window is laid out; the rest has an estimated height until
 // an idle moment measures it, so a book opens as fast as a letter.
+#include "fil_epub.h"
+#include "fil_pill.h"
 #include "fil_textview.h"
 #include "core/menu.h"
 #include "ui/ui.h"
@@ -27,11 +29,12 @@ public:
                 else if (*err != doc::kLocked && !self->Cancelled() && doc::Locked(f.path)) *err = doc::kLocked;
             },
             [=, this] {
-                if (!*ok || p->blocks.empty()) { host.Fail(err->empty() ? L"nothing to show" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : PreviewIssue::None); return; }
+                if (!*ok || p->blocks.empty()) { host.Fail(err->empty() ? L"nothing to show" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : *err == epub::kShop ? PreviewIssue::Shop : PreviewIssue::None); return; }
                 page_ = p;
                 gallery_.Open(f.path, &page_->pictures);
                 flow_.tables = &page_->tables;
                 Number();
+                if (page_->book) Pill();
                 host.SetStatus(page_->status + (page_->cut.empty() ? L"" : L"  ·  not shown: " + page_->cut));
                 Dump();
                 SetReady();
@@ -39,6 +42,7 @@ public:
     }
     void Close() override {
         if (find_) find_->Close();
+        pill_.Close();
         gallery_.Close();
         items_.clear();
         leaves_.clear();
@@ -59,6 +63,16 @@ public:
         wantPart_ = std::clamp(float(v[1]), 0.f, 1.f);
         host.Invalidate();
     }
+    int Place() override { return !page_ || !page_->book ? -1 : layoutW_ <= 0 ? asked_ : scroll_.y < 1 ? 0 : FirstOnScreen(); }
+    void GoToPlace(int p) override {
+        if (!page_ || leaves_.empty() || p <= 0) return;
+        p = std::min(p, int(leaves_.size()) - 1);
+        if (layoutW_ > 0) { Reveal({p, 0}, kPeek); return; }
+        asked_ = p;   // before the first drawing: Arrange goes there
+        want_ = leaves_[size_t(p)].item;
+        wantPart_ = 0;
+        if (TestDump()) Out(L"doc top = %d of %zu", p, leaves_.size());
+    }
     void BuildInfo(std::vector<InfoSection>& out) override { if (page_) out.insert(out.end(), page_->info.begin(), page_->info.end()); }
 
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
@@ -73,6 +87,7 @@ public:
             flow_.Draw(dc, *items_[i].laid, x_, items_[i].y - scroll_.y, rc, marks);
         }
         scroll_.DrawBar(dc, rc, br_.Get(), th);
+        if (page_->book) Told();
     }
 
     // ---------------------------------------------------------------- input
@@ -153,6 +168,11 @@ public:
     bool OnKey(UINT vk, bool ctrl, bool shift) override {
         if (!page_) return false;
         if (TextKey(vk, ctrl, shift)) return true;
+        if (page_->book) {
+            if (vk == VK_BACK && !ctrl && !back_.empty()) { Back(); return true; }
+            if (ctrl && (vk == VK_LEFT || vk == VK_RIGHT)) { Chapter(vk == VK_LEFT ? -1 : 1); return true; }
+            if (keys::Is(L"doc.goto_page", vk, ctrl, shift) && pill_.pick) { pill_.Open(); return true; }
+        }
         if (keys::Is(L"zoom_in", vk, ctrl, shift)) { Zoom(zoom_ + 1); return true; }
         if (keys::Is(L"zoom_out", vk, ctrl, shift)) { Zoom(zoom_ - 1); return true; }
         if (keys::Is(L"zoom_fit", vk, ctrl, shift)) { Zoom(0); return true; }
@@ -182,7 +202,7 @@ public:
         if (!more) { host.StopTimer(); ticking_ = false; }
     }
 
-    enum : UINT { kCopy = 1, kAll, kFind, kOpen, kCopyLink, kHeading = 1000 };
+    enum : UINT { kCopy = 1, kAll, kFind, kOpen, kCopyLink, kBack, kPrev, kNext, kHeading = 1000, kChapter = 5000 };
     void BuildMenu(Menu& m) override {
         if (!page_) return;
         m.Add(kCopy, L"Copy", keys::First(L"doc.copy"), Selected());
@@ -194,6 +214,15 @@ public:
         const float s = host.Scale();
         menuLink_ = LinkAt(D2D1::Point2F(p.x / s, p.y / s));
         if (menuLink_ >= 0) { m.Separator(); m.Add(kOpen, page_->links[size_t(menuLink_)][0] == L'#' ? L"Go to" : L"Open link"); m.Add(kCopyLink, L"Copy link"); }
+        if (page_->book) {
+            const int now = ChapterNow();
+            m.Separator();
+            m.Add(kBack, L"Back to where you were", L"Backspace", !back_.empty());
+            m.Add(kPrev, L"Previous chapter", L"Ctrl+Left", CanChapter(-1));
+            m.Add(kNext, L"Next chapter", L"Ctrl+Right", CanChapter(1));
+            if (page_->chapters.size() > 1) Chapters(m.Sub(L"Go to chapter"), now);
+            return;
+        }
         std::vector<size_t> heads;
         for (size_t i = 0; i < leaves_.size() && heads.size() < 60; ++i) if (auto k = leaves_[i].b->kind; (k == Block::Heading || k == Block::Sub) && !leaves_[i].b->text.empty()) heads.push_back(i);
         if (heads.size() > 1 && !page_->plain) {
@@ -209,6 +238,9 @@ public:
         else if (id == kFind) OpenFind();
         else if (id == kOpen) { if (menuLink_ >= 0) Follow(menuLink_); }
         else if (id == kCopyLink) { if (menuLink_ >= 0) CopyText(host.Window(), page_->links[size_t(menuLink_)]); }
+        else if (id == kBack) Back();
+        else if (id == kPrev || id == kNext) Chapter(id == kPrev ? -1 : 1);
+        else if (id >= kChapter) { if (id - kChapter < page_->chapters.size()) Jump(page_->chapters[id - kChapter].leaf); }
         else if (id >= kHeading) Reveal({int(id - kHeading), 0}, 24);
     }
 
@@ -226,6 +258,82 @@ private:
                 for (int r = r0; r < r1; ++r) WalkRow(t, size_t(r), int(items_.size()) - 1, r ? Sep::Row : Sep::Paragraph, page_->tables);
             }
         }
+    }
+
+    // ---------------------------------------------------------------- books: chapters and the floating bar
+    int ChapterNow() {   // the last one that starts at or above the top; -1 = none yet
+        const auto& c = page_->chapters;
+        const size_t leaf = size_t(std::max(0, FirstOnScreen()));
+        return int(std::upper_bound(c.begin(), c.end(), leaf, [](size_t l, const page::Chapter& x) { return l < x.leaf; }) - c.begin()) - 1;
+    }
+    bool CanChapter(int d) { return !page_->chapters.empty() && (d < 0 ? scroll_.y > 1 : size_t(ChapterNow() + 1) < page_->chapters.size() && scroll_.y < scroll_.Max() - 1); }
+    void Chapter(int d) {
+        const auto& c = page_->chapters;
+        const int now = ChapterNow(), here = FirstOnScreen();
+        if (d > 0) { if (size_t(now + 1) < c.size()) Reveal({int(std::min(c[size_t(now + 1)].leaf, leaves_.size() - 1)), 0}, kPeek); return; }
+        int to = now;   // first to the start of this one
+        while (to >= 0 && int(c[size_t(to)].leaf) >= here) --to;
+        if (to >= 0) Reveal({int(c[size_t(to)].leaf), 0}, kPeek);
+        else { scroll_.y = 0; host.Invalidate(); }
+    }
+    void Jump(size_t leaf) {
+        back_.push_back(Place());
+        if (back_.size() > 50) back_.erase(back_.begin());
+        Reveal({int(std::min(leaf, leaves_.size() - 1)), 0}, kPeek);
+    }
+    void Back() {
+        if (back_.empty()) return;
+        const int to = back_.back();
+        back_.pop_back();
+        Reveal({std::max(0, to), 0}, kPeek);
+        if (to <= 0) { scroll_.y = 0; host.Invalidate(); }
+    }
+    void Chapters(Menu& m, int now) {   // at most what a menu can hold: long books are listed by their upper levels
+        const auto& c = page_->chapters;
+        int deep = 0;
+        for (auto& x : c) deep = std::max(deep, x.depth);
+        while (deep > 0 && std::count_if(c.begin(), c.end(), [&](auto& x) { return x.depth <= deep; }) > 150) --deep;
+        int mine = now;
+        while (mine > 0 && c[size_t(mine)].depth > deep) --mine;
+        for (size_t i = 0, n = 0; i < c.size() && n < 400; ++i) {
+            if (c[i].depth > deep) continue;
+            std::wstring t = std::wstring(size_t(c[i].depth) * 4, L' ') + Flat(c[i].title).substr(0, 70);
+            for (size_t q = 0; (q = t.find(L'&', q)) != std::wstring::npos; q += 2) t.insert(q, 1, L'&');
+            m.Radio(UINT(kChapter + i), t, int(i) == mine);
+            ++n;
+        }
+    }
+    void Pill() {
+        gallery_.paper = true;
+        pill_.state = [this] {
+            BookPill::State st;
+            const int now = layoutW_ > 0 ? ChapterNow() : -1;
+            st.label = now < 0 ? std::wstring(L"Chapters") : Flat(page_->chapters[size_t(now)].title);
+            st.pages = false;
+            st.back = layoutW_ > 0 && CanChapter(-1);
+            st.on = layoutW_ > 0 && CanChapter(1);
+            st.percent = int(std::lround(Z() * 100));
+            return st;
+        };
+        pill_.act = [this](BookPill::Do d) {
+            if (d == BookPill::Do::Left || d == BookPill::Do::Right) Chapter(d == BookPill::Do::Left ? -1 : 1);
+            else Zoom(d == BookPill::Do::Reset ? 0 : zoom_ + (d == BookPill::Do::In ? 1 : -1));
+        };
+        if (page_->chapters.size() > 1) pill_.pick = [this](const RECT& r) {
+            ::glimpse::Menu m;
+            Chapters(m, ChapterNow());
+            const UINT id = m.ShowDropDown(host.Window(), r);
+            if (page_ && id >= kChapter) OnMenu(id);
+        };
+        pill_.wheel = [this](WPARAM w) { OnMouse(WM_MOUSEWHEEL, D2D1::Point2F(W_ / 2, scroll_.view / 2), w); };
+        pill_.Create(host, 220);
+    }
+    void Told() {   // the status line follows the reading
+        const float most = scroll_.Max();
+        const std::wstring s = page_->status + (most > 1 ? Format(L"  ·  %d%%", int(std::lround(100 * std::clamp(scroll_.y / most, 0.f, 1.f)))) : L"") + (page_->cut.empty() ? L"" : L"  ·  not shown: " + page_->cut);
+        if (s == told_) return;
+        host.SetStatus(told_ = s);
+        pill_.Refresh();
     }
 
     // ---------------------------------------------------------------- geometry
@@ -371,7 +479,7 @@ private:
         if (TestDump()) Out(L"doc follow = %s", l.c_str());
         if (WebLink(l)) { docs::LaunchUrl(host, l); return; }
         if (l[0] != L'#') { host.SetStatusNote(L"This link points to a file. Right-click to copy it."); return; }
-        for (auto& [name, leaf] : page_->marks) if (_wcsicmp(name.c_str(), l.c_str() + 1) == 0 && !leaves_.empty()) { Reveal({int(std::min(leaf, leaves_.size() - 1)), 0}, 24); return; }
+        for (auto& [name, leaf] : page_->marks) if (_wcsicmp(name.c_str(), l.c_str() + 1) == 0 && !leaves_.empty()) { if (page_->book) Jump(leaf); else Reveal({int(std::min(leaf, leaves_.size() - 1)), 0}, 24); return; }
     }
     void Reveal(Pos p, float above) {   // above: how far from the top of the window
         if (p.leaf < 0 || size_t(p.leaf) >= leaves_.size()) return;
@@ -389,7 +497,7 @@ private:
     }
 
     // ---------------------------------------------------------------- find
-    int FirstOnScreen() override { const Piece* p = PieceAt(D2D1::Point2F(x_, 0)); return p ? p->block->leaf : 0; }
+    int FirstOnScreen() override { const Piece* p = PieceAt(D2D1::Point2F(x_, page_->book ? kPeek + 2 : 0)); return p ? p->block->leaf : 0; }
     void Show() override {
         const auto& m = matches_[size_t(cur_)];
         if (TestDump()) Out(L"doc found = %d of %zu: %s", cur_ + 1, matches_.size(), Flat(leaves_[size_t(m.item)].b->text).substr(0, 120).c_str());
@@ -416,6 +524,7 @@ private:
         static const wchar_t* kinds[] = {L"para", L"title", L"heading", L"sub", L"label", L"rule", L"grid"};
         Out(L"doc status = %s", page_->status.c_str());
         if (!page_->cut.empty()) Out(L"doc cut = %s", page_->cut.c_str());
+        for (size_t i = 0; i < page_->chapters.size() && i < 60; ++i) Out(L"doc chapter = %zu %d %s", page_->chapters[i].leaf, page_->chapters[i].depth, Flat(page_->chapters[i].title).c_str());
         Out(L"doc size = %zu paragraphs, %zu tables, %zu pictures, width %.0f", leaves_.size(), page_->tables.size(), page_->pictures.size(), page_->width);
         size_t looks = 0;
         for (size_t i = 0; i < page_->blocks.size() && i < 1500; ++i) {
@@ -441,17 +550,20 @@ private:
         fil::DumpInfoForTest(*this);
     }
 
-    static constexpr float kTop = 28;
+    static constexpr float kTop = 28, kPeek = 14;   // a chapter that was jumped to starts this far below the edge
     Reader read_;
     int w0_, h0_;
     std::shared_ptr<Page> page_;
     Gallery gallery_;
     Flow flow_;
     std::vector<Item> items_;
+    BookPill pill_;
+    std::vector<int> back_;   // where links were followed from
+    std::wstring told_;
     ComPtr<ID2D1SolidColorBrush> br_;
     fil::Scroller scroll_;
     float layoutW_ = -1, W_ = 0, colW_ = 600, x_ = 0, grab_ = 0, wheel_ = 0, wantPart_ = 0;
-    int zoom_ = 0, want_ = -1, down_ = -1, menuLink_ = -1;
+    int zoom_ = 0, asked_ = 0, want_ = -1, down_ = -1, menuLink_ = -1;
     size_t next_ = 0, live_ = 0;
     bool ticking_ = false, moved_ = false;
     Drag drag_ = Drag::None;

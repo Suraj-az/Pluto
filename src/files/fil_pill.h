@@ -14,7 +14,7 @@ public:
         bool back = true, on = true;      // the left and the right button
         int percent = 100;
         bool fit = false, two = false, canTwo = false;
-        bool pages = true;                // false: no two pages button
+        bool pages = true;                // false: no fit and no two pages buttons
     };
     enum class Do { Left, Right, Out, Reset, In, Fit, Two };
 
@@ -22,6 +22,7 @@ public:
     std::function<void(Do)> act;
     std::function<void(int)> go;
     std::function<void(WPARAM)> wheel;
+    std::function<void(const RECT&)> pick;   // instead of typing a page: a list to choose from, at this place on the screen
 
     void Create(IHost& h, float labelWidth) {
         namespace Tok = ui::Tok;
@@ -33,8 +34,8 @@ public:
         auto build = [&](ui::Row& r) {
             s[0] = r.Left(Tok::Btn); s[1] = r.Left(labelWidth); s[2] = r.Left(Tok::Btn);
             r.SepLeft();
-            for (int k : {3, 4, 5, 6}) s[k] = r.Left(k == 4 ? 56 : Tok::Btn);
-            if (two) s[7] = r.Left(Tok::Btn);
+            for (int k : {3, 4, 5}) s[k] = r.Left(k == 4 ? 56 : Tok::Btn);
+            if (two) for (int k : {6, 7}) s[k] = r.Left(Tok::Btn);
         };
         ui::Row probe(D2D1::RectF(0, 0, 0, Tok::Btn));
         build(probe);
@@ -42,7 +43,7 @@ public:
         ui::Row r(D2D1::RectF(kL + Tok::PillPad, kT + Tok::PillPad, kL + Tok::PillPad + w, kT + Tok::PillPad + Tok::Btn));
         build(r);
         r.Layout();
-        for (int k = 0; k < (two ? 8 : 7); ++k) b_[k].rect = r.Rect(s[k]);
+        for (int k = 0; k < (two ? 8 : 6); ++k) b_[k].rect = r.Rect(s[k]);
         seps_ = r.Separators();
         ov_->Place(ui::Anchor::BottomCenter, 2 * kL + w + 2 * Tok::PillPad, kT + Tok::PillH + kB, Tok::S2);
         ov_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return Render(rt, sz); };
@@ -53,6 +54,14 @@ public:
     void Close() { ov_.reset(); typing_ = false; }
     void Refresh() { if (ov_) ov_->Invalidate(); }
     bool Typing() const { return typing_; }
+    void Open() {   // the list, from the keyboard
+        if (!ov_ || !pick) return;
+        RECT r{};
+        GetWindowRect(ov_->Hwnd(), &r);
+        const float k = host_->Scale();
+        const D2D1_RECT_F& b = b_[1].rect;
+        pick(RECT{r.left + LONG(b.left * k), r.top + LONG(b.top * k), r.left + LONG(b.right * k), r.top + LONG(b.bottom * k)});
+    }
 
     void Type() {
         const State s = state();
@@ -113,16 +122,17 @@ private:
             field_.Draw(p, rt, host_->DWrite(), f, L"", Tok::Text, true, 1);
             p.Text(Format(L"of %d", s.count), D2D1::RectF(f.right + Tok::S2, panel.top, l.right, panel.bottom), Tok::Text, th.textDim, 0);
         } else {
-            if (s.count > 1) hover(b_[1]);
-            p.Text(s.label, l, Tok::Text, th.text, 1);
+            if (s.count > 1 || pick) hover(b_[1]);
+            p.Text(s.label, pick ? D2D1::RectF(l.left + Tok::S2, l.top, l.right - Tok::S2, l.bottom) : l, Tok::Text, th.text, 1);
         }
         p.IconButton(b_[3], ui::Icon::ZoomOut, Tok::Icon);
         hover(b_[4]);
         p.Text(Format(L"%d%%", s.percent), b_[4].rect, Tok::Text, th.text, 1);
         p.IconButton(b_[5], ui::Icon::ZoomIn, Tok::Icon);
-        b_[6].toggled = s.fit;
-        p.IconButton(b_[6], ui::Icon::FitPage, Tok::Icon);
-        if (s.pages) {   // two page outlines: Segoe Fluent Icons has no glyph for it
+        if (s.pages) {
+            b_[6].toggled = s.fit;
+            p.IconButton(b_[6], ui::Icon::FitPage, Tok::Icon);
+            // Two page outlines: Segoe Fluent Icons has no glyph for it
             ui::Button& b = b_[7];
             b.enabled = s.canTwo;
             b.toggled = s.two;
@@ -145,7 +155,7 @@ private:
             if (msg == WM_LBUTTONDOWN && !ui::InRect(b_[1].rect, pt)) { End(false); return true; }
             return msg != WM_MOUSELEAVE;
         }
-        if (label) { Type(); return true; }
+        if (label) { if (pick) Open(); else Type(); return true; }
         return msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK;
     }
 

@@ -49,6 +49,12 @@ def sample(ext):
     p = os.path.join(good, "s." + ext)
     if os.path.exists(p) and os.path.getsize(p) > 0: return p
     if ext in ("cbz", "zip", "cbr"): pages(p, [PIC, Image.new("RGB", (320, 200))]); return p   # a .cbr is often a ZIP
+    if ext == "epub":
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="o/b.opf"/></rootfiles></container>')
+            z.writestr("o/b.opf", '<package><metadata/><manifest><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/><item id="t" href="t.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="t"/></spine></package>')
+            z.writestr("o/t.xhtml", "<html><body><p>Words</p></body></html>"); z.writestr("o/a.jpg", jpeg(Image.new("RGB", (320, 200)))); z.writestr("o/c.jpg", jpeg())
+        return p
     if ext in ("cb7", "cbt"):   # by Windows' own tar.exe; the cover isn't the first entry
         d = os.path.join(good, "src-" + ext); os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "2.jpg"), "wb").write(jpeg(Image.new("RGB", (320, 200)))); open(os.path.join(d, "10.jpg"), "wb").write(jpeg(Image.new("RGB", (320, 200)))); open(os.path.join(d, "1.jpg"), "wb").write(jpeg())

@@ -3,6 +3,7 @@
 // Only the pages around the current one are kept as pictures; the next one is read while this one is looked at.
 #include "fil_comic.h"
 #include "fil_common.h"
+#include "fil_epub.h"
 #include "fil_flow.h"
 #include "fil_pill.h"
 #include "core/keymap.h"
@@ -239,7 +240,7 @@ public:
         m.Add(kRight, L"Read right to left", nullptr, many, rtl_);
         m.Separator();
         m.Add(kName, L"Copy page name");
-        m.Add(kFiles, L"Show the files inside");
+        if (book_->kind != L"EPUB") m.Add(kFiles, L"Show the files inside");
     }
     void OnMenu(UINT id) override {
         if (!book_) return;
@@ -462,7 +463,7 @@ private:
         return (s[1] < 0 ? one + std::to_wstring(s[0] + 1) : Format(L"%s%d-%d", more, s[0] + 1, s[1] + 1)) + L" of " + std::to_wstring(Count());
     }
     void Status() {
-        const std::wstring s = L"Comic book  ·  " + Label(L"page ", L"pages ");
+        const std::wstring s = (book_->kind == L"EPUB" ? L"E-book  ·  " : L"Comic book  ·  ") + Label(L"page ", L"pages ");
         if (s != told_) host.SetStatus(told_ = s);
     }
 
@@ -495,14 +496,22 @@ namespace glimpse {
 
 void RegisterComicPreviewer() {
     PreviewerDesc d{L"files.comic", kPrioDocument + 5,
-                    [](const FileInfo& f) { return !f.isDir && fil::comic::IsComic(f.ext) && f.path != fil::comic::g_listed; },
+                    [](const FileInfo& f) { return !f.isDir && (f.ext == L"epub" || (fil::comic::IsComic(f.ext) && f.path != fil::comic::g_listed)); },
                     [](IHost& h) { return fil::comic::CreateView(h); }};
     d.category = L"Books";
-    d.exts = L"cbz cbr cb7 cbt";
+    d.exts = L"cbz cbr cb7 cbt epub";
     d.about = L"Comic books as pages, in reading order: fitted to the window or to its width, two pages side by side, and from right to left. "
               L"Pages are read straight from the archive into memory; only the ones around the current page are kept. The files inside "
               L"stay one menu item away.";
     AddPreviewer(d);
+
+    PreviewerDesc e{L"files.epub", kPrioDocument, [](const FileInfo& f) { return !f.isDir && f.ext == L"epub"; },
+                    [](IHost& h) { return fil::page::CreateView(h, fil::epub::ReadEpub, 780, 980); }};
+    e.category = L"Books";
+    e.exts = L"epub";
+    e.about = L"E-books as one long page with their pictures, tables, notes and links, and the chapters to choose from. Nothing in a book "
+              L"runs and nothing is fetched from the internet. Books protected by a shop show their details.";
+    AddPreviewer(e);
 }
 
 } // namespace glimpse

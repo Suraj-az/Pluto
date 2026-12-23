@@ -24,6 +24,7 @@ public:
     using Async = std::function<void(std::function<void()> work, std::function<void()> done)>;
     Gallery(IHost& h, Async async) : host_(h), async_(std::move(async)) {}
     void Open(const std::wstring& path, const std::vector<Picture>* pictures);
+    bool paper = false;   // see-through pictures stand on white, also on a dark page: books draw in black ink
     void Close() { ++gen_; all_ = nullptr; items_.clear(); queue_.clear(); }
     void DropDevice() { for (auto& [i, s] : items_) s.bmp.Reset(); }
     // Draws it, or a quiet box until it is there.
@@ -33,7 +34,7 @@ public:
     bool Failed(int picture) const { const auto i = items_.find(picture); return i != items_.end() && i->second.failed; }
 
 private:
-    struct Item { thumbs::Pixels px; ComPtr<ID2D1Bitmap1> bmp; int size = 0; bool asked = false, failed = false; uint64_t used = 0; size_t Bytes() const { return bmp ? size_t(bmp->GetPixelSize().width) * bmp->GetPixelSize().height * 4 : px.bgra.size(); } };
+    struct Item { thumbs::Pixels px; ComPtr<ID2D1Bitmap1> bmp; int size = 0; bool asked = false, failed = false, alpha = false; uint64_t used = 0; size_t Bytes() const { return bmp ? size_t(bmp->GetPixelSize().width) * bmp->GetPixelSize().height * 4 : px.bgra.size(); } };
     void Kick();
     IHost& host_;
     Async async_;
