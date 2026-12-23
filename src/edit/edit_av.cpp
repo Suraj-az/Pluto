@@ -199,6 +199,10 @@ private:
         double bucketSec = 0.01;
         bool waveDone = false;
         uint64_t waveRev = 0;
+        // the passage on screen sample by sample, when the 10 ms steps would show (edit_av_waveform.h)
+        std::vector<std::pair<int16_t, int16_t>> fine;
+        double fineAt = 0, fineTo = 0, fineRate = 0, askAt = 0, askTo = 0;
+        bool fineBusy = false;
         std::vector<double> kf;
         bool kfDone = false;
     };
@@ -220,10 +224,13 @@ private:
     int firstSequenceFrame_ = 0;
     bool NewCopyOnly() const override { return animation_.animated || IsSeq(); }
     double pendingT_ = -1;            // seek target shown until mpv reports it
+    double heldT_ = -1;               // sequence, paused: where the playhead was put (the frame shown there can have begun earlier)
+    unsigned heldMoves_ = 0;
     bool seekInFlight_ = false, seekQueued_ = false;
     media::Shuttle shuttle_;
     bool shuttling_ = false;          // a seek of the shuttle itself
-    double seekSentAt_ = 0, sentT_ = -1;
+    double seekSentAt_ = 0, seekFirstAt_ = 0, sentT_ = -1;
+    std::vector<double> seekTimes_;   // tests
     bool skipping_ = false;           // a jump over a cut is in flight
     double lastTime_ = 0;
 
@@ -239,7 +246,7 @@ private:
     std::vector<ComPtr<ID2D1Bitmap1>> thumbBmp_;
     uint64_t thumbRevUp_ = ~0ull;
     // waveform column caches
-    struct WaveCache { std::vector<float> cols; double v0 = -1, v1 = -1; float w = 0; uint64_t rev = ~0ull; };
+    struct WaveCache { std::vector<std::pair<float, float>> cols; bool fine = false; double v0 = -1, v1 = -1; float w = 0; uint64_t rev = ~0ull; };
     WaveCache waveTl_, waveBig_;
 
     // ---- layout (canvas DIPs)
@@ -289,6 +296,7 @@ private:
                                        [this](int i, EdlJoin& j) { return JoinPiece(i, j); });
         if (IsSeq()) return "mf://@" + WideToUtf8(seqList_);
         if (animationPreview_) return WideToUtf8(animationPreview_->path);
+        if (auto light = LightOf(0); !light.empty() && !releasing_) return WideToUtf8(light);
         return WideToUtf8(srcPath_);
     }
     // Untagged clips 480, 486 or 576 lines high count as old TV colours for mpv, which then shifts red towards orange. The
@@ -310,7 +318,7 @@ private:
     // file (4:2:2, too large), each time cost several failed attempts, so the files it refused are remembered. The setting
     // counts for the whole timeline: one clip the GPU can decode keeps it on.
     std::wstring PlayedFile(int clip) const {
-        if (!ed_.multi) return srcPath_;
+        if (!ed_.multi) { auto light = LightOf(0); return light.empty() ? srcPath_ : light; }
         if (clip < 0 || clip >= (int)ed_.clips.size() || ed_.clips[clip].gap) return {};
         std::wstring r = RenderOf(ed_.clips[clip]);
         return r.empty() ? PreviewPath(ed_.clips[clip].src) : r;
@@ -1065,7 +1073,7 @@ private:
         if (player_.St().loaded && transPreview_.empty()) {
             std::string g;
             if (stemActive_) g = StemGraph();
-            else if (!ed_.bleeps.empty() && AnyAudio()) {
+            else if ((!ed_.bleeps.empty() || ed_.clean.On()) && AnyAudio()) {
                 if (auto bl = BleepGraph(); !bl.empty()) g = "[aid1]" + bl + "[ao]";
             }
             if (g != lastGraph_) { lastGraph_ = g; player_.SetLavfi(g); }
@@ -1254,8 +1262,42 @@ private:
     // ================================================================================== playback
     double CurTime() const {
         if (pendingT_ >= 0) return pendingT_;
+        if (Held()) return heldT_;
         double t = player_.St().time;
         return t >= 0 ? t : lastTime_;
+    }
+    bool Held() const { return heldT_ >= 0 && ed_.multi && player_.St().paused && player_.Moves() == heldMoves_; }
+    void ReleasePending() {
+        heldT_ = ed_.multi && transPreview_.empty() && player_.St().paused ? pendingT_ : -1;
+        heldMoves_ = player_.Moves();
+        pendingT_ = -1;
+    }
+    // Sequence: t on the frames the export makes, which are counted from the start of each clip.
+    double SnapSequence(double t) const {
+        const int k = ed_.ClipAt(t);
+        const double from = k >= 0 ? ClipStartT(k) : 0, f = Fps();
+        return from + std::round((t - from) * f) / f;
+    }
+    // Where to send the player so that it shows what the export has at sequence time t. It goes to the first frame at or after
+    // its target; the export takes the last one that begins before the middle of the output frame. Both only agree by
+    // themselves when the clip has the sequence's frame rate.
+    double PlayerTime(double t) const {
+        if (!ed_.multi || !transPreview_.empty() || InJoin(t)) return t;
+        const int k = ed_.ClipAt(t);
+        if (k < 0) return t;
+        const Clip& c = ed_.clips[k];
+        const Source& s = Src(c.src);
+        if (c.gap || GoneClip(c)) return t;
+        double rate = s.image ? 10 : SrcFps(s), in = c.in;       // a picture's preview video has 10 frames a second
+        if (c.NeedsRender() && !s.Endless()) {
+            if (RenderOf(c).empty()) return t;
+            rate = RenderFps(); in = 0;
+        }
+        if (rate <= 0) return t;
+        const double start = ClipStartT(k), first = std::ceil(in * rate - 0.01) / rate;   // the export counts from the first frame it gets
+        const double before = std::min(first + (t - start) + 0.5 / Fps(), in + c.Len());
+        constexpr double early = 0.005;      // mpv also takes a frame this much before its target
+        return std::clamp(start + (before - in) - 1 / rate + early - 0.0003, start + early - 0.0005, std::max(start + early, start + c.Len()));
     }
 
     void SeekTo(double t, bool exact) {
@@ -1264,11 +1306,14 @@ private:
         double d = Dur();
         if (!ed_.multi && !animation_.starts.empty()) t = animation_.starts[AnimationIndex(t)];
         else t = std::clamp(t, 0.0, d > 0 ? std::max(0.0, d - FrameDur() * 0.5) : t);
+        // The very end stays the end (that's where a paste goes); the picture there is the last frame.
+        if (ed_.multi && d > 0) t = t > d - FrameDur() * 0.75 ? d : std::min(SnapSequence(t), d);
         pendingT_ = t;
         lastTime_ = t;
         double now = NowMs();
         if (!seekInFlight_ || now - seekSentAt_ > 250) {
-            player_.Seek(t, exact);
+            player_.Seek(PlayerTime(t), exact);
+            if (!seekInFlight_) seekFirstAt_ = now;
             seekInFlight_ = true;
             seekSentAt_ = now;
             sentT_ = t;
@@ -1278,15 +1323,19 @@ private:
     }
 
     void OnSeekDone() {
+        const double took = seekInFlight_ ? NowMs() - seekFirstAt_ : -1;
+        if (took >= 0 && TestMode()) seekTimes_.push_back(took);
         seekInFlight_ = false;
         skipping_ = false;
         if (seekQueued_ && pendingT_ >= 0 && std::fabs(pendingT_ - sentT_) > 1e-4) {
             seekQueued_ = false;
-            player_.Seek(pendingT_, true);
+            player_.Seek(PlayerTime(pendingT_), true);
             seekInFlight_ = true;
-            seekSentAt_ = NowMs();
+            seekSentAt_ = seekFirstAt_ = NowMs();
             sentT_ = pendingT_;
-        } else if (drag_ != Drag::Scrub) pendingT_ = -1;
+        } else if (drag_ != Drag::Scrub) ReleasePending();
+        if (took >= 0) SeekTook(took);
+        if (lightWaiting_ && !seekInFlight_) TakeLight();
         Invalidate();
     }
 
@@ -1294,7 +1343,7 @@ private:
         if (Listening() || restartSample_) { StopListening(); RebuildPanel(); }
         if (!player_.Ready() || ed_.clips.empty()) return;
         if (shuttle_.rate) { ShuttleStop(); return; }
-        if (!player_.St().paused) { player_.SetPause(true); TakeWaitingJoins(); Invalidate(); return; }
+        if (!player_.St().paused) { player_.SetPause(true); TakeWaitingJoins(); if (lightWaiting_) TakeLight(); Invalidate(); return; }
         TakeWaitingJoins();
         double t = CurTime(), fd = FrameDur();
         if (!transPreview_.empty()) { if (player_.St().eof) player_.Seek(0, true); player_.SetPause(false); Invalidate(); return; }
@@ -1372,7 +1421,7 @@ private:
         if (!ed_.multi && !animation_.starts.empty()) {
             int i = std::clamp(int(AnimationIndex(CurTime())) + n, 0, int(animation_.starts.size()) - 1);
             SeekTo(animation_.starts[i], true);
-        } else SeekTo(SnapFrame(CurTime()) + n * FrameDur(), true);
+        } else SeekTo(SnapFrame(CurTime()) + (n - (n < 0 && ed_.multi && CurTime() > Dur() - FrameDur() * .5)) * FrameDur(), true);   // back from the end: past the last frame, which is on screen
     }
 
     void OnPlayerChange() {
@@ -1383,8 +1432,8 @@ private:
             if (!releasing_) Note(L"Preview: " + s.error, true);
             Ready();
         }
-        if (s.loaded && transPreview_.empty() && lastGraph_.empty() && (stemActive_ || (!ed_.bleeps.empty() && AnyAudio()))) ApplyPreview();
-        if (s.time >= 0 && pendingT_ < 0) lastTime_ = s.time;
+        if (s.loaded && transPreview_.empty() && lastGraph_.empty() && (stemActive_ || ((!ed_.bleeps.empty() || ed_.clean.On()) && AnyAudio()))) ApplyPreview();
+        if (s.time >= 0 && pendingT_ < 0) lastTime_ = CurTime();
         if (loopRange_ && RangeOk() && transPreview_.empty() && !s.paused && pendingT_ < 0 &&
             drag_ == Drag::None && s.time >= rangeB_ - FrameDur() * 0.5) SeekTo(rangeA_, true);
         if (!probed_ && ed_.clips.empty() && s.duration > 0) { ed_.AddClip(0, 0, s.duration); viewDur_ = s.duration; }
@@ -1490,7 +1539,7 @@ private:
         if (d <= 0) return;
         if (anchorX < 0) anchorX = TimeToX(CurTime());
         double at = XToTime(anchorX);
-        double nd = std::clamp(viewDur_ * factor, std::min(d, std::max(0.25, FrameDur() * 12)), d);
+        double nd = std::clamp(viewDur_ * factor, std::min(d, SoundSource() ? .02 : std::max(0.25, FrameDur() * 12)), d);
         double frac = (anchorX - ruler_.left) / std::max(1.f, ruler_.right - ruler_.left);
         viewStart_ = std::clamp(at - frac * nd, 0.0, std::max(0.0, d - nd));
         viewDur_ = nd;
@@ -1637,7 +1686,7 @@ private:
             double s = 0;
             for (auto& c : ed_.clips) {
                 float x0 = float(wr.left + s / d * (wr.right - wr.left)), x1 = float(wr.left + (s + c.Len()) / d * (wr.right - wr.left));
-                if (x1 - x0 >= 1) DrawWaveOf(dc, p, {x0, wr.top, x1, wr.bottom}, SharedOf(c.src), c.in, c.out, clipWave_[-c.id]);
+                if (x1 - x0 >= 1) DrawWaveOf(dc, p, {x0, wr.top, x1, wr.bottom}, c.src, c.in, c.out, clipWave_[-c.id]);
                 if (s > 0) dc->FillRectangle({x0 - 0.5f, wr.top, x0 + 0.5f, wr.bottom}, p.Brush(th.divider));
                 s += c.Len();
             }
@@ -1646,7 +1695,7 @@ private:
             return;
         }
         if (SoundSource()) { DrawSound(dc, p, wr); return; }
-        DrawWave(dc, p, wr, 0, d, waveBig_, true);
+        DrawWaveOf(dc, p, wr, 0, 0, d, waveBig_, .85f);
         auto* dim = p.Brush(WithAlphaC(CanvasCardColor(th), 0.7f));
         double prev = 0;
         auto toX = [&](double t) { return float(wr.left + t / d * (wr.right - wr.left)); };
@@ -1658,40 +1707,6 @@ private:
 
     static D2D1_COLOR_F WithAlphaC(D2D1_COLOR_F c, float a) { c.a = a; return c; }
     static D2D1_COLOR_F CanvasCardColor(const Theme& th) { return th.panel; }
-
-    void DrawWave(ID2D1DeviceContext* dc, ui::Painter& p, const D2D1_RECT_F& r, double v0, double v1, WaveCache& cache, bool big) {
-        const Theme& th = p.theme;
-        float w = r.right - r.left;
-        int cols = std::max(1, int(w));
-        {
-            std::lock_guard<std::mutex> l(sh_->mx);
-            if (cache.rev != sh_->waveRev || cache.v0 != v0 || cache.v1 != v1 || cache.w != w) {
-                cache.rev = sh_->waveRev; cache.v0 = v0; cache.v1 = v1; cache.w = w;
-                cache.cols.assign(cols, -1.f);
-                const auto& pk = sh_->peaks;
-                double bs = sh_->bucketSec;
-                for (int x = 0; x < cols; ++x) {
-                    double t0 = v0 + (v1 - v0) * x / cols, t1 = v0 + (v1 - v0) * (x + 1) / cols;
-                    long long b0 = (long long)(t0 / bs), b1 = std::max(b0 + 1, (long long)std::ceil(t1 / bs));
-                    if (b0 >= (long long)pk.size() || b0 < 0) continue;
-                    float m = 0;
-                    for (long long b = b0; b < b1 && b < (long long)pk.size(); ++b) m = std::max(m, pk[(size_t)b]);
-                    cache.cols[x] = m;
-                }
-            }
-        }
-        float mid = (r.top + r.bottom) / 2, half = (r.bottom - r.top) / 2 - 2;
-        auto* line = p.Brush(WithAlphaC(th.textDim, 0.35f));
-        dc->FillRectangle({r.left, mid - 0.5f, r.right, mid + 0.5f}, line);
-        auto* br = p.Brush(WithAlphaC(th.accent, big ? 0.85f : 0.75f));
-        for (int x = 0; x < cols; ++x) {
-            float m = cache.cols[x];
-            if (m < 0) continue;
-            // Mild log-ish curve so quiet material is still visible.
-            float hgt = std::max(0.5f, half * std::sqrt(m));
-            dc->FillRectangle({r.left + x, mid - hgt, r.left + x + 1, mid + hgt}, br);
-        }
-    }
 
     void DrawTimeline(ID2D1DeviceContext* dc, ui::Painter& p) {
         const Theme& th = p.theme;
@@ -1733,7 +1748,7 @@ private:
         }
         dc->PushAxisAlignedClip(tracks_, D2D1_ANTIALIAS_MODE_ALIASED);
         if (film_.bottom > film_.top) DrawFilmstrip(dc, p);
-        if (src_.hasAudio || !probed_) DrawWave(dc, p, wave_, viewStart_, viewStart_ + viewDur_, waveTl_, false);
+        if (src_.hasAudio || !probed_) DrawWaveOf(dc, p, wave_, 0, viewStart_, viewStart_ + viewDur_, waveTl_);
         else p.Text(probed_ ? L"No audio" : L"", wave_, ui::Tok::Caption, th.textDim, 1);
         // Removed material: dimmed.
         auto* dim = p.Brush(WithAlphaC(th.panel, 0.78f));
@@ -2111,7 +2126,7 @@ private:
             if (d == Drag::ClipMove || d == Drag::ClipTrimA || d == Drag::ClipTrimB) { ClipMouseUp(pt); return true; }
             drag_ = Drag::None;
             if (d == Drag::Scrub) {
-                pendingT_ = seekInFlight_ ? pendingT_ : -1;
+                if (!seekInFlight_) ReleasePending();
                 if (wasPlaying_) TogglePlay();
                 Invalidate();
                 return true;
@@ -2550,6 +2565,8 @@ private:
         // Destroyed without the wait of a normal close: give the cancelled transition a moment to remove its files.
         for (int i = 0; i < 100 && !joins_.Idle(); ++i) Sleep(20);
         threads_.clear();
+        for (auto& [src, t] : sampleReaders_) if (t.joinable()) t.join();
+        sampleReaders_.clear();
         StopClipB();
         StopTracks();
         player_.Shutdown();
@@ -2614,6 +2631,14 @@ private:
         if (cmd == L"hold_end") { FreezeFrame(5, true); return L"hold end"; }
         if (cmd == L"row_height") { preferredRow_ = std::clamp(float(num(0)), 24.f, 88.f); Layout(CanvasSize()); Invalidate(); return L"row height"; }
         if (cmd == L"cinema") { ToggleCinema(); return cinema_ ? L"fullscreen" : L"window"; }
+        if (cmd == L"slow_seeks") { for (int i = 0; i < 6; ++i) SeekTook(400); return LightState(); }
+        if (cmd == L"light") { if (!arg.empty()) SetLightMode((int)num(0)); return LightState(); }
+        if (cmd == L"seek_times") {   // how long the seeks since the last question took
+            auto v = std::exchange(seekTimes_, {});
+            std::sort(v.begin(), v.end());
+            if (v.empty()) return L"seeks 0";
+            return Format(L"seeks %zu median %.0f p95 %.0f longest %.0f", v.size(), v[v.size() / 2], v[v.size() * 95 / 100], v.back());
+        }
         if (cmd == L"cache") return ResourceSummary();
         if (cmd == L"pressure") {
             testPressure_ = std::clamp((int)num(0), 0, 2);
@@ -2729,6 +2754,7 @@ private:
     }
 
 #include "edit/edit_av_resources_ui.h"
+#include "edit/edit_av_light_ui.h"
 #include "edit/edit_av_workspace_ui.h"
 #include "edit/edit_av_selection_ui.h"
 #include "edit/edit_av_tracks_ui.h"
@@ -2738,6 +2764,7 @@ private:
 #include "edit/edit_av_text_ui.h"
 #include "edit/edit_av_transition_ui.h"
 #include "edit/edit_av_export_ui.h"
+#include "edit/edit_av_clean_ui.h"
 #include "edit/edit_av_audio_ui.h"
 };
 

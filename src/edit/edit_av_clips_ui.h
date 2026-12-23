@@ -361,6 +361,7 @@
         const Source& s = Src(src);
         if (src >= 0 && src < (int)media_.size() && NeedsProxy(s)) return media_[src].proxy;
         if (NeedsProxy(s)) return {};
+        if (auto light = LightOf(src); !light.empty()) return light;
         return s.path;
     }
 
@@ -386,8 +387,9 @@
         seekQueued_ = seekInFlight_ = false;
         loadedUrl_ = url;
         if (!lastGraph_.empty()) { player_.SetLavfi(""); lastGraph_.clear(); }
-        player_.Load(url, LoadOpts(t));
-        pendingT_ = -1;
+        player_.Load(url, LoadOpts(PlayerTime(t)));
+        pendingT_ = t;
+        ReleasePending();
         lastTime_ = t;
     }
 
@@ -817,39 +819,6 @@
         }
     }
 
-    void DrawWaveOf(ID2D1DeviceContext* dc, ui::Painter& p, const D2D1_RECT_F& r, const std::shared_ptr<Shared>& sh, double v0, double v1, WaveCache& cache) {
-        if (!sh) return;
-        const Theme& th = p.theme;
-        float w = r.right - r.left;
-        int cols = std::max(1, int(w));
-        {
-            std::lock_guard<std::mutex> l(sh->mx);
-            if (cache.rev != sh->waveRev || cache.v0 != v0 || cache.v1 != v1 || cache.w != w) {
-                cache.rev = sh->waveRev; cache.v0 = v0; cache.v1 = v1; cache.w = w;
-                cache.cols.assign(cols, -1.f);
-                const auto& pk = sh->peaks;
-                double bs = sh->bucketSec;
-                for (int x = 0; x < cols; ++x) {
-                    double t0 = v0 + (v1 - v0) * x / cols, t1 = v0 + (v1 - v0) * (x + 1) / cols;
-                    long long b0 = (long long)(t0 / bs), b1 = std::max(b0 + 1, (long long)std::ceil(t1 / bs));
-                    if (b0 >= (long long)pk.size() || b0 < 0) continue;
-                    float m = 0;
-                    for (long long b = b0; b < b1 && b < (long long)pk.size(); ++b) m = std::max(m, pk[(size_t)b]);
-                    cache.cols[x] = m;
-                }
-            }
-        }
-        float mid = (r.top + r.bottom) / 2, half = (r.bottom - r.top) / 2 - 2;
-        dc->FillRectangle({r.left, mid - 0.5f, r.right, mid + 0.5f}, p.Brush(WithAlphaC(th.textDim, 0.35f)));
-        auto* br = p.Brush(WithAlphaC(th.accent, 0.75f));
-        for (int x = 0; x < cols; ++x) {
-            float m = cache.cols[x];
-            if (m < 0) continue;
-            float hgt = std::max(0.5f, half * std::sqrt(m));
-            dc->FillRectangle({r.left + x, mid - hgt, r.left + x + 1, mid + hgt}, br);
-        }
-    }
-
     // V1 (clip blocks) + A1 (their sound) + transition diamonds + the "+" tile.
     void DrawClipRows(ID2D1DeviceContext* dc, ui::Painter& p) {
         const Theme& th = p.theme;
@@ -891,7 +860,7 @@
                     double vs = std::max(spans[i].first, viewStart_), ve = std::min(spans[i].second, viewStart_ + viewDur_);
                     if (ve > vs) {
                         D2D1_RECT_F vr{TimeToX(vs), r.top, TimeToX(ve), r.bottom};
-                        DrawWaveOf(dc, p, vr, SharedOf(c.src), c.in + (vs - spans[i].first) * c.speed, c.in + (ve - spans[i].first) * c.speed, clipWave_[c.id]);
+                        DrawWaveOf(dc, p, vr, c.src, c.in + (vs - spans[i].first) * c.speed, c.in + (ve - spans[i].first) * c.speed, clipWave_[c.id]);
                     }
                 } else if (r.right - r.left > 90) p.Text(L"No sound", {std::max(r.left + 6, kPad + 28), r.top, r.right, r.bottom}, ui::Tok::Caption, th.textDim, 0);
                 dc->PopAxisAlignedClip();
@@ -1813,6 +1782,7 @@
             dropTgt_ = nullptr;
         }
         for (auto& m : media_) if (!m.proxy.empty()) DeleteFileW(m.proxy.c_str());
+        DropLight();
         if (!transPreview_.empty()) DeleteFileW(transPreview_.c_str());
         transPreview_.clear();
         media_.clear();

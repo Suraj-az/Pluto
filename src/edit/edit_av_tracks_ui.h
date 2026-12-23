@@ -1056,7 +1056,8 @@
     }
 
     std::string BleepGraph() const {
-        return WideToUtf8(av::detail::BleepFilter(ed_, nullptr, true));
+        auto clean = av::detail::CleanFilter(ed_, ed_.multi ? 48000 : src_.srate, true), bleeps = av::detail::BleepFilter(ed_, nullptr, true);
+        return WideToUtf8(clean + (clean.empty() || bleeps.empty() ? L"" : L",") + bleeps);
     }
     std::string StemGraph() const {
         // Sequence mode: the EDL always has sound (proxies carry silence), so the stem is the second audio track.

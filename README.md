@@ -64,7 +64,7 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Waveform or spectrogram you can click to jump</li><li>Cover art, tags, loudness, musical key and tempo</li></ul></td><td valign="top"><ul><li>Trim, split, fade and change speed without changing pitch</li><li>Set loudness for streaming or broadcast, bleep a word</li><li>Save chapters as separate files</li><li>Export MP3, WAV, AAC, FLAC or OGG</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Waveform or spectrogram you can click to jump</li><li>Cover art, tags, loudness, musical key and tempo</li></ul></td><td valign="top"><ul><li>Trim, split, fade and change speed without changing pitch</li><li>Reduce hiss, fan noise, hum and rumble</li><li>Set loudness for streaming or broadcast, bleep a word</li><li>Save chapters as separate files</li><li>Export MP3, WAV, AAC, FLAC or OGG</li></ul></td></tr>
 </table>
 </details>
 

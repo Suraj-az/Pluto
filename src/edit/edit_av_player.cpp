@@ -397,6 +397,7 @@ void Player::SetProp(const char* name, const char* v) {
 
 void Player::Load(const std::string& url, const std::string& fileOpts) {
     if (!core_) return;
+    ++moves_;
     core_->deferredSeek = -1;
     st_.loaded = false;
     if (!Ready()) {
@@ -412,11 +413,13 @@ void Player::Load(const std::string& url, const std::string& fileOpts) {
 }
 
 void Player::Stop() {
+    ++moves_;
     if (core_) core_->deferredSeek = -1;
     Cmd({"stop"});
 }
-void Player::SetPause(bool p) { SetProp("pause", p ? "yes" : "no"); st_.paused = p; }
-void Player::Seek(double t, bool exact) {
+void Player::SetPause(bool p) { if (!p) ++moves_; SetProp("pause", p ? "yes" : "no"); st_.paused = p; }
+void Player::Seek(double t, bool exact) { ++moves_; SeekNow(t, exact); }
+void Player::SeekNow(double t, bool exact) {
     if (!core_) return;
     if (!st_.loaded || core_->deferredSeek >= 0) {
         core_->deferredSeek = std::max(0.0, t);
@@ -429,7 +432,7 @@ void Player::Seek(double t, bool exact) {
     Cmd({"seek", buf, exact ? "absolute+exact" : "absolute+keyframes"});
     st_.seeking = true;
 }
-void Player::FrameStep(bool back) { Cmd({back ? "frame-back-step" : "frame-step"}); }
+void Player::FrameStep(bool back) { ++moves_; Cmd({back ? "frame-back-step" : "frame-step"}); }
 void Player::SetSpeed(double s) { char b[32]; snprintf(b, sizeof b, "%.4f", s); SetProp("speed", b); }
 void Player::SetVolume(double v) { char b[32]; snprintf(b, sizeof b, "%.2f", std::clamp(v, 0.0, 300.0)); SetProp("volume", b); }
 void Player::SetMute(bool m) { SetProp("mute", m ? "yes" : "no"); }
@@ -536,7 +539,7 @@ void Player::Drain() {
         if (st_.loaded) {
             double t = core_->deferredSeek;
             core_->deferredSeek = -1;
-            Seek(t, core_->deferredExact);
+            SeekNow(t, core_->deferredExact);
         }
     }
     if (ended && onEndFile) onEndFile();

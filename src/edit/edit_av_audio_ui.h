@@ -430,6 +430,7 @@
                     ed_.channels, [this](int i) { Change(i == 0 ? L"Channels as they are" : i == 1 ? L"Mono" : i == 2 ? L"Stereo" : L"Swap channels", [i](Edits& e) { e.channels = i; }); });
         LevelPanel(p);
         PanelFades(p);
+        CleanPanel(p);
         ListenPanel(p);
         p.Section(L"Silence at the ends");
         static const int ths[] = {-60, -50, -40, -30};
@@ -460,6 +461,9 @@
     // x:loudness -14|off | x:trim_silence -50 | expect:bleeps=N
     std::wstring AudioTestCommand(const std::wstring& cmd, const std::wstring& arg, const std::function<double(size_t)>& num) {
         if (cmd == L"levels") return LevelInfo();
+        if (cmd == L"clean") { if (!arg.empty()) SetNoise(int(num(0))); return CleanInfo(); }
+        if (cmd == L"rumble") { const bool on = num(0) != 0; Change(L"Rumble", [on](Edits& e) { e.clean.rumble = on; }); return CleanInfo(); }
+        if (cmd == L"wave_state") return Format(L"wave fine=%d span=%.5f cols=%zu", int(waveBig_.fine), viewDur_, waveBig_.cols.size());
         if (cmd == L"mix_state") return Format(L"mixed=%d available=%d", int(MixedSample()), int(CanAudition()));
         if (cmd == L"audition" || cmd == L"listen") {
             if (!CanAudition() || JobRunning() || arg.empty()) return L"FAIL audition unavailable";

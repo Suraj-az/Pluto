@@ -513,7 +513,7 @@ bool Edits::operator==(const Edits& o) const {
            resize == o.resize && customW == o.customW && customH == o.customH && keepAspect == o.keepAspect &&
            speed == o.speed && mute == o.mute && volumeDb == o.volumeDb && fadeIn == o.fadeIn && fadeOut == o.fadeOut &&
            normalize == o.normalize && precise == o.precise && fps == o.fps && tr == o.tr && markers == o.markers && duckDb == o.duckDb &&
-           loudI == o.loudI && channels == o.channels && bleeps == o.bleeps && bleepSound == o.bleepSound;
+           loudI == o.loudI && channels == o.channels && bleeps == o.bleeps && bleepSound == o.bleepSound && clean == o.clean;
 }
 
 // EBU R128 allows -1 dBTP; podcast specs (-16 LUFS) usually ask for -1.5.
@@ -1055,13 +1055,15 @@ static std::wstring LoudnormFilter(const Edits& e, const Settings& st, int srate
 }
 
 // part 0: everything; 1: before the mix (bleeps, the main clip's volume); 2: after it (speed, channels, loudness, fades).
-// Order: bleeps (cut-together time) -> speed -> channels -> volume -> loudness -> fades (output time).
+// Order: noise and rumble -> bleeps (cut-together time) -> speed -> channels -> volume -> loudness -> fades (output time).
 static std::wstring AudioChain(const Source& s, const Edits& e, const Settings& st, double outDur, int part = 0,
                                const std::vector<Clip>* pieces = nullptr) {
     std::vector<std::wstring> pre, post;
     // Never process the programme a second time after mixing. A bleep would
     // silence unrelated voices and music, and gain would hit the main twice.
     if (part != 2) {
+        // Mixed and sequence graphs run at 48 kHz, a single file (and a list of copied pieces) at its own rate.
+        if (auto cl = CleanFilter(e, part == 1 || (e.multi && !pieces) ? 48000 : s.srate); !cl.empty()) (part == 1 ? pre : post).push_back(cl);
         std::wstring bl = BleepFilter(e, pieces);
         if (!bl.empty()) (part == 1 ? pre : post).push_back(bl);
     }
@@ -1140,8 +1142,10 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
             for (const Piece& p : ItemPieces(e, it, (int)i)) {
                 if (it.kind == ItemKind::Image) AddAll(a, {L"-loop", L"1", L"-framerate", L"25", L"-t", Fmt(p.dur, 6), L"-i", it.path});
                 else {
-                    if (p.in > 0.0005) AddAll(a, {L"-ss", Fmt(p.in, 6)});
-                    AddAll(a, {L"-t", Fmt(p.dur, 6), L"-i", it.path});
+                    // A picture begins a second early: the frame that is showing at p.in can have begun before it.
+                    const double lead = audio ? 0 : std::min(1.0, p.in);
+                    if (p.in - lead > 0.0005) AddAll(a, {L"-ss", Fmt(p.in - lead, 6)});
+                    AddAll(a, {L"-t", Fmt(p.dur + lead, 6), L"-i", it.path});
                 }
                 (audio ? auds : vids).push_back({p, &it, &tk, nin++});
             }
@@ -1199,12 +1203,21 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
             g += cur + (geom.empty() ? L"null" : geom) + L"[vg0];";
             cur = L"[vg0]";
             int k = 0;
+            const double grid = s.fps > 0 ? s.fps : 25;
             for (auto& o : vids) {
                 const TrackItem& it = *o.it;
                 double op = std::clamp<double>(it.opacity * o.tk->level, 0.0, 1.0);
                 const auto pixels = it.Pixels();
                 int iw = pixels.Width(), ih = pixels.Height();
-                std::wstring chain = Format(L"[%zu:v:0]setpts=PTS-STARTPTS+%s/TB", o.input, Fmt(o.p.out, 4).c_str());
+                std::wstring chain;
+                if (it.kind == ItemKind::Image) chain = Format(L"[%zu:v:0]setpts=PTS-STARTPTS+%s/TB", o.input, Fmt(o.p.out, 4).c_str());
+                else {
+                    // On the film's own frames, each showing the row's frame of that moment like the preview does, and the last one
+                    // stays until the row ends: a row with fewer frames a second would let the picture below through for a moment.
+                    const double lead = std::min(1.0, o.p.in);
+                    chain = Format(L"[%zu:v:0]settb=AVTB,setpts=PTS+(%s)/TB,fps=%s:round=up:start_time=%s,tpad=stop_mode=clone:stop_duration=0.5", o.input,
+                                   Fmt(o.p.out - lead - 0.0003, 6).c_str(), RateText(grid).c_str(), Fmt(std::max(0.0, std::ceil(o.p.out * grid - 0.01) / grid), 6).c_str());
+                }
                 chain += pixels.Filters();
                 std::wstring x, y;
                 if (it.mode == 0) {
@@ -1224,8 +1237,8 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
                     chain += L",format=rgba" + (op < 0.999 ? L",colorchannelmixer=aa=" + Fmt(op, 3) : std::wstring());
                 std::wstring lbl = Format(L"[ov%d]", k), nxt = Format(L"[vg%d]", k + 1);
                 g += chain + lbl + L";";
-                g += cur + lbl + L"overlay=x=" + x + L":y=" + y + L":eof_action=pass:enable='between(t," + Fmt(o.p.out, 4) + L"," +
-                     Fmt(o.p.out + o.p.dur, 4) + L")'" + nxt + L";";
+                g += cur + lbl + L"overlay=x=" + x + L":y=" + y + L":eof_action=pass:enable='gte(t," + Fmt(o.p.out - 0.0005, 4) + L")*lt(t," +
+                     Fmt(o.p.out + o.p.dur - 0.0005, 4) + L")'" + nxt + L";";
                 cur = nxt;
                 ++k;
             }
@@ -2045,6 +2058,27 @@ void ExtractWave(const Source& s, int rate, const std::function<void(const int16
                    return true;
                },
                cancelled);
+}
+
+bool ReadSamples(const Source& s, double start, double seconds, const std::function<bool()>& cancelled, std::vector<std::pair<int16_t, int16_t>>& out) {
+    const int ch = std::clamp(s.channels, 1, 32), rate = s.srate > 0 ? s.srate : 48000;
+    const size_t most = size_t(seconds * rate) + 1;
+    std::vector<char> carry;
+    out.clear();
+    auto r = RunProcess(FfmpegExe(), {L"-nostdin", L"-v", L"error", L"-ss", Fmt(start, 8), L"-t", Fmt(seconds, 8), L"-i", s.path, L"-map", L"0:a:0", L"-vn", L"-sn",
+                                      L"-ac", std::to_wstring(ch), L"-ar", std::to_wstring(rate), L"-f", L"s16le", L"pipe:1"},
+        [&](const char* d, size_t n) {
+            carry.insert(carry.end(), d, d + n);
+            const size_t frames = carry.size() / 2 / ch;
+            auto* p = reinterpret_cast<const int16_t*>(carry.data());
+            for (size_t i = 0; i < frames && out.size() < most; ++i) {
+                auto [lo, hi] = std::minmax_element(p + i * ch, p + (i + 1) * ch);
+                out.emplace_back(*lo, *hi);
+            }
+            carry.erase(carry.begin(), carry.begin() + frames * ch * 2);
+            return out.size() < most;
+        }, cancelled, true);
+    return !cancelled() && !out.empty() && r.started;
 }
 
 } // namespace glimpse::edit::av

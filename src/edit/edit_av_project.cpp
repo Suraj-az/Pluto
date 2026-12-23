@@ -173,6 +173,11 @@ std::string SaveProject(const std::wstring& file, const Sources& ss, const Edits
     w.D("fadeOut", e.fadeOut); w.I("normalize", e.normalize); w.I("precise", e.precise); w.D("fps", e.fps); w.D("duckDb", e.duckDb);
     w.I("nextItem", e.tr.nextId);
     w.D("loudI", e.loudI); w.I("channels", e.channels); w.I("bleepSound", e.bleepSound);
+    if (e.clean.level || e.clean.rumble || e.clean.measured) {
+        w.I("nrLevel", e.clean.level); w.I("nrRumble", e.clean.rumble); w.I("nrMeasured", e.clean.measured);
+        w.D("nrFrom", e.clean.from); w.D("nrSpan", e.clean.span); w.D("nrRms", e.clean.rms);
+        for (int i = 0; i < kNoiseBands; ++i) w.D(("nr" + std::to_string(i)).c_str(), e.clean.bands[i]);
+    }
     w.End();
     w.Begin("seq"); w.I("w", e.seq.w); w.I("h", e.seq.h); w.D("fps", e.seq.fps); w.I("fit", e.seq.fit); w.I("bg", e.seq.bg); w.I("color", e.seq.color); w.End();
     for (auto& c : e.clips) {
@@ -266,6 +271,12 @@ ProjectRead ReadProject(const std::string& text, ProjectFile& out) {
             e.duckDb = Dv(r, "duckDb", -12); e.tr.nextId = (int)std::clamp(Iv(r, "nextItem", 1), 1LL, 1LL << 30);
             e.loudI = Dv(r, "loudI", -16); e.channels = (int)std::clamp<long long>(Iv(r, "channels", 0), 0, kChSwap);
             e.bleepSound = (int)std::clamp<long long>(Iv(r, "bleepSound", 0), 0, 1);
+            auto dB = [&](const char* k) { double v = Dv(r, k, -160); return std::isfinite(v) ? std::clamp(v, -200., 40.) : -160.; };
+            e.clean.rumble = Iv(r, "nrRumble", 0) != 0; e.clean.measured = Iv(r, "nrMeasured", 0) != 0;
+            if (e.clean.measured) {
+                e.clean.level = Ev(r, "nrLevel", 0, 0, 3); e.clean.from = Dv(r, "nrFrom", 0); e.clean.span = Dv(r, "nrSpan", 0); e.clean.rms = dB("nrRms");
+                for (int i = 0; i < kNoiseBands; ++i) e.clean.bands[i] = dB(("nr" + std::to_string(i)).c_str());
+            }
         } else if (rec == "seq") {
             e.seq.w = Ev(r, "w", 0, 0, 32768); e.seq.h = Ev(r, "h", 0, 0, 32768); e.seq.fps = std::clamp(Dv(r, "fps", 0), 0.0, 1000.0); e.seq.fit = Ev(r, "fit", 0, 0, 2);
             e.seq.bg = Ev(r, "bg", 0, 0, 1); e.seq.color = (uint32_t)Iv(r, "color", 0);

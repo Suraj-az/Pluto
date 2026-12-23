@@ -164,7 +164,7 @@
         else if (d == Drag::Divider) panelHeight_ = startHeight_;
         else if (d == Drag::End) endDrag_ = -1;
         else if (d == Drag::Pan) viewStart_ = panStart_;
-        else if (d == Drag::Scrub) { if (!seekInFlight_) pendingT_ = -1; }
+        else if (d == Drag::Scrub) { if (!seekInFlight_) ReleasePending(); }
         else {
             // Live edits, including crop, title, motion and the header level
             // slider, all snapshot before mutating. Cancellation adds no undo.
@@ -346,6 +346,10 @@
             Menu& quality = m.Sub(L"Preview quality");
             quality.Radio(20, L"Auto", !previewQuality_); quality.Radio(21, L"Full", previewQuality_ == 1);
             quality.Radio(22, L"Half", previewQuality_ == 2); quality.Radio(23, L"Quarter", previewQuality_ == 3);
+            if (std::any_of(srcs_.begin(), srcs_.end(), Heavy)) {
+                Menu& light = m.Sub(L"Light copies for scrubbing");
+                light.Radio(24, L"When scrubbing is slow", !lightMode_); light.Radio(25, L"For all large clips", lightMode_ == 1); light.Radio(26, L"Never", lightMode_ == 2);
+            }
         }
         Menu& used = m.Sub(L"Add from this project");
         for (int i = 0; i < (int)srcs_.size(); ++i) used.Add(100 + i, MenuLiteral(NameOf(srcs_[i].path)));
@@ -369,6 +373,7 @@
         if (id >= 30 && id < 100) SetTool(int(id) - 30);
         if (id == 15) DeleteSelected();
         if (id == 13) SetTool(CurrentTool() < 0 ? kTrim : -1);
+        if (id >= 24 && id <= 26) SetLightMode(int(id) - 24);
         if (id >= 20 && id <= 23) SetPreviewQuality(int(id) - 20);
         if (id >= 100 && id - 100 < srcs_.size()) AddClipFiles({srcs_[id - 100].path}, -1);
         Layout(CanvasSize()); RebuildPanel(); Invalidate();

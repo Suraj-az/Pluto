@@ -73,12 +73,23 @@
         return c.reverse ? c.out - local * sp : c.in + local * sp;
     }
 
+    // The same, but where the frame that is shown there begins (a little before, so that a seek finds it).
+    double ShownSourceTime(int k, double t) const {
+        const Clip& c = ed_.clips[k];
+        const double f = SrcFps(Src(c.src)), at = SourceTimeIn(k, t);
+        if (!ed_.multi || f <= 0) return at;
+        const double first = std::ceil(c.in * f - 0.01) / f - c.in, half = 0.5 / Fps() * (c.speed > 0 ? c.speed : 1);
+        const double before = c.reverse ? at : std::min(at + first + half, c.out);
+        return std::max(c.reverse ? 0.0 : c.in - 0.001, (std::ceil(before * f - 0.001) - 1) / f - 0.001);
+    }
+
     // ================================================================================== rendered clips (speed / reverse)
-    static std::string RenderKey(const Clip& c) {
+    std::string RenderKey(const Clip& c) const {
         char b[160];
-        snprintf(b, sizeof b, "%d|%.5f|%.5f|%.4f|%d", c.src, c.in, c.out, c.speed, c.reverse ? 1 : 0);
+        snprintf(b, sizeof b, "%d|%.5f|%.5f|%.4f|%d|%.3f", c.src, c.in, c.out, c.speed, c.reverse ? 1 : 0, RenderFps());
         return b;
     }
+    double RenderFps() const { return std::min(60.0, SeqFps(ed_)); }
     std::wstring RenderOf(const Clip& c) const {
         auto it = renders_.find(RenderKey(c));
         return it != renders_.end() && !it->second.busy ? it->second.path : std::wstring();
@@ -102,10 +113,11 @@
         auto stop = bgStop_;
         auto running = bgRunning_;
         ++*running;
-        threads_.emplace_back([this, s, c, key, out, stop, running] {
+        threads_.emplace_back([this, s, c, key, out, stop, running, fps = RenderFps()] {
             double t0 = NowMs();
             std::wstring err;
             ClipRenderSpec spec;
+            spec.fps = fps;
             bool ok = RenderClip(s, c, spec, out, [stop] { return stop->load(); }, err);
             if (ok) Log(L"edit.av: clip render %S in %.0f ms", key.c_str(), NowMs() - t0);
             else if (!stop->load()) Log(L"edit.av: clip render failed: %s", err.c_str());
@@ -403,7 +415,7 @@
         if (s.Endless()) { Note(L"This clip is already a still picture"); return; }
         if (!s.hasVideo) { Note(L"This clip has no picture", true); return; }
         if ((int)ed_.clips.size() + 2 > kMaxClips) { Note(Format(L"A timeline holds up to %d clips", kMaxClips), true); return; }
-        double st = std::clamp(holdEnd ? (c.reverse ? c.in : std::max(c.in, c.out - 1.0 / std::max(1.0, SrcFps(s)))) : SourceTimeIn(k, CurTime()), 0.0, std::max(0.0, s.duration - 0.02));
+        double st = std::clamp(holdEnd ? (c.reverse ? c.in : std::max(c.in, c.out - 1.0 / std::max(1.0, SrcFps(s)))) : ShownSourceTime(k, CurTime()), 0.0, std::max(0.0, s.duration - 0.02));
         std::wstring dir = EditsDir() + L"\\frames";
         CreateDirectoryW(dir.c_str(), nullptr);
         std::wstring png = dir + Format(L"\\freeze-%lu-%llu.png", GetCurrentProcessId(), (unsigned long long)GetTickCount64());

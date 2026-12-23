@@ -67,8 +67,12 @@ static bool ClipSample(const Source& s, const Edits& e, const Audition& sample,
     // Read just the chosen source span. Reverse is bounded to the same window.
     // Both the bleep gate and tone phase use project time. After tempo conversion
     // the end fade must stay at the actual end, not the end of this sample.
+    // The noise filter needs a moment of sound to settle: it starts a little earlier, as it would in the whole file.
+    const bool clean = !sample.original && e.clean.On() && !clip.reverse;
+    const double lead = clean ? std::min(seek, .5) : 0;
     std::wstring chain = L"asetpts=PTS-STARTPTS";
     auto add = [&](const std::wstring& filter) { if (!filter.empty()) chain += L"," + filter; };
+    if (clean) { add(detail::CleanFilter(e, s.srate)); add(L"atrim=start=" + Fmt(lead, 8) + L",asetpts=PTS-STARTPTS"); }
     if (!sample.original) {
         if (clip.reverse) add(L"aresample=48000,aformat=channel_layouts=stereo,areverse");
         if (!e.bleeps.empty()) {
@@ -78,6 +82,7 @@ static bool ClipSample(const Source& s, const Edits& e, const Audition& sample,
         }
         Edits middle = e;
         middle.bleeps.clear();
+        if (clean) middle.clean = {};
         middle.fadeIn = middle.fadeOut = 0;
         add(detail::AudioChainOf(s, middle, Settings{}, length / speed));
         if (e.fadeIn || e.fadeOut) {
@@ -87,8 +92,8 @@ static bool ClipSample(const Source& s, const Edits& e, const Audition& sample,
             add(L"asetpts=PTS-STARTPTS");
         }
     }
-    std::vector<std::wstring> args{L"-nostdin", L"-v", L"error", L"-ss", Fmt(seek, 8),
-        L"-t", Fmt(finish - offset, 8), L"-i", s.path, L"-map", L"0:a:0", L"-vn", L"-sn",
+    std::vector<std::wstring> args{L"-nostdin", L"-v", L"error", L"-ss", Fmt(seek - lead, 8),
+        L"-t", Fmt(finish - offset + lead, 8), L"-i", s.path, L"-map", L"0:a:0", L"-vn", L"-sn",
         L"-af", chain, L"-t", Fmt(seconds, 8), L"-ac", L"2", L"-ar", L"48000", L"-f", L"s16le", L"pipe:1"};
     return detail::DecodeSample(args, job, pcm, err);
 }

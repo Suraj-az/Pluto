@@ -51,6 +51,8 @@ $suites = @(
     @('office-preservation', 'py', @('src\edit\tools\test-office-preservation.py', $exe, "$out\office", $vba)),
     @('trim-audition',       'py', @('src\edit\tools\test-trim-audition.py', $exe, "$out\trim")),
     @('video-editor',        'py', @('src\edit\tools\test-video-editor.py', $exe, "$out\video")),
+    @('video-match',         'py', @('src\edit\tools\test-video-match.py', $exe, "$out\match")),
+    @('audio-cleanup',       'py', @('src\edit\tools\test-audio-cleanup.py', $exe, "$out\cleanup")),
     @('organize',            'py', @('src\edit\tools\test-organize-preservation.py', $exe, "$out\organize")),
     @('copy-reviews',        'py', @('src\edit\tools\test-copy-reviews.py', "$out\copy", '--exe', $exe)),
     @('image-comparison',    'py', @('tools\test-image-comparison.py', "$out\compare", '--exe', $exe)),

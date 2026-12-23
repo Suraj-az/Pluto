@@ -555,13 +555,17 @@ private:
                        L"Process audio keeps the video stream. Re-encode renders changes such as overlays and precise cuts. Check again after choosing a format.");
             b.Keys({{Caps(keys::Get(L"edit.add_clips")), L"Add clips"}, {Caps(keys::Get(L"edit.snap")), L"Toggle snapping"},
                     {Caps(keys::Get(L"menu")), L"Open timeline tools with the timeline active"}});
+            b.TextCard(0xE945, L"Smooth scrubbing in large clips", L"When a 4K clip is slow to scrub, Pluto makes a small temporary copy to show while you edit. Exports always use the original, "
+                       L"and the copy is deleted when you close the editor. Change this under Light copies for scrubbing in the timeline menu.");
             Setting(b, detail::kSetVideo, L"Video and audio settings", L"Set playback volume, looping and waveforms.");
         } else if (cat == L"Audio") {
             b.Step(1, L"Pick a passage", L"In Edit, Shift-drag on the waveform. Check Start and End and choose Zoom to cut. "
                    L"Use Set in and Set out for the trim. Fit returns to the whole recording.");
             b.Step(2, L"Adjust the sound", L"Open Fade and level to check levels and soften the ends. To hide a word, mark a range and use Bleep. "
                    L"Choose a tone or silence. Check the edges by ear.");
-            b.Step(3, L"Listen before exporting", L"Use Listen here and switch between Original and Edited. With extra tracks choose Listen to mix. "
+            b.Step(3, L"Take away steady noise", L"Under Background noise choose Light, Medium or Strong for hiss, fans and hum. Pluto measures the quietest moment. "
+                   L"To choose it yourself, mark a range where only the noise is heard. Cut low rumble removes sound below 80 Hz.");
+            b.Step(4, L"Listen before exporting", L"Use Listen here and switch between Original and Edited. With extra tracks choose Listen to mix. "
                    L"Loop sample repeats up to five seconds. For longer sections or unavailable effects, export a test copy.");
             b.TextCard(0xE8D6, L"Save separate chapters", L"Add markers where chapters begin. Open Chapters, check names and output order, "
                        L"then choose an empty folder. For one excerpt, review the selected range before saving.");

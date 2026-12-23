@@ -24,6 +24,7 @@
 #include "edit/edit_save.h"
 #include "edit/edit_outputs.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -299,6 +300,18 @@ struct Bleep {
     double a = 0, b = 0;
     bool operator==(const Bleep& o) const { return a == o.a && b == o.b; }
 };
+// Steady background noise: how much is taken away and what it sounds like (dB per Hz in 15 bands, see edit_av_clean.cpp).
+constexpr int kNoiseBands = 15;
+struct NoiseCut {
+    int level = 0;                     // 0 off, 1 light, 2 medium, 3 strong
+    bool rumble = false;               // cut below 80 Hz
+    bool measured = false;
+    double from = 0, span = 0, rms = 0;   // where it was measured (source clock) and how loud it was (dBFS)
+    std::array<double, kNoiseBands> bands{};
+    bool On() const { return rumble || (level > 0 && measured); }
+    bool operator==(const NoiseCut&) const = default;
+};
+double NoiseCutDb(int level);
 enum BleepSound { kBleepTone = 0, kBleepSilence = 1 };
 enum ChannelOp { kChKeep = 0, kChMono, kChStereo, kChSwap };
 // Loudness targets the panel offers (LUFS); the true-peak ceiling follows from the target (LoudTP).
@@ -336,6 +349,7 @@ struct Edits {
     int channels = kChKeep;            // ChannelOp: mono / stereo / swap left and right
     std::vector<Bleep> bleeps;         // sorted, non-overlapping, on the timeline axis
     int bleepSound = kBleepTone;
+    NoiseCut clean;                    // of the main sound, before everything else
     Clip& AddClip(int src, double a, double b) { Clip c; c.id = nextClip++; c.src = src; c.in = a; c.out = b; clips.push_back(c); return clips.back(); }
     double MainEnd() const { return ClipStart(clips.size()); }
     double ContentEnd() const {
@@ -362,7 +376,7 @@ struct Edits {
     bool operator!=(const Edits& o) const { return !(*this == o); }
     bool Cropped() const { return aspect != 0 && !(crop.left <= 0.0005f && crop.top <= 0.0005f && crop.right >= 0.9995f && crop.bottom >= 0.9995f); }
     bool VideoEdits() const { return Cropped() || resize != 0 || rot != 0 || flipH || flipV || speed != 1 || fadeIn > 0 || fadeOut > 0 || tr.HasVisual(); }
-    bool AudioEdits() const { return speed != 1 || volumeDb != 0 || fadeIn > 0 || fadeOut > 0 || normalize || tr.HasAudible() || channels != kChKeep || !bleeps.empty(); }
+    bool AudioEdits() const { return speed != 1 || volumeDb != 0 || fadeIn > 0 || fadeOut > 0 || normalize || tr.HasAudible() || channels != kChKeep || !bleeps.empty() || clean.On(); }
 };
 
 struct PixRect { int x = 0, y = 0, w = 0, h = 0; };
@@ -529,6 +543,11 @@ struct AudioLevels {
 bool MeasureAudioEdit(const Sources& sources, const Edits& edits, const Settings& settings,
                       const KeyframeSets& kf, Job& job, AudioLevels& levels, std::wstring& err);
 
+// The background noise in a passage where nothing else is heard (0.1 .. 5 s).
+bool MeasureNoise(const Source& s, double start, double seconds, Job& job, NoiseCut& out, std::wstring& err);
+// The lowest and highest sample at every instant of a passage, over all channels, at the source's own rate.
+bool ReadSamples(const Source& s, double start, double seconds, const std::function<bool()>& cancelled, std::vector<std::pair<int16_t, int16_t>>& out);
+
 // ---- split into parts (edit_av_parts.cpp)
 enum SplitMode { kSplitOff = 0, kSplitEvery, kSplitCuts, kSplitMarkers };
 struct SplitSpec { int mode = kSplitOff; double len = 60; };   // len: seconds of output per part (kSplitEvery)
@@ -562,6 +581,7 @@ void SourceInput(const Source& s, double a, double d, std::vector<std::wstring>&
                  const std::wstring& listPath, double fps);
 // The whole global audio chain. pieces: the stream-copy path's (keyframe-snapped) pieces, for the bleep times.
 std::wstring AudioChainOf(const Source& s, const Edits& e, const Settings& st, double outDur, const std::vector<Clip>* pieces = nullptr);
+std::wstring CleanFilter(const Edits& e, int rate, bool playback = false);   // "" = nothing to clean
 std::wstring BleepFilter(const Edits& e, const std::vector<Clip>* pieces = nullptr, bool playback = false);   // "" = no bleeps
 // -map_metadata / -metadata / bitexact for Settings::metaStrip + meta (before the output file). copyKeep: map input 0's tags.
 void MetadataArgs(const Settings& st, bool copyKeep, bool hasV, bool hasA, std::vector<std::wstring>& a);
@@ -649,7 +669,9 @@ std::wstring GroupName(FormatGroup g);
 struct Resolution { const wchar_t* name; int w, h; };  // w = 0: as edited, w = -1: custom
 const std::vector<Resolution>& Resolutions();
 // "about 24 MB" + bitrate; bytes is filled when not null
-std::wstring EstimateText(const ExportFormat& f, const Settings& st, int w, int h, double fps, double seconds, bool audio, double* bytes = nullptr);
+struct SizeHint { double effort = 1; int channels = 2, rate = 48000; bool lossy = false; };   // effort: how hard the picture is to compress (1 = usual)
+double PictureEffort(const Source& s);   // from the size of the file the picture comes from
+std::wstring EstimateText(const ExportFormat& f, const Settings& st, int w, int h, double fps, double seconds, bool audio, double* bytes = nullptr, const SizeHint& hint = {});
 // The Export panel's own encoder choice for a format (used by the builder).
 std::wstring OutputPattern(const std::wstring& path, const wchar_t* ext);   // dir\name_%04d.ext for picture sequences
 
@@ -774,6 +796,7 @@ std::string WriteSrt(const std::vector<SubLine>& lines);
 struct ClipRenderSpec {
     bool preview = true;               // small H.264 + AAC (preview) or full-size FFV1 + PCM (export)
     int maxSide = 640;
+    double fps = 0;                    // preview: the timeline's rate, so its frames are the ones the export takes. 0 = the source's
     bool applySpeed = true;            // the preview bakes the speed in; the export graph applies it itself
 };
 bool RenderClip(const Source& s, const Clip& c, const ClipRenderSpec& spec, const std::wstring& outFile,
@@ -866,6 +889,7 @@ public:
 
     void SetPause(bool p);
     void Seek(double t, bool exact);
+    unsigned Moves() const { return moves_; }   // counts everything that can move the picture on: seeks, loads, playing
     void FrameStep(bool back);
     void SetSpeed(double s);
     void SetVolume(double mpvVolume);  // 0..300 (100 = unity)
@@ -885,7 +909,9 @@ private:
     void Drain();
     void Cmd(std::initializer_list<const char*> args);
     void SetProp(const char* name, const char* v);
+    void SeekNow(double t, bool exact);
     std::shared_ptr<Core> core_;
+    unsigned moves_ = 0;
     bool onCpu_ = false;               // the answers to Drain's decoder question, in the order they arrive
     double onCpuAt_ = -1;
     State st_;

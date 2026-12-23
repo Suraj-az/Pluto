@@ -479,6 +479,14 @@
         if (x.more) XMore(p, f, out);
     }
 
+    std::map<std::wstring, double> effort_;
+    double SourceEffort(int i) {
+        const Source& s = Src(i);
+        auto [it, fresh] = effort_.try_emplace(s.path, 1.);
+        if (fresh) it->second = PictureEffort(s);
+        return it->second;
+    }
+
     std::wstring XEstimate(const ExportFormat& f, const Settings& st, const XOutcome& out, int w, int h, double fps, bool withAudio, double* bytes = nullptr) {
         if (bytes) *bytes = 0;
         if (!out.ok) return {};
@@ -497,7 +505,17 @@
             return Format(L"about %.1f MB · %d kbps", std::min(st.fitMB, ak * secs / 8 / 1024.0), ak);
         }
         if (!f.id) return {};   // encoded in the original's codec: its size depends on that codec
-        std::wstring e = EstimateText(f, st, w, h, fps, secs, withAudio, bytes);
+        SizeHint hint;
+        const bool single = !ed_.multi && !ed_.tr.HasAudible();
+        if (single && src_.srate > 0) hint.rate = src_.srate;
+        hint.lossy = single && !src_.acodec.starts_with("pcm") && src_.acodec != "flac" && src_.acodec != "alac";
+        hint.channels = ed_.channels == kChMono ? 1 : ed_.channels != kChKeep || !single ? 2 : std::max(1, src_.channels);
+        if (f.group == FormatGroup::Video && !f.lossless) {   // of a sequence: by the time each clip fills
+            double sum = 0, time = 0;
+            for (const auto& c : ed_.clips) if (!c.gap) { sum += SourceEffort(c.src) * c.Len(); time += c.Len(); }
+            if (time > 0) hint.effort = sum / time;
+        }
+        std::wstring e = EstimateText(f, st, w, h, fps, secs, withAudio, bytes, hint);
         return e.substr(0, e.find(L" ·"));
     }
 

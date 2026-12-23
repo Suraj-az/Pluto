@@ -86,7 +86,7 @@ const std::vector<ExportFormat>& ExportFormats() {
         using FG = FormatGroup;
         { auto& f = add(1, FG::Video, L"MP4 (H.264)", L"mp4", T(L"mp4", Target::VH264, Target::AAac), "libx264", 1.0); f.bitrate = f.tenBit = f.gpu = true; }
         { auto& f = add(2, FG::Video, L"MP4 (H.265)", L"mp4", T(L"mp4", Target::VH265, Target::AAac), "libx265", 0.65); f.bitrate = f.tenBit = f.gpu = true; }
-        { auto& f = add(3, FG::Video, L"MP4 (AV1)", L"mp4", T(L"mp4", Target::VAV1, Target::AAac), "libsvtav1|libaom-av1", 0.55); f.bitrate = f.tenBit = true; }
+        { auto& f = add(3, FG::Video, L"MP4 (AV1)", L"mp4", T(L"mp4", Target::VAV1, Target::AAac), "libsvtav1|libaom-av1", 1.1); f.bitrate = f.tenBit = true; }
         {   // the streams copied into MP4 when it takes them (H.264 / AAC otherwise)
             Target t = T(L"mp4", Target::VKeep, Target::AKeep);
             t.remux = true;
@@ -95,7 +95,7 @@ const std::vector<ExportFormat>& ExportFormats() {
         }
         { auto& f = add(4, FG::Video, L"MKV (H.264)", L"mkv", T(L"mkv", Target::VH264, Target::AAac), "libx264", 1.0); f.bitrate = f.tenBit = f.gpu = true; }
         { auto& f = add(5, FG::Video, L"MKV (H.265)", L"mkv", T(L"mkv", Target::VH265, Target::AAac), "libx265", 0.65); f.bitrate = f.tenBit = f.gpu = true; }
-        { auto& f = add(6, FG::Video, L"MKV (AV1)", L"mkv", T(L"mkv", Target::VAV1, Target::AAac), "libsvtav1|libaom-av1", 0.55); f.bitrate = f.tenBit = true; }
+        { auto& f = add(6, FG::Video, L"MKV (AV1)", L"mkv", T(L"mkv", Target::VAV1, Target::AAac), "libsvtav1|libaom-av1", 1.1); f.bitrate = f.tenBit = true; }
         { auto& f = add(7, FG::Video, L"MOV (ProRes 422)", L"mov", T(L"mov", Target::VProRes, Target::APcm), "prores_ks", 147.0); f.lossless = true; }
         { auto& f = add(8, FG::Video, L"MOV (ProRes 422 HQ)", L"mov", T(L"mov", Target::VProResHQ, Target::APcm), "prores_ks", 220.0); f.lossless = true; }
         { auto& f = add(9, FG::Video, L"MOV (ProRes 4444)", L"mov", T(L"mov", Target::VProRes4444, Target::APcm), "prores_ks", 330.0); f.lossless = true; }
@@ -194,24 +194,36 @@ std::wstring OutputPattern(const std::wstring& path, const wchar_t* ext) {
 }
 
 // ================================================================================================ estimate
-std::wstring EstimateText(const ExportFormat& f, const Settings& st, int w, int h, double fps, double seconds, bool audio, double* bytesOut) {
+// Grain and movement decide the size more than anything else, and the original's own bit rate shows how much of them there is.
+double PictureEffort(const Source& s) {
+    if (s.seq || s.image || !s.hasVideo || s.intraOnly || s.duration <= 0 || s.width <= 0 || s.fps <= 0) return 1;
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (!GetFileAttributesExW(s.path.c_str(), GetFileExInfoStandard, &fa)) return 1;
+    const double bits = double((uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) * 8 / s.duration - (s.hasAudio ? 160e3 : 0);
+    const double codec = s.vcodec == "h264" ? 1 : s.vcodec == "hevc" || s.vcodec == "vp9" ? .6 : s.vcodec == "av1" ? .5 : s.vcodec == "mpeg4" || s.vcodec == "mpeg2video" ? 1.8 : 0;
+    if (codec <= 0 || bits <= 0) return 1;
+    return std::clamp(std::pow(bits / (double(s.width) * s.height * s.fps) / codec / .11, .75), .3, 6.);
+}
+
+std::wstring EstimateText(const ExportFormat& f, const Settings& st, int w, int h, double fps, double seconds, bool audio, double* bytesOut, const SizeHint& hint) {
     double q = std::clamp(st.quality, 0, 100);
     double videoBps = 0, audioBps = 0, bytes = 0;
     double px = double(std::max(w, 2)) * std::max(h, 2);
     int aq = st.audioKbps > 0 ? st.audioKbps : 0;
     if (f.group == FormatGroup::Audio || audio) {
+        const double pcm = (st.sampleRate > 0 ? st.sampleRate : hint.rate) / 1000. * hint.channels * (st.pcmBits > 0 ? st.pcmBits : 16), mono = hint.channels == 1 ? .6 : 1;
         double kb;
         switch (f.target.a) {
         case Target::AAac: kb = aq ? aq : (q >= 85 ? 256 : q >= 60 ? 192 : q >= 35 ? 160 : 128); break;
-        case Target::AMp3: kb = aq ? aq : std::lround(245 - q * 1.45); break;   // V0 245 .. V9 ~65 kbps
+        case Target::AMp3: kb = aq ? aq : std::lround(245 - q * 1.45) * mono; break;   // V0 245 .. V9 ~65 kbps
         case Target::AOpus: kb = aq ? aq : (q >= 80 ? 192 : q >= 50 ? 128 : 96); break;
-        case Target::AVorbis: kb = aq ? aq : 64 + q * 1.9; break;
-        case Target::AFlac: kb = 900; break;
-        case Target::APcm: kb = 1411; break;
+        case Target::AVorbis: kb = aq ? aq : (64 + q * 1.9) * mono; break;
+        case Target::AFlac: kb = hint.lossy ? pcm * 1.5 * .72 : pcm * .6; break;   // decoded sound is kept with 24 bits
+        case Target::APcm: kb = pcm; break;
         default: kb = 160; break;
         }
         if (f.group == FormatGroup::Video && !f.lossless) kb = std::min(kb, 192.0);
-        if (f.group == FormatGroup::Video && f.lossless) kb = 1411;
+        if (f.group == FormatGroup::Video && f.lossless) kb = pcm;
         audioBps = kb * 1000;
         if (f.group == FormatGroup::Audio) { bytes = audioBps / 8 * seconds; if (bytesOut) *bytesOut = bytes; }
     }
@@ -233,7 +245,7 @@ std::wstring EstimateText(const ExportFormat& f, const Settings& st, int w, int 
         } else if (st.targetKbps > 0) videoBps = st.targetKbps * 1000.0;
         else {
             double crf = 36 - q * 0.21;
-            double bpp = 0.08 * f.cost * std::pow(2.0, (23 - crf) / 6.0);
+            double bpp = 0.08 * f.cost * hint.effort * std::pow(2.0, (23 - crf) / 6.0);
             videoBps = px * (fps > 0 ? fps : 30) * bpp;
         }
         bytes = (videoBps + audioBps) / 8 * seconds;

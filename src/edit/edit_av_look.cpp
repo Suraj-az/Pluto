@@ -221,7 +221,7 @@ bool RenderClip(const Source& s, const Clip& c, const ClipRenderSpec& spec, cons
     int w = std::max(2, s.width), h = std::max(2, s.height);
     double k = spec.preview ? std::min(1.0, double(spec.maxSide) / std::max(w, h)) : 1.0;
     int pw = std::max(2, int(w * k) / 2 * 2), ph = std::max(2, int(h * k) / 2 * 2);
-    double fps = std::min(30.0, s.fps > 0 ? s.fps : 25);
+    double fps = std::min(60.0, spec.fps > 0 ? spec.fps : s.fps > 0 ? s.fps : 25);
     if (!c.reverse) return RenderPiece(s, a, b - a, false, sp, spec, pw, ph, fps, outFile, cancelled, err);
     // ---- backwards: chunks from the end, each reversed, joined in order (chunk 0 = the clip's last seconds)
     const double kChunk = spec.preview ? 6.0 : 3.0;

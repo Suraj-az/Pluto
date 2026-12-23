@@ -18,7 +18,7 @@
     void FocusSound(int i) {
         if (!SoundSource() || i < 0 || i >= int(ed_.clips.size())) return;
         const auto& c = ed_.clips[i];
-        double minimum = std::min(.25, Dur());
+        double minimum = std::min(.02, Dur());
         viewDur_ = std::clamp((c.out - c.in) * 1.15, minimum, Dur());
         viewStart_ = std::clamp((c.out + c.in - viewDur_) * .5, 0., Dur() - viewDur_);
         fitView_ = viewDur_ >= Dur();
@@ -48,6 +48,89 @@
         else { StopListening(); rangeA_ = a; rangeB_ = b; }
         RebuildPanel(); Invalidate();
     }
+    std::map<int, std::thread> sampleReaders_;
+    // Asks for the samples around [a, b) of a source. One reader per source; the newest request wins.
+    void WantSamples(int src, const std::shared_ptr<Shared>& sh, double a, double b) {
+        const Source s = Src(src);
+        if (closed_ || !s.hasAudio || s.seq || b - a > 30) return;
+        const double span = b - a, from = std::max(0., a - span / 2), to = b + span / 2;
+        {
+            std::lock_guard<std::mutex> l(sh->mx);
+            sh->askAt = from; sh->askTo = to;
+            if (sh->fineBusy) return;
+            sh->fineBusy = true;
+        }
+        ++*bgRunning_;
+        auto& reader = sampleReaders_[src];
+        if (reader.joinable()) reader.join();   // the last one is done: it cleared fineBusy
+        reader = std::thread([this, s, sh, stop = bgStop_, running = bgRunning_] {
+            for (;;) {
+                double from, to;
+                { std::lock_guard<std::mutex> l(sh->mx); from = sh->askAt; to = sh->askTo; }
+                auto stale = [&] { if (stop->load()) return true; std::lock_guard<std::mutex> l(sh->mx); return sh->askAt != from || sh->askTo != to; };
+                std::vector<std::pair<int16_t, int16_t>> got;
+                const bool ok = ReadSamples(s, from, to - from, stale, got), again = stale() && !stop->load();
+                if (again) continue;
+                std::lock_guard<std::mutex> l(sh->mx);
+                if (ok) { sh->fine = std::move(got); sh->fineRate = s.srate > 0 ? s.srate : 48000; ++sh->waveRev; }
+                else sh->fine.clear();
+                sh->fineAt = from; sh->fineTo = to;   // also after a failure: it isn't asked for again and again
+                sh->fineBusy = false;
+                break;
+            }
+            if (!stop->load()) Invalidate();
+            --*running;
+        });
+    }
+
+    // One source's sound between v0 and v1: 10 ms peaks from far, the samples themselves from near.
+    void DrawWaveOf(ID2D1DeviceContext* dc, ui::Painter& p, const D2D1_RECT_F& r, int src, double v0, double v1, WaveCache& cache, float strength = .75f) {
+        auto sh = SharedOf(src);
+        if (!sh) return;
+        const Theme& th = p.theme;
+        const float w = r.right - r.left;
+        const int cols = std::max(1, int(w));
+        bool want = false;
+        {
+            std::lock_guard<std::mutex> l(sh->mx);
+            const double bs = sh->bucketSec, step = (v1 - v0) / cols;
+            const bool near_ = step > 0 && step < bs, ready = near_ && v0 >= sh->fineAt - 1e-9 && v1 <= sh->fineTo + 1e-9 && sh->fineTo > sh->fineAt;
+            want = near_ && !ready;
+            if (cache.rev != sh->waveRev || cache.v0 != v0 || cache.v1 != v1 || cache.w != w) {
+                cache.rev = sh->waveRev; cache.v0 = v0; cache.v1 = v1; cache.w = w;
+                cache.cols.assign(cols, {1.f, -1.f});
+                cache.fine = ready && !sh->fine.empty();
+                for (int x = 0; x < cols; ++x) {
+                    const double t0 = v0 + step * x, t1 = v0 + step * (x + 1);
+                    if (cache.fine) {   // the sample before the column too: neighbours always touch, like a drawn line
+                        const long long n = (long long)sh->fine.size(), b0 = (long long)std::floor((t0 - sh->fineAt) * sh->fineRate), b1 = std::max(b0 + 2, (long long)std::ceil((t1 - sh->fineAt) * sh->fineRate));
+                        int lo = 32767, hi = -32768;
+                        for (long long b = std::max(0LL, b0); b < std::min(n, b1); ++b) { lo = std::min<int>(lo, sh->fine[size_t(b)].first); hi = std::max<int>(hi, sh->fine[size_t(b)].second); }
+                        if (hi >= lo) cache.cols[x] = {lo / 32768.f, hi / 32768.f};
+                        continue;
+                    }
+                    const auto& pk = sh->peaks;
+                    const long long b0 = (long long)(t0 / bs), b1 = std::max(b0 + 1, (long long)std::ceil(t1 / bs));
+                    if (b0 >= (long long)pk.size() || b0 < 0) continue;
+                    float m = 0;
+                    for (long long b = b0; b < b1 && b < (long long)pk.size(); ++b) m = std::max(m, pk[size_t(b)]);
+                    cache.cols[x] = {-m, m};
+                }
+            }
+        }
+        const float mid = (r.top + r.bottom) / 2, half = (r.bottom - r.top) / 2 - 2;
+        dc->FillRectangle({r.left, mid - 0.5f, r.right, mid + 0.5f}, p.Brush(WithAlphaC(th.textDim, 0.35f)));
+        auto* br = p.Brush(WithAlphaC(th.accent, strength));
+        // Mild log-ish curve so quiet material is still visible.
+        auto height = [&](float v) { return half * (v < 0 ? -std::sqrt(-v) : std::sqrt(v)); };
+        for (int x = 0; x < cols; ++x) {
+            auto [lo, hi] = cache.cols[x];
+            if (lo > hi) continue;
+            dc->FillRectangle({r.left + x, mid - std::max(height(hi), height(lo) + 1), r.left + x + 1, mid - height(lo)}, br);
+        }
+        if (want) WantSamples(src, sh, v0, v1);
+    }
+
     void SoundPanel(Panel& p) {
         if (!SoundSource() || ed_.clips.empty()) return;
         int i = std::clamp(selSeg_, 0, int(ed_.clips.size()) - 1);
@@ -79,7 +162,7 @@
         if (viewDur_ <= 0 || r.right <= r.left) return;
         const auto& th = p.theme;
         dc->PushAxisAlignedClip({r.left - 5, r.top - 5, r.right + 5, r.bottom + 5}, D2D1_ANTIALIAS_MODE_ALIASED);
-        DrawWave(dc, p, r, viewStart_, viewStart_ + viewDur_, waveBig_, true);
+        DrawWaveOf(dc, p, r, 0, viewStart_, viewStart_ + viewDur_, waveBig_, .85f);
         bool missing, complete;
         {
             std::lock_guard<std::mutex> lock(sh_->mx);
