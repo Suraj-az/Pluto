@@ -29,6 +29,10 @@ void SyncRegistration(const wchar_t* chosen = nullptr);
 enum class Mode;
 Mode GroupMode(const wchar_t* group);   // pluto.ini: thumbs (all on/off), <group>, <group>.always
 
+// Settings > "Check a file": reads the registration, then draws the file once in a process of its own (10 s at most). Worker thread.
+struct WhyReport;
+WhyReport WhyNoPicture(const std::wstring& path);
+
 // "Pluto.exe --thumbs": answers PlutoThumbs64.dll, leaves after 20 idle seconds.
 int RunServer();
 bool CpuBusy();   // another program uses nearly all of the processor

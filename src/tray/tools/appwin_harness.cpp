@@ -540,6 +540,25 @@ static void ShortcutTests(AppWindow* s) {
 
 // Settings > General > Appearance: material, accent (Windows / swatches / custom hex), animations - written and live.
 static void AppearanceTests(AppWindow* s) {
+    {   // Check a file: a reason in a dialog, from a worker thread, for a file that isn't there and for this program
+        wchar_t self[MAX_PATH], png[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        GetTempPathW(MAX_PATH, png);
+        wcscat_s(png, L"pluto-check-file.png");
+        SetEnvironmentVariableW(L"PLUTO_TEST_DIALOG", png);
+        const std::wstring files[] = {L"Z:\\not here\\picture.kra", self};
+        const wchar_t* says[] = {L"Pluto can't find this file", L"Pluto draws no picture for this type"};
+        for (int i = 0; i < 2; ++i) {
+            SetEnvironmentVariableW(L"PLUTO_TEST_CHECK", files[i].c_str());
+            detail::TakeTestLog();
+            s->TestClick(L"Check a file");
+            std::wstring log;
+            for (int k = 0; k < 60 && log.find(L"check a file:") == log.npos; ++k) { Pump(50); log += detail::TakeTestLog(); }
+            Check(log.find(says[i]) != log.npos && s->FindBlock(L"Check a file"), "Check a file: says why");
+        }
+        Check(GetFileAttributesW(png) != INVALID_FILE_ATTRIBUTES, "Check a file: the answer is a dialog");
+        for (auto* v : {L"PLUTO_TEST_DIALOG", L"PLUTO_TEST_CHECK"}) SetEnvironmentVariableW(v, nullptr);
+    }
     auto same = [](D2D1_COLOR_F a, D2D1_COLOR_F b) { return std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) < 0.02f; };
     Check(s->FindBlock(L"Transparency effects") && !s->FindBlock(L"Window material") && s->FindBlock(L"Use the Windows accent colour") && s->FindBlock(L"Animations"), "Appearance: transparency, accent, animations rows");
     Check(!s->FindBlock(L"Transparency") && !s->FindBlock(L"Window style"), "2.3: no Glass style, no Transparency slider");

@@ -40,6 +40,7 @@
 #include "core/thumbs.h"
 #include "core/thumb_types.h"
 #include "core/thumb_reg.h"
+#include "core/thumb_why.h"
 #include "core/quick_actions.h"
 #include "ui/dialog.h"
 #include "core/crash_context.h"
@@ -200,6 +201,8 @@ Args ParseArgs() {
         else if (s == L"--broker-test") { a.mode = Mode::BrokerTest; a.files.push_back(FullPath(next())); }
         else if (s == L"--thumbs") a.mode = Mode::Thumbs;         // server for Explorer's thumbnails (core/thumbs.h)
         else if (s == L"--thumb") { a.mode = Mode::Thumb; a.files.push_back(FullPath(next())); a.png = FullPath(next()); }   // test: one to a PNG
+        else if (s == L"--thumb-try") { a.mode = Mode::Thumb; a.files.push_back(FullPath(next())); a.png = L"-"; }   // exit code 0 = there is a picture
+        else if (s == L"--thumb-why") { a.mode = Mode::Thumb; a.files.push_back(FullPath(next())); a.png = L"?"; }   // test: what Settings > Check a file says
         else if (s == L"--thumb-plan") a.mode = Mode::ThumbPlan;  // test: what the registration would contain (read-only)
         else if (s == L"--analyze") a.mode = Mode::Analyze;      // test: music analysis of audio / video files (media_analysis.h)
         else if (s == L"--seconds") a.seconds = _wtof(next().c_str());
@@ -488,6 +491,12 @@ int RunThumbTest() {
             Result(L"%-6s %-5s %-14s %-34s %s", e.ext.c_str(), e.on ? L"Pluto" : L"-", e.group, thumbs::WhyText(e.why),
                    e.foreign.empty() ? L"" : (thumbs::ProviderName(e.foreign) + L" " + e.foreign).c_str());
         code = 0;
+    } else if (g_args.png == L"?") {
+        const thumbs::WhyReport why = thumbs::WhyNoPicture(g_args.files[0]);
+        Result(L"%s", why.title.c_str());
+        Result(L"%s", why.body.c_str());
+        Result(L"%s", why.details.c_str());
+        code = 0;
     } else {
         ComPtr<IWICImagingFactory> wic;
         CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
@@ -502,7 +511,8 @@ int RunThumbTest() {
         ComPtr<IWICStream> st;
         ComPtr<IWICBitmapEncoder> en;
         ComPtr<IWICBitmapFrameEncode> fr;
-        if (b && SUCCEEDED(wic->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(g_args.png.c_str(), GENERIC_WRITE)) &&
+        if (g_args.png == L"-") code = b ? 0 : 1;
+        else if (b && SUCCEEDED(wic->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(g_args.png.c_str(), GENERIC_WRITE)) &&
             SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &en)) && SUCCEEDED(en->Initialize(st.Get(), WICBitmapEncoderNoCache)) &&
             SUCCEEDED(en->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->WriteSource(b.Get(), nullptr)) &&
             SUCCEEDED(fr->Commit()) && SUCCEEDED(en->Commit()))

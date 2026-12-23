@@ -14,6 +14,7 @@
 #include "core/changelog.h"
 #include "core/thumbs.h"
 #include "core/thumb_reg.h"
+#include "core/thumb_why.h"
 #include <thread>
 #include "core/config.h"
 #include "core/hardware.h"
@@ -415,6 +416,37 @@ private:
                 L"stay until the file changes.";
         return Confirm(Hwnd(), L"Use Pluto for these thumbnails?", body.c_str(), L"Use Pluto");
     }
+    // The answer comes from a worker thread: it draws the file once in another process.
+    bool checking_ = false;
+    void CheckThumbnail() {
+        std::wstring path;
+        if (checking_ || !PickFile(Hwnd(), false, path, L"Check a file", L"", {L"All files", L"*.*"}, L"", L"PLUTO_TEST_CHECK")) return;
+        checking_ = true;
+        PostRebuild();
+        std::thread([this, path, post = UiPoster()] {
+            ComInit com(COINIT_MULTITHREADED);
+            const thumbs::WhyReport why = thumbs::WhyNoPicture(path);
+            post([this, path, why] {
+                checking_ = false;
+                PostRebuild();
+                ui::DialogOptions d;
+                wchar_t png[1024] = L"";
+                if (detail::AppWindowTestMode()) {
+                    detail::TestLog(L"check a file: " + why.title + L" | " + why.body);
+                    if (!GetEnvironmentVariableW(L"PLUTO_TEST_DIALOG", png, 1024)) return;
+                    d.snapPath = png;
+                }
+                d.owner = Hwnd();
+                d.title = why.title;
+                d.body = why.body;
+                d.fileName = path.substr(path.find_last_of(L'\\') + 1);
+                d.buttons = {L"Close", L"Copy details"};
+                d.primary = d.cancel = 0;
+                d.icon = ui::DialogIcon::Info;
+                if (ui::ShowDialog(d) == 1) CopyToClipboard(why.details);
+            });
+        }).detach();
+    }
     void Thumbnails(PageBuilder& b, bool dev) {
         using thumbs::Mode;
         using thumbs::Why;
@@ -430,6 +462,8 @@ private:
             ApplyThumbs(L"");
             PostRebuild();
         });
+        b.Button(0xE9CE, L"Check a file", L"Find out why File Explorer shows an icon instead of a picture. Nothing is changed", checking_ ? L"Checking\u2026" : L"Choose file\u2026",
+                 [this] { CheckThumbnail(); });
         if (!on) return;
         bool all = true;
         for (auto& g : thumbs::Groups()) all &= thumbs::GroupMode(g.key) == Mode::Always;

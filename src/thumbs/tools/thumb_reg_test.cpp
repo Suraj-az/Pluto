@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <map>
 #include "core/thumb_reg.h"
+#include "core/thumb_why.h"
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -224,6 +225,41 @@ int wmain(int c, wchar_t** v) {
         S b = Dump(g_user);
         Sync();
         Check("policy respected, nothing written", Dump(g_user) == b && One(L"gif").why == Why::Policy, PolicyBlocks());
+    }
+    {   // Settings > Check a file, on the same private registry: the reason, no write, no file name in what can be copied
+        Fresh();
+        g_mode = Mode::Fill;
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        Sync(self);
+        const S b = Dump(g_user);
+        const S adv = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+        auto why = [&](const wchar_t* ext, int drawn, bool running = true, bool online = false) {
+            WhyFacts f; f.ext = ext; f.drawn = drawn; f.running = running; f.online = online;
+            return Explain(f, [](const wchar_t* k) { auto i = g_group.find(k); return i == g_group.end() ? g_mode : i->second; });
+        };
+        auto is = [&](const char* what, const WhyReport& r, const wchar_t* title) { Check(what, r.title == title && !r.body.empty() && r.details.find(r.title) != S::npos, r.title); };
+        is("why: works", why(L"exr", 1), L"Pluto can draw this file");
+        is("why: no picture inside", why(L"kra", 0), L"Pluto found no picture in this file");
+        is("why: inside Pluto only", why(L"key", 1), L"This type has a picture inside Pluto only");
+        is("why: not supported", why(L"txt", -1), L"Pluto draws no picture for this type");
+        is("why: another provider", why(L"webp", 1), L"Another program draws this type");
+        is("why: the default app", why(L"svg", 1), L"The default app draws this type");
+        is("why: online only", why(L"exr", -1, true, true), L"This file is only online");
+        is("why: Pluto isn't running", why(L"exr", 1, false), L"Pluto isn't running");
+        g_group[L"thumbs_images"] = Mode::Off;
+        is("why: group off", why(L"exr", 1), L"Thumbnails are off for this type");
+        g_group.clear();
+        Check("why: nothing written", Dump(g_user) == b);
+        Num(g_user, adv, L"IconsOnly", 1);
+        is("why: icons only", why(L"exr", 1), L"File Explorer is set to show icons only");
+        Sync(L"D:\\Gone\\PlutoThumbs64.dll");
+        RegDeleteKeyValueW(g_user, adv.c_str(), L"IconsOnly");
+        is("why: the DLL is gone", why(L"exr", 1), L"Part of Pluto is missing");
+        g_mode = Mode::Off;
+        Sync();
+        g_mode = Mode::Fill;
+        is("why: not registered", why(L"exr", 1), L"Pluto is not registered for this type yet");
     }
     Fresh();
     Check("the PC's part was never written", Dump(g_machine) == pc);

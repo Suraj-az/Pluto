@@ -7,6 +7,7 @@
 #include "deps.h"
 #include "registry.h"
 #include "thumb_reg.h"
+#include "thumb_why.h"
 #include "menu_reg.h"
 #include <shlwapi.h>
 #include <algorithm>
@@ -250,6 +251,44 @@ bool MakeThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wst
 Mode GroupMode(const wchar_t* group) {
     if (!CfgBool(L"thumbs", true) || !CfgBool(group, true)) return Mode::Off;
     return CfgBool((std::wstring(group) + L".always").c_str(), false) ? Mode::Always : Mode::Fill;
+}
+
+WhyReport WhyNoPicture(const std::wstring& path) {
+    FileInfo fi;
+    WhyFacts f;
+    if (!MakeFileInfo(path, fi)) {
+        f.missing = true;
+        const size_t dot = path.find_last_of(L".\\/");
+        if (dot != std::wstring::npos && path[dot] == L'.') f.ext = ToLower(path.substr(dot + 1));
+    } else {
+        f.ext = fi.ext;
+        f.folder = fi.isDir;
+        f.online = OnlineOnly(fi);
+    }
+    if (HANDLE job = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, LifetimeName(ExeDir()).c_str())) { f.running = true; CloseHandle(job); }
+    if (!f.missing && !f.folder && !f.online && Supported(f.ext)) {
+        // The exit code says whether there is a picture. A damaged file can only hurt that process.
+        const std::wstring exe = ExeDir() + L"\\Pluto.exe";
+        std::wstring cmd = L"\"" + exe + L"\" --thumb-try \"" + path + L"\"";
+        STARTUPINFOW si{sizeof si};
+        PROCESS_INFORMATION pi{};
+        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        lim.ProcessMemoryLimit = size_t(2) << 30;
+        if (job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim) &&
+            CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
+            DWORD code = 0;
+            if (AssignProcessToJobObject(job, pi.hProcess)) {
+                ResumeThread(pi.hThread);
+                f.drawn = WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && code == 0;
+            } else TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        if (job) CloseHandle(job);
+    }
+    return Explain(f, GroupMode);
 }
 
 void SyncRegistration(const wchar_t* chosen) {
