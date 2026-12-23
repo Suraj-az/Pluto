@@ -552,10 +552,15 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
     switch (b.kind) {
     case Block::Title: {
         // Fixed header (client coordinates): optional breadcrumb parent, chevron, title.
-        b.lTitle = MakeLayout(b.title, 28.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, w, false);
-        b.lText = MakeLayout(b.text, 28.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, w, false);
+        // A long name gets smaller letters instead of losing its end in a narrow window.
+        float pw = 0;
+        for (float size = 28.f; ; size -= 1.f) {
+            b.lTitle = MakeLayout(b.title, size, DWRITE_FONT_WEIGHT_SEMI_BOLD, w, false);
+            b.lText = MakeLayout(b.text, size, DWRITE_FONT_WEIGHT_SEMI_BOLD, w, false);
+            pw = LayoutWidth(b.lText.Get());
+            if (size <= 18.f || (b.text.empty() ? 0.f : pw + 40.f) + LayoutWidth(b.lTitle.Get()) <= w) break;
+        }
         b.itemRects.clear();
-        float pw = LayoutWidth(b.lText.Get());
         b.itemRects.push_back({x, 26, x + pw, 66});
         b.h = 0;
         break;

@@ -502,6 +502,11 @@ private:
         } else if (cat == L"Books") {
             b.TextCard(0xE82D, L"What a book shows", L"Text, pictures, tables, notes and links in reading order, in one long page. Zoom changes the size of the letters. "
                        L"Nothing inside a book runs, and nothing is fetched from the internet; sound and video are left out.");
+        } else if (cat == L"Programs & certificates") {
+            b.Para(L"See what a program, installer or certificate says about itself before you open it: its name, version, maker and what it is for. "
+                   L"Pluto reads the file and never runs, installs or checks it.");
+            b.TextCard(0xE72E, L"What is not checked", L"A name in a signature or certificate is what the file says. Whether it can be trusted is up to Windows. "
+                       L"Private keys are never shown.");
         } else if (cat == L"Fonts") {
             b.Step(1, L"Try a phrase", L"Open Edit on a supported font. Type sample text, try Languages or Symbols and check for missing characters. "
                    L"Coverage checks individual characters. Test shaping and spacing in your design app.");

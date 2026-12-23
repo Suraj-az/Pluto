@@ -34,6 +34,19 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.4.0", L"23 December 2026", {
+            L"The Excel editor is new. You edit in the same sheet the preview shows: type values and formulas and see the results at once, copy, fill, format and merge cells, insert and delete rows and columns, find and replace. Charts, pivot tables and macros stay in the file as they are",
+            L"Books open to read, not only as a cover: EPUB, Kindle (MOBI, AZW, AZW3) and FictionBook, with chapters, notes and pictures. Books locked by a shop show their details",
+            L"Comic books (CBZ, CBR, CB7, CBT) open page by page. Show two pages at a time or read from right to left",
+            L"Pluto can bring books, comics and PDFs back to the page you left. Tick Remember page in the More menu. It is off until you do",
+            L"Pictures from GIMP (XCF) open with their folders, masks and blend modes. Right-click > Show layer shows one of them alone",
+            L"Calendar files (ICS) and invitations inside e-mails show when an event is, there and in your own time, who is invited and how it repeats. Nothing is added to your calendar",
+            L"JSON files can be shown as a tree with the path of every value. Jupyter notebooks show their notes, code and saved results",
+            L"Long log files open at their end and new lines appear as they are written, without opening the file again",
+            L"SQLite tables show 20,000 rows at a time instead of the first 200. The arrows at the top go through the rest",
+            L"App packages such as APK, MSIX, DEB and RPM say what they are, their version and who made them. Programs and installers get a page of their own. Pluto reads them and never runs them",
+            L"Certificates show who they are for, who issued them and until when they are valid. Private keys are never shown",
+        }},
         {L"1.3.0", L"23 December 2026", {
             L"Excel files open as a real sheet. Click any cell to read its full value or formula, select and copy ranges, and switch sheets at the bottom. Colours, number formats, merged cells and column widths come from the file. Works for xlsx, xls, xlsb and ods",
             L"Word, PowerPoint and OpenDocument files show their formatting, pictures, tables and slides, without Office. Select, search and copy the text. Turn Office on in Settings > File types if it is off",

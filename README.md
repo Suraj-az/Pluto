@@ -89,7 +89,7 @@
 | **Premiere, After Effects, Unreal, Houdini, PureRef** | Sequences, compositions, missing media, saved artwork | Preview only |
 </details>
 
-<p align="center"><img src="docs/images/types.svg" width="100%" alt="More than 520 file types, from ProRes to Photoshop to Blender."></p>
+<p align="center"><img src="docs/images/types.svg" width="100%" alt="More than 600 file types, from ProRes to Photoshop to Blender."></p>
 
 <details>
 <summary>Every file extension</summary>
