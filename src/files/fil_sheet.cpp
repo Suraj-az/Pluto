@@ -32,12 +32,15 @@ public:
     void OnDeviceLost() override { br_.Reset(); }
     void OnResize(const RECT&) override { if (book_) { Measure(); Clamp(); host.Invalidate(); } }
 
-    std::vector<double> SaveView() override { return {double(book_ ? book_->current : 0), sx_, sy_, double(act_.r), double(act_.c), double(user_), double(zoom_)}; }
+    std::vector<double> SaveView() override { return {double(book_ ? book_->current : 0), sx_, sy_, double(act_.r), double(act_.c), double(user_), double(zoom_), double(book_ ? book_->part.first : 0)}; }
     void RestoreView(const std::vector<double>& v) override {
-        if (v.size() != 7 || !book_) return;
-        State s{v[1], v[2], {int(v[3]), int(v[4])}, {int(v[3]), int(v[4])}, v[5] != 0};
+        if (v.size() != 8 || !book_) return;
+        State s{v[1], v[2], {int(v[3]), int(v[4])}, {int(v[3]), int(v[4])}, v[5] != 0, {}};
         zoom_ = std::clamp(int(v[6]), -6, 12);
-        if (size_t(v[0]) != book_->current && size_t(v[0]) < book_->names.size()) { states_[size_t(v[0])] = s; Load(size_t(v[0]), false); }
+        const size_t which = size_t(v[0]);
+        Book::Part part;
+        part.first = std::max(0ll, (long long)v[7]);
+        if (which < book_->names.size() && (which != book_->current || part.first != book_->part.first)) { states_[which] = s; Load(which, false, part); }
         else Apply(s);
     }
     void BuildInfo(std::vector<InfoSection>& out) override { if (book_) out.insert(out.end(), book_->info.begin(), book_->info.end()); }
@@ -76,8 +79,10 @@ public:
         if (msg == WM_LBUTTONDOWN && find_) find_->SetFocus(false);
         if (more_.Track(msg, pt)) { open_ = !open_; barY_ = 0; host.Invalidate(); return true; }
         if (link_.Track(msg, pt)) { OpenLink(); return true; }
+        if (back_.Track(msg, pt)) { Turn(-1); return true; }
+        if (on_.Track(msg, pt)) { Turn(1); return true; }
         if (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE) {
-            const bool hot = more_.hover || link_.hover;
+            const bool hot = more_.hover || link_.hover || back_.hover || on_.hover;
             if (hot || moreWas_) host.Invalidate();
             moreWas_ = hot;
         }
@@ -89,7 +94,7 @@ public:
     HCURSOR CursorAt(D2D1_POINT_2F pt) override { return book_ ? GridCursor(pt) : nullptr; }
     void OnTimer() override { GridTick(); }
 
-    enum : UINT { kCopy = 1, kCopyShown, kAll, kFind, kOpen, kCopyLink, kSheet = 100 };
+    enum : UINT { kCopy = 1, kCopyShown, kAll, kFind, kOpen, kCopyLink, kFirst, kBefore, kAfter, kLast, kSheet = 100 };
     void BuildMenu(Menu& m) override {
         if (!book_) return;
         m.Add(kCopy, L"Copy", keys::First(L"doc.copy"), user_);
@@ -98,6 +103,14 @@ public:
         m.Add(kAll, L"Select all", keys::First(L"doc.select_all"));
         m.Add(kFind, L"Find...", keys::First(L"doc.find"));
         if (user_ && !LinkOf(act_).empty()) { m.Separator(); m.Add(kOpen, L"Open link"); m.Add(kCopyLink, L"Copy link"); }
+        if (Parts()) {
+            const auto& p = book_->part;
+            m.Separator();
+            m.Add(kFirst, L"First rows", nullptr, !loading_ && p.first > 0);
+            m.Add(kBefore, L"Previous rows", nullptr, !loading_ && p.first > 0);
+            m.Add(kAfter, L"Next rows", nullptr, !loading_ && p.more);
+            m.Add(kLast, L"Last rows", nullptr, !loading_ && p.more);
+        }
         if (book_->names.size() > 1) {
             m.Separator();
             auto& sub = m.Sub(book_->chooser, !loading_);
@@ -112,6 +125,10 @@ public:
         else if (id == kFind) OpenFind();
         else if (id == kOpen) OpenLink();
         else if (id == kCopyLink) CopyText(host.Window(), LinkOf(act_));
+        else if (id == kFirst) Turn(-2);
+        else if (id == kBefore) Turn(-1);
+        else if (id == kAfter) Turn(1);
+        else if (id == kLast) Turn(2);
         else if (id >= kSheet) Go(int(id - kSheet));
     }
 
@@ -134,12 +151,25 @@ private:
     }
     void Copy() { if (const std::wstring o = SelectionText(); !o.empty()) CopyText(host.Window(), o); }
 
-    struct State { double sx = 0, sy = 0; Cur act, anc; bool user = false; };
+    struct State { double sx = 0, sy = 0; Cur act, anc; bool user = false; Book::Part part; };
 
     // ---------------------------------------------------------------- loading
-    void Load(size_t which, bool first) {
+    bool Parts() const { return book_->part.first > 0 || book_->part.more; }
+    void Turn(int d) {   // -2 first, -1 previous, 1 next, 2 last rows of a long table
+        if (loading_ || !book_ || (d < 0 ? book_->part.first <= 0 : !book_->part.more)) return;
+        Book::Part p = book_->part;
+        const long long step = d < 0 ? 20000 : book_->sheet.rows;
+        p.last = d == 2;
+        p.first = d == -2 ? 0 : std::max(0ll, p.first + (d < 0 ? -step : step));
+        p.more = false;
+        states_[book_->current] = {sx_, 0, {0, act_.c}, {0, act_.c}, user_, {}};
+        host.SetStatus(L"Loading…");
+        Load(book_->current, false, std::move(p));
+    }
+    void Load(size_t which, bool first, Book::Part part = {}) {
         loading_ = true;
         auto b = std::make_shared<Book>();
+        b->part = std::move(part);
         auto err = std::make_shared<std::wstring>();
         auto ok = std::make_shared<bool>(false);
         Async([=, this, self = shared_from_this()] {
@@ -152,7 +182,7 @@ private:
                 loading_ = false;
                 if (!*ok) {
                     if (first) host.Fail(err->empty() ? L"not a workbook" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : PreviewIssue::None);
-                    else host.SetStatus(L"Could not read this sheet");
+                    else { Status(); host.SetStatusNote(err->empty() ? L"Could not read this sheet" : *err); }
                     return;
                 }
                 open_ = false;
@@ -162,6 +192,7 @@ private:
                 Apply(st == states_.end() ? State{} : st->second);
                 tabReveal_ = true;
                 if (find_ && find_->IsOpen()) Search();
+                if (TestDump() && Parts()) Out(L"doc part = %lld more %d total %lld", book_->part.first, int(book_->part.more), book_->part.total);
                 Dump();
                 if (first) SetReady(); else { host.InfoChanged(); host.Invalidate(); }
             });
@@ -169,16 +200,20 @@ private:
     void Status() {
         const Sheet& s = book_->sheet;
         std::wstring t = book_->status;
-        if (s.rows) t += L"  ·  " + Group(uint64_t(s.rows)) + (s.rows == 1 ? L" row × " : L" rows × ") + Group(uint64_t(s.cols)) + (s.cols == 1 ? L" column" : L" columns");
+        if (Parts()) {
+            const auto& p = book_->part;
+            t += L"  ·  " + RowsHere() + (p.total >= 0 ? L" of " + Group(uint64_t(p.total)) : p.more ? std::wstring(L" of many") : L"") + L" × " + Group(uint64_t(s.cols)) + (s.cols == 1 ? L" column" : L" columns");
+        } else if (s.rows) t += L"  ·  " + Group(uint64_t(s.rows)) + (s.rows == 1 ? L" row × " : L" rows × ") + Group(uint64_t(s.cols)) + (s.cols == 1 ? L" column" : L" columns");
         else t += L"  ·  empty";
         if (!book_->cut.empty()) t += L"  ·  not shown: " + book_->cut;
         host.SetStatus(t);
     }
+    std::wstring RowsHere() const { const long long b = book_->sheet.before; return L"rows " + Group(uint64_t(b + (book_->sheet.rows > 0))) + L"–" + Group(uint64_t(b + book_->sheet.rows)); }
     void Go(int i) {
         if (loading_ || i < 0 || size_t(i) >= book_->names.size() || size_t(i) == book_->current) return;
-        states_[book_->current] = {sx_, sy_, act_, anc_, user_};
+        states_[book_->current] = {sx_, sy_, act_, anc_, user_, book_->part};
         host.SetStatus(L"Loading…");
-        Load(size_t(i), false);
+        Load(size_t(i), false, states_[size_t(i)].part);
     }
     void Apply(const State& s) {
         sx_ = s.sx; sy_ = s.sy;
@@ -230,6 +265,20 @@ private:
             p.TextButton(link_, label, ui::BtnKind::Secondary);
             right -= w + 8;
         }
+        back_.enabled = on_.enabled = false;
+        if (Parts()) {   // a long table: the part of it that is loaded, with the ones before and after
+            std::wstring label = RowsHere();
+            label[0] = L'R';
+            const float w = 24 + label.size() * 7.2f;
+            on_.rect = D2D1::RectF(right - 28, 4, right, kBarH - 5);
+            back_.rect = D2D1::RectF(right - 56 - w, 4, right - 28 - w, kBarH - 5);
+            back_.enabled = book_->part.first > 0 && !loading_;
+            on_.enabled = book_->part.more && !loading_;
+            p.IconButton(back_, ui::Icon::Left, 12);
+            p.Text(label, D2D1::RectF(back_.rect.right, 0, on_.rect.left, kBarH - 1), 13, th.text, 1);
+            p.IconButton(on_, ui::Icon::Right, 12);
+            right -= w + 64;
+        }
         const float x = aw + 14;
         // Everything in the cell, also when the grid had no room for it.
         ComPtr<IDWriteTextFormat> f;
@@ -276,6 +325,7 @@ private:
         host.Invalidate();
     }
     void Search() {
+        if (Parts()) host.SetStatusNote(L"Find looks through " + RowsHere());
         const uint64_t gen = gen_->fetch_add(1) + 1;
         std::wstring q = find_->Query();
         const bool mc = find_->MatchCase();
@@ -335,7 +385,7 @@ private:
         std::wstring h;
         for (auto& c : s.heads) h += c + L" | ";
         if (!h.empty()) Out(L"doc heads = %s", h.c_str());
-        for (int r = 0; r < s.rows && r < 260; ++r) {
+        for (int r = 0; r < s.rows; r = r == 259 && s.rows > 261 ? s.rows - 1 : r + 1) {   // and the very last one
             std::wstring l;
             for (int c = 0; c <= LastIn(r); ++c) { auto x = s.At(r, c); l += (x ? book_->Shown(*x) : L"") + L" | "; }
             Out(L"doc row = %s", flat(l).c_str());
@@ -355,7 +405,7 @@ private:
     std::map<size_t, State> states_;
 
     float barY_ = 0;
-    ui::Button more_, link_;
+    ui::Button more_, link_, back_, on_;
     bool open_ = false, moreWas_ = false;
 
     std::unique_ptr<FindBar> find_;

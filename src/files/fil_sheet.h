@@ -46,6 +46,7 @@ struct Sheet {
     std::vector<Cell> cells;                    // by row, then column
     std::vector<uint32_t> rowStart;             // rows + 1
     int rows = 0, cols = 0;                     // up to the last cell with something in it
+    long long before = 0;                       // rows of the table that come before the first one here (Book::part)
     float colW = 64, rowH = 20;                 // DIPs
     std::vector<float> colWidths;               // 0 = hidden, < 0 = the default
     std::unordered_map<int, float> rowHeights;  // 0 = hidden
@@ -80,6 +81,13 @@ struct Book {
     std::vector<Style> styles{Style{}};
     bool date1904 = false;
     const wchar_t* chooser = L"Worksheet";
+    // A long database table is read in parts. In: where to begin and what earlier parts found out; out: the same, extended.
+    struct Part {
+        long long first = 0, total = -1;        // rows; -1 = not counted
+        bool last = false;                      // the end of the table is wanted, wherever that is
+        bool more = false;                      // rows after this part
+        std::unordered_map<long long, long long> keys;   // row -> its rowid
+    } part;
     std::wstring status, cut;                   // cut: what isn't shown, in words ("" = everything is)
     std::vector<InfoSection> info;
     // For the editor: hidden sheets and every styled cell are kept, too.

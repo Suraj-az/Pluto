@@ -255,7 +255,7 @@ protected:
         W_ = size.width;
         H_ = size.height;
         int digits = 1;
-        for (int v = std::max(R_, 1); v >= 10; v /= 10) ++digits;
+        for (long long v = std::max(R_, 1) + book_->sheet.before; v >= 10; v /= 10) ++digits;
         numW_ = std::ceil((std::max(digits, 3) * 7.2f + 14) * std::max(0.8f, Z()));
         const Sheet& sh = book_->sheet;
         const float w = float(X(std::min(sh.freezeCols, C_))), h = float(Y(std::min(sh.freezeRows, R_)));
@@ -372,7 +372,7 @@ protected:
         const auto& heads = book_->sheet.heads;
         auto name = [&](int c) { return heads.empty() ? ColName(c) : size_t(c) < heads.size() ? heads[size_t(c)] : L""; };
         if (mode_ == Mode::Cols) return r.c0 == r.c1 ? name(r.c0) : name(r.c0) + L":" + name(r.c1);
-        if (mode_ == Mode::Rows) return r.r0 == r.r1 ? std::to_wstring(r.r0 + 1) : std::to_wstring(r.r0 + 1) + L":" + std::to_wstring(r.r1 + 1);
+        if (mode_ == Mode::Rows) { const long long b = book_->sheet.before + 1; return r.r0 == r.r1 ? std::to_wstring(b + r.r0) : std::to_wstring(b + r.r0) + L":" + std::to_wstring(b + r.r1); }
         if (!heads.empty()) return r.r0 == r.r1 && r.c0 == r.c1 ? name(r.c0) : Format(L"%d × %d", r.r1 - r.r0 + 1, r.c1 - r.c0 + 1);
         const bool one = r.r0 == m.r0 && r.r1 == m.r1 && r.c0 == m.c0 && r.c1 == m.c1;
         const std::wstring a = name(r.c0) + std::to_wstring(r.r0 + 1);
@@ -632,7 +632,7 @@ protected:
                 if (sel) Fill(dc, D2D1::RectF(0, y0, numW_ - 1, y1 - 1), on);
                 Fill(dc, D2D1::RectF(6, y1 - 1, numW_ - 1, y1), line);
                 const float h = std::min(y1 - y0, 22 * z), mid = std::clamp((y0 + y1) / 2, std::min(y1 - h / 2, t + h / 2), std::max(y0 + h / 2, b - h / 2));   // a tall row keeps its number in view
-                p.Text(std::to_wstring(r + 1), D2D1::RectF(0, mid - h / 2, numW_ - 2, mid + h / 2), 12 * z, sel ? th.text : th.textDim, 1);
+                p.Text(std::to_wstring(book_->sheet.before + r + 1), D2D1::RectF(0, mid - h / 2, numW_ - 2, mid + h / 2), 12 * z, sel ? th.text : th.textDim, 1);
             }
             dc->PopAxisAlignedClip();
         };

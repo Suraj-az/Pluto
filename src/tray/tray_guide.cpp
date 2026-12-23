@@ -144,7 +144,7 @@ const std::vector<Category>& Table() {
          {{0xE721, L"Find", L"Open Find, enter a phrase and use the arrows to step through matches."},
           {0xE8A5, L"Files without an extension", L"Makefile, Dockerfile, LICENSE, README, CHANGELOG, Gemfile, .gitignore, .env and similar "
                                                  L"names open as text too. Unknown files that look like text are detected automatically."},
-          {0xE80A, L"SQLite databases", L"See the tables and their first 200 rows. Right-click and choose Table to switch. The database is only read, never changed."}},
+          {0xE80A, L"SQLite databases", L"Click a table's name at the bottom. A long table is shown 20 000 rows at a time: use the arrows at the top, or right-click for the last rows. The database is only read, never changed."}},
          L"md markdown mdown mkd mdx csv tsv tab"},
         {L"Markdown & CSV", 0xE80A, L"Markdown documents and CSV / TSV tables",
          L"Read formatted notes or clean up table rows.",

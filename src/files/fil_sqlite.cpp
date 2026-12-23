@@ -4,7 +4,9 @@
 // -journal beside it, also when another program is using the database. What waits in that program's -wal isn't seen, which the view says.
 #include "fil_doc.h"
 #include "fil_sheet.h"
+#include <climits>
 #include <cstring>
+#include <map>
 
 namespace glimpse::fil::sheet {
 namespace {
@@ -178,7 +180,8 @@ bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& e
     const bool pending = GetFileAttributesExW((path + L"-wal").c_str(), GetFileExInfoStandard, &wal) && (wal.nFileSizeLow || wal.nFileSizeHigh);
     b.status = L"SQLite database  ·  " + b.names[b.current];
     Sheet& s = b.sheet;
-    std::wstring rows, created;
+    std::wstring created;
+    InfoSection list{L"Columns", {}, true};
     if (!items.empty()) {
         const Item& it = items[b.current];
         Builder build;
@@ -186,9 +189,61 @@ bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& e
         int n = 0;
         size_t text = 0;
         std::vector<size_t> widest;
+        // Rows in an order that is the same for every part: by rowid, else by the primary key. A view has none of its own.
+        const std::string from = " FROM " + Name(it.name);
+        std::string key, order;
+        if (!it.view) {
+            std::vector<std::string> names;
+            std::map<int, std::string> primary;
+            Statement q(db.h, "PRAGMA table_info(" + Name(it.name) + ")");
+            while (q.Row()) {
+                const std::string n = q.Text(1);
+                const int pk = atoi(q.Text(5).c_str());
+                names.push_back(n);
+                if (pk) primary[pk] = n;
+                if (list.rows.size() >= 500) continue;
+                std::wstring w = Utf8ToWide(q.Text(2).c_str());
+                if (pk) w += w.empty() ? L"primary key" : L", primary key";
+                if (q.Text(3) == "1") w += w.empty() ? L"not NULL" : L", not NULL";
+                if (const auto d = q.Text(4); !d.empty()) w += (w.empty() ? L"default " : L", default ") + Utf8ToWide(d.c_str(), std::min<size_t>(d.size(), 80));
+                list.rows.push_back({Utf8ToWide(n.c_str(), n.size()), w.empty() ? L"any type" : w});
+            }
+            const bool made = _strnicmp(it.sql.c_str(), "CREATE VIRTUAL", 14) == 0;   // another module's order
+            for (const char* n : {"rowid", "_rowid_", "oid"}) {
+                if (made || !key.empty() || std::any_of(names.begin(), names.end(), [&](auto& s2) { return _stricmp(s2.c_str(), n) == 0; })) continue;
+                if (Statement t(db.h, std::string("SELECT ") + n + from + " LIMIT 0"); t.s) key = n;
+            }
+            if (!key.empty()) order = " ORDER BY " + key;
+            else if (!made) for (auto& [i, n] : primary) order += (order.empty() ? " ORDER BY " : ",") + Name(n);
+        }
+        auto count = [&](ULONGLONG ms) {   // walks the whole table: a moment only
+            if (b.part.total >= 0 || it.view) return;
+            budget.until = GetTickCount64() + ms;
+            Statement q(db.h, "SELECT COUNT(*)" + from);
+            if (q.Row()) b.part.total = a.int64(q.s, 0);
+            budget.until = GetTickCount64() + 5000;
+        };
+        long long& first = b.part.first;
+        if (b.part.last) {
+            count(4000);
+            if (b.part.total < 0) { err = L"This table takes too long to count"; return false; }
+            first = std::max(0ll, (b.part.total - 1) / (long long)kRows * (long long)kRows);
+        }
+        std::string where;
+        if (first > 0 && !key.empty()) {
+            auto k = b.part.keys.find(first);
+            if (k == b.part.keys.end()) {   // not seen yet: counted from the nearer end
+                const bool back = b.part.total > 0 && first > b.part.total / 2;
+                Statement q(db.h, "SELECT " + key + from + order + (back ? " DESC" : "") + " LIMIT 1 OFFSET " + std::to_string(back ? b.part.total - 1 - first : first));
+                if (q.Row()) k = b.part.keys.emplace(first, a.int64(q.s, 0)).first;
+            }
+            if (k == b.part.keys.end()) { err = L"These rows take too long to reach"; return false; }
+            where = " WHERE " + key + ">=" + (k->second == LLONG_MIN ? "(-9223372036854775807-1)" : std::to_string(k->second));
+        }
+        budget.until = GetTickCount64() + 5000;
         {
-            Statement q(db.h, "SELECT * FROM " + Name(it.name) + " LIMIT " + std::to_string(kRows + 1));
-            const int all = q.s ? a.columns(q.s) : 0, cols = std::min(all, kMaxCols);
+            Statement q(db.h, "SELECT *" + (key.empty() ? "" : "," + key) + from + where + order + " LIMIT " + std::to_string(kRows + 1) + (where.empty() && first > 0 ? " OFFSET " + std::to_string(first) : ""));
+            const int all = q.s ? a.columns(q.s) - !key.empty() : 0, cols = std::min(all, kMaxCols);
             failed = !q.s;
             if (all > cols) b.cut = L"columns after " + std::to_wstring(cols);
             for (int c = 0; c < cols; ++c) { const char* h = a.name(q.s, c); s.heads.push_back(h ? Utf8ToWide(h) : L""); widest.push_back(s.heads.back().size() + 2); }
@@ -198,7 +253,7 @@ bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& e
             b.styles.push_back(dim);
             for (int rc; q.s && (rc = a.step(q.s)) != 101; ++n) {   // 101 = done
                 if (rc != kRow) { failed = n == 0; if (!failed) b.cut = L"rows after " + Group(uint64_t(n)); break; }
-                if (size_t(n) >= kRows || text > (96u << 20)) { cut = true; break; }
+                if (size_t(n) >= kRows || text > (96u << 20)) { cut = true; if (!key.empty()) b.part.keys[first + n] = a.int64(q.s, all); break; }
                 for (int c = 0; c < cols; ++c) {
                     Cell x;
                     x.col = uint16_t(c);
@@ -224,21 +279,16 @@ bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& e
         }
         if (stop()) return false;
         const std::wstring why = failed ? Utf8ToWide(a.errmsg(db.h)) : std::wstring();
-        // Counting walks the whole table: a moment only, else the view says how far it goes.
-        long long total = cut ? -1 : n;
-        if (cut && !it.view) {
-            budget.until = GetTickCount64() + 400;
-            Statement q(db.h, "SELECT COUNT(*) FROM " + Name(it.name));
-            if (q.Row()) total = a.int64(q.s, 0);
-        }
+        b.part.more = cut;
+        if (!cut && !failed && b.cut.empty()) b.part.total = first + n;
+        else if (cut) count(first ? 400 : 150);
+        s.before = first;
         build.Finish(s);
         s.rows = n;
         s.rowStart.resize(size_t(n) + 1, uint32_t(s.cells.size()));
         s.cols = std::max(1, int(s.heads.size()));
         s.rowH = 24;
         for (size_t w : widest) s.colWidths.push_back(std::clamp(float(w) * 7.4f + 14, 56.f, 360.f));
-        rows = total < 0 ? L"first " + Group(uint64_t(n)) + L" rows" : cut ? L"first " + Group(uint64_t(n)) + L" of " + Group(uint64_t(total)) + L" rows" : L"";
-        if (cut) b.cut = total > 0 ? Group(uint64_t(total - n)) + L" more rows" : L"more rows";
         if (failed) b.cut = std::wstring(it.view ? L"this view" : L"this table") + (why.empty() ? L"" : L" (" + why + L")");
         if (pending) b.cut += (b.cut.empty() ? L"" : L", ") + std::wstring(L"changes another program hasn’t written yet");
         created = Utf8ToWide(it.sql.c_str(), it.sql.size());
@@ -262,6 +312,7 @@ bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& e
     if (be(68, 4)) adv.rows.push_back({L"Application ID", Format(L"0x%08X", be(68, 4))});
     if (v) adv.rows.push_back({L"Last written by SQLite", Format(L"%u.%u.%u", v / 1000000, v / 1000 % 1000, v % 1000)});
     b.info.push_back(std::move(info));
+    if (!list.rows.empty()) b.info.push_back(std::move(list));
     if (!created.empty()) adv.rows.push_back({L"Created with", created.substr(0, 4000), true});
     b.info.push_back(std::move(adv));
     return true;
