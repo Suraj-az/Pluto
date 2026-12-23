@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import time
@@ -37,7 +38,7 @@ def walk(n, types):
     for i, ext in enumerate(types): (folder / f"{i:03} damaged{ext}").write_bytes(damage(good[ext].read_bytes(), kind))
     Image.new("RGB", (640, 400), colour).save(folder / "999 healthy.png"); before = {p.name: sha256(p.read_bytes()).digest() for p in folder.iterdir()}
     files = sorted(folder.iterdir()); steps = ["size:900,640", "wait:300", *["nav:1;wait:60"] * len(types), "wait:1500", f"snap:{home / 'last.png'}"]; env = dict(os.environ, TEMP=str(temp), TMP=str(temp), PLUTO_TEST_NOLAUNCH="1", PLUTO_TEST_DUMP_INFO="1")
-    p = psutil.Popen([str(exe), "--snap", str(files[0]), str(home / "end.png"), *map(str, files[1:]), "--out", str(home / "log.txt"), "--wait", "300", "--timeout", "90000", "--script", ";".join(steps)], env=env, cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = psutil.Popen([str(exe), "--snap", str(files[0]), str(home / "end.png"), *map(str, files[1:]), "--log", "--out", str(home / "log.txt"), "--wait", "300", "--timeout", "90000", "--script", ";".join(steps)], env=env, cwd=home, stdout=open(home / "steps.txt", "wb"), stderr=subprocess.DEVNULL)
     peak, children, end = 0, {}, time.time() + 100
     while p.poll() is None and time.time() < end:
         try:
@@ -55,8 +56,8 @@ def walk(n, types):
     else:
         px = np.asarray(Image.open(home / "last.png").convert("RGB")).astype(int); middle = px[px.shape[0] // 2 - 20:px.shape[0] // 2 + 20, px.shape[1] // 2 - 20:px.shape[1] // 2 + 20].reshape(-1, 3).mean(0)
         if abs(middle - colour).max() > 12:
-            log = (home / "log.txt").read_text("utf-8-sig", "replace").splitlines() if (home / "log.txt").exists() else ["no log"]
-            errors.append(f"the healthy picture isn't shown: {middle.round()}; its log ends {[x[-160:] for x in log[-6:]]}")
+            log = [re.sub(r"\S*[\\/]", "", x[11:]) for x in (home / "steps.txt").read_text("utf-8", "replace").splitlines()]
+            errors.append(f"the healthy picture isn't shown: {middle.round()}\n" + "\n".join("FAIL   " + x[:150] for x in log[-60:]))
     if peak > 2 << 30: errors.append(f"used {peak >> 20} MB")
     return errors, peak >> 20, len(children), types
 
@@ -66,5 +67,5 @@ if __name__ == "__main__":
     jobs = [(k * 3 + kind, g) for k, g in enumerate(groups) for kind in range(3)]; failed = 0; top = 0
     with ThreadPoolExecutor(4) as pool:
         for (n, g), (errors, peak, helpers, _) in zip(jobs, pool.map(lambda j: walk(*j), jobs)):
-            top = max(top, peak); failed += bool(errors); print(f"{'FAIL' if errors else 'pass'} walk {n:02} {g[0]} to {g[-1]}: peak {peak} MB, {helpers} helpers {errors or ''}", flush=True)
+            top = max(top, peak); failed += bool(errors); print(f"{'FAIL' if errors else 'pass'} walk {n:02} {g[0]} to {g[-1]}: peak {peak} MB, {helpers} helpers {'; '.join(errors)}", flush=True)
     print(f"{len(types)} types damaged in 3 ways, {len(jobs)} walks, {failed} failed, highest peak {top} MB"); sys.exit(bool(failed))
