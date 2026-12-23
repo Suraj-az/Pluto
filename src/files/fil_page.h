@@ -49,7 +49,7 @@ struct Row { std::vector<Cell> cells; float height = 0; };
 struct Table {
     std::vector<float> cols;                    // DIPs; 0 = by its words
     std::vector<Row> rows;
-    float left = 0, pad = 7;
+    float left = 0, pad = 7, vpad = -1;         // vpad < 0: by pad
     uint8_t align = 0;
 };
 

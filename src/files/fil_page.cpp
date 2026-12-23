@@ -2,22 +2,17 @@
 //
 // One long column, as wide as the document's own text. Only what is near the window is laid out; the rest has an estimated height until
 // an idle moment measures it, so a book opens as fast as a letter.
-#include "fil_flow.h"
-#include "core/keymap.h"
+#include "fil_textview.h"
 #include "core/menu.h"
-#include "docs/doc_common.h"
 #include "ui/ui.h"
 #include <cmath>
 
 namespace glimpse::fil::page {
 namespace {
 
-using docs::FindBar;
-using docs::FindMatch;
-
-class PageView final : public Previewer {
+class PageView final : public TextView {
 public:
-    PageView(IHost& h, Reader r, int w, int hgt) : Previewer(h), read_(r), w0_(w), h0_(hgt), gallery_(h, [this](std::function<void()> work, std::function<void()> done) { Async(std::move(work), std::move(done)); }), flow_(h, gallery_) {}
+    PageView(IHost& h, Reader r, int w, int hgt) : TextView(h), read_(r), w0_(w), h0_(hgt), gallery_(h, [this](std::function<void()> work, std::function<void()> done) { Async(std::move(work), std::move(done)); }), flow_(h, gallery_) {}
 
     void Open(const FileInfo& f) override {
         const float s = host.Scale();
@@ -139,15 +134,7 @@ public:
             bool over = false;
             PieceAt(pt, &over);
             if (!over) return false;   // the margins: the host's full screen
-            const std::wstring& t = leaves_[size_t(p.leaf)].b->text;
-            uint32_t a = std::min<uint32_t>(p.at, uint32_t(t.size())), e = a;
-            auto word = [](wchar_t c) { return iswalnum(c) || c == L'_' || c == L'\'' || (c > 0x2000 && c != 0xFFFC); };
-            if (a > 0 && (a == t.size() || !word(t[a])) && word(t[a - 1])) e = --a;
-            while (a > 0 && word(t[a - 1])) --a;
-            while (e < t.size() && word(t[e])) ++e;
-            if (e == a && e < t.size()) ++e;
-            anchor_ = {p.leaf, a};
-            focus_ = {p.leaf, e};
+            SelectWord(p);
             drag_ = Drag::None;
             host.Invalidate();
             return true;
@@ -162,16 +149,9 @@ public:
         PieceAt(pt, &over);
         return over ? LoadCursorW(nullptr, IDC_IBEAM) : nullptr;
     }
-    bool WantsKey(UINT vk) override { return find_ && find_->WantsKey(vk); }
-    bool OnChar(wchar_t ch) override { return find_ && find_->OnChar(ch); }
     bool OnKey(UINT vk, bool ctrl, bool shift) override {
         if (!page_) return false;
-        if (find_ && find_->IsOpen() && find_->OnKey(vk, ctrl, shift)) return true;
-        if (keys::Is(L"doc.find", vk, ctrl, shift)) { if (find_ && find_->Focused()) find_->Close(); else OpenFind(); return true; }
-        const bool next = keys::Is(L"doc.find_next", vk, ctrl, shift), prev = keys::Is(L"doc.find_prev", vk, ctrl, shift);
-        if (next || prev) { if (!find_ || !find_->IsOpen()) OpenFind(); else Step(prev ? -1 : 1); return true; }
-        if (keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
-        if (keys::Is(L"doc.copy", vk, ctrl, shift)) { if (!Selected()) return false; Copy(); return true; }   // nothing selected: the host copies the file
+        if (TextKey(vk, ctrl, shift)) return true;
         if (keys::Is(L"zoom_in", vk, ctrl, shift)) { Zoom(zoom_ + 1); return true; }
         if (keys::Is(L"zoom_out", vk, ctrl, shift)) { Zoom(zoom_ - 1); return true; }
         if (keys::Is(L"zoom_fit", vk, ctrl, shift)) { Zoom(0); return true; }
@@ -232,34 +212,17 @@ public:
     }
 
 private:
-    struct Pos { int leaf = 0; uint32_t at = 0; auto operator<=>(const Pos&) const = default; };
-    enum class Sep : uint8_t { None, Paragraph, Line, Cell, Row };   // what divides a paragraph from the one before it
-    struct Leaf { const Block* b; int item; Sep sep; };
     struct Item { const Block* b; int r0, r1; float y = 0, h = 0; bool known = false; std::unique_ptr<Laid> laid; };   // a paragraph, or rows of a table
     enum class Drag { None, Text, Bar };
 
-    // ---------------------------------------------------------------- the paragraphs in reading order
-    void Walk(Block& b, int item, Sep sep) {
-        if (b.kind == Block::Rule) return;
-        if (b.kind != Block::Grid) { b.leaf = int(leaves_.size()); leaves_.push_back({&b, item, sep}); return; }
-        if (b.table < 0) return;
-        Table& t = page_->tables[size_t(b.table)];
-        for (size_t r = 0; r < t.rows.size(); ++r) WalkRow(t, r, item, r ? Sep::Row : sep);
-    }
-    void WalkRow(Table& t, size_t r, int item, Sep sep) {
-        for (size_t c = 0; c < t.rows[r].cells.size(); ++c) {
-            bool first = true;
-            for (auto& b : t.rows[r].cells[c].blocks) { Walk(b, item, first ? (c ? Sep::Cell : sep) : Sep::Line); first = false; }
-        }
-    }
     void Number() {
         for (auto& b : page_->blocks) {
-            if (b.kind != Block::Grid) { items_.push_back({&b, 0, 0}); Walk(b, int(items_.size()) - 1, Sep::Paragraph); continue; }
+            if (b.kind != Block::Grid) { items_.push_back({&b, 0, 0}); Walk(b, int(items_.size()) - 1, Sep::Paragraph, page_->tables); continue; }
             if (b.table < 0) continue;
             Table& t = page_->tables[size_t(b.table)];
             for (auto [r0, r1] : Flow::Groups(t)) {
                 items_.push_back({&b, r0, r1});
-                for (int r = r0; r < r1; ++r) WalkRow(t, size_t(r), int(items_.size()) - 1, r ? Sep::Row : Sep::Paragraph);
+                for (int r = r0; r < r1; ++r) WalkRow(t, size_t(r), int(items_.size()) - 1, r ? Sep::Row : Sep::Paragraph, page_->tables);
             }
         }
     }
@@ -424,79 +387,9 @@ private:
         host.Invalidate();
     }
 
-    // ---------------------------------------------------------------- selection
-    bool Selected() const { return anchor_ != focus_; }
-    void SelectAll() { if (leaves_.empty()) return; anchor_ = {}; focus_ = {int(leaves_.size()) - 1, uint32_t(leaves_.back().b->text.size())}; host.Invalidate(); }
-    void Marks(const Block& b, const Theme& th, std::vector<Span>& out) const {
-        for (auto it = std::lower_bound(matches_.begin(), matches_.end(), FindMatch{b.leaf, 0, 0}); it != matches_.end() && it->item == b.leaf; ++it) {
-            const bool now = cur_ >= 0 && &*it == &matches_[size_t(cur_)];
-            out.push_back({it->pos, it->pos + it->len, now ? ui::WithAlpha(D2D1::ColorF(0xFF9800), 0.75f) : th.findHit});
-        }
-        const Pos a = std::min(anchor_, focus_), z = std::max(anchor_, focus_);
-        if (a == z || b.leaf < a.leaf || b.leaf > z.leaf) return;
-        out.push_back({b.leaf == a.leaf ? a.at : 0, b.leaf == z.leaf ? z.at : uint32_t(b.text.size()), ui::WithAlpha(th.accent, th.dark ? 0.38f : 0.3f)});
-    }
-    std::wstring SelectedText() const {
-        const Pos a = std::min(anchor_, focus_), z = std::max(anchor_, focus_);
-        std::wstring o;
-        if (a == z) return o;
-        for (int i = a.leaf; i <= z.leaf && o.size() < 30u << 20; ++i) {
-            const Leaf& l = leaves_[size_t(i)];
-            const uint32_t from = i == a.leaf ? a.at : 0, to = i == z.leaf ? z.at : uint32_t(l.b->text.size());
-            if (i > a.leaf) o += l.sep == Sep::Cell ? L"\t" : l.sep == Sep::Line ? L" " : L"\r\n";
-            if (!from && to && !l.b->label.empty()) o += l.b->label + L"\t";
-            for (uint32_t k = from; k < to; ++k) if (const wchar_t c = l.b->text[k]; c == L'\n') o += L"\r\n"; else if (c != 0xFFFC) o += c;
-        }
-        return o;
-    }
-    void Copy() {
-        const std::wstring t = SelectedText();
-        if (TestDump()) Out(L"doc copy = %s", Flat(t).c_str());
-        if (!t.empty()) CopyText(host.Window(), t);
-    }
-
     // ---------------------------------------------------------------- find
-    void OpenFind() {
-        if (!find_) {
-            find_ = std::make_unique<FindBar>(host);
-            find_->onChange = [this] { Search(); };
-            find_->onStep = [this](int d) { Step(d); };
-            find_->onClosed = [this] { matches_.clear(); cur_ = -1; host.Invalidate(); };
-        }
-        const std::wstring seed = Selected() && anchor_.leaf == focus_.leaf ? SelectedText() : L"";
-        find_->Open(seed.size() <= 60 && seed.find(L'\n') == std::wstring::npos ? seed : L"");
-        host.Invalidate();
-    }
-    void Search() {
-        std::wstring q = find_->Query();
-        const bool mc = find_->MatchCase();
-        matches_.clear();
-        cur_ = -1;
-        if (!q.empty()) {
-            if (!mc) for (auto& ch : q) ch = docs::Fold(ch);
-            for (size_t i = 0; i < leaves_.size() && matches_.size() < docs::kMaxMatches; ++i) {
-                const std::wstring& t = leaves_[i].b->text;
-                docs::FindAll(t.data(), t.size(), q, mc, [&](size_t p) { matches_.push_back({int(i), uint32_t(p), uint32_t(q.size())}); return true; });
-            }
-            if (!matches_.empty()) {   // the first one from what is on screen on
-                int leaf = 0;
-                if (const Piece* p = PieceAt(D2D1::Point2F(x_, 0))) leaf = p->block->leaf;
-                const auto it = std::lower_bound(matches_.begin(), matches_.end(), FindMatch{leaf, 0, 0});
-                cur_ = it == matches_.end() ? 0 : int(it - matches_.begin());
-                Show();
-            }
-        }
-        find_->SetResult(cur_, int(matches_.size()), false, matches_.size() >= docs::kMaxMatches);
-        host.Invalidate();
-    }
-    void Step(int d) {
-        if (matches_.empty()) return;
-        const int n = int(matches_.size());
-        cur_ = ((cur_ + d) % n + n) % n;
-        Show();
-        find_->SetResult(cur_, n, false, matches_.size() >= docs::kMaxMatches);
-    }
-    void Show() {
+    int FirstOnScreen() override { const Piece* p = PieceAt(D2D1::Point2F(x_, 0)); return p ? p->block->leaf : 0; }
+    void Show() override {
         const auto& m = matches_[size_t(cur_)];
         if (TestDump()) Out(L"doc found = %d of %zu: %s", cur_ + 1, matches_.size(), Flat(leaves_[size_t(m.item)].b->text).substr(0, 120).c_str());
         const Piece* p = PieceOf(m.item);
@@ -508,12 +401,6 @@ private:
     }
 
     // PLUTO_TEST_DUMP_INFO=1 (tests): the words themselves, a picture says too little about them.
-    static std::wstring Flat(std::wstring s) {
-        for (size_t p = 0; (p = s.find(L'\xFFFC', p)) != std::wstring::npos;) s.replace(p, 1, L"[picture]");
-        std::erase(s, L'\r');
-        for (auto& c : s) if (c < L' ') c = c == L'\n' ? L'\x21B5' : L' ';
-        return s.substr(0, 700);
-    }
     std::wstring CellText(const Cell& c) const {
         std::wstring s;
         for (auto& b : c.blocks) {
@@ -560,19 +447,14 @@ private:
     Gallery gallery_;
     Flow flow_;
     std::vector<Item> items_;
-    std::vector<Leaf> leaves_;
     ComPtr<ID2D1SolidColorBrush> br_;
     fil::Scroller scroll_;
     float layoutW_ = -1, W_ = 0, colW_ = 600, x_ = 0, grab_ = 0, wheel_ = 0, wantPart_ = 0;
     int zoom_ = 0, want_ = -1, down_ = -1, menuLink_ = -1;
     size_t next_ = 0, live_ = 0;
     bool ticking_ = false, moved_ = false;
-    Pos anchor_, focus_;
     Drag drag_ = Drag::None;
     D2D1_POINT_2F last_{};
-    std::unique_ptr<FindBar> find_;
-    std::vector<FindMatch> matches_;
-    int cur_ = -1;
 };
 
 } // namespace

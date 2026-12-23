@@ -143,6 +143,13 @@ void Gallery::Draw(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, int i, cons
     if (r.right - r.left > 150 && r.bottom - r.top > 24) ui::Painter(dc, th, host_.DWrite()).Text(L"Picture not readable", r, 12, th.textDim, 1);
 }
 
+void Gallery::Tile(ID2D1DeviceContext* dc, int i, const D2D1_RECT_F& r, float size, float opacity) {
+    ID2D1Bitmap* b = Get(dc, i, 2048);
+    ComPtr<ID2D1BitmapBrush1> brush;
+    if (!b || FAILED(dc->CreateBitmapBrush(b, D2D1::BitmapBrushProperties1(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_INTERPOLATION_MODE_LINEAR), D2D1::BrushProperties(opacity, D2D1::Matrix3x2F::Scale(size, size) * D2D1::Matrix3x2F::Translation(r.left, r.top)), &brush))) return;
+    dc->FillRectangle(r, brush.Get());
+}
+
 // ---------------------------------------------------------------- what stands in a line without being text: pictures, raised and lowered letters, the first indent
 class Inset final : public IDWriteInlineObject {
 public:
@@ -353,7 +360,7 @@ void Flow::AddRows(Laid& to, const Table& t, size_t r0, size_t r1, float x, floa
     struct Open { size_t row, end; const Cell* c; Laid l; };
     std::vector<Open> cells;
     std::vector<float> h(r1 - r0, 0.f);
-    const float pad = std::min(t.pad * z, 24.f), vp = (t.pad >= 7 ? 2.5f : 1.f) * z;
+    const float pad = std::min(t.pad * z, 24.f), vp = (t.vpad >= 0 ? t.vpad : t.pad >= 7 ? 2.5f : 1.f) * z;
     for (size_t r = r0; r < r1; ++r) {
         h[r - r0] = std::max(4 * z, std::min(t.rows[r].height * z, 3000.f));
         for (auto& c : t.rows[r].cells) {

@@ -89,13 +89,13 @@ def main():
         "alpha-\u6771\u4eac.png": "image.", "image/huge_12000x8000.jpg": "image.",
         "image/vector.svg": "image.", "colors.pdf": "docs.pdf",
         "model/cube_ascii.fbx": "model.", "misc/archive.zip": "files.archive",
-        "review.docx": "files.office", "book.xlsx": "files.office", "slides.pptx": "files.office",
+        "review.docx": "files.word", "book.xlsx": "files.sheet", "slides.pptx": "files.slides",
         "code.ts": "docs.text", "code.mts": "docs.text", "table.tsv": "docs.csv", "unicode.tsv": "docs.csv",
         "stream.ts": "media.", "stream.mts": "media.", "stream.tsv": "media.",
         "video/h264.mp4": "media.", "video/prores_422hq_1080p.mov": "media.",
         "image/image.exr": ("image.", "media."), "docs/broken.pdf": ("core.info", "files.info"),
     }
-    cases.update({"composite.psd": "image.", "review.odt": "files.office", "aligned.ts": "docs.text"})
+    cases.update({"composite.psd": "image.", "review.odt": "files.word", "aligned.ts": "docs.text"})
     for key in ("image/camera.dng",):
         if (data / key).is_file():
             cases[key] = "image."
@@ -128,7 +128,7 @@ def main():
                     visual = first_page(im)
         unchanged = before == digest(path)
         # DirectComposition child windows and video overlays can be absent from offscreen captures.
-        needs_pixels = actual.startswith(("image.", "docs.", "files.office"))
+        needs_pixels = actual.startswith(("image.", "docs.", "files.word", "files.sheet", "files.slides"))
         passed = run.returncode == 0 and actual.startswith(expected) and unchanged and (visual or not needs_pixels)
         records.append(dict(sample=name, bytes=path.stat().st_size, revision=1, sha256=before, expected=expected, actual=actual, nonblank=visual,
                             unchanged=unchanged, success=passed, source="generated" if "/" not in name else "fixture"))
@@ -149,7 +149,7 @@ def main():
             subprocess.run([binary, "--capabilities", root / "review.docx", root / "book.xlsx",
                             root / "slides.pptx", "sample.msg", "--out", cap], check=True, timeout=12)
             listing = cap.read_text("utf-8-sig")
-            assert listing.count("candidates=files.office") == (0 if value.endswith("0") else 3), listing
+            assert all((f"candidates=files.{n}" in listing) == (not value.endswith("0")) for n in ("word", "sheet", "slides")), listing
             assert "files.handler" not in listing, listing
         (portable / "pluto.ini").write_text("[Pluto]\ntype_video=0\n", encoding="ascii")
         subprocess.run([binary, "--capabilities", root / "code.ts", root / "stream.ts", "--out", cap],

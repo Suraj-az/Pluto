@@ -157,11 +157,11 @@ const std::vector<Category>& Table() {
          {{0xE8B7, L"Folders and drives", L"Drives show free space. A shortcut preview shows the saved target without launching it."}}},
         {L"Office", 0xE8A5, L"Read Word, Excel, PowerPoint, Outlook messages, rich text and contacts without Office",
          L"Correct passages, cell labels or speaker notes.",
-         {{L"Word & documents", L"docx docm dotx dotm doc dot rtf odt"},
+         {{L"Word & documents", L"docx docm dotx dotm doc dot rtf odt ott"},
           {L"Excel & spreadsheets", L"xlsx xlsm xltx xls xlsb ods"},
-          {L"PowerPoint & presentations", L"pptx pptm ppsx potx ppt pps odp"},
-          {L"Outlook & more", L"msg eml vcf contact pub vsd vsdx odg"}},
-         {}, {{0xE946, L"Reading view", L"Pluto reads text and tables from modern Word, Excel, PowerPoint and ODT files, Outlook messages, rich text and contact cards. Right-click a workbook and choose Worksheet to switch sheets. "
+          {L"PowerPoint & presentations", L"pptx pptm ppsx ppsm potx potm ppt pps odp otp odg otg"},
+          {L"Outlook & more", L"msg eml vcf contact pub vsd vsdx"}},
+         {}, {{0xE946, L"Without Office", L"Workbooks open as a real grid: click a cell for its value and formula, and pick the sheet at the bottom. Documents keep their headings, tables and pictures, and slides look as they were laid out. Ctrl+F searches all of it. "
                                                   L"Older documents show the picture saved in them, if there is one. For their full layout, enable installed Office preview handlers in File types."}}},
         {L"Everything else", 0xE9CE, L"Any other file",
          L"",

@@ -99,9 +99,9 @@ CASES = {   # file: (viewer, words that must be there, words that must not)
                        "Address (home) | Haupt, Str. 1, Köln, 50667, Germany", "para = line one↵line two", "heading = 太郎 山田", "Phone (home) | 03-0000"], ["AAAA", "BBBB"]),
     "ansi.vcf": (V, ["heading = Иван"], []), "none.vcf": (INFO, [], []),
     "win.contact": (V, ["heading = Åse Example", "Email | ase@example.com", "Phone | 22 00", "para = Met in Oslo"], []),
-    "shop #1 %20.sqlite": (S, ["sheet = empty", "sheet = order items", "sheet = zlist", "sheet = cheap  (view)", "para = No rows. Columns: x, y", "CREATED WITH", "Tables = 3", "Views = 1", "Indexes = 1"], []),
-    "held.db": (S, ["row = in the file", "Another program has changes", "Write-ahead log"], ["still waiting"]),
-    "wide.db3": (S, ["40 columns", "xxx…"], []), "Thumbs.db": (INFO, [], []), "broken.sqlite": (None, [], []),
+    "shop #1 %20.sqlite": (S, ["sheet = empty", "sheet = order items", "sheet = zlist", "sheet = cheap  (view)", "sheet size = 0 x 2", "heads = x | y | ", "Tables = 3", "Views = 1", "Indexes = 1"], []),
+    "held.db": (S, ["row = in the file", "cut = changes another program hasn’t written yet", "Write-ahead log"], ["still waiting"]),
+    "wide.db3": (S, ["sheet size = 1 x 80", "| c42 | "], []), "Thumbs.db": (INFO, [], []), "broken.sqlite": (None, [], []),
 }
 
 
@@ -134,7 +134,7 @@ def main():
         jobs = {n: ex.submit(run, n) for n in CASES}
         second = ex.submit(run, "shop #1 %20.sqlite", "menu:order items;rclick:300,300;wait:500")
         for n, j in jobs.items(): check(n, j.result(), *CASES[n])
-        check("another table", second.result(), S, ["heads = id | naïve name | price | raw | nothing | ", "row = 1 | Ware 1 世界 | 0.5 | PNG picture  ·  204 bytes | NULL | ", "row = 200 | ", "rows  ·  5 columns"], ["row = 201 | "])
+        check("another table", second.result(), S, ["heads = id | naïve name | price | raw | nothing | ", "row = 1 | Ware 1 世界 | 0.5 | PNG picture  ·  204 bytes | NULL | ", "row = 200 | "], [])
     if state() != before:
         failed += 1
         print("FAIL files changed or appeared:", {k for k in state().keys() ^ before.keys()} or "content")

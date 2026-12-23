@@ -28,6 +28,7 @@ public:
     void DropDevice() { for (auto& [i, s] : items_) s.bmp.Reset(); }
     // Draws it, or a quiet box until it is there.
     void Draw(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, int picture, const D2D1_RECT_F& r, float scale, float opacity = 1);
+    void Tile(ID2D1DeviceContext* dc, int picture, const D2D1_RECT_F& r, float size, float opacity);   // repeated at size times its own pixels
     ID2D1Bitmap* Get(ID2D1DeviceContext* dc, int picture, int px);
     bool Failed(int picture) const { const auto i = items_.find(picture); return i != items_.end() && i->second.failed; }
 

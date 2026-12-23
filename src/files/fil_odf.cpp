@@ -178,6 +178,7 @@ void Writer::Spans(const Tree& t, uint32_t n, Text& x, const Look& l) {
         else if (name == "frame") { if (frames) Frame(t, k, x, l); }
         else if (name == "custom-shape" || name == "text-box") { if (frames && x.boxes.size() < 200) x.boxes.push_back({&t, k}); }
         else if (name == "annotation" || name == "annotation-end" || name == "tracked-changes" || name == "ruby-text" || name == "desc" || name == "title" || name == "change" || name == "forms") continue;
+        else if (const auto f = fields.find(std::string(name)); f != fields.end()) Put(x, l, f->second);
         else Spans(t, k, x, l);   // fields, ruby, meta ...
     }
     --x.depth;

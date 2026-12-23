@@ -77,7 +77,7 @@
 | **Text and code** | Syntax colours, find, line numbers | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
-| **Word, Excel, PowerPoint** | Text, tables and slides. Also Outlook messages, rich text and contacts | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
+| **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
 | **SQLite databases** | Tables and their first rows, read only | Preview only |
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
@@ -177,11 +177,11 @@ Web fonts: `woff`, `woff2`
 Shortcuts: `lnk`, `url`
 
 **Office**<br>
-Pluto reads text, tables, worksheets and slide text in modern Word, Excel, PowerPoint and ODT files, plus Outlook messages, rich text and contact cards. Right-click a workbook and choose **Worksheet** to switch between the first 128 visible worksheets. Pluto shows up to 500 rows and 40 columns per sheet. A saved Office opt-out is preserved. Older documents show the picture saved in them, if there is one. For their full layout, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
-Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`<br>
+Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc`, `xls` and `ppt` files show the picture saved in them, if there is one. For their full layout, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
+Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`, `ott`<br>
 Excel & spreadsheets: `xlsx`, `xlsm`, `xltx`, `xls`, `xlsb`, `ods`<br>
-PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `potx`, `ppt`, `pps`, `odp`<br>
-Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`, `odg`
+PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `ppsm`, `potx`, `potm`, `ppt`, `pps`, `odp`, `otp`, `odg`, `otg`<br>
+Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
 
 **Dotfiles**<br>
 `.babelrc` `.bash_profile` `.bashrc` `.clang-format` `.clang-tidy` `.dockerignore` `.editorconfig` `.eslintrc` `.gitattributes` `.gitconfig` `.gitignore` `.gitmodules` `.npmignore` `.npmrc` `.prettierrc` `.profile` `.zshrc`

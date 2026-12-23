@@ -44,7 +44,7 @@ def inventory(exe):
         for e in exts.split():
             entry(e)["preview"].append(dict(provider=name, priority=int(priority), category=category,
                                              default=bool(int(enabled))))
-    native = {e for e, r in rows.items() if any(p["provider"] in ("files.office", "files.message") for p in r["preview"])}
+    native = {e for e, r in rows.items() if any(p["provider"] in ("files.word", "files.sheet", "files.slides", "files.message") for p in r["preview"])}
     saved = {e for e, r in rows.items() if any(p["provider"].startswith("image.saved") for p in r["preview"])} - native
     office = office_extensions()
     if not native or not native <= office:
@@ -59,7 +59,7 @@ def inventory(exe):
         if e in handlers:
             row["conditions"].append("requires enabled installed handler")
         if e in native:
-            row["level"] = "extracted text and tables"
+            row["level"] = "formatted text, tables, cells or slides"
         if e in saved:
             row["level"] = "picture saved in the file"
             row["conditions"].append("only when the program saved one")

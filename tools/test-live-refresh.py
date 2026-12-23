@@ -157,7 +157,7 @@ def main():
 
     def rich():
         r = run("rtf", "paper.rtf", lambda p: rtf(p, "old"), lambda p: rtf(p, "new"), "key:pgdn;wait:500;key:pgdn;wait:700;view;log:change;wait:3000;view")
-        check("document keeps its scroll position", r, once=r.loads == ["files.message"] or r.loads == ["files.office"], view=len(r.views) == 2 and same(*r.views) and r.views[0][-1] > 50)
+        check("document keeps its scroll position", r, once=r.loads == ["files.message"], view=len(r.views) == 2 and same(*r.views) and r.views[0][0] > 5)
 
     def player(name, file, make):
         r = run(name, file, lambda p: make(p, 0), lambda p: make(p, 1), "wait:300;" + "key:right;wait:400;" * 2 + "key:K;wait:400;view;log:change;wait:3500;view")

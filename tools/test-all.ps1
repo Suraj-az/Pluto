@@ -62,6 +62,8 @@ $suites = @(
     @('quick-jobs',          'ps', @('src\menu\tools\test-jobs.ps1', '-Build', $binRel, '-TestData', $TestData, '-Out', "$out\jobs-quick")),
     @('reading-views',       'py', @('tools\test-reading-views.py', $exe, "$out\reading")),
     @('worksheets',          'py', @('tools\test-worksheets.py', $exe, "$out\worksheets")),
+    @('documents',           'py', @('tools\test-documents.py', $exe, "$out\documents")),
+    @('waveform',            'py', @('tools\test-waveform.py', $exe, "$out\waveform")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),
     @('live-refresh',        'py', @('tools\test-live-refresh.py', $exe, "$out\live")),
     @('thumbnails',          'py', @('src\thumbs\tools\thumb_matrix.py', $exe, "$out\thumbs", '--testdata', $TestData)),

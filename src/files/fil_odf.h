@@ -56,6 +56,7 @@ public:
     std::vector<Ref> shape;
     Look base;
     bool frames = true;                                    // draw:frame inside the text
+    std::map<std::string, std::wstring> fields;            // what a field says here instead of the words saved in it, by its element
 
 private:
     struct Text { Block* b; int link = -1; std::vector<std::pair<const Tree*, uint32_t>> boxes; int depth = 0; };
