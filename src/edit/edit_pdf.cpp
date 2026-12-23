@@ -8,7 +8,8 @@
 // viewer) and writes it with FPDF_SaveAsCopy. Undo = model snapshots (they're small).
 //
 // PDFium is not thread-safe: every call runs on the docs module's PDF engine thread (docs::PdfEngineRun).
-// NOTE: the cover box only paints over the page - the text underneath stays in the file (not redaction).
+// NOTE: in a normal save the cover box only paints over the page - the text underneath stays in the file. Taking it out for good
+// is its own command with its own file (edit_pdf_redact.h).
 #ifdef GLIMPSE_WITH_DOCS
 #include "edit/edit_doc.h"
 #include "edit/edit_copy_review.h"
@@ -31,6 +32,7 @@
 #include <fpdf_formfill.h>
 #include <fpdf_attachment.h>
 #include <fpdf_annot.h>
+#include <fpdf_flatten.h>
 #include <fpdf_javascript.h>
 #include <shobjidl.h>
 #include <algorithm>
@@ -78,8 +80,9 @@ struct ApiOpt {
     F(FPDFPage_CountObjects); F(FPDFPage_GetObject); F(FPDFPageObj_GetType);
     F(FPDF_GetSignatureCount); F(FPDFPageObj_Destroy);
     F(FPDF_GetMetaText); F(FPDFPage_New); F(FPDFPageObj_NewImageObj); F(FPDFImageObj_LoadJpegFileInline);
-    F(FPDFImageObj_SetBitmap); F(FPDFImageObj_SetMatrix);
+    F(FPDFImageObj_SetBitmap); F(FPDFImageObj_SetMatrix); F(FPDFPage_Flatten); F(FPDFPage_GetAnnot); F(FPDFPage_CloseAnnot); F(FPDFAnnot_GetSubtype);
 #undef F
+    bool Forms() const { return FPDFPage_Flatten && FPDFPage_GetAnnot && FPDFPage_CloseAnnot && FPDFAnnot_GetSubtype; }
     bool Images() const { return FPDFPage_New && FPDFPageObj_NewImageObj && FPDFImageObj_LoadJpegFileInline && FPDFImageObj_SetBitmap && FPDFImageObj_SetMatrix; }
 };
 ApiOpt g_opt;
@@ -114,7 +117,7 @@ bool EnsureApi(std::wstring& err) {   // engine thread
     O(FPDFPage_CountObjects); O(FPDFPage_GetObject); O(FPDFPageObj_GetType);
     O(FPDF_GetSignatureCount); O(FPDFPageObj_Destroy);
     O(FPDF_GetMetaText); O(FPDFPage_New); O(FPDFPageObj_NewImageObj); O(FPDFImageObj_LoadJpegFileInline);
-    O(FPDFImageObj_SetBitmap); O(FPDFImageObj_SetMatrix);
+    O(FPDFImageObj_SetBitmap); O(FPDFImageObj_SetMatrix); O(FPDFPage_Flatten); O(FPDFPage_GetAnnot); O(FPDFPage_CloseAnnot); O(FPDFAnnot_GetSubtype);
 #undef O
     g_api.ok = true;
     return true;
@@ -563,6 +566,14 @@ bool CheckFieldFont(const Model& pages, const std::wstring& path, Job& job, std:
     return true;
 }
 
+bool HasFields(FPDF_PAGE page) {
+    if (!g_opt.FPDFPage_GetAnnotCount || !g_opt.Forms()) return true;
+    bool found = false;
+    for (int i = 0, n = g_opt.FPDFPage_GetAnnotCount(page); i < n && !found; ++i)
+        if (FPDF_ANNOTATION note = g_opt.FPDFPage_GetAnnot(page, i)) { found = g_opt.FPDFAnnot_GetSubtype(note) == FPDF_ANNOT_WIDGET; g_opt.FPDFPage_CloseAnnot(note); }
+    return found;
+}
+
 bool BuildAndSave(Engine& e, const Model& m, const std::wstring& out, std::wstring& err, Job& job,
                   const PdfMeta* meta = nullptr, float progressStart = 0, float progressSpan = 1) {
     if (!EnsureApi(err)) return false;
@@ -594,6 +605,19 @@ bool BuildAndSave(Engine& e, const Model& m, const std::wstring& out, std::wstri
         if (!font) { err = L"Couldn't embed Arial for PDF text."; A.FPDF_CloseDocument(doc); return false; }
     }
     bool ok = true;
+    // A page copy takes the fields of a form along but neither their answers nor the document's list of fields: other readers
+    // would show an answered form empty. So the answers are drawn into the copied pages, as printing does.
+    for (size_t i = 0; i < m.size() && g_opt.Forms(); ++i) {   // an answer without a picture of its own gets one when it is first drawn
+        if (job.Cancelled() || m[i].src < 0 || m[i].src >= (int)e.sources.size() || !(e.sources[m[i].src]->risks & Forms)) continue;
+        if (FPDF_PAGE pg = A.FPDF_LoadPage(e.sources[m[i].src]->doc, m[i].index)) {
+            uint32_t px[16]{};
+            if (HasFields(pg)) if (auto bmp = A.FPDFBitmap_CreateEx(4, 4, FPDFBitmap_BGRx, px, 16)) {
+                A.FPDF_RenderPageBitmap(bmp, pg, 0, 0, 4, 4, 0, FPDF_ANNOT);
+                A.FPDFBitmap_Destroy(bmp);
+            }
+            A.FPDF_ClosePage(pg);
+        }
+    }
     // Copy pages in runs from the same source: one import call shares fonts / images between its pages
     // (page-by-page imports would duplicate them and bloat the file).
     for (size_t i = 0; i < m.size() && ok;) {
@@ -612,6 +636,13 @@ bool BuildAndSave(Engine& e, const Model& m, const std::wstring& out, std::wstri
     for (size_t i = 0; i < m.size() && ok; ++i) {
         if (job.Cancelled()) { ok = false; err = L"cancelled"; break; }
         const PageRef& pr = m[i];
+        if (e.sources[pr.src]->risks & Forms) {
+            FPDF_PAGE form = A.FPDF_LoadPage(doc, (int)i);
+            const bool fields = form && HasFields(form);
+            const bool drawn = !fields || (g_opt.Forms() && g_opt.FPDFPage_Flatten(form, FLAT_NORMALDISPLAY) != FLATTEN_FAIL);
+            if (form) A.FPDF_ClosePage(form);
+            if (!drawn) { ok = false; err = Format(L"Couldn't keep the form answers on page %zu.", i + 1); break; }
+        }
         if (pr.rot == 0 && pr.annots.empty()) continue;   // copied as is
         FPDF_PAGE pg = A.FPDF_LoadPage(doc, (int)i);
         if (!pg) { ok = false; err = L"couldn't load a copied page"; break; }
@@ -916,10 +947,12 @@ protected:
         int nsel = (int)sel_.size();
         if (originalRisks_ & Encrypted) p.Label(L"Read only. Use the original viewer to keep PDF encryption.");
         else if (originalRisks_) p.Label(L"New copy only. Rebuilding can change or remove "+RiskLabels(originalRisks_)+L". Keep the original.");
+        if (!(originalRisks_ & Encrypted) && originalRisks_ & Forms) p.Label(L"Answers in form fields become part of the page. The copy can't be filled in again.");
         if (scanProof_) { ScanPanel(p); return; }
         WorkspacePanel(p);
         if (CurrentTool() == kCover || HasCover(model_))
-            p.Label(L"Visual cover only. Text underneath can still be searched and copied. This is not secure redaction.", false);
+            if (HasCover(model_)) RedactPanel(p);
+            else p.Label(L"Visual cover only. Text underneath can still be searched and copied. This is not secure redaction.", false);
         if (workspace_ == FindPages || (originalRisks_ & Encrypted)) return;
         if (workspace_ == Organize || workspace_ == ExportPages) {
             if (workspace_ == ExportPages && outputPanel_) { OutputControls(p); return; }
@@ -1349,6 +1382,17 @@ protected:
         }
         if (cmd == L"rotate_all_right") { RotateAll(true); return L"ok"; }
         if (cmd == L"rotate_all_left") { RotateAll(false); return L"ok"; }
+        if (cmd.starts_with(L"cover:") && loaded_) {   // cover:page,x0,y0,x1,y1 in points on the page as shown
+            int page = 0;
+            float x0, y0, x1, y1;
+            if (swscanf_s(cmd.c_str() + 6, L"%d,%f,%f,%f,%f", &page, &x0, &y0, &x1, &y1) != 5 || page < 1 || page > int(model_.size())) return L"FAIL cover";
+            Model before = model_;
+            Annot a;
+            a.id = nextId_++; a.kind = Kind::Cover; a.color = coverBlack_ ? Rgb(0) : Rgb(0xFFFFFF); a.pts = {{x0, y0}, {x1, y1}};
+            model_[page - 1].annots.push_back(std::move(a));
+            Commit(L"Cover box", std::move(before));
+            return L"covered";
+        }
         if (cmd == L"files") return OutputInfo();
         if (cmd.starts_with(L"stop_after:")) { testStopAfter_=size_t(_wtoi(cmd.c_str()+11)); return L"armed"; }
         // Preserve the unattended test steps through the same planner and writer.
@@ -1417,6 +1461,7 @@ private:
 #include "edit/edit_pdf_review.h"
 #include "edit/edit_pdf_outputs.h"
 #include "edit/edit_pdf_scans.h"
+#include "edit/edit_pdf_redact.h"
     // ---------------------------------------------------------------- geometry
     D2D1_RECT_F PageRect() const {
         if (model_.empty()) return {};

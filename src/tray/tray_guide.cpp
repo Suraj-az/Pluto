@@ -620,6 +620,11 @@ private:
                    L"Check page order and output names before splitting or exporting pictures.");
             b.TextCard(0xE721, L"Find text on a scan", L"Try Find first. If the page contains only a picture, use text recognition and check the words before copying. "
                        L"Covering text with a shape can leave it searchable underneath.");
+            b.TextCard(0xE72E, L"Remove what you covered", L"Draw Cover box over it, then choose Save with covered parts removed. "
+                       L"Every page of the new file becomes a picture, so its text can no longer be searched or copied. "
+                       L"Pluto checks the new file before saving it. Look through it yourself before sharing.");
+            b.TextCard(0xE9D5, L"Save an answered form", L"Answers become part of the page in the copy, so every reader shows them. "
+                       L"The copy can't be filled in again. Keep the original.");
             b.TextCard(0xE74E, L"Reduce a scan", L"For an unchanged image-only PDF choose Smaller scan copy in Export. Compare fine print before saving. "
                        L"Keep your original for printing.");
         } else {

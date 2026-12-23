@@ -40,7 +40,7 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>One page or two side by side</li><li>Find, select and copy text</li><li>Read text from a scanned page</li></ul></td><td valign="top"><ul><li>Reorder, rotate, duplicate, insert and extract pages</li><li>Combine or split documents</li><li>Fill forms, add text, highlights, shapes and a handwritten mark</li><li>Search scans and make smaller copies of them</li></ul></td></tr>
+<tr><td valign="top"><ul><li>One page or two side by side</li><li>Find, select and copy text</li><li>Read text from a scanned page</li></ul></td><td valign="top"><ul><li>Reorder, rotate, duplicate, insert and extract pages</li><li>Combine or split documents</li><li>Fill forms, add text, highlights, shapes and a handwritten mark</li><li>Cover private parts and remove them for good in a new copy</li><li>Search scans and make smaller copies of them</li></ul></td></tr>
 </table>
 </details>
 
