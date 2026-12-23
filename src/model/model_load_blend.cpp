@@ -537,11 +537,13 @@ public:
                 an->nodes.push_back(std::move(nd));
             }
             std::string name = f.IdName(o);
+            const int part = s.AddPart(Utf8ToWide(name.c_str()));
             for (auto& copy : copies) {
                 ObjInst in;
                 in.mesh = t.mesh;
                 in.mats = t.mats;
                 in.node = node;
+                in.part = part;
                 M4 w = up * e.pre * world * copy;
                 std::memcpy(in.world, w.m, sizeof in.world);
                 std::memcpy(in.local, copy.m, sizeof in.local);

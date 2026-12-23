@@ -43,6 +43,7 @@ struct ObjInst {
     float color[4] = {1, 1, 1, 1};
     std::vector<int> mats;             // material per slot
     int node = -1;                     // animation node that moves it
+    int part = -1;                     // Scene::parts
     float local[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};   // under the node (modifier copies)
 };
 struct ObjScene {

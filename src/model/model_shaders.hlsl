@@ -502,3 +502,11 @@ float4 PSOver(OOut i) : SV_Target
 {
     return i.col;
 }
+
+// ---------------------------------------------------------------- what is under the pointer
+// One pixel: the number of the part that was drawn there, and how far away it is (the depth as it is stored).
+cbuffer Pick : register(b4) { uint4 pickPart; };
+uint2 PSPick(float4 pos : SV_Position) : SV_Target
+{
+    return uint2(pickPart.x + 1, asuint(pos.z));
+}

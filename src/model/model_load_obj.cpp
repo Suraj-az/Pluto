@@ -21,11 +21,6 @@
 
 namespace glimpse::model {
 
-namespace {
-struct MemBuf : std::streambuf {
-    MemBuf(const char* b, size_t n) { char* p = const_cast<char*>(b); setg(p, p, p + n); }
-};
-
 std::wstring FromFileBytes(const std::string& s) {
     // Paths inside OBJ/MTL are usually UTF-8, sometimes the ANSI code page.
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
@@ -35,6 +30,11 @@ std::wstring FromFileBytes(const std::string& s) {
     if (n > 0) MultiByteToWideChar(cp, 0, s.data(), int(s.size()), w.data(), n);
     return w;
 }
+
+namespace {
+struct MemBuf : std::streambuf {
+    MemBuf(const char* b, size_t n) { char* p = const_cast<char*>(b); setg(p, p, p + n); }
+};
 
 // A material guessed from its name, for OBJ files whose .mtl didn't come along ("Gloss_Red", "Matte_Black",
 // "Windows", "Chrome" ...): better than an all-white model. Colours are sRGB like an .mtl's Kd.
@@ -154,7 +154,7 @@ struct ObjPiece {
     std::vector<int> idx;                   // v, vt, vn per corner
     std::vector<uint32_t> start;            // first corner of every face
     struct Use { uint32_t face; std::string name; };
-    std::vector<Use> use;
+    std::vector<Use> use, object, group;    // usemtl, o and g: from which face on
     std::vector<std::string> libs;
     size_t objects = 0, groups = 0;
 };
@@ -229,8 +229,8 @@ void ParsePiece(const char* p, const char* end, ObjPiece& o, const LoadCtx& ctx)
                 else o.idx.resize(at);
             } else if (word("usemtl", 6)) o.use.push_back({uint32_t(o.start.size()), rest(6)});
             else if (word("mtllib", 6)) o.libs.push_back(rest(6));
-            else if (a == 'o' && b == ' ') ++o.objects;
-            else if (a == 'g' && b == ' ') ++o.groups;
+            else if (a == 'o' && b == ' ') { ++o.objects; o.object.push_back({uint32_t(o.start.size()), rest(1)}); }
+            else if (a == 'g' && b == ' ') { ++o.groups; o.group.push_back({uint32_t(o.start.size()), rest(1)}); }
         }
         p = next;
     }
@@ -403,8 +403,25 @@ bool LoadObj(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
         hasC = anyNonWhite;
     }
     // ---- vertices and triangles, piece by piece on all cores
-    struct Out { std::vector<float> pos, uv; std::vector<int16_t> nrm; std::vector<uint32_t> col; std::vector<int> posOf; std::map<int, std::vector<uint32_t>> byMat; };
+    struct Out { std::vector<float> pos, uv; std::vector<int16_t> nrm; std::vector<uint32_t> col; std::vector<int> posOf; std::map<std::pair<int, int>, std::vector<uint32_t>> byMat; };   // material, part
     std::vector<Out> outs(pieces.size());
+    // The objects it is made of: "o" lines, or "g" where there are none. More than a few thousand are no use to anybody.
+    std::map<std::string, int> partMap;
+    for (auto& q : pieces) {
+        if (!objects) q.object.swap(q.group);
+        std::vector<ObjPiece::Use>().swap(q.group);
+        for (auto& u : q.object) if (partMap.size() <= 4096) partMap.emplace(u.name, 0);
+    }
+    if (partMap.size() < 2 || partMap.size() > 4096) { partMap.clear(); for (auto& q : pieces) q.object.clear(); }
+    std::vector<int> firstPart(pieces.size(), -1);
+    {
+        int cur = -1;
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            firstPart[i] = cur;
+            for (auto& u : pieces[i].object) { int& id = partMap[u.name]; if (!id) id = s.AddPart(FromFileBytes(u.name)) + 1; cur = id - 1; }
+        }
+        if (!s.parts.empty()) for (int& p : firstPart) if (p < 0) { const int none = s.AddPart(L""); for (int& q : firstPart) if (q < 0) q = none; break; }
+    }
     std::vector<int> firstMat(pieces.size(), -1);   // the material a piece starts with
     {
         int cur = -1;
@@ -426,8 +443,8 @@ bool LoadObj(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
         std::vector<uint32_t> ring;
         std::vector<int> cv, tmp;
         std::vector<Tri3> tris;
-        size_t useAt = 0;
-        int mat = firstMat[pi];
+        size_t useAt = 0, partAt = 0;
+        int mat = firstMat[pi], part = firstPart[pi];
         std::vector<uint32_t>* dst = nullptr;
         size_t filled = 0;
         for (size_t f = 0; f < q.start.size(); ++f) {
@@ -438,7 +455,8 @@ bool LoadObj(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
                 dst = nullptr;
                 ++useAt;
             }
-            if (!dst) dst = &o.byMat[mat];
+            while (partAt < q.object.size() && q.object[partAt].face <= f) { part = partMap.at(q.object[partAt++].name) - 1; dst = nullptr; }
+            if (!dst) dst = &o.byMat[{mat, part}];
             size_t a = q.start[f], e = f + 1 < q.start.size() ? q.start[f + 1] : q.idx.size() / 3;
             ring.clear();
             cv.clear();
@@ -501,23 +519,24 @@ bool LoadObj(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
     if (hasT) s.uv.resize(base.back() * 2);
     if (hasC) s.col.resize(base.back());
     std::vector<int> posOf(base.back());
-    std::map<int, size_t> total;
+    std::map<std::pair<int, int>, size_t> total;
     for (auto& o : outs) for (auto& [m, v] : o.byMat) total[m] += v.size();
-    std::map<int, size_t> start;
+    std::map<std::pair<int, int>, size_t> start;
     size_t sum = 0;
     for (auto& [m, k] : total) {
         if (!k) continue;
         Draw d;
         d.first = uint32_t(sum);
         d.count = uint32_t(k);
-        d.material = m;
+        d.material = m.first;
+        d.part = m.second;
         s.draws.push_back(d);
         start[m] = sum;
         sum += k;
     }
     if (sum > (kModelDecodedBytes - base.back() * 64) / 8) { err = L"model too large"; return false; }
     s.idx.resize(sum);
-    std::vector<std::map<int, size_t>> at(outs.size());
+    std::vector<std::map<std::pair<int, int>, size_t>> at(outs.size());
     for (size_t i = 0; i < outs.size(); ++i) for (auto& [m, v] : outs[i].byMat) { at[i][m] = start[m]; start[m] += v.size(); }
     parallel(outs.size(), [&](size_t i) {
         Out& o = outs[i];

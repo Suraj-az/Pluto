@@ -81,17 +81,19 @@ const std::vector<Category>& Table() {
          {{0xE8A3, L"Zoom", L"Turn the wheel to zoom at the pointer. Drag to pan. Double-click to switch between fit and actual size."},
           {0xE946, L"HEIC, AVIF, JPEG XL and RAW", L"Windows codecs can add support for these formats. Some files need a matching codec. "
                                            L"Pluto uses embedded camera previews where available and can fall back to FFmpeg for supported formats."}}},
-        {L"3D models", 0xF158, L"Blender, glTF, GLB, FBX, OBJ, STL, PLY, 3MF",
+        {L"3D models", 0xF158, L"Blender, glTF, GLB, FBX, OBJ, STL, PLY, 3MF, COLLADA, 3DS",
          L"Check scale, find textures or export a pose.",
-         {{L"Blender", L"blend blend1 blend2"}, {L"glTF", L"gltf glb"}, {L"Autodesk FBX", L"fbx"}, {L"Wavefront OBJ", L"obj"}, {L"3D printing & scans", L"stl 3mf ply"}},
+         {{L"Blender", L"blend blend1 blend2"}, {L"glTF", L"gltf glb"}, {L"Autodesk FBX", L"fbx"}, {L"Wavefront OBJ", L"obj"}, {L"3D printing & scans", L"stl 3mf ply"}, {L"Exchange formats", L"dae 3ds off"}},
          {},
          {{0xE7C9, L"Mouse", L"Left-drag orbits, right- or middle-drag (or Shift+drag) pans, the wheel zooms, double-click fits the model."},
+          {0xED5E, L"Measure and find parts", L"Measure (M) gives the length between two points you click and the size of the whole model. Right-click a part to show only that one or to hide it, "
+                                              L"or step through them with N. The file isn't changed. A size without a unit means the file doesn't name one."},
           {0xE768, L"Animations", L"FBX and glTF / GLB files with baked animations play in the preview: a timeline and a clip picker "
                                   L"appear in the bar. The keys are listed under Animation above."},
           {0xE790, L"Textures", L"Use the link button to locate missing textures. Choose their folder, select files or drop them on the model. Pluto remembers the folder for nearby models."},
           {0xE8B9, L"Blender files", L"Scenes are shown without Blender: node materials with their packed textures, modifiers such as Mirror, Array and "
                                      L"Subdivision, instances and object animation. Load full scene needs a local copy of Blender."},
-          {0xE946, L"Not supported", L"DAE, USD / USDZ and C4D show the info card: proprietary, or too heavy for an instant preview. 3ds Max scenes show their saved picture (Design files)."}}},
+          {0xE946, L"Not supported", L"USD / USDZ and C4D show the info card: proprietary, or too heavy for an instant preview. COLLADA and 3DS files stand still, as they are at the start of their animation. 3ds Max scenes show their saved picture (Design files)."}}},
         {L"Projects", 0xE8F1, L"Premiere Pro, After Effects, templates, Unreal Engine, PureRef and Houdini",
          L"",
          {{L"Premiere Pro", L"prproj"}, {L"After Effects", L"aep aepx"}, {L"Templates", L"mogrt"},
@@ -655,6 +657,11 @@ private:
         }
         if (c.name == std::wstring(L"3D models")) {
             // Live bindings: the user may have changed them in Settings > Shortcuts.
+            b.Section(L"Measure and parts");
+            b.Keys({{Caps(keys::Get(L"model.measure")), L"Measure: click two points. Enter takes the middle of the view, Backspace the last point back"},
+                    {Caps(keys::Get(L"model.next_part")), L"Next part on its own"},
+                    {Caps(keys::Get(L"model.prev_part")), L"Previous part on its own"},
+                    {Caps(keys::Get(L"model.all_parts")), L"Show all parts"}});
             b.Section(L"Animation");
             b.Para(L"Models with baked animations (FBX, glTF / GLB, including skinned characters and morph targets) can play right in "
                    L"the preview. Pick the clip in the bar when a file has several. The bones button draws the skeleton on top of the "

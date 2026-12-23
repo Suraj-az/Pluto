@@ -192,12 +192,24 @@ struct Component {
     Xform xf;
 };
 struct TriProp { int pid = -1, p[3] = {0, 0, 0}; };   // property group + index per corner (pid -1 = object default)
+// The five named entities; anything else stays as it is.
+std::string Unescape(std::string_view v) {
+    static const struct { std::string_view from; char to; } k[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+    std::string o;
+    for (size_t i = 0; i < v.size();) {
+        bool hit = false;
+        if (v[i] == '&') for (auto& e : k) if (v.substr(i, e.from.size()) == e.from) { o += e.to; i += e.from.size(); hit = true; break; }
+        if (!hit) o += v[i++];
+    }
+    return o;
+}
 struct Object {
     std::vector<float> v;
     std::vector<uint32_t> t;
     std::vector<TriProp> prop;     // per triangle, may be shorter than t / 3 (missing = default)
     int pid = -1, pindex = 0;      // object default property
     std::vector<Component> comps;
+    std::string name;
 };
 // A property resource of the materials extension (or core base materials).
 struct Group {
@@ -298,13 +310,16 @@ bool ParsePart(const std::vector<uint8_t>& xml, Part& part, const LoadCtx& ctx, 
             }
         } else if (name == "object") {
             int id = 0, pid = -1, pindex = 0;
+            std::string called;
             ForEachAttr(t, gt, [&](std::string_view an, std::string_view av) {
                 if (an == "id") id = ToInt(av);
+                else if (an == "name") called = Unescape(av);
                 else if (an == "pid") pid = ToInt(av);
                 else if (an == "pindex") pindex = ToInt(av);
             });
             cur = &part.objects[id];
             cur->pid = pid;
+            cur->name = std::move(called);
             cur->pindex = std::max(pindex, 0);
         } else if (name == "component") {
             if (!cur) continue;
@@ -509,8 +524,8 @@ bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
         };
 
     // Instantiate build items (components resolved recursively, depth-limited).
-    std::map<Look, std::vector<uint32_t>> byLook;
-    std::vector<uint32_t> plain;   // triangles without any property
+    std::map<std::pair<Look, int>, std::vector<uint32_t>> byLook;   // and the part they belong to
+    std::map<int, std::vector<uint32_t>> plain;   // triangles without any property
     std::vector<Layer> layers;
     uint64_t meshInstances = 0, workBytes = 0;
     size_t visits = 0;
@@ -527,6 +542,7 @@ bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
                 workBytes += uint64_t(o.v.size() / 3) * 64 + uint64_t(o.t.size()) * 64;
                 if (workBytes > kModelDecodedBytes) { overBudget = true; return; }
                 ++meshInstances;
+                const int partOf = s.AddPart(Utf8ToWide(o.name.c_str()));
                 uint32_t base = uint32_t(s.pos.size() / 3);
                 size_t nv = o.v.size() / 3;
                 s.pos.resize(s.pos.size() + nv * 3);
@@ -546,11 +562,11 @@ bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
                     else { tp.pid = o.pid; tp.p[0] = tp.p[1] = tp.p[2] = o.pindex; }
                     layers.clear();
                     if (tp.pid >= 0) resolve(part, tp.pid, tp.p, layers, 0);
-                    if (layers.empty()) { for (int k = 0; k < 3; ++k) plain.push_back(base + tv[k]); continue; }
+                    if (layers.empty()) { for (int k = 0; k < 3; ++k) plain[partOf].push_back(base + tv[k]); continue; }
                     if (layers.size() > 1) workBytes += (layers.size() - 1) * uint64_t(192);
                     if (workBytes > kModelDecodedBytes) { overBudget = true; return; }
                     for (const Layer& l : layers) {
-                        auto& dst = byLook[l.look];
+                        auto& dst = byLook[{l.look, partOf}];
                         if (l.look.tex < 0 && !l.look.corner) {   // solid: the shared vertices
                             for (int k = 0; k < 3; ++k) dst.push_back(base + tv[k]);
                             continue;
@@ -591,18 +607,23 @@ bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
 
     s.units = root->unit == "micron" ? L"micrometres" : root->unit == "centimeter" ? L"centimetres" : root->unit == "inch" ? L"inches"
             : root->unit == "foot" ? L"feet" : root->unit == "meter" ? L"metres" : L"millimetres";
-    auto addDraw = [&](const std::vector<uint32_t>& ind, int material) {
+    auto addDraw = [&](const std::vector<uint32_t>& ind, int material, int partOf) {
         if (ind.empty()) return;
         Draw dr;
         dr.first = uint32_t(s.idx.size());
         dr.count = uint32_t(ind.size());
         dr.material = material;
+        dr.part = partOf;
         s.idx.insert(s.idx.end(), ind.begin(), ind.end());
         s.draws.push_back(dr);
     };
-    addDraw(plain, -1);
+    for (auto& [p, ind] : plain) addDraw(ind, -1, p);
     auto lin = [](uint32_t v) { float x = (v & 255) / 255.f; return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f); };
-    for (auto& [k, ind] : byLook) {   // sorted by level: overlays come after what they cover
+    const Look* last = nullptr;
+    for (auto& [key, ind] : byLook) {   // sorted by level: overlays come after what they cover
+        const Look& k = key.first;
+        if (last && !(*last < k)) { addDraw(ind, int(s.materials.size()) - 1, key.second); continue; }
+        last = &k;
         Material mat;
         if (k.tex >= 0 || k.corner) {
             mat.base[0] = mat.base[1] = mat.base[2] = mat.base[3] = 1.f;
@@ -615,7 +636,7 @@ bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
         mat.metallic = k.metal;
         mat.roughness = std::clamp(k.rough, 0.06f, 1.f);
         s.materials.push_back(mat);
-        addDraw(ind, int(s.materials.size()) - 1);
+        addDraw(ind, int(s.materials.size()) - 1, key.second);
     }
     // Printing / CAD meshes: facets shaded flat (zero normals -> derivative normals in the shader).
     return true;

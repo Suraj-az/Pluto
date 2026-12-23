@@ -5,10 +5,31 @@
 #include "core/thumbs.h"
 #include "core/util.h"
 #include <algorithm>
+#include <dwrite_3.h>
 #include <set>
+#include <wrl/client.h>
 
 namespace glimpse::proj {
 namespace {
+
+// Templates name fonts the PostScript way ("Montserrat-Bold"). true when it can't be told.
+bool FontHere(const std::wstring& name) {
+    using Microsoft::WRL::ComPtr;
+    static const ComPtr<IDWriteFontSet> all = [] {
+        ComPtr<IDWriteFactory3> f;
+        ComPtr<IDWriteFontSet> set;
+        if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(f.GetAddressOf())))) f->GetSystemFontSet(&set);
+        return set;
+    }();
+    if (!all) return true;
+    for (const auto id : {DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, DWRITE_FONT_PROPERTY_ID_FULL_NAME}) {
+        const DWRITE_FONT_PROPERTY p{id, name.c_str(), L""};
+        ComPtr<IDWriteFontSet> hit;
+        if (FAILED(all->GetMatchingFonts(&p, 1, &hit))) return true;
+        if (hit->GetFontCount()) return true;
+    }
+    return false;
+}
 
 constexpr double kTicksPerSecond = 254016000000.0;
 
@@ -196,10 +217,14 @@ bool ParseMogrt(const std::wstring& path, Doc& doc, const Cancelled& cancelled, 
     if (!apiv.empty()) info.kv.push_back({L"Template format", L"version " + W(apiv)});
     if (!sourceKind.empty()) info.kv.push_back({L"Source", sourceKind + (sourceName.empty() ? L"" : L"  ·  " + sourceName)});
     if (sourceFiles > 1) info.kv.push_back({L"Packed files", Group(sourceFiles)});
+    std::wstring away;                            // fonts this PC doesn't have
+    size_t awayCount = 0;
     if (!fonts.empty()) {
         std::wstring f;
         for (auto& x : fonts) f += (f.empty() ? L"" : L", ") + x;
         info.kv.push_back({L"Fonts", f});
+        for (auto& x : fonts) if (!FontHere(x)) away += (away.empty() ? L"" : L", ") + x, ++awayCount;
+        if (awayCount) info.kv.push_back({L"Fonts not installed", away});
     }
     const Json& ps2 = j["platformSupport"];
     if (ps2.IsArr() && !ps2.arr.empty()) {
@@ -214,6 +239,7 @@ bool ParseMogrt(const std::wstring& path, Doc& doc, const Cancelled& cancelled, 
     for (auto& s : doc.sections) secs.push_back(std::move(s));
     doc.sections = std::move(secs);
 
+    if (awayCount) doc.chips.push_back({Plural(awayCount, L"font not installed", L"fonts not installed"), true});
     if (!size.empty()) doc.chips.push_back({size});
     if (!fps.empty()) doc.chips.push_back({fps});
     if (!dur.empty()) doc.chips.push_back({dur});
@@ -229,6 +255,7 @@ bool ParseMogrt(const std::wstring& path, Doc& doc, const Cancelled& cancelled, 
     if (!dur.empty()) is.rows.push_back({L"Duration", dur, true});
     is.rows.push_back({L"Editable properties", Group(controls)});
     if (!fonts.empty()) is.rows.push_back({L"Fonts", Group(fonts.size())});
+    if (awayCount) is.rows.push_back({L"Fonts not installed", away});
     doc.info.push_back(std::move(is));
     return true;
 }

@@ -37,12 +37,16 @@ def fixtures():
            f'<cdta bdata="{size.hex()}"/></Item></Fold></AfterEffectsProject>').encode()
     pr = b'<PremiereData><Sequence ObjectID="1"><Name>West Sequence</Name></Sequence></PremiereData>'
     definition = json.dumps({"authorApp": "aefx", "capsuleName": "South Template"})
+    text = lambda font: {"type": 6, "uiName": {"strDB": [{"localeString": "en_US", "str": "Headline"}]}, "fonteditinfo": {"fontEditValue": font}}
+    fonts = json.dumps({"authorApp": "aefx", "capsuleName": "Fonts", "clientControls": [text("ArialMT"), text("PlutoNoSuchFont-Bold")]})
     return {
         "timeline.prproj": (gzip.compress(pr, mtime=0), ["West Sequence", "Sequences = 1"]),
         "composition.aep": (aep, ["North Comp", "Compositions = 1", "1920"]),
         "composition.aepx": (xml, ["North Comp", "Compositions = 1", "1920"]),
         "template.mogrt": (archive({"definition.json": definition, "project.aegraphic":
                                     archive({"North.aep": aep})}), ["South Template", "Made in = After Effects"]),
+        "fonts.mogrt": (archive({"definition.json": fonts, "project.aegraphic": archive({"North.aep": aep})}),
+                        ["Fonts = 2", "Fonts not installed = PlutoNoSuchFont-Bold"]),
         "partial.mogrt": (archive({"definition.json": definition, "project.aegraphic": b""}),
                           ["Embedded composition metadata unavailable"]),
     }

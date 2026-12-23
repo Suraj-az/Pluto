@@ -88,6 +88,7 @@ struct Texture {
 struct Draw {
     uint32_t first = 0, count = 0;   // index range (indexed scene) or vertex range (unindexed)
     int material = -1;               // -1 = default material
+    int part = -1;                   // Scene::parts
 };
 
 // ---- animation. Only animated / skinned / morphing files carry an Anim; static files keep the fast path
@@ -159,6 +160,7 @@ struct Scene {
     std::vector<uint32_t> col;       // RGBA8 (sRGB-encoded) per vertex, empty = none
     std::vector<uint32_t> idx;       // empty = unindexed (draws are vertex ranges)
     std::vector<Draw> draws;
+    std::vector<std::wstring> parts; // names of the objects the draws (or ObjInst) belong to; empty: one piece
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::wstring dir;                // folder of the file (for relative texture paths)
@@ -184,6 +186,7 @@ struct Scene {
     // What the camera frames: the whole model, or - when a small dense subject sits inside huge sparse geometry
     // (studio backdrops, light planes, sky boxes exported with the scene) - just the subject. See ComputeBounds.
     float fmin[3] = {0, 0, 0}, fmax[3] = {0, 0, 0};
+    int AddPart(std::wstring name) { parts.push_back(std::move(name)); return int(parts.size()) - 1; }
     size_t VertexCount() const { return pos.size() / 3; }
     uint64_t TriangleCount() const {
         uint64_t t = 0;
@@ -227,6 +230,9 @@ bool LoadFbx(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
 bool LoadObj(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 bool LoadStl(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 bool LoadPly(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
+bool LoadOff(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
+bool Load3ds(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
+bool LoadDae(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 // Whether at least 1% of the scene is in the picture of its camera.
 bool CameraSees(const Scene& s);
@@ -266,6 +272,8 @@ bool Inflate(const uint8_t* src, size_t len, std::vector<uint8_t>& out, size_t e
 // Fast float / int parsing for text formats (no locale, no allocation).
 const char* ParseFloat(const char* p, const char* end, float& out);
 std::wstring DirOf(const std::wstring& path);
+std::wstring FromFileBytes(const std::string& s);   // UTF-8, or else the ANSI code page
+const wchar_t* UnitName(double metres);             // "centimetres" ..., nullptr for an unusual one
 std::wstring JoinPath(const std::wstring& dir, const std::wstring& rel);
 bool FileExists(const std::wstring& path);
 // Resolve a texture reference the way exporters write them: as given, relative to the model,

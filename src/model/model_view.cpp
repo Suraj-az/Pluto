@@ -25,6 +25,7 @@
 #include "core/menu.h"
 #include "core/registry.h"
 #include "core/util.h"
+#include "docs/doc_json.h"
 #include "ui/flyout.h"
 #include "ui/overlay.h"
 #include "ui/ui.h"
@@ -53,7 +54,7 @@ int g_bg = 0;   // 0 theme, 1 dark, 2 light
 
 enum : UINT {
     kMiFit = 1, kMiWire, kMiTex, kMiGrid, kMiTurn, kMiBones, kMiBgTheme, kMiBgDark, kMiBgLight, kMiSave, kMiCopy, kMiConnect,
-    kMiPlay, kMiLoop, kMiFull, kMiClip0 = 100   // + clip index
+    kMiPlay, kMiLoop, kMiFull, kMiMeasure, kMiOnly, kMiHide, kMiAllParts, kMiNextPart, kMiText, kMiClip0 = 100, kMiPart0 = 1000   // + index
 };
 
 // Overlay geometry (DIPs): shadow margins around the panel, a tooltip band above it.
@@ -81,6 +82,11 @@ std::wstring Num(float v) {
     if (a >= 100) return Format(L"%.1f", v);
     if (a >= 1) return Format(L"%.2f", v);
     return Format(L"%.3g", v);
+}
+// A length: four digits, however large or small the model is.
+std::wstring Length(float v) {
+    const float a = std::fabs(v);
+    return a >= 10000 ? Grouped(uint64_t(a + 0.5f)) : a >= 1000 ? Format(L"%.0f", v) : a >= 100 ? Format(L"%.1f", v) : a >= 10 ? Format(L"%.2f", v) : a >= 0.1f ? Format(L"%.3f", v) : Format(L"%.3g", v);
 }
 std::wstring Fps(float f) {
     if (std::fabs(f - std::round(f)) < 0.01f) return Format(L"%.0f fps", f);
@@ -138,6 +144,36 @@ struct SceneWork {
 };
 thread_local std::shared_ptr<SceneWork> g_nextScene;
 
+// An object of the model that can be shown on its own (Scene::parts).
+struct PartRow { std::wstring name; float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; uint64_t tris = 0; };
+std::vector<PartRow> PartRows(const Scene& s) {
+    std::vector<PartRow> o;
+    if (s.parts.size() < 2 || !s.standIn.empty()) return o;
+    o.resize(s.parts.size());
+    auto grow = [](PartRow& r, const float* p) { for (int k = 0; k < 3; ++k) { r.lo[k] = std::min(r.lo[k], p[k]); r.hi[k] = std::max(r.hi[k], p[k]); } };
+    for (auto& d : s.draws) {
+        if (d.part < 0 || size_t(d.part) >= o.size()) return {};
+        PartRow& r = o[size_t(d.part)];
+        r.tris += d.count / 3;
+        for (uint32_t i = d.first; i < d.first + d.count; ++i) grow(r, &s.pos[size_t(s.idx.empty() ? i : s.idx[i]) * 3]);
+    }
+    if (s.obj) for (auto& in : s.obj->insts) {
+        if (in.part < 0 || size_t(in.part) >= o.size() || in.mesh < 0) return {};
+        PartRow& r = o[size_t(in.part)];
+        const ObjMesh& m = s.obj->meshes[size_t(in.mesh)];
+        r.tris += m.tris;
+        for (int v = 0; v < 8; ++v) {
+            const float c[3] = {v & 1 ? m.hi[0] : m.lo[0], v & 2 ? m.hi[1] : m.lo[1], v & 4 ? m.hi[2] : m.lo[2]}, *w = in.world;
+            float p[3];
+            for (int k = 0; k < 3; ++k) p[k] = w[k] * c[0] + w[4 + k] * c[1] + w[8 + k] * c[2] + w[12 + k];
+            grow(r, p);
+        }
+    }
+    size_t drawn = 0;
+    for (size_t i = 0; i < o.size(); ++i) { o[i].name = s.parts[i]; drawn += o[i].tris > 0; }
+    return drawn > 1 ? o : std::vector<PartRow>();
+}
+
 // Loaded on a worker, handed to the UI thread.
 struct LoadResult {
     std::shared_ptr<Renderer> renderer;
@@ -148,6 +184,7 @@ struct LoadResult {
     int autoTextures = 0;
     std::vector<std::pair<std::wstring, std::wstring>> info;
     std::vector<std::pair<std::wstring, std::vector<std::pair<std::wstring, std::wstring>>>> infoLists;
+    std::vector<PartRow> pieces;
     bool needsFull = false;
     Stats stats;
     std::wstring blender, cachePath;
@@ -216,6 +253,7 @@ public:
     bool DrawsWithD2D() const override { return false; }
     void OnResize(const RECT& rc) override;
     bool OnKey(UINT vk, bool ctrl, bool shift) override;
+    bool WantsKey(UINT vk) override { return measuring_ && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_BACK); }
     void OnTimer() override;
     void OnFrame();   // one display refresh while something moves (FramePacer)
     void BuildMenu(Menu& m) override;
@@ -286,7 +324,7 @@ private:
     void ToggleLinkPanel() { ShowLinkPanel(!linkOpen_); }
     std::vector<std::wstring> PickLink(bool folder, bool many, const std::wstring& name);
     void ReloadModel();
-    bool CanConnect() const { return !MissingRefs().empty() || failedTex_ > 0 || untextured_ > 0; }
+    bool CanConnect() const { return !PreviewIsolated() && (!MissingRefs().empty() || failedTex_ > 0 || untextured_ > 0); }
     LinkState linkState_ = LinkState::None;
     int linkTotal_ = 0, linkFound_ = 0, untextured_ = 0, autoTex_ = 0, failedTex_ = 0;
     bool linkOpen_ = false;
@@ -297,6 +335,31 @@ private:
     std::shared_ptr<Scene> texScene_;
     std::shared_ptr<ui::Overlay> linkOv_;
     ui::Button bLink_, bLinkFolder_, bLinkFiles_, bLinkClose_, bLinkBar_;
+    // ---- parts on their own, and lengths. Nothing here changes the file.
+    std::vector<PartRow> pieces_;
+    std::vector<uint8_t> hidden_;                 // per part; empty = all are shown
+    int solo_ = -1, menuPart_ = -1;
+    bool measuring_ = false, crosshair_ = false;
+    std::vector<Vec3> points_;                    // none, one or two
+    std::shared_ptr<ui::Overlay> measOv_;
+    ui::Button bMeasure_, bMeasClose_;
+    std::wstring PartName(size_t i) const { return pieces_[i].name.empty() ? Format(L"Part %zu", i + 1) : pieces_[i].name; }
+    std::wstring PartShort(size_t i) const { std::wstring n = PartName(i); return n.size() > 40 ? n.substr(0, 39) + L"\u2026" : n; }
+    bool PartShown(size_t i) const { return hidden_.empty() || !hidden_[i]; }
+    size_t PartsShown() const { size_t n = 0; for (size_t i = 0; i < pieces_.size(); ++i) n += pieces_[i].tris && PartShown(i); return n; }
+    size_t PartsThere() const { size_t n = 0; for (auto& p : pieces_) n += p.tris > 0; return n; }
+    void ShowParts(std::vector<uint8_t> hidden);
+    void ShowOnly(int part);
+    void StepPart(int d);
+    void Extent(float lo[3], float hi[3], bool framed) const;   // of what is shown
+    std::wstring Unit() const { return stats_.units.empty() ? L"file units" : stats_.units; }
+    void SetMeasuring(bool on, bool byKey);
+    void MeasureAt(float x, float y);
+    void MeasureLines(std::vector<OverVtx>& tris) const;
+    void PlaceMeasure();
+    bool RenderMeasure(ID2D1RenderTarget* rt, D2D1_SIZE_F sz);
+    bool MeasureMouse(UINT msg, D2D1_POINT_2F pt);
+    std::wstring Measured() const;
     bool CreateView();
     void DestroyView();
     void RenderNow();
@@ -499,6 +562,7 @@ void ModelPreviewer::StartLoad(bool reload) {
             res->info = scene->info;
             res->infoLists = scene->infoLists;
             res->needsFull = scene->needsFullScene;
+            res->pieces = PartRows(*scene);
             tex->materials = std::move(scene->materials);
             tex->obj = scene->obj;
             res->textures = tex;
@@ -596,6 +660,9 @@ void ModelPreviewer::OnLoaded(std::shared_ptr<LoadResult> res, bool reload) {
     failedTex_ = 0;
     info_ = res->info;
     infoLists_ = res->infoLists;
+    if (pieces_.size() != res->pieces.size()) { hidden_.clear(); solo_ = -1; }
+    pieces_ = std::move(res->pieces);
+    if (!hidden_.empty()) { r_->SetHidden(hidden_); RenderNow(); }
     needsFull_ = res->needsFull;
     if (hasTextures_ && !res->obj) DecodeTextures(res->textures);
     if (autoTex_ && !reload) Note(Format(L"%d %s connected by name", autoTex_, autoTex_ == 1 ? L"texture" : L"textures"));
@@ -927,7 +994,7 @@ std::vector<std::wstring> ModelPreviewer::MissingRefs() const {
 
 void ModelPreviewer::StartLinkSearch(const std::wstring& root, int depth, bool userPicked) {
     std::vector<std::wstring> refs = MissingRefs();
-    if (refs.empty() || linkState_ == LinkState::Searching) return;
+    if (refs.empty() || linkState_ == LinkState::Searching || PreviewIsolated()) return;   // the protected viewer sees nothing but the model
     linkState_ = LinkState::Searching;
     linkTotal_ = int(refs.size());
     linkFound_ = 0;
@@ -1335,6 +1402,7 @@ void ModelPreviewer::OnResize(const RECT& rc) {
     int w = std::max<LONG>(rc.right - rc.left, 1), h = std::max<LONG>(rc.bottom - rc.top, 1);
     if (wnd_) MoveWindow(wnd_, 0, 0, w, h, FALSE);
     else { vw_ = w; vh_ = h; }
+    PlaceMeasure();
 }
 
 // =============================================================== camera
@@ -1365,11 +1433,13 @@ float FitBounds(const Cam& c, const float bmin[3], const float bmax[3], float as
 
 namespace {
 
-float ModelPreviewer::FitDistance(const Cam& c, float aspect) const { return FitBounds(c, stats_.fmin, stats_.fmax, aspect); }
+float ModelPreviewer::FitDistance(const Cam& c, float aspect) const { float lo[3], hi[3]; Extent(lo, hi, true); return FitBounds(c, lo, hi, aspect); }
 
 void ModelPreviewer::Fit(bool animate, bool resetAngles) {
     Cam c = cam_;
-    c.target = Vec3((stats_.fmin[0] + stats_.fmax[0]) / 2, (stats_.fmin[1] + stats_.fmax[1]) / 2, (stats_.fmin[2] + stats_.fmax[2]) / 2);
+    float lo[3], hi[3];
+    Extent(lo, hi, true);
+    c.target = Vec3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
     if (resetAngles) {
         // Keep the number of whole turns so the ease takes the short way round.
         float turns = std::round((cam_.yaw - kDefaultYaw) / (2 * kPi));
@@ -1657,6 +1727,7 @@ void ModelPreviewer::UpdatePose() {
     }
     ApplyPose(A(), pose_, anim_->pos.data(), anim_->nrm.empty() ? nullptr : anim_->nrm.data(), false);
     if (r_) r_->UpdatePose(anim_->pos.data(), anim_->nrm.empty() ? nullptr : anim_->nrm.data(), anim_->VertexCount());
+    if (!points_.empty()) { points_.clear(); if (measOv_) measOv_->Invalidate(); }   // the places have moved
     bonesDirty_ = true;
 }
 
@@ -1669,6 +1740,7 @@ void ModelPreviewer::UpdateBones() {
         float px = 2.f * view_.dist * std::tan(view_.fovY / 2) / ViewH() * std::max(1.f, host.Scale());
         BuildBones(A(), pose_, b, view_.dist, px, tris);
     }
+    if (measuring_) MeasureLines(tris);
     r_->SetOverlay(tris);
 }
 
@@ -1767,7 +1839,7 @@ LRESULT ModelPreviewer::OnViewMsg(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
-            SetCursor(LoadCursor(nullptr, drag_ == Drag::Pan && dragMoved_ ? IDC_SIZEALL : IDC_ARROW));
+            SetCursor(LoadCursor(nullptr, drag_ == Drag::Pan && dragMoved_ ? IDC_SIZEALL : measuring_ ? IDC_CROSS : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -1848,9 +1920,12 @@ LRESULT ModelPreviewer::OnViewMsg(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         beginDrag(Drag::Pan, msg == WM_RBUTTONDOWN);
         return 0;
     case WM_LBUTTONUP:
-    case WM_MBUTTONUP:
+    case WM_MBUTTONUP: {
+        const bool point = measuring_ && msg == WM_LBUTTONUP && drag_ != Drag::None && !dragMoved_;
         endDrag();
+        if (point) { crosshair_ = false; MeasureAt(float(pt.x) + .5f, float(pt.y) + .5f); }
         return 0;
+    }
     case WM_RBUTTONUP: {
         bool click = drag_ == Drag::None || (rightDrag_ && !dragMoved_);
         endDrag();
@@ -1865,6 +1940,7 @@ LRESULT ModelPreviewer::OnViewMsg(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (drag_ != Drag::None) { drag_ = Drag::None; if (pill_) pill_->Keep(false); }
         return 0;
     case WM_LBUTTONDBLCLK:
+        if (measuring_) { beginDrag(Drag::Orbit, false); return 0; }   // two points quickly after each other
         endDrag();
         Fit(true, false);
         return 0;
@@ -1882,6 +1958,15 @@ LRESULT ModelPreviewer::OnViewMsg(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
 bool ModelPreviewer::OnKey(UINT vk, bool ctrl, bool shift) {
     if (!IsReady()) return false;
+    if (measuring_ && !ctrl && !shift) {
+        if (vk == VK_ESCAPE) { SetMeasuring(false, true); return true; }
+        if (vk == VK_RETURN) { crosshair_ = true; MeasureAt(ViewW() / 2, ViewH() / 2); return true; }
+        if (vk == VK_BACK && !points_.empty()) { points_.pop_back(); bonesDirty_ = true; if (wnd_) InvalidateRect(wnd_, nullptr, FALSE); if (measOv_) measOv_->Invalidate(); return true; }
+    }
+    if (keys::Is(L"model.measure", vk, ctrl, shift)) { SetMeasuring(!measuring_, true); return true; }
+    if (keys::Is(L"model.next_part", vk, ctrl, shift)) { StepPart(1); return true; }
+    if (keys::Is(L"model.prev_part", vk, ctrl, shift)) { StepPart(-1); return true; }
+    if (keys::Is(L"model.all_parts", vk, ctrl, shift)) { ShowParts({}); Note(L"All parts shown"); return true; }
     if (keys::Is(L"model.anim_play", vk, ctrl, shift)) {
         if (!Animated()) { Note(L"No animation"); return true; }
         SetPlaying(!playing_);
@@ -1943,6 +2028,8 @@ void ModelPreviewer::UpdateStatus() {
     else statusBase_ = Count(stats_.tris) + L" tris · " + Format(L"%llu mesh%s", (unsigned long long)stats_.meshes,
                                                                   stats_.meshes == 1 ? L"" : L"es");
     if (Animated()) statusBase_ += Format(L" · Animation · %d frames · ", Frames()) + Fps(A().fps);
+    if (!hidden_.empty()) statusBase_ += Format(L" · %zu of %zu parts shown", PartsShown(), PartsThere());
+    if (points_.size() == 2 && measuring_) statusBase_ += L" · " + Measured();
     statusBase_ += L" · " + stats_.format + L" · " + FormatSize(file_.size);
     std::wstring s = statusBase_;
     if (parts_ && !partsShown_->load()) {
@@ -1978,7 +2065,6 @@ void ModelPreviewer::BuildInfo(std::vector<InfoSection>& out) {
     m.rows.push_back({L"Units", stats_.units.empty() ? L"File units (unspecified)" : stats_.units});
     m.rows.push_back({L"Up axis", stats_.upAxis.empty() ? L"Unspecified (shown Y up)" : stats_.upAxis});
     const auto missingRefs = MissingRefs();
-    if (!missingRefs.empty()) m.rows.push_back({L"Relink", L"Choose Connect textures to locate images or select their folder."});
     if (!stats_.standIn.empty()) m.rows.push_back({L"Mesh", L"None in this file (the " + stats_.standIn + (stats_.standIn == L"markers" ? L" are shown)" : L" is shown)")});
     else {
         m.rows.push_back({L"Vertices", Grouped(stats_.verts)});
@@ -1987,15 +2073,58 @@ void ModelPreviewer::BuildInfo(std::vector<InfoSection>& out) {
         m.rows.push_back({L"Materials", Grouped(stats_.materials)});
         m.rows.push_back({L"Textures", Grouped(stats_.textures)});
     }
-    for (auto& r : missingRefs) m.rows.push_back({L"Missing", LinkName(r)});
+    if (!Blend()) for (auto& r : info_) m.rows.push_back({r.first, r.second});
     float ex = stats_.bmax[0] - stats_.bmin[0], ey = stats_.bmax[1] - stats_.bmin[1], ez = stats_.bmax[2] - stats_.bmin[2];
     std::wstring size = Num(ex) + L" × " + Num(ey) + L" × " + Num(ez);
     size += stats_.units.empty() ? L" (file units)" : L" " + stats_.units;
     m.rows.push_back({L"Size (W × H × D)", size});
+    if (!hidden_.empty()) {
+        float lo[3], hi[3];
+        Extent(lo, hi, false);
+        m.rows.push_back({L"Parts shown", Format(L"%zu of %zu", PartsShown(), PartsThere())});
+        m.rows.push_back({L"Size of those", Num(hi[0] - lo[0]) + L" × " + Num(hi[1] - lo[1]) + L" × " + Num(hi[2] - lo[2]) + (stats_.units.empty() ? L" (file units)" : L" " + stats_.units)});
+    }
+    if (points_.size() == 2 && measuring_) {
+        m.rows.push_back({L"Measured", Measured()});
+        for (int i = 0; i < 2; ++i) m.rows.push_back({i ? L"To" : L"From", Length(points_[i].x) + L", " + Length(points_[i].y) + L", " + Length(points_[i].z), true});
+    }
     m.rows.push_back({L"Bounds min", Num(stats_.bmin[0]) + L", " + Num(stats_.bmin[1]) + L", " + Num(stats_.bmin[2]), true});
     m.rows.push_back({L"Bounds max", Num(stats_.bmax[0]) + L", " + Num(stats_.bmax[1]) + L", " + Num(stats_.bmax[2]), true});
     if (r_->Warp()) m.rows.push_back({L"Renderer", L"Direct3D 11 software (WARP)"});
     out.push_back(std::move(m));
+    // ---- the files it refers to: what is there, what was only guessed, and what is missing (with where the model says it is)
+    int beside = 0, inside = 0, elsewhere = 0;
+    auto asStated = [dir = DirOf(file_.path)](const Texture& t) {
+        std::wstring r = t.ref;
+        for (auto& c : r) if (c == L'/') c = L'\\';
+        const bool whole = r.size() > 1 && (r[1] == L':' || (r[0] == L'\\' && r[1] == L'\\'));
+        wchar_t full[1024];
+        const DWORD n = GetFullPathNameW((whole ? r : dir + L"\\" + r).c_str(), 1024, full, nullptr);
+        return !n || n >= 1024 || !_wcsicmp(full, t.path.c_str());
+    };
+    if (texScene_) for (auto& t : texScene_->textures) {
+        if (t.Missing()) continue;
+        if (t.path.empty()) inside += !t.flat;
+        else { ++beside; elsewhere += !t.ref.empty() && !asStated(t); }
+    }
+    if (!missingRefs.empty() || beside || autoTex_) {
+        InfoSection fs{L"Files it uses", {}};
+        std::wstring have = beside ? Format(L"%d %s", beside, beside == 1 ? L"file" : L"files") : L"";
+        if (inside) have += (have.empty() ? L"" : L", ") + Format(L"%d inside the model", inside);
+        if (!have.empty()) fs.rows.push_back({L"Textures", have});
+        if (autoTex_) fs.rows.push_back({L"Matched by name", Format(L"%d. The model doesn't name them itself", autoTex_)});
+        if (elsewhere) fs.rows.push_back({L"Found elsewhere", Format(L"%d, not where the model says", elsewhere)});
+        size_t n = 0;
+        for (auto& r : missingRefs) {
+            if (++n > 30) { fs.rows.push_back({L"\u2026", Format(L"%zu more missing", missingRefs.size() - 30)}); break; }
+            const std::wstring name = LinkName(r);
+            fs.rows.push_back({L"Missing", name});
+            if (name.size() < r.size()) fs.rows.push_back({L"Expected at", r, true});
+        }
+        if (!missingRefs.empty()) fs.rows.push_back(PreviewIsolated() ? InfoRow{L"Why", L"This view is protected and can only read the model itself. The files may be there"}
+                                                                     : InfoRow{L"To fix it", L"Connect textures finds one file or a whole folder. The model isn't changed"});
+        out.push_back(std::move(fs));
+    }
     if (anim_ && anim_->anim) {
         const Anim& a = A();
         InfoSection s{L"Animation", {}};
@@ -2015,6 +2144,17 @@ void ModelPreviewer::BuildInfo(std::vector<InfoSection>& out) {
         InfoSection sec{l.first, {}};
         for (auto& r : l.second) sec.rows.push_back({r.first, r.second});
         out.push_back(std::move(sec));
+    }
+    if (!pieces_.empty()) {
+        InfoSection ps{L"Parts", {}, true};
+        size_t n = 0;
+        for (size_t i = 0; i < pieces_.size(); ++i) {
+            const PartRow& p = pieces_[i];
+            if (!p.tris) continue;
+            if (++n > 60) { ps.rows.push_back({L"\u2026", Format(L"%zu more parts", PartsThere() - 60)}); break; }
+            ps.rows.push_back({PartName(i), Num(p.hi[0] - p.lo[0]) + L" × " + Num(p.hi[1] - p.lo[1]) + L" × " + Num(p.hi[2] - p.lo[2]) + L" · " + Grouped(p.tris) + L" triangles" + (PartShown(i) ? L"" : L" · hidden")});
+        }
+        out.push_back(std::move(ps));
     }
     // ---- 2.2 advanced: orientation / units / vertex data, and the textures of every material
     InfoSection d{L"Model details", {}, true};
@@ -2163,6 +2303,33 @@ void ModelPreviewer::BuildMenu(Menu& m) {
     m.Add(kMiGrid, L"Grid", keys::First(L"model.grid"), true, g_grid);
     m.Add(kMiTurn, L"Turntable", keys::First(L"model.turntable"), true, g_turn);
     if (HasBones()) m.Add(kMiBones, L"Bones", keys::First(L"model.bones"), true, g_bones);
+    m.Add(kMiMeasure, L"Measure", keys::First(L"model.measure"), true, measuring_);
+    menuPart_ = -1;
+    if (!pieces_.empty()) {
+        m.Separator();
+        POINT p{};
+        GetCursorPos(&p);
+        if (wnd_ && r_ && WindowFromPoint(p) == wnd_) {   // the part under the pointer
+            ScreenToClient(wnd_, &p);
+            const auto hit = r_->Pick(BuildFrame(view_, vw_, vh_), RenderOpts{}, float(p.x) + .5f, float(p.y) + .5f, vw_, vh_);
+            if (hit.ok && hit.part >= 0 && size_t(hit.part) < pieces_.size()) menuPart_ = hit.part;
+        }
+        if (menuPart_ >= 0) {
+            m.Add(kMiOnly, L"Show only \u201C" + PartShort(size_t(menuPart_)) + L"\u201D", L"", PartsShown() > 1);
+            m.Add(kMiHide, L"Hide \u201C" + PartShort(size_t(menuPart_)) + L"\u201D", L"", PartsShown() > 1);
+        }
+        Menu& ps = m.Sub(L"Parts");
+        ps.Add(kMiAllParts, L"Show all parts", keys::First(L"model.all_parts"), !hidden_.empty());
+        ps.Add(kMiNextPart, L"Next part on its own", keys::First(L"model.next_part"));
+        ps.Separator();
+        size_t n = 0;
+        for (size_t i = 0; i < pieces_.size(); ++i) {
+            if (!pieces_[i].tris) continue;
+            if (++n > 200) { ps.Add(0, Format(L"%zu more", PartsThere() - 200), L"", false); break; }
+            ps.Add(UINT(kMiPart0 + i), PartShort(i), L"", true, PartShown(i));
+        }
+        m.Separator();
+    }
     Menu& bg = m.Sub(L"Background");
     bg.Radio(kMiBgDark, L"Dark", g_bg == 1);
     bg.Radio(kMiBgLight, L"Light", g_bg == 2);
@@ -2176,12 +2343,34 @@ void ModelPreviewer::BuildMenu(Menu& m) {
     if (CanConnect()) { m.Add(kMiConnect, L"Connect textures\u2026", keys::First(L"model.find_links")); m.Separator(); }
     m.Add(kMiSave, L"Save snapshot as PNG…");
     m.Add(kMiCopy, L"Copy snapshot");
+    if (file_.ext == L"dae") m.Add(kMiText, L"Show as text");
     m.Separator();
 }
 
 void ModelPreviewer::OnMenu(UINT id) {
     if (id >= kMiClip0 && Animated() && id < kMiClip0 + A().clips.size()) { SelectClip(int(id - kMiClip0)); return; }
+    if (id >= kMiPart0) {
+        const size_t i = id - kMiPart0;
+        if (i >= pieces_.size()) return;
+        std::vector<uint8_t> h = hidden_.empty() ? std::vector<uint8_t>(pieces_.size(), 0) : hidden_;
+        h[i] = !h[i];
+        ShowParts(std::move(h));
+        return;
+    }
     switch (id) {
+    case kMiMeasure: SetMeasuring(!measuring_, false); break;
+    case kMiOnly: if (menuPart_ >= 0) ShowOnly(menuPart_); break;
+    case kMiHide:
+        if (menuPart_ >= 0 && size_t(menuPart_) < pieces_.size()) {
+            std::vector<uint8_t> h = hidden_.empty() ? std::vector<uint8_t>(pieces_.size(), 0) : hidden_;
+            h[size_t(menuPart_)] = 1;
+            Note(L"Hidden: " + PartShort(size_t(menuPart_)));
+            ShowParts(std::move(h));
+        }
+        break;
+    case kMiAllParts: ShowParts({}); break;
+    case kMiNextPart: StepPart(1); break;
+    case kMiText: docs::json::SetNotebookAs(host, file_.path, docs::json::As::Text); host.HostAction(L"reload"); break;
     case kMiFit: Fit(true, false); break;
     case kMiPlay: SetPlaying(!playing_); break;
     case kMiLoop: g_loop = !g_loop; if (tl_) tl_->Invalidate(); break;
@@ -2211,7 +2400,7 @@ void ModelPreviewer::LayoutPill(float width) {
     ui::Row row(inner);
     int fit = row.Left(ui::Tok::Btn);
     row.SepLeft();
-    int wire = row.Left(ui::Tok::Btn), tex = row.Left(ui::Tok::Btn), grid = row.Left(ui::Tok::Btn), turn = row.Left(ui::Tok::Btn);
+    int wire = row.Left(ui::Tok::Btn), tex = row.Left(ui::Tok::Btn), grid = row.Left(ui::Tok::Btn), turn = row.Left(ui::Tok::Btn), measure = row.Left(ui::Tok::Btn);
     int bones = -1, link = -1;
     if (HasBones()) { row.SepLeft(); bones = row.Left(ui::Tok::Btn); }
     if (CanConnect()) { row.SepLeft(); link = row.Left(ui::Tok::Btn); }
@@ -2227,6 +2416,7 @@ void ModelPreviewer::LayoutPill(float width) {
     bTex_.rect = row.Rect(tex);
     bGrid_.rect = row.Rect(grid);
     bTurn_.rect = row.Rect(turn);
+    bMeasure_.rect = row.Rect(measure);
     bBones_.rect = bones >= 0 ? row.Rect(bones) : D2D1_RECT_F{-100, -100, -100, -100};
     bBones_.enabled = bones >= 0;
     pillSeps_ = row.Separators();
@@ -2242,7 +2432,7 @@ void ModelPreviewer::EnsurePill() {
     D2D1_RECT_F probe = D2D1::RectF(0, 0, 10000, ui::Tok::Btn);
     ui::Row row(probe);
     row.Left(ui::Tok::Btn); row.SepLeft();
-    for (int i = 0; i < 4; ++i) row.Left(ui::Tok::Btn);
+    for (int i = 0; i < 5; ++i) row.Left(ui::Tok::Btn);
     if (HasBones()) { row.SepLeft(); row.Left(ui::Tok::Btn); }
     if (CanConnect()) { row.SepLeft(); row.Left(ui::Tok::Btn); }
     if (Blend() && !blender_.empty()) { row.SepLeft(); row.Left(ui::Tok::Btn); }
@@ -2262,6 +2452,7 @@ std::wstring ModelPreviewer::Tip(ui::Button* b) const {
     if (b == &bTex_) return withKey(onOff(L"Textures", g_tex), L"model.textures");
     if (b == &bGrid_) return withKey(onOff(L"Grid", g_grid), L"model.grid");
     if (b == &bTurn_) return withKey(onOff(L"Turntable", g_turn), L"model.turntable");
+    if (b == &bMeasure_) return withKey(onOff(L"Measure", measuring_), L"model.measure");
     if (b == &bFull_) return withKey(fullState_ == FullState::Running ? L"Cancel" : usingFull_ ? L"Back to the fast view" : L"Load the full scene with Blender", L"model.full_scene");
     if (b == &bLink_) return withKey(L"Connect textures", L"model.find_links");
     if (b == &bBones_) return withKey(onOff(L"Bones", g_bones), L"model.bones");
@@ -2291,6 +2482,8 @@ bool ModelPreviewer::RenderPill(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     p.IconButton(bTex_, ui::Icon::Picture, ui::Tok::Icon);
     p.IconButton(bGrid_, ui::Icon::Grid, ui::Tok::Icon);
     p.IconButton(bTurn_, ui::Icon::Rotate, ui::Tok::Icon);
+    bMeasure_.toggled = measuring_;
+    p.IconButton(bMeasure_, 0xED5E, ui::Tok::Icon);
     if (bBones_.enabled) {
         // No bone in Segoe Fluent: a small joint - link - joint drawing, same weight and colours as the glyphs.
         p.IconButton(bBones_, L' ', ui::Tok::Icon);
@@ -2307,7 +2500,7 @@ bool ModelPreviewer::RenderPill(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     if (bFull_.enabled) { bFull_.toggled = usingFull_; p.IconButton(bFull_, 0xE9F5, ui::Tok::Icon); }
 
     bool anim = false;
-    ui::Button* all[] = {&bFit_, &bWire_, &bTex_, &bGrid_, &bTurn_, &bBones_, &bLink_, &bFull_};
+    ui::Button* all[] = {&bFit_, &bWire_, &bTex_, &bGrid_, &bTurn_, &bMeasure_, &bBones_, &bLink_, &bFull_};
     for (ui::Button* b : all) anim |= b->hoverAnim.Running();
     ui::Button* hov = nullptr;
     for (ui::Button* b : all) if (b->hover && !b->pressed) hov = b;
@@ -2333,7 +2526,7 @@ bool ModelPreviewer::PillMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     bool inPill = pt.y >= kTipBand;
     D2D1_POINT_2F q = inPill ? pt : D2D1::Point2F(-1000, -1000);
     if (msg == WM_MOUSELEAVE) q = D2D1::Point2F(-1000, -1000);
-    bool link = bLink_.Track(msg, q), full = bFull_.Track(msg, q);
+    bool link = bLink_.Track(msg, q), full = bFull_.Track(msg, q), measure = bMeasure_.Track(msg, q);
     bool c[6] = {bFit_.Track(msg, q), bWire_.Track(msg, q), bTex_.Track(msg, q), bGrid_.Track(msg, q), bTurn_.Track(msg, q),
                  bBones_.Track(msg, q)};
     if (c[0]) Fit(true, false);
@@ -2343,6 +2536,7 @@ bool ModelPreviewer::PillMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     if (c[4]) Toggle(g_turn, L"Turntable");
     if (c[5] && HasBones()) Toggle(g_bones, L"Bones");
     if (link && bLink_.enabled) ToggleLinkPanel();
+    if (measure) SetMeasuring(!measuring_, false);
     if (full && bFull_.enabled) { ToggleFullScene(); return true; }
     if (pill_) pill_->Invalidate();
     return inPill && msg != WM_MOUSELEAVE;
@@ -2483,6 +2677,173 @@ bool ModelPreviewer::TimelineMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
 }
 
 // =============================================================== loading overlay
+// =============================================================== parts and lengths
+void ModelPreviewer::Extent(float lo[3], float hi[3], bool framed) const {
+    std::memcpy(lo, framed ? stats_.fmin : stats_.bmin, 12);
+    std::memcpy(hi, framed ? stats_.fmax : stats_.bmax, 12);
+    if (hidden_.empty()) return;
+    bool any = false;
+    for (size_t i = 0; i < pieces_.size(); ++i) {
+        const PartRow& p = pieces_[i];
+        if (!p.tris || !PartShown(i)) continue;
+        for (int k = 0; k < 3; ++k) { lo[k] = any ? std::min(lo[k], p.lo[k]) : p.lo[k]; hi[k] = any ? std::max(hi[k], p.hi[k]) : p.hi[k]; }
+        any = true;
+    }
+}
+
+void ModelPreviewer::ShowParts(std::vector<uint8_t> hidden) {
+    if (pieces_.empty() || !r_) return;
+    solo_ = -1;
+    if (std::none_of(hidden.begin(), hidden.end(), [](uint8_t h) { return h; })) hidden.clear();
+    hidden_ = std::move(hidden);
+    r_->SetHidden(hidden_);
+    points_.clear();
+    bonesDirty_ = true;
+    if (measOv_) measOv_->Invalidate();
+    if (wnd_) InvalidateRect(wnd_, nullptr, FALSE);
+    UpdateStatus();
+    host.InfoChanged();
+}
+
+void ModelPreviewer::ShowOnly(int part) {
+    if (part < 0 || size_t(part) >= pieces_.size()) return;
+    std::vector<uint8_t> h(pieces_.size(), 1);
+    h[size_t(part)] = 0;
+    ShowParts(std::move(h));
+    solo_ = part;
+    size_t n = 0;
+    for (int i = 0; i <= part; ++i) n += pieces_[size_t(i)].tris > 0;
+    Note(Format(L"Part %zu of %zu: ", n, PartsThere()) + PartShort(size_t(part)));
+}
+
+// One after another; after the last one everything is there again.
+void ModelPreviewer::StepPart(int d) {
+    if (pieces_.empty()) { Note(L"This model is one piece"); return; }
+    const int n = int(pieces_.size());
+    int i = solo_ < 0 ? (d > 0 ? 0 : n - 1) : solo_ + d;
+    while (i >= 0 && i < n && !pieces_[size_t(i)].tris) i += d;
+    if (i < 0 || i >= n) { ShowParts({}); Note(L"All parts shown"); }
+    else ShowOnly(i);
+}
+
+void ModelPreviewer::SetMeasuring(bool on, bool byKey) {
+    if (on == measuring_ || !r_) return;
+    measuring_ = on;
+    crosshair_ = byKey;
+    points_.clear();
+    if (on && playing_) { const bool keep = g_autoplay; SetPlaying(false); g_autoplay = keep; }   // it has to hold still
+    if (!on) measOv_.reset();
+    else if ((measOv_ = host.CreateOverlay())) {
+        measOv_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderMeasure(rt, sz); };
+        measOv_->onMouse = [this](UINT msg, D2D1_POINT_2F pt, WPARAM) { return MeasureMouse(msg, pt); };
+        measOv_->SetAutoHide(false);
+        PlaceMeasure();
+        measOv_->Keep(true);
+    }
+    bonesDirty_ = true;
+    if (pill_) pill_->Invalidate();
+    if (wnd_) InvalidateRect(wnd_, nullptr, FALSE);
+    UpdateStatus();
+    host.InfoChanged();
+}
+
+void ModelPreviewer::PlaceMeasure() {
+    if (measOv_) measOv_->Place(ui::Anchor::TopLeft, std::min(360.f, ViewW() / std::max(0.5f, host.Scale()) - 16), 84 + kShT + kShB, 8.f);
+}
+
+void ModelPreviewer::MeasureAt(float x, float y) {
+    if (!r_) return;
+    const FrameCB f = BuildFrame(view_, vw_, vh_);
+    const auto hit = r_->Pick(f, RenderOpts{}, x, y, vw_, vh_);
+    if (!hit.ok) { Note(L"There is nothing to measure at that point"); return; }
+    const Basis b = MakeBasis(view_);
+    const float t = std::tan(view_.fovY / 2) * hit.distance, nx = 2 * x / ViewW() - 1, ny = 1 - 2 * y / ViewH();
+    if (points_.size() == 2) points_.clear();
+    points_.push_back(b.eye + b.f * hit.distance + b.r * (nx * t * ViewW() / ViewH()) + b.u * (ny * t));
+    bonesDirty_ = true;
+    if (measOv_) measOv_->Invalidate();
+    if (wnd_) InvalidateRect(wnd_, nullptr, FALSE);
+    UpdateStatus();
+    if (points_.size() == 2) host.InfoChanged();
+}
+
+std::wstring ModelPreviewer::Measured() const {
+    return points_.size() == 2 ? Length((points_[1] - points_[0]).Len()) + L" " + Unit() : std::wstring();
+}
+
+// The box around what is shown, the points and the line between them, as thick on the screen wherever they are.
+void ModelPreviewer::MeasureLines(std::vector<OverVtx>& tris) const {
+    const Basis b = MakeBasis(view_);
+    const float px = 2 * std::tan(view_.fovY / 2) / ViewH() * std::max(1.f, host.Scale()), nearest = view_.dist * 0.01f;
+    const D2D1_COLOR_F a = host.GetTheme().accent;
+    auto rgba = [](float r, float g, float bl, float al) { auto c = [](float v) { return uint32_t(std::clamp(v, 0.f, 1.f) * 255 + .5f); }; return c(r) | c(g) << 8 | c(bl) << 16 | c(al) << 24; };
+    const uint32_t line = rgba(a.r, a.g, a.b, 1), rim = DarkBackground() ? rgba(0, 0, 0, .75f) : rgba(1, 1, 1, .85f), box = rgba(a.r, a.g, a.b, .45f);
+    auto put = [&](const Vec3& p, uint32_t c) { tris.push_back({{p.x, p.y, p.z}, c}); };
+    auto depth = [&](const Vec3& p) { return (p - b.eye).Dot(b.f); };
+    auto draw = [&](Vec3 p, Vec3 q, float width, uint32_t c) {
+        float dp = depth(p), dq = depth(q);
+        if (dp < nearest && dq < nearest) return;
+        if (dp < nearest) { p = q + (p - q) * ((dq - nearest) / (dq - dp)); dp = nearest; }
+        if (dq < nearest) { q = p + (q - p) * ((dp - nearest) / (dp - dq)); dq = nearest; }
+        const Vec3 side = (q - p).Cross((p + q) * .5f - b.eye).Norm();
+        const Vec3 u = side * (width * px * dp / 2), v = side * (width * px * dq / 2);
+        put(p - u, c); put(p + u, c); put(q + v, c);
+        put(p - u, c); put(q + v, c); put(q - v, c);
+    };
+    auto dot = [&](const Vec3& p, float radius, uint32_t c) {
+        const float d = depth(p);
+        if (d < nearest) return;
+        const float r = radius * px * d;
+        for (int i = 0; i < 20; ++i) {
+            const float t0 = float(i) * 2 * kPi / 20, t1 = float(i + 1) * 2 * kPi / 20;
+            put(p, c);
+            put(p + b.r * (std::cos(t0) * r) + b.u * (std::sin(t0) * r), c);
+            put(p + b.r * (std::cos(t1) * r) + b.u * (std::sin(t1) * r), c);
+        }
+    };
+    float lo[3], hi[3];
+    Extent(lo, hi, false);
+    auto corner = [&](int i) { return Vec3(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]); };
+    for (int i = 0; i < 8; ++i) for (int k : {1, 2, 4}) if (!(i & k)) draw(corner(i), corner(i | k), 1.2f, box);
+    if (points_.size() == 2) { draw(points_[0], points_[1], 5, rim); draw(points_[0], points_[1], 2.4f, line); }
+    for (auto& p : points_) { dot(p, 5.5f, rim); dot(p, 4, line); }
+    if (crosshair_ && points_.size() < 2) {
+        const Vec3 c = b.eye + b.f * view_.dist;
+        const float r = 11 * px * view_.dist;
+        for (int k = 0; k < 2; ++k) { const float w = k ? 1.6f : 4; const uint32_t col = k ? line : rim; draw(c - b.r * r, c + b.r * r, w, col); draw(c - b.u * r, c + b.u * r, w, col); }
+    }
+}
+
+bool ModelPreviewer::RenderMeasure(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
+    const Theme& th = host.GetTheme();
+    ui::Painter p(rt, th, host.DWrite());
+    const D2D1_RECT_F panel = D2D1::RectF(kShL, kShT, sz.width - kShR, sz.height - kShB);
+    p.Panel(panel, 8.f);
+    const float l = panel.left + 16, r = panel.right - 16;
+    float lo[3], hi[3];
+    Extent(lo, hi, false);
+    const std::wstring main = points_.size() == 2 ? Measured() : points_.size() == 1 ? L"Now the second point" : L"Click two points on the model";
+    p.Text(main, D2D1::RectF(l, panel.top + 10, r - 32, panel.top + 32), 15.f, th.text, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    std::wstring sub = crosshair_ ? L"Enter takes the point in the middle of the view" : L"Drag still turns the model";
+    if (points_.size() == 2) {
+        const Vec3 d = points_[1] - points_[0];
+        sub = L"X " + Length(std::fabs(d.x)) + L"   Y " + Length(std::fabs(d.y)) + L"   Z " + Length(std::fabs(d.z));
+    }
+    p.Text(sub, D2D1::RectF(l, panel.top + 34, r, panel.top + 52), ui::Tok::Caption, th.textDim);
+    p.Text((hidden_.empty() ? L"Whole model: " : L"Shown parts: ") + Length(hi[0] - lo[0]) + L" × " + Length(hi[1] - lo[1]) + L" × " + Length(hi[2] - lo[2]) + L" " + Unit(),
+           D2D1::RectF(l, panel.top + 54, r, panel.top + 72), ui::Tok::Caption, th.textDim);
+    bMeasClose_.rect = D2D1::RectF(panel.right - 36, panel.top + 8, panel.right - 8, panel.top + 36);
+    p.IconButton(bMeasClose_, ui::Icon::Close, 11.f);
+    return bMeasClose_.hoverAnim.Running();
+}
+
+bool ModelPreviewer::MeasureMouse(UINT msg, D2D1_POINT_2F pt) {
+    const bool close = bMeasClose_.Track(msg, msg == WM_MOUSELEAVE ? D2D1::Point2F(-1000, -1000) : pt);
+    if (close) { SetMeasuring(false, false); return true; }
+    if (measOv_) measOv_->Invalidate();
+    return msg != WM_MOUSELEAVE;
+}
+
 void ModelPreviewer::ShowLoading(bool on) {
     if (!on) { loadOv_.reset(); return; }
     if (loadOv_) return;
@@ -2512,7 +2873,8 @@ std::shared_ptr<Previewer> CreateModelPreviewer(IHost& h) { return std::make_sha
 } // namespace
 
 bool MatchModel(const FileInfo& f) {
-    return !f.isDir && ExtIn(f.ext, {L"gltf", L"glb", L"fbx", L"obj", L"stl", L"ply", L"3mf"}) || (!f.isDir && IsBlendExt(f.ext));
+    return !f.isDir && ExtIn(f.ext, {L"gltf", L"glb", L"fbx", L"obj", L"stl", L"ply", L"off", L"3ds", L"3mf"}) || (!f.isDir && IsBlendExt(f.ext)) ||
+           (!f.isDir && f.ext == L"dae" && docs::json::NotebookAs(f.path) != docs::json::As::Text);
 }
 
 std::shared_ptr<Previewer> NewModelPreviewer(IHost& h) { return CreateModelPreviewer(h); }

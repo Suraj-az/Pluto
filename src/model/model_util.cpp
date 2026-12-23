@@ -10,6 +10,7 @@
 #include "model/model_anim.h"
 #include "model/model_objgpu.h"
 #include "core/util.h"
+#include <winnetwk.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -21,6 +22,8 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+
+#pragma comment(lib, "mpr.lib")
 
 namespace glimpse::model {
 
@@ -82,12 +85,29 @@ std::wstring JoinPath(const std::wstring& dir, const std::wstring& rel) {
     return dir + L"\\" + r;
 }
 
+// A model may name a picture on another computer. Asking Windows for it would sign in there with the user's name, so only
+// computers this PC already uses are asked: the one the model is on, and those behind connected drive letters.
+static bool Stranger(const std::wstring& dir, const std::wstring& ref) {
+    if (ref.size() < 3 || ref[0] != L'\\' || ref[1] != L'\\') return false;
+    auto host = [](const std::wstring& p) { const size_t e = p.find(L'\\', 2); return ToLower(p.substr(0, e)); };
+    const std::wstring h = host(ref);
+    if (h == L"\\\\?" || h == L"\\\\.") return true;
+    if (dir.rfind(L"\\\\", 0) == 0 && host(dir) == h) return false;
+    for (wchar_t d = L'A'; d <= L'Z'; ++d) {
+        const wchar_t root[4] = {d, L':', L'\\', 0}, drive[3] = {d, L':', 0};
+        wchar_t remote[1024];
+        DWORD n = 1024;
+        if (GetDriveTypeW(root) == DRIVE_REMOTE && WNetGetConnectionW(drive, remote, &n) == NO_ERROR && host(remote) == h) return false;
+    }
+    return true;
+}
+
 std::wstring ResolveTexturePath(const std::wstring& dir, const std::wstring& refIn) {
     if (refIn.empty()) return {};
     std::wstring ref = refIn;
     for (auto& c : ref) if (c == L'/') c = L'\\';
     std::wstring p = JoinPath(dir, ref);
-    if (FileExists(p)) return p;
+    if (!Stranger(dir, ref) && FileExists(p)) return p;
     if (std::wstring hint = FindLinkHint(dir, ref); !hint.empty()) return hint;   // found or picked earlier
     // Exporters often write absolute paths from the artist's machine: try the bare file name
     // next to the model and in the usual texture sub-folders.
@@ -715,6 +735,9 @@ bool LoadModel(const std::wstring& path, const std::wstring& ext, Scene& s, std:
     else if (ext == L"obj") ok = LoadObj(path, s, err, ctx);
     else if (ext == L"stl") ok = LoadStl(path, s, err, ctx);
     else if (ext == L"ply") ok = LoadPly(path, s, err, ctx);
+    else if (ext == L"off") ok = LoadOff(path, s, err, ctx);
+    else if (ext == L"3ds") ok = Load3ds(path, s, err, ctx);
+    else if (ext == L"dae") ok = LoadDae(path, s, err, ctx);
     else if (ext == L"3mf") ok = Load3mf(path, s, err, ctx);
     else if (IsBlendExt(ext)) ok = LoadBlend(path, s, err, ctx);
     else err = L"unknown 3D format";
@@ -726,7 +749,7 @@ bool LoadModel(const std::wstring& path, const std::wstring& ext, Scene& s, std:
         for (auto& d : s.draws)
             if (d.material >= 0 && s.materials[size_t(d.material)].map[kTexBase].tex >= 0)
                 for (uint32_t k = d.first; k < d.first + d.count; ++k) s.col[s.idx[k]] = 0xFFFFFFFFu;
-    if (s.standIn.empty() && (ext == L"fbx" || ext == L"obj" || ext == L"gltf" || ext == L"glb")) {
+    if (s.standIn.empty() && (ext == L"fbx" || ext == L"obj" || ext == L"gltf" || ext == L"glb" || ext == L"dae" || ext == L"3ds")) {
         TexMatchResult r = ConnectTextures(s, path, ctx);
         s.autoTextures = r.textures;
         if (r.textures) Log(L"model: %d textures connected by name to %d materials", r.textures, r.materials);

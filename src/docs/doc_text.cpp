@@ -61,7 +61,7 @@ public:
         prose_ = LangProse(lang_);
         wrap_ = prose_ ? g_prefs.wrapProse : g_prefs.wrapCode;
         zoom_ = prose_ ? g_prefs.zoomProse : g_prefs.zoomCode;
-        if (f.ext == L"ipynb" && json::NotebookAnew(host, f.path)) {
+        if ((f.ext == L"ipynb" || f.ext == L"dae") && json::NotebookAnew(host, f.path)) {
             host.Post([h = &host, weak = weak_from_this()] { if (const auto p = weak.lock(); p && !p->Cancelled()) h->HostAction(L"reload"); });
             return;
         }
@@ -184,6 +184,7 @@ public:
             m.Add(kJsonTree, L"Show as tree");
             if (file_.ext == L"ipynb") m.Add(kNotebook, L"Show as notebook");
         }
+        if (file_.ext == L"dae" && json::NotebookAs(file_.path) == json::As::Text) { m.Separator(); m.Add(kNotebook, L"Show as 3D model"); }
         m.Separator();
         AddFindItem(m);
         m.Separator();

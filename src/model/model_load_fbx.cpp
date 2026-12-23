@@ -124,6 +124,8 @@ void ToCols(const ufbx_matrix& m, float* o) {   // ufbx 3x4 column-major -> 4x4 
         o[c * 4 + 3] = c == 3 ? 1.f : 0.f;
     }
 }
+} // namespace
+
 const wchar_t* UnitName(double m) {
     if (std::fabs(m - 0.01) < 1e-6) return L"centimetres";
     if (std::fabs(m - 0.001) < 1e-7) return L"millimetres";
@@ -132,7 +134,6 @@ const wchar_t* UnitName(double m) {
     if (std::fabs(m - 0.3048) < 1e-6) return L"feet";
     return nullptr;
 }
-} // namespace
 
 // A file without a mesh (an animation exported "without skin", a camera move) is shown by what it does have: bones, cameras,
 // lights; empties when there is nothing else. The shapes are rigid pieces of their nodes, so they move with every clip.
@@ -593,6 +594,7 @@ bool LoadFbx(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
         std::vector<uint32_t>& meshVertOf = out.meshVertOf;   // welded output vertex (piece-relative) -> mesh vertex
         const size_t v1 = s.VertexCount() + out.pos.size() / 3;
         const uint32_t i0 = uint32_t(s.idx.size());
+        const int partOf = s.AddPart(U(node->name));
         s.pos.insert(s.pos.end(), out.pos.begin(), out.pos.end());
         if (anyNrm) { s.nrm.insert(s.nrm.end(), out.nrm.begin(), out.nrm.end()); s.nrm.resize(v1 * 4, 0); }
         if (anyUV) { s.uv.insert(s.uv.end(), out.uv.begin(), out.uv.end()); s.uv.resize(v1 * 2, 0.f); }
@@ -603,6 +605,7 @@ bool LoadFbx(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
             dr.first = i0 + pt.first;
             dr.count = pt.count;
             dr.material = matFor(pt.m);
+            dr.part = partOf;
             if (dr.material >= 0 && s.materials[size_t(dr.material)].mesh.empty()) s.materials[size_t(dr.material)].mesh = U(node->name);
             s.draws.push_back(dr);
         }

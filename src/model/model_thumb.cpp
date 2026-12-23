@@ -49,7 +49,7 @@ bool MakeThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wst
     WIN32_FILE_ATTRIBUTE_DATA fa{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) return false;
     uint64_t size = (uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
-    if (size > (ext == L"obj" || ext == L"ply" ? 300ull : 1024ull) << 20) return false;   // not worth it for a picture
+    if (size > (ext == L"obj" || ext == L"ply" || ext == L"off" || ext == L"dae" ? 300ull : 1024ull) << 20) return false;   // not worth it for a picture
     if (IsBlendExt(ext) && BlendPicture(path, px, cancelled, out)) return true;
     Scene s;
     LoadCtx ctx;

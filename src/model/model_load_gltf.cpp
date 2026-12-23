@@ -377,6 +377,8 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
         Piece piece;
         piece.v0 = uint32_t(s.VertexCount());
         piece.node = nodeIndex(node);
+        const char* called = node && node->name && *node->name ? node->name : mesh->name;
+        const int partOf = s.AddPart(called ? Utf8ToWide(called) : std::wstring());
         piece.skin = anim && node && node->skin ? int(node->skin - gd->skins) : -1;
         size_t nTargets = 0;
         for (cgltf_size pi = 0; pi < mesh->primitives_count; ++pi) nTargets = std::max(nTargets, mesh->primitives[pi].targets_count);
@@ -545,6 +547,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
             Draw dr;
             dr.first = uint32_t(s.idx.size());
             dr.material = prim.material ? matOf[prim.material] : -1;
+            dr.part = partOf;
             // A mirrored instance (negative determinant) turns the winding around: keep front faces front.
             bool flip = det < 0;
             auto push = [&](uint32_t i0, uint32_t i1, uint32_t i2) {

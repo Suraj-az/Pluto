@@ -7,7 +7,7 @@ if (-not $fxc) { throw 'fxc.exe not found (Windows SDK)' }
 $entries = @(
     @('VSMesh', 'vs_4_0'), @('VSObj', 'vs_4_0'), @('VSWireObj', 'vs_4_0'), @('VSWire', 'vs_4_0'), @('PSMesh', 'ps_4_0'), @('PSWire', 'ps_4_0'),
     @('VSGrid', 'vs_4_0'), @('PSGrid', 'ps_4_0'), @('VSBg', 'vs_4_0'), @('PSBg', 'ps_4_0'), @('VSOver', 'vs_4_0'), @('PSOver', 'ps_4_0'),
-    @('PSGlow', 'ps_4_0'), @('PSBlurH', 'ps_4_0'), @('PSBlurV', 'ps_4_0'), @('PSAdd', 'ps_4_0')
+    @('PSGlow', 'ps_4_0'), @('PSBlurH', 'ps_4_0'), @('PSBlurV', 'ps_4_0'), @('PSAdd', 'ps_4_0'), @('PSPick', 'ps_4_0')
 )
 $tmp = Join-Path $env:TEMP "pluto-model-shaders"
 New-Item -ItemType Directory -Force $tmp | Out-Null

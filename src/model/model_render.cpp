@@ -28,7 +28,7 @@ void Renderer::Release() {
     vbPos_.Reset(); vbNrm_.Reset(); vbUv_.Reset(); vbCol_.Reset(); vbTan_.Reset(); vbUv1_.Reset(); ib_.Reset();
     dummyNrm_.Reset(); dummyUv_.Reset(); dummyCol_.Reset();
     overVb_.Reset(); overCap_ = overCount_ = 0; dynVerts_ = 0;
-    opaque_.clear(); blend_.clear();
+    draws_.clear(); opaque_.clear(); blend_.clear(); hidden_.clear(); psPick_.Reset(); pickCb_.Reset();
     matCb_.clear(); matTex_.clear(); matCpu_.clear(); matMask_.clear();
     {
         std::lock_guard<std::mutex> lk(texLock_);
@@ -371,6 +371,7 @@ void Renderer::DrawObjects(const Target& t, const FrameCB& frame, const RenderOp
     items.clear();
     for (size_t i = 0; i < sc.insts.size(); ++i) {
         const ObjInst& in = sc.insts[i];
+        if (Hidden(in.part)) continue;
         const ObjGpu::Mesh& m = *g.meshes[size_t(in.mesh)];
         if (!m.ready.load(std::memory_order_acquire) || m.lods.empty()) continue;
         const auto& b = g.boxes[i];
@@ -391,7 +392,7 @@ void Renderer::DrawObjects(const Target& t, const FrameCB& frame, const RenderOp
             int mat = part.slot >= 0 && size_t(part.slot) < in.mats.size() ? in.mats[size_t(part.slot)] : in.mats.empty() ? -1 : in.mats[0];
             bool has = mat >= 0 && size_t(mat) < sc.graphs.size();
             bool blend = has && sc.graphs[size_t(mat)].blend;
-            if (pass != ObjPass::Wire && blend != (pass == ObjPass::Blend)) continue;
+            if (pass != ObjPass::Wire && pass != ObjPass::Pick && blend != (pass == ObjPass::Blend)) continue;
             const void* key = has && g.mats[size_t(mat)]->ready.load(std::memory_order_acquire) ? static_cast<const void*>(g.mats[size_t(mat)]->ps.Get()) : nullptr;
             items.push_back({&m, i, part.first, part.count, mat, dist, key});
         }
@@ -459,8 +460,9 @@ void Renderer::DrawObjects(const Target& t, const FrameCB& frame, const RenderOp
             std::memcpy(cb.color, in.color, sizeof cb.color);
             std::memcpy(mp.pData, &cb, sizeof cb);
             c->Unmap(objCb_.Get(), 0);
+            if (pass == ObjPass::Pick) SetPick(in.part);
         }
-        if (pass != ObjPass::Wire && (it.mat != curMat || first)) {
+        if (pass != ObjPass::Wire && pass != ObjPass::Pick && (it.mat != curMat || first)) {
             curMat = it.mat;
             bool has = it.mat >= 0 && size_t(it.mat) < sc.graphs.size();
             int mi = it.mat >= 0 && it.mat < def ? it.mat : def;
@@ -605,16 +607,31 @@ bool Renderer::Upload(const Scene& s, std::wstring& err, bool keepTextures) {
             if ((k == kTexBase && m.alpha != AlphaMode::Opaque) || m.map[k].channel == 3 || k == kTexSpecular) kinds[size_t(t)] |= 2;
         }
     { std::lock_guard<std::mutex> lk(texLock_); texKind_ = std::move(kinds); }
-    opaque_.clear();
-    blend_.clear();
+    draws_.clear();
     int def = int(matCb_.size()) - 1;
     for (auto& d : s.draws) {
         int m = d.material >= 0 && d.material < def ? d.material : def;
-        GpuDraw g{d.first, d.count, m, m < def && !s.materials[size_t(m)].doubleSided};
-        bool isBlend = m < def && s.materials[size_t(m)].alpha == AlphaMode::Blend;
-        (isBlend ? blend_ : opaque_).push_back(g);
+        draws_.push_back({d.first, d.count, m, m < def && !s.materials[size_t(m)].doubleSided, m < def && s.materials[size_t(m)].alpha == AlphaMode::Blend, d.part});
     }
+    if (hidden_.size() != s.parts.size()) hidden_.clear();
+    ListDraws();
     return true;
+}
+
+void Renderer::ListDraws() {
+    opaque_.clear();
+    blend_.clear();
+    for (auto& d : draws_) {
+        if (Hidden(d.part)) continue;
+        auto& to = d.blend ? blend_ : opaque_;
+        if (!to.empty() && to.back().material == d.material && to.back().first + to.back().count == d.first) to.back().count += d.count;
+        else to.push_back(d);
+    }
+}
+
+void Renderer::SetHidden(std::vector<uint8_t> hidden) {
+    hidden_ = std::move(hidden);
+    ListDraws();
 }
 
 bool Renderer::UploadTexture(size_t index, const uint8_t* rgba, int w, int h) {
@@ -994,6 +1011,90 @@ void Renderer::Draw(const Target& t, const FrameCB& frame, const RenderOpts& opt
     }
     ID3D11ShaderResourceView* none[kTexSlots] = {};
     c->PSSetShaderResources(0, kTexSlots, none);
+}
+
+void Renderer::SetPick(int part) {
+    const uint32_t v[4] = {uint32_t(part), 0, 0, 0};
+    ctx_->UpdateSubresource(pickCb_.Get(), 0, nullptr, v, 0, 0);
+}
+
+void Renderer::DrawPick(const Target& t, const FrameCB& frame, const RenderOpts& opts) {
+    ID3D11DeviceContext* c = ctx_.Get();
+    c->UpdateSubresource(frameCb_.Get(), 0, nullptr, &frame, 0, 0);
+    D3D11_VIEWPORT vp{0, 0, float(t.w), float(t.h), 0, 1};
+    const float zero[4] = {0, 0, 0, 0};
+    c->RSSetViewports(1, &vp);
+    c->OMSetRenderTargets(1, t.rtv.GetAddressOf(), t.dsv.Get());
+    c->ClearRenderTargetView(t.rtv.Get(), zero);
+    c->ClearDepthStencilView(t.dsv.Get(), D3D11_CLEAR_DEPTH, 0.f, 0);
+    c->VSSetConstantBuffers(0, 1, frameCb_.GetAddressOf());
+    c->PSSetConstantBuffers(4, 1, pickCb_.GetAddressOf());
+    c->OMSetBlendState(nullptr, zero, 0xFFFFFFFF);
+    c->OMSetDepthStencilState(dsWrite_.Get(), 0);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11Buffer* vbs[6] = {vbPos_.Get(), dummyNrm_.Get(), dummyUv_.Get(), dummyCol_.Get(), dummyNrm_.Get(), dummyUv_.Get()};
+    const UINT strides[6] = {12, 0, 0, 0, 0, 0}, offsets[6] = {};
+    c->IASetInputLayout(layout_.Get());
+    c->IASetVertexBuffers(0, 6, vbs, strides, offsets);
+    if (indexed_) c->IASetIndexBuffer(ib_.Get(), DXGI_FORMAT_R32_UINT, 0);
+    c->VSSetShader(vsMesh_.Get(), nullptr, 0);
+    c->PSSetShader(psPick_.Get(), nullptr, 0);
+    int now = INT_MIN;
+    for (auto& d : draws_) {
+        if (Hidden(d.part)) continue;
+        if (now != d.part) SetPick(now = d.part);
+        c->RSSetState(d.cull ? rsCull_.Get() : rsSolid_.Get());
+        if (indexed_) c->DrawIndexed(d.count, d.first, 0);
+        else c->Draw(d.count, d.first);
+    }
+    c->RSSetState(rsSolid_.Get());
+    if (obj_) DrawObjects(t, frame, opts, ObjPass::Pick);
+    ID3D11Buffer* none = nullptr;
+    c->PSSetConstantBuffers(4, 1, &none);
+    c->OMSetRenderTargets(0, nullptr, nullptr);
+}
+
+// Drawn once more, one pixel large and only on demand: no copy of the geometry has to stay in memory for it.
+Renderer::Hit Renderer::Pick(const FrameCB& frame, const RenderOpts& opts, float x, float y, int w, int h) {
+    Hit hit;
+    if (!dev_ || !ctx_ || w <= 0 || h <= 0) return hit;
+    if (!psPick_ || !pickCb_) {
+        D3D11_BUFFER_DESC b{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+        if (FAILED(dev_->CreatePixelShader(g_PSPick, sizeof g_PSPick, nullptr, &psPick_)) || FAILED(dev_->CreateBuffer(&b, nullptr, &pickCb_))) return hit;
+    }
+    Target t;
+    t.w = t.h = 1;
+    D3D11_TEXTURE2D_DESC td{1, 1, 1, 1, DXGI_FORMAT_R32G32_UINT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    ComPtr<ID3D11Texture2D> read;
+    if (FAILED(dev_->CreateTexture2D(&td, nullptr, &t.color)) || FAILED(dev_->CreateRenderTargetView(t.color.Get(), nullptr, &t.rtv))) return hit;
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(dev_->CreateTexture2D(&td, nullptr, &read))) return hit;
+    td = {1, 1, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL, 0, 0};
+    if (FAILED(dev_->CreateTexture2D(&td, nullptr, &t.depth)) || FAILED(dev_->CreateDepthStencilView(t.depth.Get(), nullptr, &t.dsv))) return hit;
+    // The point under the pointer becomes the middle of the picture, and one pixel the whole of it.
+    FrameCB f = frame;
+    const float cx = 2 * x / float(w) - 1, cy = 1 - 2 * y / float(h);
+    for (int k = 0; k < 4; ++k) {
+        f.viewProj[k] = (frame.viewProj[k] - cx * frame.viewProj[12 + k]) * float(w);
+        f.viewProj[4 + k] = (frame.viewProj[4 + k] - cy * frame.viewProj[12 + k]) * float(h);
+    }
+    f.viewport[0] = f.viewport[1] = 1;
+    DrawPick(t, f, opts);
+    ctx_->CopyResource(read.Get(), t.color.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx_->Map(read.Get(), 0, D3D11_MAP_READ, 0, &m))) return hit;
+    uint32_t v[2];
+    std::memcpy(v, m.pData, sizeof v);
+    ctx_->Unmap(read.Get(), 0);
+    float depth;
+    std::memcpy(&depth, &v[1], 4);
+    if (!(depth > 0)) return hit;   // nothing there: far away is 0
+    hit.ok = true;
+    hit.part = int(v[0]) - 1;
+    hit.distance = frame.viewProj[11] / depth;   // the projection keeps near / distance (StudioFrame): row 2 is (0, 0, 0, near)
+    return hit;
 }
 
 HRESULT Renderer::Render(const FrameCB& frame, const RenderOpts& opts) {

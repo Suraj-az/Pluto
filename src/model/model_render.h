@@ -139,6 +139,11 @@ public:
     void DropAntialiasing() { samples_ = 1; main_ = Target{}; snap_ = Target{}; snapResolved_.Reset(); snapStaging_.Reset(); }
     void Release();   // drops everything (Close / device lost)
     bool HasTextures() const { return !texSrv_.empty(); }
+    // Parts (Scene::parts) that aren't drawn, one byte each; empty = everything is.
+    void SetHidden(std::vector<uint8_t> hidden);
+    // What is at a point of a w x h picture: the part (-1: it has none) and how far away along the view, in world units.
+    struct Hit { bool ok = false; int part = -1; float distance = 0; };
+    Hit Pick(const FrameCB& frame, const RenderOpts& opts, float x, float y, int w, int h);
 
 private:
     struct Target {
@@ -165,7 +170,7 @@ private:
     ComPtr<ID3D11BlendState> bsA2c_;
     ComPtr<ID3D11ShaderResourceView> grey_, flatNormal_;
     std::shared_ptr<ObjGpu> obj_;
-    enum class ObjPass { Opaque, Blend, Wire };
+    enum class ObjPass { Opaque, Blend, Wire, Pick };
     void DrawObjects(const Target& t, const FrameCB& frame, const RenderOpts& opts, ObjPass pass);
     ComPtr<ID3D11PixelShader> psMesh_, psWire_, psGrid_, psBg_, psOver_;
     ComPtr<ID3D11InputLayout> layout_, overLayout_;
@@ -181,8 +186,15 @@ private:
     size_t dynVerts_ = 0;   // > 0: vbPos_ / vbNrm_ are dynamic (animated scene)
     ComPtr<ID3D11Buffer> overVb_;
     UINT overCap_ = 0, overCount_ = 0;
-    struct GpuDraw { uint32_t first, count; int material; bool cull; };
-    std::vector<GpuDraw> opaque_, blend_;
+    struct GpuDraw { uint32_t first, count; int material; bool cull, blend; int part; };
+    std::vector<GpuDraw> draws_, opaque_, blend_;   // all of them; what is drawn (neighbours with the same material are one)
+    std::vector<uint8_t> hidden_;
+    void ListDraws();
+    bool Hidden(int part) const { return part >= 0 && size_t(part) < hidden_.size() && hidden_[size_t(part)]; }
+    void DrawPick(const Target& t, const FrameCB& frame, const RenderOpts& opts);
+    void SetPick(int part);
+    ComPtr<ID3D11PixelShader> psPick_;
+    ComPtr<ID3D11Buffer> pickCb_;
     std::vector<ComPtr<ID3D11Buffer>> matCb_;   // last one = default material
     struct MatTex { int tex[kTexSlots]; int sampler; float metal, rough; };   // one sampler per material: that of its first texture
     std::vector<MatTex> matTex_;
