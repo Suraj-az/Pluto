@@ -11,7 +11,7 @@
 
 namespace glimpse::thumbs {
 
-enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Range, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages };
+enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Range, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages, Lottie };
 
 struct Group {
     const wchar_t* key;      // pluto.ini
@@ -65,6 +65,7 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_images", Draw::Psd, L"psd psb"},
         {L"thumbs_images", Draw::Svg, L"svg svgz emf wmf"},
         {L"thumbs_images", Draw::Image, L"icns aseprite"},
+        {L"thumbs_images", Draw::Lottie, L"lottie tgs"},
         {L"thumbs_images", Draw::Still, L"dpx cin tga jp2 j2k jpx j2c jpc jpf jph qoi sgi pcx ppm pgm pbm pnm pam iff lbm ilbm"},
         {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm pcd wbmp"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},
@@ -120,6 +121,7 @@ inline const wchar_t* DrawLabel(Draw d) {
     case Draw::Exr: return L"the default layer";
     case Draw::Range: return L"the first picture, stretched to be visible";
     case Draw::Svg: return L"the drawing";
+    case Draw::Lottie: return L"a frame of the animation";
     case Draw::Video: return L"a frame";
     case Draw::Cover: return L"the stored cover, else the shape of the sound";
     case Draw::Pages: return L"the first page, or four pictures";

@@ -200,6 +200,7 @@ bool Make(IWICImagingFactory* wic, const std::wstring& path, const std::wstring&
         case Draw::Raw: return img::PictureThumb(wic, path, ext, px, cancelled, out);
         case Draw::Psd: return img::PsdThumb(wic, path, px, cancelled, out) || ffmpeg();
         case Draw::Svg: return img::SvgThumb(wic, path, px, out);
+        case Draw::Lottie: return img::LottieThumb(wic, path, ext, px, out);
 #ifdef GLIMPSE_WITH_PROJECT
         case Draw::Exr: return img::ExrThumb(path, px, cancelled, out) || ffmpeg();
         case Draw::Range: return img::RangeThumb(path, px, cancelled, out) || ffmpeg();

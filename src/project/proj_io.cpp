@@ -629,6 +629,10 @@ bool ZipReader::Parse(std::wstring* err) {
         uint8_t r[56];
         if (z64 + 56 <= size_ && ReadAt(z64, r, 56) && U32(r) == 0x06064b50) { count = U64(r + 32); cdSize = U64(r + 40); cdOff = U64(r + 48); }
     }
+    // Some programs note the wrong place for the directory. It always lies right before this last record.
+    const uint64_t last = size_ - tail + uint64_t(eocd);
+    uint8_t sig[4];
+    if (cdOff + cdSize != last && cdSize >= 4 && cdSize <= last && (cdOff + 4 > size_ || !ReadAt(cdOff, sig, 4) || U32(sig) != 0x02014b50) && ReadAt(last - cdSize, sig, 4) && U32(sig) == 0x02014b50) cdOff = last - cdSize;
     if (cdOff + cdSize > size_ || cdSize > (64u << 20)) return fail(L"bad zip directory");
     std::vector<uint8_t> cd(static_cast<size_t>(cdSize));
     if (cdSize && !ReadAt(cdOff, cd.data(), cd.size())) return fail(L"read error");

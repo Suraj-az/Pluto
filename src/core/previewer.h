@@ -73,7 +73,7 @@ struct FileInfo {
     FILETIME created{}, modified{};
     DWORD attrs = 0;
     // Filled once by the selection worker, before either registry is queried.
-    enum class Content { Unknown, Text, Transport, Tracker, Sound } content = Content::Unknown;
+    enum class Content { Unknown, Text, Transport, Tracker, Sound, Motion } content = Content::Unknown;
 };
 
 class Previewer;

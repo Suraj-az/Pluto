@@ -134,6 +134,7 @@ public:
         m.Separator();
         m.Add(kText, L"Show as text");
         if (file_.ext == L"ipynb") m.Add(kCells, L"Show as notebook");
+        if (file_.content == FileInfo::Content::Motion) m.Add(kCells, L"Show as animation");
         AddFontMenu(m);
     }
     void OnMenu(UINT id) override {

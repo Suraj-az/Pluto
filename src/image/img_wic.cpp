@@ -7,6 +7,7 @@
 // IWICBitmap to the UI thread, which turns it into an ID2D1Bitmap lazily in Render. Zooming past
 // the decoded resolution triggers a second, larger decode on a worker.
 #include "image/img_ase.h"
+#include "image/img_lottie.h"
 #include "image/img_common.h"
 #include "image/img_compare.h"
 #include "image/img_psd.h"
@@ -1429,6 +1430,10 @@ void RegisterImagePreviewers() {
                   L"patterns by resvg, with this PC's fonts. Nothing is loaded from the internet or from other files, scripts and animations don't "
                   L"run, and labels written as HTML inside a drawing (foreignObject) are left out, which the title bar says. Right-click to copy the "
                   L"drawing as an image or copy its SVG source."});
+    AddPreviewer({L"image.lottie", kPrioSpecific, &img::MatchLottie, &img::CreateLottiePreviewer, L"Images", L"lottie tgs",
+                  L"Vector animations made with After Effects and similar programs: Lottie (.lottie, and .json files that hold one) and Telegram's animated stickers. "
+                  L"They play sharp at every zoom level; pause and step through the frames. Expressions, effects, layer styles, blend modes and 3D aren't followed and the info panel names what a file uses of them. "
+                  L"Nothing outside the file is loaded and no script runs."});
     AddPreviewer({L"image.metafile", kPrioSpecific, &img::MatchMetafile, &img::CreateSvgPreviewer, L"Images", L"emf wmf",
                   L"Windows metafiles (EMF, EMF+ and WMF), the drawings Office, Visio and old clip art use. Windows plays them back, on white paper and sharp at every zoom level, with this PC's fonts."});
 }

@@ -45,13 +45,29 @@ bool CategoryOn(const wchar_t* category) {
 // File length alone also matches perfectly ordinary source files. Read at most
 // one small block of the selected file, never adjacent files or cloud placeholders.
 void ProbeAmbiguousType(FileInfo& f) {
-    if (f.isDir || !ExtIn(f.ext, {L"ts", L"mts", L"tsv", L"mod", L"iff"}) || !f.attrs || OnlineOnly(f)) return;
+    if (f.isDir || !ExtIn(f.ext, {L"ts", L"mts", L"tsv", L"mod", L"iff", L"json"}) || !f.attrs || OnlineOnly(f)) return;
     HANDLE h = CreateFileW(f.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_NO_RECALL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
     BYTE b[4096];
     DWORD n = 0;
     bool ok = GetFileType(h) == FILE_TYPE_DISK && ReadFile(h, b, sizeof b, &n, nullptr);
+    // A JSON file that is a vector animation (Lottie) names its layers, length and speed near its start or its end.
+    if (f.ext == L"json") {
+        std::string s(reinterpret_cast<const char*>(b), ok ? n : 0);
+        LARGE_INTEGER end{};
+        if (ok && n == sizeof b && f.size <= (48u << 20)) {
+            end.QuadPart = std::max<LONGLONG>(sizeof b, LONGLONG(f.size) - LONGLONG(sizeof b));
+            if (SetFilePointerEx(h, end, nullptr, FILE_BEGIN) && ReadFile(h, b, sizeof b, &n, nullptr)) s.append(reinterpret_cast<const char*>(b), n);
+        }
+        CloseHandle(h);
+        const size_t first = s.find_first_not_of(" \t\r\n\xEF\xBB\xBF");
+        // Some programs write these between two long lists, so one of each kind is enough; opening it decides.
+        const auto any = [&](std::initializer_list<const char*> names) { return std::any_of(names.begin(), names.end(), [&](const char* k) { return s.find(k) != std::string::npos; }); };
+        if (first != std::string::npos && s[first] == '{' && any({"\"layers\"", "\"assets\""}) && any({"\"op\"", "\"ip\""}) && any({"\"fr\"", "\"ddd\"", "\"ks\""}))
+            f.content = FileInfo::Content::Motion;
+        return;
+    }
     CloseHandle(h);
     if (!ok) return;
     // Check text first. Source lines padded to a packet stride can also start
