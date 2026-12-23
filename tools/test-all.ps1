@@ -69,6 +69,7 @@ $suites = @(
     @('image-view',          'py', @('tools\test-image-view.py', $bin, $TestData, "$out\image-view")),
     @('settings-inventory',  'py', @('src\core\tools\test_prefs.py')),
     @('changelog',           'py', @('tools\test-changelog.py')),
+    @('update',              'py', @('tools\test-update.py')),
     @('confetti',            'ps', @('src\setup\tools\test-confetti.ps1', '-Pictures', "$out\confetti")),
     @('setup-move',          'ps', @('src\setup\tools\test-move.ps1', '-Python', $Python)),
     @('setup-window',        'ps', @('src\setup\tools\test-setup-window.ps1', '-Out', "$out\setup-window")),

@@ -12,12 +12,13 @@
 // tools/sign-update.ps1; the public key is compiled in (update_key.h). So a changed release, a wrong file or a page that
 // pretends to be GitHub can't get anything installed. Lookup() reads only that text file - one request, nothing about the
 // PC in it. Download() gets the setup into %TEMP%\Pluto\update, checks size and SHA-256 and keeps the file locked until
-// Start() has run it with /S. The setup closes Pluto, replaces it and starts it again; it refuses older versions.
+// Start() has run it with /S. Both try several times and in several ways, and a download goes on where it broke off. The setup closes Pluto, replaces it and starts it again; it refuses older versions.
 //
 // Nothing here runs by itself: tray/tray_update.cpp decides when. Worker threads only.
 //
 // Tests: build.ps1 -UpdateTest compiles PLUTO_UPDATE_TEST in. Only such a build reads PLUTO_UPDATE_BASE (the releases
-// address, also http://127.0.0.1) and PLUTO_UPDATE_KEY (a test key) from the environment.
+// address, also http://127.0.0.1), PLUTO_UPDATE_API (the same for the API) and PLUTO_UPDATE_KEY (a test key) from the
+// environment. tools/test-update.py runs the real code against a pretend GitHub that stalls, breaks off and lies.
 #pragma once
 #include "core/fetch.h"
 #include <string>
@@ -48,6 +49,9 @@ public:
     Package& operator=(const Package&) = delete;
     bool Download(const Release& r, const std::function<void(uint64_t done)>& progress, const fetch::Cancelled& cancelled, std::wstring& err);
     HANDLE Start(std::wstring& err);       // runs it with /S; the process, or nullptr
+#ifdef PLUTO_UPDATE_TEST
+    bool CopyForTest(const wchar_t* to) const { return ready_ && CopyFileW(path_.c_str(), to, FALSE); }
+#endif
 private:
     void Drop();
     std::wstring dir_, path_;

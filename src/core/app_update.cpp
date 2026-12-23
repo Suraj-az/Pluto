@@ -7,6 +7,7 @@
 #include <array>
 #include <cstring>
 #include <vector>
+#include <winhttp.h>
 
 namespace glimpse::appupdate {
 namespace {
@@ -26,6 +27,12 @@ std::wstring Releases() {
     if (auto base = Env(L"PLUTO_UPDATE_BASE"); !base.empty()) return base;
 #endif
     return links::kReleases;
+}
+std::wstring Api() {
+#ifdef PLUTO_UPDATE_TEST
+    if (auto base = Env(L"PLUTO_UPDATE_API"); !base.empty()) return base;
+#endif
+    return links::kReleasesApi;
 }
 std::string Key() {
 #ifdef PLUTO_UPDATE_TEST
@@ -85,6 +92,81 @@ bool PlainFolder(const std::wstring& dir) {   // made if missing; never a link t
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
+// A server doesn't always answer, so every request has several tries: the normal way,
+// again without looking for a proxy, then through GitHub's API (another address), and the normal way once more. What comes
+// back is checked against the signature, so the way it came doesn't matter.
+enum class Way { Normal, Direct, Api, Patient };
+constexpr Way kWays[] = {Way::Normal, Way::Direct, Way::Api, Way::Patient};
+constexpr int kTries = int(_countof(kWays));
+
+struct Trouble {
+    DWORD status = 0, error = 0;
+    bool limited = false;
+    void Note(const fetch::Reply& r) {
+        if (r.status && r.status != 200 && r.status != 206) status = r.status;
+        if (r.error) error = r.error;
+        limited |= r.status == 403 || r.status == 429;
+    }
+};
+
+bool Pause(int ms, const fetch::Cancelled& cancelled) {     // false = cancelled
+    for (; ms > 0; ms -= 100) {
+        if (cancelled && cancelled()) return false;
+        Sleep(100);
+    }
+    return !(cancelled && cancelled());
+}
+
+// The address of a file in a release according to the API ("latest" or "tags/v1.2.0"). Its answer is JSON; every asset is
+// {"url":"<api>/assets/123",…,"name":"<file>",…}.
+bool ApiAddress(const std::wstring& release, const std::wstring& file, std::wstring& url, const fetch::Cancelled& cancelled, Trouble& t, std::wstring& err) {
+    std::string text;
+    fetch::Reply reply;
+    fetch::Request q{Api() + L"/" + release, L"application/vnd.github+json"};
+    const bool ok = fetch::Get(q, reply, [&](const char* d, size_t n) {
+        if (text.size() + n > (2u << 20)) return false;
+        text.append(d, n);
+        return true;
+    }, cancelled, err);
+    t.Note(reply);
+    if (!ok) return false;
+    const std::wstring base = Api() + L"/assets/";
+    const std::string prefix = WideToUtf8(base), name = "\"" + WideToUtf8(file) + "\"";
+    for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at + 1)) {
+        const size_t digits = at + prefix.size(), end = text.find_first_not_of("0123456789", digits), next = text.find(prefix, digits);
+        const size_t key = text.find("\"name\"", digits), value = key == std::string::npos ? key : text.find('"', key + 6);
+        if (end == std::string::npos || end == digits || value == std::string::npos || value > next || text.compare(value, name.size(), name)) continue;
+        url = base + std::wstring(text.begin() + digits, text.begin() + end);
+        return true;
+    }
+    err = L"the API lists no " + file;
+    return false;
+}
+
+bool Fetch(Way way, const std::wstring& normal, const std::wstring& release, const std::wstring& file, uint64_t from, fetch::Reply& reply,
+           const fetch::Sink& sink, const fetch::Cancelled& cancelled, Trouble& t, std::wstring& err) {
+    fetch::Request q{normal, nullptr, from, way == Way::Direct, way == Way::Patient ? 75 : 10};
+    reply = {};
+    if (way == Way::Api) {
+        q.accept = L"application/octet-stream";
+        if (!ApiAddress(release, file, q.url, cancelled, t, err)) return false;
+    }
+    const bool ok = fetch::Get(q, reply, sink, cancelled, err);
+    if (!ok) t.Note(reply);
+    return ok;
+}
+
+// What to tell the user. The internet is only to blame when Windows says there is none.
+std::wstring Explain(const Trouble& t, bool download) {
+    if (t.limited) return L"GitHub is limiting requests from your network. Try again in an hour.";
+    if (t.status) return Format(L"GitHub had a problem (error %lu). Try again in a few minutes.", t.status);
+    if (t.error == ERROR_WINHTTP_SECURE_FAILURE || t.error == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED)
+        return L"Windows couldn’t make a secure connection to GitHub. Check this PC’s date and time, and any proxy or antivirus that filters the web.";
+    if (!fetch::Online()) return L"This PC is offline. Connect to the internet and try again.";
+    return download ? L"GitHub stopped answering, so the download didn’t finish. Your connection may be fine. Try again in a few minutes."
+                    : L"GitHub didn’t answer after several tries. Your connection may be fine. Try again in a few minutes.";
+}
+
 } // namespace
 
 bool Available() { return Key().size() == 128; }
@@ -123,25 +205,30 @@ bool Read(const std::string& text, const std::string& key, Release& out) {
 }
 
 bool Lookup(Release& out, const fetch::Cancelled& cancelled, std::wstring& err) {
-    std::string text;
-    DWORD status = 0;
-    const bool got = fetch::Get(Releases() + L"/latest/download/pluto-update.txt", nullptr, [&](const char* d, size_t n) {
-        if (text.size() + n > kMaxText) return false;
-        text.append(d, n);
-        return true;
-    }, nullptr, cancelled, err, &status);
-    if (!got) {
-        LogError(L"update: lookup failed: %s", err.c_str());
-        err = status == 404 ? L"There is no published release yet." : status ? L"GitHub didn’t answer as expected. Try again later."
-                            : L"Couldn’t reach GitHub. Check your internet connection and try again.";
-        return false;
+    Trouble trouble;
+    bool forged = false, missing = false;
+    for (int i = 0; i < kTries; ++i) {
+        if (i && !Pause(i * 500, cancelled)) { err.clear(); return false; }
+        std::string text;
+        fetch::Reply reply;
+        const bool got = Fetch(kWays[i], Releases() + L"/latest/download/pluto-update.txt", L"latest", L"pluto-update.txt", 0, reply,
+                               [&](const char* d, size_t n) {
+            if (text.size() + n > kMaxText) return false;
+            text.append(d, n);
+            return true;
+        }, cancelled, trouble, err);
+        if (got && Read(text, Key(), out)) {
+            if (i) Log(L"update: GitHub answered at try %d", i + 1);
+            return true;
+        }
+        if (cancelled && cancelled()) { err.clear(); return false; }
+        forged |= got;
+        missing |= reply.status == 404;
+        LogError(L"update: lookup, try %d: %s", i + 1, got ? L"the release description doesn't carry a valid signature" : err.c_str());
     }
-    if (!Read(text, Key(), out)) {
-        LogError(L"update: the release description doesn't carry a valid signature");
-        err = L"GitHub’s answer isn’t signed by Pluto, so it was ignored. Try again later.";
-        return false;
-    }
-    return true;
+    err = forged ? L"GitHub’s answer isn’t signed by Pluto, so it was ignored. Try again later."
+        : missing ? L"There is no published release yet." : Explain(trouble, false);
+    return false;
 }
 
 Package::~Package() { Drop(); }
@@ -170,24 +257,42 @@ bool Package::Download(const Release& r, const std::function<void(uint64_t)>& pr
     HANDLE f = CreateFileW(path_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { err = L"Couldn’t save the download."; Drop(); return false; }
 
+    // A download that breaks off goes on where it stopped. It ends after kTries failures in a row that brought nothing new.
     uint64_t done = 0;
-    DWORD diskError = 0, status = 0;
-    const bool got = fetch::Get(Releases() + L"/download/v" + r.version + L"/" + r.File(), nullptr, [&](const char* d, size_t n) {
-        DWORD w = 0;
-        if (done + n > r.size) return false;
-        if (!WriteFile(f, d, DWORD(n), &w, nullptr) || w != n) { diskError = GetLastError(); return false; }
-        done += n;
-        if (progress) progress(done);
-        return true;
-    }, nullptr, cancelled, err, &status);
+    DWORD diskError = 0;
+    Trouble trouble;
+    bool tooBig = false;
+    for (int failures = 0; done < r.size && failures < kTries && !diskError && !tooBig;) {
+        const uint64_t from = done;
+        bool first = true;
+        fetch::Reply reply;
+        const bool got = Fetch(kWays[failures], Releases() + L"/download/v" + r.version + L"/" + r.File(), L"tags/v" + r.version, r.File(), from, reply,
+                               [&](const char* d, size_t n) {
+            if (first && from && !reply.resumed) {              // it starts over
+                done = 0;
+                if (!SetFilePointerEx(f, {}, nullptr, FILE_BEGIN) || !SetEndOfFile(f)) { diskError = GetLastError(); return false; }
+            }
+            first = false;
+            DWORD w = 0;
+            if (done + n > r.size) { tooBig = true; return false; }
+            if (!WriteFile(f, d, DWORD(n), &w, nullptr) || w != n) { diskError = GetLastError(); return false; }
+            done += n;
+            if (progress) progress(done);
+            return true;
+        }, cancelled, trouble, err);
+        if (done == r.size) break;
+        if (cancelled && cancelled()) break;
+        LogError(L"update: download at %llu of %llu bytes, try %d: %s, HTTP %lu, disk error %lu", (unsigned long long)done, (unsigned long long)r.size,
+                 failures + 1, got ? L"it ended early" : err.c_str(), reply.status, diskError);
+        failures = done > from + (1u << 20) ? 0 : failures + 1;
+        if (!Pause(std::max(failures, 1) * 700, cancelled)) break;
+    }
     const bool written = FlushFileBuffers(f);
+    if (!written && !diskError) diskError = GetLastError();
     CloseHandle(f);
-    if (!got || !written || done != r.size) {
-        const bool stopped = cancelled && cancelled();
-        if (!stopped) LogError(L"update: download failed: %s, HTTP %lu, %llu of %llu bytes, disk error %lu", err.c_str(), status,
-                               (unsigned long long)done, (unsigned long long)r.size, diskError);
-        err = stopped ? L"" : diskError || (got && !written) ? L"Couldn’t save the download. Check the free space on your drive."
-                      : L"The download didn’t finish. Check your internet connection and try again.";
+    if (done != r.size || diskError) {
+        err = cancelled && cancelled() ? L"" : diskError ? L"Couldn’t save the download. Check the free space on your drive."
+            : tooBig ? L"The downloaded file isn’t the one Pluto expected, so it was deleted. Try again later." : Explain(trouble, true);
         Drop();
         return false;
     }
