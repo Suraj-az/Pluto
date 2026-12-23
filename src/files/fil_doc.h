@@ -163,6 +163,9 @@ bool ReadRtf(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
 void ParseRtf(const std::string& rtf, Doc& d, const Stop& stop);
 bool ReadEml(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
 bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
+bool ReadIcs(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
+bool AddCalendar(const std::string& text, Doc& d, const Stop& stop, bool inMail);   // false: there is no calendar in it
+void AddMeeting(Table& t, uint64_t start, uint64_t end, bool allDay, const std::wstring& zone);
 bool ReadContacts(const std::wstring& path, const std::wstring& ext, Doc& d, std::wstring& err, const Stop& stop);
 
 // The whole file, up to cap bytes.

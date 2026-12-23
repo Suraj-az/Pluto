@@ -135,6 +135,7 @@ const std::vector<Category>& Table() {
           {L"Shaders", L"hlsl hlsli fx fxh glsl vert frag comp geom wgsl shader cg"},
           {L"Data & config", L"json jsonc json5 jsonl ndjson geojson xml xaml xsd xsl xslt yaml yml toml ini cfg conf config cnf env properties plist reg inf manifest lock resx"},
           {L"Notebooks", L"ipynb"},
+          {L"Calendars", L"ics vcs ical"},
           {L"Query & schema", L"sql psql pgsql graphql gql proto"},
           {L"Build & project", L"cmake mk mak makefile dockerfile csproj vcxproj vbproj fsproj sln props targets filters nuspec natvis user ruleset code-workspace storyboard xib wxs fcpxml service desktop"},
           {L"Dotfiles", L"gitignore gitattributes gitmodules gitconfig editorconfig dockerignore npmignore npmrc prettierrc eslintrc babelrc clang-format clang-tidy bashrc zshrc profile bash_profile"},
@@ -145,6 +146,7 @@ const std::vector<Category>& Table() {
          {{0xE721, L"Find", L"Open Find, enter a phrase and use the arrows to step through matches."},
           {0xE8A4, L"Long and growing logs", L"A long log opens at its end, and new lines appear as they are written. Scroll up and the view stays put; press End to follow again. For other parts of a long file, right-click and choose Part of the file."},
           {0xE8A9, L"JSON as a tree", L"Right-click JSON text and choose Show as tree. Select a value to see its path and copy it. Copy JSON path also works in the text."},
+          {0xE787, L"Invitations and calendars", L"See when an event is, in its own time zone and in yours, where, and who is invited. Nothing is added or answered."},
           {0xE82D, L"Notebooks", L"Jupyter notebooks show their notes, code and saved results. Click below a long result to see all of it. Nothing runs."},
           {0xE8A5, L"Files without an extension", L"Makefile, Dockerfile, LICENSE, README, CHANGELOG, Gemfile, .gitignore, .env and similar "
                                                  L"names open as text too. Unknown files that look like text are detected automatically."},

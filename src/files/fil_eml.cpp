@@ -171,6 +171,7 @@ struct Mail {
     std::vector<std::pair<std::wstring, uint64_t>> files;       // ~0 = no size to tell
     size_t fileCount = 0, pictures = 0, parts = 0;
     bool encrypted = false, isSigned = false, cut = false;
+    std::string calendar;                                       // an invitation, as UTF-8
 };
 
 // Lines that were only wrapped for sending (format=flowed) become one again; the quote marks stay at its beginning.
@@ -250,6 +251,17 @@ void Walk(std::string_view s, Mail& m, int depth, bool inDigest, const Stop& sto
     if (name.empty()) name = type.Name("name");
     const bool text = kind == "text/plain" || kind == "text/html";
     if (kind == "application/pkcs7-mime" || kind == "application/x-pkcs7-mime") { const auto t = Lower(type.Get("smime-type")); (t == "signed-data" ? m.isSigned : m.encrypted) = true; }
+    if ((kind == "text/calendar" || kind == "application/ics" || (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".ics") == 0)) && body.size() < (8u << 20) && (m.calendar.empty() || kind == "text/calendar")) {
+        std::string raw;
+        if (how == "base64") FromBase64(body, &raw); else if (how == "quoted-printable") raw = FromQuoted(body); else raw.assign(body);
+        const UINT cp = CodePage(type.Mark("charset"));
+        if (cp && cp != 65001 && cp != 20127 && !IsUtf8(raw)) raw = WideToUtf8(Decode(raw.data(), raw.size(), cp));
+        if (raw.find("BEGIN:VCALENDAR") != raw.npos) {
+            const bool shown = name.empty();
+            m.calendar = std::move(raw);
+            if (shown) return;                                  // the same invitation as the text, for programs
+        }
+    }
     if (!text || place.value == "attachment" || (!name.empty() && depth)) {
         if (kind == "application/pkcs7-signature" || kind == "application/x-pkcs7-signature" || kind == "application/pgp-signature" || kind == "application/pgp-encrypted") return;
         if (kind.rfind("image/", 0) == 0 && place.value != "attachment" && !h.Get("content-id").empty()) { ++m.pictures; return; }     // part of the text
@@ -354,11 +366,13 @@ bool ReadEml(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
     row(L"Sent", when.empty() ? Header(h.Get("date")) : when);
     if (!t.rows.empty()) d.AddTable(std::move(t));
 
+    const bool invited = !m.calendar.empty() && AddCalendar(m.calendar, d, stop, true);
+
     std::wstring body = m.plain;
     Trim(body);
     if (body.empty()) { body = HtmlText(m.html); Trim(body); }
     if (!body.empty()) AddLines(d, body);
-    else d.AddW(Block::Para, m.encrypted ? L"This message is encrypted. An e-mail program with its key can open it." : m.fileCount ? L"This message has no text." : L"This message is empty.");
+    else if (!invited) d.AddW(Block::Para, m.encrypted ? L"This message is encrypted. An e-mail program with its key can open it." : m.fileCount ? L"This message has no text." : L"This message is empty.");
 
     if (!m.files.empty()) {
         Table files;

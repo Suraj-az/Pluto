@@ -193,9 +193,21 @@ void RegisterOfficePreviewer() {
     m.category = L"Office";
     m.exts = L"msg eml rtf vcf contact";
     m.about = L"E-mail files, Outlook messages, rich text and contact cards without Office. A message shows who wrote it to whom and when, its text and the "
-              L"names and sizes of its attachments. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
+              L"names and sizes of its attachments; an invitation shows when and where the meeting is. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
               L"text and tables, contact cards every name, number and address in the file.";
     AddPreviewer(m);
+    PreviewerDesc c{L"files.calendar", kPrioDocument + 1, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"ics", L"vcs", L"ical"}); }, [](IHost& h) {
+        return fil::page::CreateView(h, [](const std::wstring& path, const std::wstring&, fil::page::Page& o, std::wstring& err, const Stop& stop) {
+            Doc d;
+            if (!ReadIcs(path, d, err, stop)) return false;
+            o = fil::page::FromPlain(std::move(d));
+            return true;
+        }, 900, 760); }};
+    c.category = L"Text & code";
+    c.exts = L"ics vcs ical";
+    c.about = L"Invitations and calendars: when an event is, in its own time zone and in yours, where, who is invited and how it repeats. A whole "
+              L"calendar is a list by date. Nothing is added to a calendar and no answer is sent.";
+    AddPreviewer(c);
     PreviewerDesc x{L"files.sheet", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb", L"xls", L"xlt", L"ods", L"ots"}); },
                     [](IHost& h) { return fil::sheet::CreateView(h, [](const std::wstring& p, size_t i, fil::sheet::Book& b, std::wstring& e, const Stop& s) {   // by what is inside: programs save one under the name of another
                             const auto dot = p.rfind(L'.');

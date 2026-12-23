@@ -183,6 +183,23 @@ public:
         return false;
     }
 
+    // The number a named property has in this message (PSETID_Appointment). 0: it isn't there.
+    unsigned Named(unsigned long id) const {
+        ComPtr<IStorage> names;
+        if (FAILED(s_->OpenStorage(L"__nameid_version1.0", nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, nullptr, 0, &names))) return 0;
+        const Store n(names.Get());
+        std::string guids, list;
+        static const uint8_t set[16] = {0x02, 0x20, 0x06, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46};
+        if (!n.Raw(0x0002, 0x0102, guids, 1u << 20) || !n.Raw(0x0003, 0x0102, list, 4u << 20)) return 0;
+        for (size_t i = 0; i + 8 <= list.size(); i += 8) {
+            const auto* e = reinterpret_cast<const uint8_t*>(list.data()) + i;
+            const unsigned g = e[4] | e[5] << 8;
+            if ((e[0] | e[1] << 8 | e[2] << 16 | unsigned(e[3]) << 24) != id || (g & 1) || (g >> 1) < 3 || ((g >> 1) - 3 + 1) * 16 > guids.size()) continue;
+            if (!memcmp(guids.data() + ((g >> 1) - 3) * 16, set, 16)) return 0x8000u + unsigned(e[6] | e[7] << 8);
+        }
+        return 0;
+    }
+
 private:
     IStorage* s_;
 };
@@ -216,6 +233,19 @@ bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
     std::wstring when;
     if (m.Fixed(32, 0x0039, v) || m.Fixed(32, 0x0E06, v)) when = WhenText(v);
     row(L"Sent", when);
+    const bool meeting = cls.rfind(L"IPM.Appointment", 0) == 0 || cls.rfind(L"IPM.Schedule", 0) == 0;
+    if (meeting) {
+        auto number = [&](unsigned long id) { uint64_t x = 0; const unsigned n = m.Named(id); return n && m.Fixed(32, n, x) ? x : 0; };
+        auto words = [&](unsigned long id) { const unsigned n = m.Named(id); return n ? m.Text(n, cp) : std::wstring(); };
+        uint64_t a = number(0x820D), b = number(0x820E);
+        if (!a) m.Fixed(32, 0x0060, a);
+        if (!b) m.Fixed(32, 0x0061, b);
+        if (cls.find(L".Canceled") != cls.npos) row(L"Status", L"Cancelled");
+        AddMeeting(t, a, b, (number(0x8215) & 0xFF) != 0, words(0x8234));
+        row(L"Repeats", words(0x8232));
+        row(L"Where", words(0x8208));
+        t.cols = std::max<size_t>(t.cols, t.rows.empty() ? 0 : 2);
+    }
     if (!t.rows.empty()) d.AddTable(std::move(t));
 
     // ---- the text: as written, else from its HTML, else from its rich text
@@ -264,7 +294,6 @@ bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
         d.AddW(Block::Label, count == 1 ? L"1 ATTACHMENT" : Format(L"%zu ATTACHMENTS", count));
         d.AddTable(std::move(files));
     }
-    const bool meeting = cls.rfind(L"IPM.Appointment", 0) == 0 || cls.rfind(L"IPM.Schedule", 0) == 0;
     d.status = cls.rfind(L"IPM.Contact", 0) == 0 ? L"Outlook contact" : meeting ? L"Outlook appointment" : cls.rfind(L"IPM.Task", 0) == 0 ? L"Outlook task" : L"Outlook message";
     if (!when.empty()) d.status += L"  ·  " + when;
     InfoSection info{L"Message", {}};
