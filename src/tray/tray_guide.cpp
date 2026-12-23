@@ -107,7 +107,8 @@ const std::vector<Category>& Table() {
           {L"Documents & maps", L"pages numbers key xmind"}},
          {},
          {{0xE946, L"The saved picture", L"These programs store a picture of the work inside the file. Pluto shows that one, at the size it was saved, and says so in the title bar. "
-                                         L"A file saved without a picture shows its details."}}},
+                                         L"A file saved without a picture shows its details."},
+          {0xE81E, L"Layers", L"Krita and OpenRaster files list their layers in the info panel. Right-click > Show layer shows one of them alone, without its masks and effects."}}},
         {L"PDF", 0xE7C3, L"PDF documents and Illustrator files",
          L"Arrange pages, fill a form and verify a copy.",
          {{L"Documents", L"pdf"}, {L"Adobe Illustrator", L"ai"}}, {},

@@ -52,7 +52,7 @@ inline uint32_t Le32(const uint8_t* p) { return uint32_t(p[3]) << 24 | uint32_t(
 inline uint32_t Le16(const uint8_t* p) { return uint32_t(p[1]) << 8 | p[0]; }
 
 // Through Windows' codecs, at most px on the long side (never enlarged). w0 / h0: the picture's own size.
-bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out, UINT* w0 = nullptr, UINT* h0 = nullptr);
+bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out, UINT* w0 = nullptr, UINT* h0 = nullptr, size_t cap = kMaxPicture);
 bool DrawMetafile(const std::string& data, bool emf, int px, thumbs::Pixels& out);
 
 // fil_saved.cpp: the picture a design file keeps of itself.

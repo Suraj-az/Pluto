@@ -273,8 +273,8 @@ bool Chunked(const File& f, bool big, Bytes& pic) {
 
 } // namespace
 
-bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out, UINT* w0, UINT* h0) {
-    if (n < 32 || n > kMaxPicture) return false;
+bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out, UINT* w0, UINT* h0, size_t cap) {
+    if (n < 32 || n > cap) return false;
     ComPtr<IStream> st;
     st.Attach(SHCreateMemStream(data, UINT(n)));
     ComPtr<IWICBitmapDecoder> dec;

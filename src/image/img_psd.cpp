@@ -292,6 +292,7 @@ bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err) {
 }
 
 bool PsdLayerDrawable(const PsdDoc& doc, int layer) {
+    if (doc.package) return layer >= 0 && layer < int(doc.layers.size()) && doc.layers[size_t(layer)].drawable;
     if (layer < 0 || layer >= int(doc.layers.size()) || !doc.Supported()) return false;
     const auto& L = doc.layers[size_t(layer)];
     if (L.Width() <= 0 || L.Height() <= 0 || L.kind == PsdLayer::Group || L.kind == PsdLayer::GroupEnd) return false;

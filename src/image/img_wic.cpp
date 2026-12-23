@@ -12,6 +12,7 @@
 #include "img_exr.h"
 #include "img_raw.h"
 #ifdef GLIMPSE_WITH_FILES
+#include "files/fil_layers.h"
 #include "files/fil_picture.h"
 #endif
 #include "core/quick_actions.h"
@@ -518,6 +519,7 @@ private:
         IWICImagingFactory* f = host.WIC();
         const std::wstring& ext = file_.ext;
 #ifdef GLIMPSE_WITH_FILES
+        if ((ext == L"kra" || ext == L"ora") && DecodeLayered(r)) return;
         if (fil::IsSaved(ext) || fil::IsSavedOffice(ext)) {
             thumbs::Pixels p;
             if (fil::SavedPicture(f, file_.path, ext, 4096, [this] { return Cancelled(); }, p)) r.bmp = thumbs::ToBitmap(f, p);
@@ -680,6 +682,39 @@ private:
         return true;
     }
 
+    // The same for Krita and OpenRaster files with a merged picture in full size. false = the saved preview is all there is to see.
+    bool DecodeLayered(Result& r) {
+#ifdef GLIMPSE_WITH_FILES
+        const double t0 = NowMs();
+        const auto stop = [this] { return Cancelled(); };
+        auto doc = std::make_shared<PsdDoc>();
+        if (!fil::ReadLayers(file_.path, file_.ext, *doc, stop)) return false;
+        auto self = Self();
+        host.Post([self, doc] { if (!self->Cancelled()) { self->psd_ = doc; self->host.InfoChanged(); } });
+        if (!doc->imageData && !doc->plain) return false;
+        const UINT w = UINT(doc->width), h = UINT(doc->height);
+        UINT tw, th;
+        FitInto(w, h, boxW_, boxH_, tw, th);
+        r.hr = fil::DrawLayer(host.WIC(), file_.path, *doc, -1, tw, th, stop, r.bmp);
+        Log(L"image.layers %s: %ux%u, %zu layers -> %ux%u: 0x%08X in %.1f ms", file_.name.c_str(), w, h, doc->layers.size(), tw, th, r.hr, NowMs() - t0);
+        if (r.hr == E_ABORT) return true;
+        if (FAILED(r.hr)) { r.bmp.Reset(); return false; }
+        PostInfo(w, h, true, Format(L" · %zu layer%s", PsdLayerCount(*doc), PsdLayerCount(*doc) == 1 ? L"" : L"s"));
+        r.seeThrough = AnyTransparent(r.bmp.Get());
+        psdForWorkers_ = doc;
+        psdOwn_ = true;
+        return true;
+#else
+        return false;
+#endif
+    }
+    static HRESULT DrawPsd(IWICImagingFactory* f, const std::wstring& path, const PsdDoc& doc, int layer, UINT w, UINT h, const std::function<bool()>& stop, ComPtr<IWICBitmap>& out) {
+#ifdef GLIMPSE_WITH_FILES
+        if (doc.package) return fil::DrawLayer(f, path, doc, layer, w, h, stop, out);
+#endif
+        return DecodePsd(f, path, doc, layer, w, h, stop, out);
+    }
+
     static size_t PsdLayerCount(const PsdDoc& d) {
         size_t n = 0;
         for (auto& L : d.layers) n += L.kind != PsdLayer::GroupEnd;
@@ -694,6 +729,10 @@ private:
         case PsdLayer::Fill: return L"Fill";
         case PsdLayer::Smart: return L"Smart object";
         case PsdLayer::Empty: return L"Empty";
+        case PsdLayer::Vector: return L"Vector";
+        case PsdLayer::Clone: return L"Clone";
+        case PsdLayer::Linked: return L"Linked file";
+        case PsdLayer::Mask: return L"Mask";
         default: return L"Pixels";
         }
     }
@@ -702,7 +741,8 @@ private:
     InfoSection PsdLayersSection() const {
         InfoSection s{L"Layers", {}};
         const auto& d = *psd_;
-        s.rows.push_back({L"Document", Format(L"%s, %d-bit, %d channel%s%s", d.ModeName().c_str(), d.depth, d.channels,
+        if (d.package) s.rows.push_back({L"Document", d.about});
+        else s.rows.push_back({L"Document", Format(L"%s, %d-bit, %d channel%s%s", d.ModeName().c_str(), d.depth, d.channels,
                                               d.channels == 1 ? L"" : L"s", d.psb ? L", large document (PSB)" : L"")});
         size_t shown = 0, total = PsdLayerCount(d);
         for (size_t i = d.layers.size(); i-- > 0;) {
@@ -713,7 +753,7 @@ private:
             std::wstring v = PsdKindName(L.kind);
             if (L.kind != PsdLayer::Group && L.kind != PsdLayer::Adjustment && L.Width() > 0)
                 v += Format(L" · %d × %d", L.Width(), L.Height());
-            std::wstring blend = PsdBlendName(L.blend);
+            std::wstring blend = d.package ? L.kind == PsdLayer::Mask ? L"Normal" : L.blendText : PsdBlendName(L.blend);
             if (blend != L"Normal" && blend != L"Pass through") v += L" · " + blend;
             if (L.opacity != 255) v += Format(L" · %d%%", (L.opacity * 100 + 127) / 255);
             if (L.clipped) v += L" · clipped";
@@ -755,7 +795,7 @@ private:
         FitInto(UINT(doc->width), UINT(doc->height), boxW_, boxH_, tw, th);
         std::wstring path = file_.path;
         Async([self, doc, bmp, hr, layer, tw, th, path] {
-                  *hr = DecodePsd(self->host.WIC(), path, *doc, layer, tw, th, [self] { return self->Cancelled(); }, *bmp);
+                  *hr = DrawPsd(self->host.WIC(), path, *doc, layer, tw, th, [self] { return self->Cancelled(); }, *bmp);
               },
               [self, bmp, hr, layer] {
                   self->layerPending_ = false;
@@ -875,7 +915,7 @@ private:
         IWICImagingFactory* f = host.WIC();
         if (psdOwn_ && psdForWorkers_) {
             int layer = psdLayer_;
-            HRESULT hr = DecodePsd(f, file_.path, *psdForWorkers_, layer, tw, th, [this] { return Cancelled(); }, out);
+            HRESULT hr = DrawPsd(f, file_.path, *psdForWorkers_, layer, tw, th, [this] { return Cancelled(); }, out);
             Log(L"image.psd hi-res %ux%u (layer %d): 0x%08X in %.1f ms", tw, th, layer, hr, NowMs() - t0);
             return;
         }
@@ -1213,7 +1253,7 @@ void RegisterImagePreviewers() {
                   L"kra ora sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw",
                   L"The preview picture that Krita, OpenRaster, Sketch, Adobe XD, Figma, XMind, Procreate, Apple iWork, CorelDRAW, FreeCAD, AutoCAD, "
                   L"SketchUp, 3ds Max and SolidWorks save inside their files. It is as large as the program made it, marked “saved preview”, "
-                  L"and shows how the file looked when it was last saved. Layers, artboards and geometry aren't read. A file saved without a preview shows its details."});
+                  L"and shows how the file looked when it was last saved. Krita and OpenRaster files also list their layers, and the menu shows one of them alone, without its masks and effects. Artboards and geometry aren't read. A file saved without a preview shows its details."});
     AddPreviewer({L"image.saved_office", kPrioMediaAlt, &img::MatchSavedOffice, &img::CreateStillPreviewer, L"Office",
                   L"ods odp odg vsdx vsd ppt pps doc xls",
                   L"The first page as LibreOffice, Visio, PowerPoint, Word or Excel saved it inside the document. Old Office files have one only when it was asked for while saving."});

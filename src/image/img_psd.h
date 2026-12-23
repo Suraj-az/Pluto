@@ -21,7 +21,7 @@
 namespace glimpse::img {
 
 struct PsdLayer {
-    enum Kind { Pixel, Group, GroupEnd, Text, Adjustment, Fill, Smart, Empty };
+    enum Kind { Pixel, Group, GroupEnd, Text, Adjustment, Fill, Smart, Empty, Vector, Clone, Linked, Mask };
     std::wstring name;
     int top = 0, left = 0, bottom = 0, right = 0;
     uint8_t opacity = 255;
@@ -30,6 +30,10 @@ struct PsdLayer {
     Kind kind = Pixel;
     int depth = 0;   // folder nesting, 0 = top level
     struct Chan { int16_t id = 0; uint64_t offset = 0, length = 0; };
+    // of a Krita or OpenRaster file (files/fil_layers.h)
+    std::wstring member, blendText;
+    std::string space;
+    bool drawable = false;
     std::vector<Chan> chans;   // where each channel's data starts in the file (compression field first)
     int Width() const { return right - left; }
     int Height() const { return bottom - top; }
@@ -41,6 +45,10 @@ struct PsdDoc {
     std::vector<PsdLayer> layers;   // file order: bottom first (GroupEnd markers included)
     uint64_t imageData = 0;         // offset of the merged image's compression field, 0 = none
     bool mergedAlpha = false;       // the merged image carries transparency (negative layer count)
+    bool package = false;           // Krita or OpenRaster: imageData only says whether there is a merged picture
+    bool plain = false;             // no merged picture, but its layers just lie on each other: drawn that way
+    std::wstring about;             // its program
+    std::string space;
     bool Supported() const { return (depth == 8 || depth == 16 || depth == 32) && (mode == 1 || mode == 3 || mode == 4); }
     std::wstring ModeName() const;
 };

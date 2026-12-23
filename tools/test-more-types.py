@@ -66,7 +66,7 @@ def main():
     cases.append(("names.cb7", "files.archive", ("4 files",)))
     (d / "go.mod").write_text("module example.com/x\n\ngo 1.22\n"); cases.append(("go.mod", "docs.sniff", ()))
     (d / "id.key").write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"); cases.append(("id.key", "docs.sniff", ()))
-    (d / "mail.eml").write_text("From: a@example.com\nSubject: Hi\n\nBody\n"); cases.append(("mail.eml", "docs.sniff", ()))
+    (d / "mail.eml").write_text("From: a@example.com\nSubject: Hi\n\nBody\n"); cases.append(("mail.eml", "files.message", ()))
     with zipfile.ZipFile(d / "nothing.kra", "w") as z: z.writestr("mimetype", "x")
     cases.append(("nothing.kra", "info", ()))
     with zipfile.ZipFile(d / "bomb.kra", "w", zipfile.ZIP_DEFLATED) as z: z.writestr("mergedimage.png", bytes(200 << 20))
