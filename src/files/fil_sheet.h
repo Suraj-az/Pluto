@@ -35,6 +35,13 @@ struct Cell {
 struct Range { int r0, c0, r1, c1; };           // inclusive
 inline uint64_t Key(int r, int c) { return uint64_t(uint32_t(r)) << 16 | uint16_t(c); }
 
+struct Table {                                   // a table of a worksheet, as "Insert > Table" makes it
+    std::wstring name, part;
+    std::vector<std::wstring> columns;
+    Range area{};
+    int head = 1, total = 0;                    // rows
+};
+
 struct Sheet {
     std::vector<Cell> cells;                    // by row, then column
     std::vector<uint32_t> rowStart;             // rows + 1
@@ -47,6 +54,12 @@ struct Sheet {
     bool grid = true;
     std::vector<std::wstring> heads;            // a database's column names instead of A B C
     std::unordered_map<uint64_t, std::wstring> links, notes;
+    // Only for the editor (Book::edit):
+    std::unordered_map<uint64_t, uint32_t> plain, raw;   // a cell's style without its conditional formats, and without its table's look
+    std::vector<std::pair<Range, uint32_t>> colStyles;   // empty cells take the style of their column
+    std::vector<Range> arrays, pivots;          // cells that belong together
+    std::vector<Table> tables;
+    bool locked = false;                        // protected
 
     const Cell* RowBegin(int r) const { return r >= 0 && r < rows ? cells.data() + rowStart[size_t(r)] : nullptr; }
     const Cell* RowEnd(int r) const { return r >= 0 && r < rows ? cells.data() + rowStart[size_t(r) + 1] : nullptr; }
@@ -68,6 +81,14 @@ struct Book {
     const wchar_t* chooser = L"Worksheet";
     std::wstring status, cut;                   // cut: what isn't shown, in words ("" = everything is)
     std::vector<InfoSection> info;
+    // For the editor: hidden sheets and every styled cell are kept, too.
+    bool edit = false;
+    std::vector<std::wstring> parts;            // each sheet's place in the package
+    std::vector<uint8_t> hidden;
+    struct Name { std::wstring name, text; int sheet = -1; };
+    std::vector<Name> defined;
+    size_t fileStyles = 0;                      // the styles after these are made up from conditional formats and tables
+    std::function<void(Book&, int, int)> recolor;   // conditional formats of these rows, from the cells as they are now
 
     uint32_t Add(std::wstring s) { if (s.empty()) return 0; strings.push_back(std::move(s)); return uint32_t(strings.size() - 1); }
     const std::wstring& Text(uint32_t i) const { return strings[i < strings.size() ? i : 0]; }
@@ -82,6 +103,7 @@ std::wstring BuiltinFormat(int id);             // numFmtId below 164
 bool IsDateFormat(const std::wstring& code);
 std::wstring ColName(int c);                    // 0 = A
 bool ParseRef(std::string_view s, int& row, int& col);   // "$B$12" -> 11, 1
+std::string ShiftFormula(const std::string& f, int rows, int cols);   // as copying a formula there does
 
 // Cells come in any order while reading; Finish sorts them into rows and works out the size.
 struct Builder {

@@ -281,50 +281,71 @@ bool Applies(const Book& b, const Sheet& s, const Rule& r, int row, int col, con
     return false;
 }
 
-void Conditional(Book& b, std::vector<Rule>& rules, const Styles& st, const Stop& stop) {
-    std::stable_sort(rules.begin(), rules.end(), [](const Rule& x, const Rule& y) { return x.priority < y.priority; });
+struct Coloring {
+    std::vector<Rule> rules;
+    Styles st;
     std::map<std::pair<uint32_t, std::vector<int>>, uint32_t> made;
-    Sheet& s = b.sheet;
-    std::vector<int> hits;
-    for (int r = 0; r < s.rows; ++r) {
-        if (!(r & 255) && stop()) return;
-        for (uint32_t i = s.rowStart[size_t(r)]; i < s.rowStart[size_t(r) + 1]; ++i) {
-            Cell& c = s.cells[i];
-            hits.clear();
-            for (auto& rule : rules) {
-                if (rule.dxf < 0 || size_t(rule.dxf) >= st.dxf.size()) continue;
-                if (!std::any_of(rule.where.begin(), rule.where.end(), [&](const Range& w) { return r >= w.r0 && r <= w.r1 && c.col >= w.c0 && c.col <= w.c1; })) continue;
-                if (!Applies(b, s, rule, r, c.col, c)) continue;
-                hits.push_back(rule.dxf);
-                if (rule.stopIf) break;
+
+    // The style of a cell once every rule that applies has had its say.
+    uint32_t Of(Book& b, int r, const Cell& c, std::vector<int>& hits) {
+        hits.clear();
+        for (auto& rule : rules) {
+            if (rule.dxf < 0 || size_t(rule.dxf) >= st.dxf.size()) continue;
+            if (!std::any_of(rule.where.begin(), rule.where.end(), [&](const Range& w) { return r >= w.r0 && r <= w.r1 && c.col >= w.c0 && c.col <= w.c1; })) continue;
+            if (!Applies(b, b.sheet, rule, r, c.col, c)) continue;
+            hits.push_back(rule.dxf);
+            if (rule.stopIf) break;
+        }
+        if (hits.empty()) return c.style;
+        auto [it, fresh] = made.try_emplace({c.style, hits}, 0u);
+        if (fresh) {
+            Style n = b.styles[c.style < b.styles.size() ? c.style : 0];
+            uint32_t set = 0;
+            for (int h : hits) {   // the first rule that says something about a part wins
+                const Style& d = st.dxf[size_t(h)];
+                const uint32_t has = st.dxfHas[size_t(h)] & ~set;
+                if (has & 1) n.fill = d.fill;
+                if (has & 2) n.color = d.color;
+                if (has & 4) n.bold = d.bold;
+                if (has & 8) n.italic = d.italic;
+                if (has & 16) n.underline = d.underline;
+                if (has & 32) n.strike = d.strike;
+                if (has & 64) for (int e = 0; e < 4; ++e) if (d.edgeW[e]) { n.edge[e] = d.edge[e]; n.edgeW[e] = d.edgeW[e]; }
+                set |= has;
             }
-            if (hits.empty()) continue;
-            auto [it, fresh] = made.try_emplace({c.style, hits}, 0u);
-            if (fresh) {
-                Style n = b.styles[c.style < b.styles.size() ? c.style : 0];
-                uint32_t set = 0;
-                for (int h : hits) {   // the first rule that says something about a part wins
-                    const Style& d = st.dxf[size_t(h)];
-                    const uint32_t has = st.dxfHas[size_t(h)] & ~set;
-                    if (has & 1) n.fill = d.fill;
-                    if (has & 2) n.color = d.color;
-                    if (has & 4) n.bold = d.bold;
-                    if (has & 8) n.italic = d.italic;
-                    if (has & 16) n.underline = d.underline;
-                    if (has & 32) n.strike = d.strike;
-                    if (has & 64) for (int e = 0; e < 4; ++e) if (d.edgeW[e]) { n.edge[e] = d.edge[e]; n.edgeW[e] = d.edgeW[e]; }
-                    set |= has;
-                }
-                it->second = uint32_t(b.styles.size());
-                b.styles.push_back(std::move(n));
+            it->second = uint32_t(b.styles.size());
+            b.styles.push_back(std::move(n));
+        }
+        return it->second;
+    }
+    void Rows(Book& b, int r0, int r1, const Stop& stop) {
+        Sheet& s = b.sheet;
+        std::vector<int> hits;
+        for (int r = std::max(r0, 0); r <= std::min(r1, s.rows - 1); ++r) {
+            if (!(r & 255) && stop()) return;
+            for (uint32_t i = s.rowStart[size_t(r)]; i < s.rowStart[size_t(r) + 1]; ++i) {
+                Cell& c = s.cells[i];
+                if (b.edit) if (const auto p = s.plain.find(Key(r, c.col)); p != s.plain.end()) { c.style = p->second; s.plain.erase(p); }
+                const uint32_t n = Of(b, r, c, hits);
+                if (n == c.style) continue;
+                if (b.edit) s.plain[Key(r, c.col)] = c.style;
+                c.style = n;
             }
-            c.style = it->second;
         }
     }
+};
+
+void Conditional(Book& b, std::vector<Rule>& rules, const Styles& st, const Stop& stop) {
+    std::stable_sort(rules.begin(), rules.end(), [](const Rule& x, const Rule& y) { return x.priority < y.priority; });
+    auto c = std::make_shared<Coloring>();
+    c->rules = std::move(rules);
+    c->st = st;
+    c->Rows(b, 0, b.sheet.rows - 1, stop);
+    if (b.edit) b.recolor = [c](Book& to, int r0, int r1) { c->Rows(to, r0, r1, [] { return false; }); };
 }
 
 // ---------------------------------------------------------------- tables: Excel keeps their colours only as a style's name
-void TableLook(const std::string& xml, const Theme& th, Book& b) {
+void TableLook(const std::string& xml, const std::wstring& part, const Theme& th, Book& b) {
     Xml x(xml);
     Tag t;
     std::string_view text;
@@ -332,12 +353,20 @@ void TableLook(const std::string& xml, const Theme& th, Book& b) {
     int head = 1;
     std::string style;
     bool bands = false;
+    Table keep;
     for (int k; (k = x.Next(t, text)) != 0;) {
         if (k != 1 || t.close) continue;
         const auto q = Local(t.qname);
-        if (q == "table") { area = Ranges(Attr(t.attrs, "ref")); const auto h = Attr(t.attrs, "headerRowCount"); if (!h.empty()) head = atoi(h.c_str()); }
+        if (q == "table") {
+            area = Ranges(Attr(t.attrs, "ref"));
+            const auto h = Attr(t.attrs, "headerRowCount");
+            if (!h.empty()) head = atoi(h.c_str());
+            keep.name = Wide(Attr(t.attrs, "displayName"));
+            keep.total = atoi(Attr(t.attrs, "totalsRowCount").c_str());
+        } else if (q == "tableColumn") keep.columns.push_back(Escapes(Wide(Attr(t.attrs, "name"))));
         else if (q == "tableStyleInfo") { style = Attr(t.attrs, "name"); bands = On(t.attrs, "showRowStripes"); }
     }
+    if (b.edit && !area.empty()) { keep.area = area[0]; keep.head = head; keep.part = part; b.sheet.tables.push_back(std::move(keep)); }
     const bool medium = style.rfind("TableStyleMedium", 0) == 0, dark = style.rfind("TableStyleDark", 0) == 0;
     if (area.empty() || style.rfind("TableStyle", 0) != 0) return;
     const int n = atoi(style.c_str() + (medium ? 16 : dark ? 14 : 15));
@@ -346,17 +375,17 @@ void TableLook(const std::string& xml, const Theme& th, Book& b) {
     Sheet& s = b.sheet;
     std::map<std::pair<uint32_t, int>, uint32_t> made;
     for (int r = a.r0; r <= std::min(a.r1, s.rows - 1); ++r) {
-        const int part = r < a.r0 + head ? 0 : (r - a.r0 - head) % 2 == 0 ? 1 : 2;
-        if (part == 2 || (part == 1 && !bands)) continue;
+        const int band = r < a.r0 + head ? 0 : (r - a.r0 - head) % 2 == 0 ? 1 : 2;
+        if (band == 2 || (band == 1 && !bands)) continue;
         for (uint32_t i = s.rowStart[size_t(r)]; i < s.rowStart[size_t(r) + 1]; ++i) {
             Cell& c = s.cells[i];
             if (c.col < a.c0 || c.col > a.c1) continue;
             const Style& old = b.styles[c.style < b.styles.size() ? c.style : 0];
             if (old.fill != kNone) continue;
-            auto [it, fresh] = made.try_emplace({c.style, part}, 0u);
+            auto [it, fresh] = made.try_emplace({c.style, band}, 0u);
             if (fresh) {
                 Style st = old;
-                if (part == 0) {
+                if (band == 0) {
                     st.bold = true;
                     if (medium || dark) { st.fill = accent; if (st.color == kNone || st.color == th.colors[1]) st.color = 0xFFFFFF; }
                     else { st.edge[3] = accent; st.edgeW[3] = 1; }
@@ -364,6 +393,7 @@ void TableLook(const std::string& xml, const Theme& th, Book& b) {
                 it->second = uint32_t(b.styles.size());
                 b.styles.push_back(std::move(st));
             }
+            if (b.edit) b.sheet.raw.try_emplace(Key(r, c.col), c.style);
             c.style = it->second;
         }
     }
@@ -423,6 +453,8 @@ void ReadNotes(const std::string& xml, Sheet& s) {
 }
 
 } // namespace
+
+std::string ShiftFormula(const std::string& f, int rows, int cols) { return Shift(f, rows, cols); }
 
 uint32_t Theme::Of(std::string_view attrs) const {
     const auto rgb = Attr(attrs, "rgb"), theme = Attr(attrs, "theme"), index = Attr(attrs, "indexed");
@@ -518,21 +550,34 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             if (k != 1 || t.close) continue;
             const auto q = Local(t.qname);
             if (q == "workbookPr") b.date1904 = On(t.attrs, "date1904");
+            if (q == "definedName" && b.edit && !t.self) {
+                Book::Name n{Wide(Attr(t.attrs, "name")), {}, Attr(t.attrs, "localSheetId").empty() ? -1 : atoi(Attr(t.attrs, "localSheetId").c_str())};
+                std::string f;
+                while ((k = x.Next(t, text)) > 1) { if (k == 2) AppendText(f, text); else f.append(text); }
+                n.text = Wide(f);
+                b.defined.push_back(std::move(n));
+                if (!k) break;
+                continue;
+            }
             if (q != "sheet") continue;
             const auto state = Attr(t.attrs, "state");
             auto it = rels.find(RelId(t.attrs));
             if (it == rels.end() || it->second.outside) continue;
-            if (state == "hidden" || state == "veryHidden") { ++hidden; continue; }
+            const bool out = state == "hidden" || state == "veryHidden";
+            if (out) ++hidden;
+            if (out && !b.edit) continue;
             if (it->second.type != "worksheet") continue;   // a sheet that is one chart, old dialog sheets
             std::wstring name = Wide(Attr(t.attrs, "name")).substr(0, 80);
             b.names.push_back(name.empty() ? Format(L"Sheet %zu", b.names.size() + 1) : name);
             parts.push_back(it->second.target);
+            b.hidden.push_back(out);
             if (parts.size() >= 1000) break;
         }
     }
     if (parts.empty()) { err = L"no worksheets in it"; return false; }
     b.current = std::min(which, parts.size() - 1);
     b.tabs.assign(parts.size(), kNone);
+    b.parts = parts;
 
     Theme th;
     Styles st;
@@ -543,6 +588,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
         if (r.type == "styles" && p.Read(r.target, xml)) ReadStyles(xml, th, b, st);
         if (r.type == "sharedStrings") sharedPart = r.target;
     }
+    b.fileStyles = b.styles.size();
     if (!sharedPart.empty() && !SharedStrings(p, sharedPart, shared, b)) b.cut = L"some text";
     if (stop()) return false;
     // The size a column width counts in: the widest digit of the default font.
@@ -591,7 +637,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             else if (!val.empty()) { cell.kind = Cell::Number; cell.num = strtod(val.c_str(), nullptr); }
             if (cell.kind == Cell::Empty && !cell.formula) {   // worth keeping only for its look
                 const Style& y = b.styles[cell.style < b.styles.size() ? cell.style : 0];
-                if (y.fill == kNone && !(y.edgeW[0] | y.edgeW[1] | y.edgeW[2] | y.edgeW[3])) return;
+                if (!(b.edit && cell.style) && y.fill == kNone && !(y.edgeW[0] | y.edgeW[1] | y.edgeW[2] | y.edgeW[3])) return;
             }
             build.Add(row, cell);
         };
@@ -624,6 +670,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             else if (q == "rPh") { if (!t.self) hint += t.close ? -1 : 1; }
             else if (q == "f") {
                 if (!t.close) { ftype = Attr(t.attrs, "t"); const auto i = Attr(t.attrs, "si"); si = i.empty() ? -1 : atoi(i.c_str()); }
+                if (!t.close && b.edit && (ftype == "array" || ftype == "dataTable")) for (auto& a : Ranges(Attr(t.attrs, "ref"))) s.arrays.push_back(a);
                 in = t.close || t.self ? None : F;
             } else if (q == "row") {
                 if (t.close) continue;
@@ -637,6 +684,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
                 if (t.close) continue;
                 const int a = std::clamp(atoi(Attr(t.attrs, "min").c_str()), 1, kSheetCols), z = std::clamp(atoi(Attr(t.attrs, "max").c_str()), a, kSheetCols);
                 const auto w = Attr(t.attrs, "width");
+                if (const int own = atoi(Attr(t.attrs, "style").c_str()); own > 0 && b.edit) s.colStyles.push_back({{0, a - 1, kSheetRows - 1, z - 1}, uint32_t(own)});
                 const float px = On(t.attrs, "hidden") ? 0.f : w.empty() ? -1.f : std::round(float(std::clamp(Num(w), 0.0, 255.0)) * digit);
                 // One entry often covers every column to the end; the columns that hold nothing needn't have a width of their own.
                 for (int c = a - 1; c < std::min(z, a + 2000); ++c) { if (s.colWidths.size() <= size_t(c)) s.colWidths.resize(size_t(c) + 1, -1.f); s.colWidths[size_t(c)] = px; }
@@ -671,7 +719,8 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
                 if (!t.close) formula.clear();
                 else if (!rules.empty()) rules.back().formula.push_back(formula);
                 in = t.close || t.self ? None : CF;
-            } else if (q == "drawing" && !t.close) ++drawings;
+            } else if (q == "sheetProtection" && !t.close) s.locked = On(t.attrs, "sheet");
+            else if (q == "drawing" && !t.close) ++drawings;
             if (s.rows == 0 && q == "sheetData" && t.close) in = None;
         }
         if (cut && b.cut.empty()) b.cut = L"rows after " + std::to_wstring(row + 1);
@@ -690,7 +739,13 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
     size_t pictures = 0, graphs = 0;
     for (auto& [id, r] : own) {
         if (r.type == "comments" && p.Read(r.target, xml)) ReadNotes(xml, s);
-        else if (r.type == "table" && p.Read(r.target, xml)) TableLook(xml, th, b);
+        else if (r.type == "table" && p.Read(r.target, xml)) TableLook(xml, r.target, th, b);
+        else if (r.type == "pivotTable" && b.edit && p.Read(r.target, xml)) {
+            Xml x(xml);
+            Tag t;
+            std::string_view text;
+            for (int k; (k = x.Next(t, text)) != 0;) if (k == 1 && !t.close && Local(t.qname) == "location") for (auto& a : Ranges(Attr(t.attrs, "ref"))) s.pivots.push_back(a);
+        }
         else if (r.type == "drawing") for (auto& [i, d] : p.Links(r.target)) { pictures += d.type == "image"; graphs += d.type == "chart" || d.type == "chartEx"; }
     }
     if (!rules.empty()) Conditional(b, rules, st, stop);
