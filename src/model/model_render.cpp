@@ -1,4 +1,5 @@
 // Pluto "model" module - Direct3D 11 renderer (see model_render.h).
+#include "model/model_path.h"
 #include "model/model_render.h"
 #include "model/model_quality.h"
 #include "model/model_shaders.h"
@@ -34,6 +35,7 @@ void Renderer::Release() {
         std::lock_guard<std::mutex> lk(texLock_);
         texSrv_.clear();
     }
+    runs_.clear(); vsPath_.Reset(); pathLayout_.Reset();
     vsMesh_.Reset(); vsWire_.Reset(); vsGrid_.Reset(); vsBg_.Reset(); vsOver_.Reset();
     psMesh_.Reset(); psWire_.Reset(); psGrid_.Reset(); psBg_.Reset(); psOver_.Reset();
     layout_.Reset(); overLayout_.Reset(); frameCb_.Reset();
@@ -203,6 +205,14 @@ bool Renderer::CreatePipeline(std::wstring& err) {
         {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 5, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     if (!ok(dev_->CreateInputLayout(il, 6, g_VSMesh, sizeof g_VSMesh, &layout_), L"input layout")) return false;
+    if (!ok(dev_->CreateVertexShader(g_VSPath, sizeof g_VSPath, nullptr, &vsPath_), L"VSPath")) return false;
+    const D3D11_INPUT_ELEMENT_DESC pl[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"POSITION", 1, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"TEXCOORD", 0, DXGI_FORMAT_R16G16_FLOAT, 0, 24, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 28, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+    };
+    if (!ok(dev_->CreateInputLayout(pl, 4, g_VSPath, sizeof g_VSPath, &pathLayout_), L"input layout")) return false;
     if (!ok(dev_->CreateVertexShader(g_VSObj, sizeof g_VSObj, nullptr, &vsObj_), L"VSObj")) return false;
     if (!ok(dev_->CreateVertexShader(g_VSWireObj, sizeof g_VSWireObj, nullptr, &vsWireObj_), L"VSWireObj")) return false;
     const D3D11_INPUT_ELEMENT_DESC objIl[] = {
@@ -537,6 +547,12 @@ bool Renderer::Upload(const Scene& s, std::wstring& err, bool keepTextures) {
     if (!vb(dyn ? nullptr : s.tan.data(), dyn ? 0 : s.tan.size() * 2, vbTan_, D3D11_BIND_VERTEX_BUFFER)) return false;
     if (!vb(s.uv1.data(), s.uv1.size() * 4, vbUv1_, D3D11_BIND_VERTEX_BUFFER)) return false;
     if (!vb(s.idx.data(), s.idx.size() * 4, ib_, D3D11_BIND_INDEX_BUFFER)) return false;
+    runs_.clear();
+    if (s.path) for (auto& r : s.path->runs) {
+        GpuRun g{nullptr, r.end, r.part, r.flat};
+        if (!vb(r.segs.data(), r.segs.size() * sizeof(PathSeg), g.vb, D3D11_BIND_VERTEX_BUFFER)) return false;
+        if (g.vb) runs_.push_back(std::move(g));
+    }
     indexed_ = !s.idx.empty();
     dynVerts_ = dyn ? s.VertexCount() : 0;
 
@@ -616,6 +632,29 @@ bool Renderer::Upload(const Scene& s, std::wstring& err, bool keepTextures) {
     if (hidden_.size() != s.parts.size()) hidden_.clear();
     ListDraws();
     return true;
+}
+
+// Expects the pixel shader and the states to be set.
+void Renderer::DrawPath(bool pick) {
+    ID3D11DeviceContext* c = ctx_.Get();
+    c->IASetInputLayout(pathLayout_.Get());
+    c->VSSetShader(vsPath_.Get(), nullptr, 0);
+    c->RSSetState(rsSolid_.Get());
+    for (auto& r : runs_) {
+        if (Hidden(r.part) || r.end.empty()) continue;
+        const uint32_t a = stepFrom_ ? r.end[std::min(stepFrom_ - 1, r.end.size() - 1)] : 0, b = r.end[std::min(stepTo_, r.end.size() - 1)];
+        if (b <= a) continue;
+        const UINT stride = sizeof(PathSeg), offset = 0;
+        c->IASetVertexBuffers(0, 1, r.vb.GetAddressOf(), &stride, &offset);
+        if (pick) SetPick(r.part);
+        else {
+            const size_t m = r.flat && matCb_.size() > 1 ? 1 : 0;
+            if (matMask_[m]) { matMask_[m] = 0; c->UpdateSubresource(matCb_[m].Get(), 0, nullptr, &matCpu_[m], 0, 0); }
+            c->PSSetConstantBuffers(1, 1, matCb_[m].GetAddressOf());
+        }
+        c->DrawInstanced(6, b - a, 0, a);
+    }
+    c->IASetInputLayout(layout_.Get());
 }
 
 void Renderer::ListDraws() {
@@ -926,6 +965,7 @@ void Renderer::Draw(const Target& t, const FrameCB& frame, const RenderOpts& opt
     c->PSSetShader(psMesh_.Get(), nullptr, 0);
     c->OMSetDepthStencilState(dsWrite_.Get(), 0);
     drawList(opaque_, true);
+    if (!runs_.empty()) DrawPath(false);
     if (obj_) { DrawObjects(t, frame, opts, ObjPass::Opaque); c->OMSetBlendState(bsOpaque_.Get(), zero, 0xFFFFFFFF); }
 
     if (opts.wireframe) {
@@ -1048,6 +1088,7 @@ void Renderer::DrawPick(const Target& t, const FrameCB& frame, const RenderOpts&
         else c->Draw(d.count, d.first);
     }
     c->RSSetState(rsSolid_.Get());
+    if (!runs_.empty()) DrawPath(true);
     if (obj_) DrawObjects(t, frame, opts, ObjPass::Pick);
     ID3D11Buffer* none = nullptr;
     c->PSSetConstantBuffers(4, 1, &none);

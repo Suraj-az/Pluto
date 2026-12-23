@@ -127,7 +127,8 @@ glTF: `gltf`, `glb`<br>
 Autodesk FBX: `fbx`<br>
 Wavefront OBJ: `obj`<br>
 3D printing & scans: `stl`, `3mf`, `ply`<br>
-Exchange formats: `dae`, `3ds`, `off`
+Exchange formats: `dae`, `3ds`, `off`<br>
+G-code: `gcode`, `gco`, `bgcode`, `nc`, `ngc`, `cnc`, `tap`
 
 **Projects**<br>
 Premiere Pro: `prproj`<br>

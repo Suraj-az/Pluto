@@ -151,6 +151,7 @@ struct Anim {
     bool HasBones() const { for (auto& n : nodes) if (n.joint) return true; return false; }
 };
 
+struct Toolpath;   // model_path.h
 struct Scene {
     std::vector<float> pos;          // xyz per vertex
     std::vector<int16_t> nrm;        // xyzw snorm16 per vertex, empty = no normals at all
@@ -173,6 +174,7 @@ struct Scene {
     std::vector<std::wstring> missingFiles;   // .mtl files that were not found
     std::shared_ptr<Anim> anim;      // null for static models
     std::shared_ptr<ObjScene> obj;   // .blend: objects instead of the vertex streams above (which are empty then)
+    std::shared_ptr<Toolpath> path;  // G-code: moves instead of triangles; materials 0 (lit) and 1 (plain)
 
     // statistics
     std::wstring standIn;            // the file has no mesh: what is drawn instead ("skeleton", "camera", "markers")
@@ -233,6 +235,7 @@ bool LoadPly(const std::wstring& path, Scene& s, std::wstring& err, const LoadCt
 bool LoadOff(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 bool Load3ds(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 bool LoadDae(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
+bool LoadGcode(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 bool Load3mf(const std::wstring& path, Scene& s, std::wstring& err, const LoadCtx& ctx);
 // Whether at least 1% of the scene is in the picture of its camera.
 bool CameraSees(const Scene& s);

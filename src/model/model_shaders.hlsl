@@ -131,6 +131,43 @@ VOut VSWire(VIn i)
     return o;
 }
 
+// ---------------------------------------------------------------- moves of a tool path
+// One instance per move: a strip that faces the viewer and is lit like a round line. Without a width it is as thin as a hair
+// at any distance.
+struct VInP
+{
+    float3 a : POSITION0;
+    float3 b : POSITION1;
+    float2 size : TEXCOORD0;      // width, height
+    float4 col : COLOR0;
+    uint id : SV_VertexID;
+};
+VOut VSPath(VInP i)
+{
+    VOut o;
+    const float end = (i.id == 1 || i.id == 2 || i.id == 4) ? 1 : 0, y = (i.id == 2 || i.id == 4 || i.id == 5) ? 1 : -1;
+    const float3 d = i.b - i.a, at = i.a + d * end;
+    const float len = length(d);
+    const float3 dir = len > 1e-9 ? d / len : float3(1, 0, 0);
+    const float3 flat3 = abs(dir.y) < 0.95 ? float3(0, 1, 0) : float3(1, 0, 0);
+    const float3 side = normalize(cross(dir, flat3)), up = cross(side, dir);
+    float3 s = cross(dir, normalize(camPos.xyz - at));
+    const float sl = length(s);
+    s = sl > 1e-4 ? s / sl : side;
+    const float pixel = mul(viewProj, float4(at, 1)).w * 2 / (length(viewProj[1].xyz) * max(viewport.y, 1));
+    const float2 e = float2(dot(s, side) * i.size.x, dot(s, up) * i.size.y);
+    const float r = i.size.x > 0 ? max(length(e) * 0.5, pixel * 0.35) : pixel * 0.7;
+    const float3 p = at + dir * ((end * 2 - 1) * (i.size.x > 0 ? i.size.x * 0.3 : 0)) + s * (y * r);
+    o.pos = mul(viewProj, float4(p, 1));
+    o.wp = p;
+    o.nrm = normalize(cross(s, dir) + s * (y * 1.1));
+    o.uv = 0;
+    o.col = i.col;
+    o.tan = 0;
+    o.uv1 = 0;
+    return o;
+}
+
 // ---------------------------------------------------------------- objects (.blend): meshes in object space, one matrix each
 //LIB-BEGIN
 cbuffer Obj : register(b2)

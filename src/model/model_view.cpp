@@ -9,6 +9,7 @@
 // turntable, animation playback) on the host timer, which is stopped as soon as everything is at rest.
 // Animation: P plays / pauses (loops), Comma / Period step frames, a timeline overlay scrubs and picks the
 // clip; the pose is skinned on the CPU only while it changes. B shows the skeleton.
+#include "model/model_path.h"
 #include "model/model_anim.h"
 #include "model/model_blend.h"
 #include "model/model_links.h"
@@ -54,7 +55,7 @@ int g_bg = 0;   // 0 theme, 1 dark, 2 light
 
 enum : UINT {
     kMiFit = 1, kMiWire, kMiTex, kMiGrid, kMiTurn, kMiBones, kMiBgTheme, kMiBgDark, kMiBgLight, kMiSave, kMiCopy, kMiConnect,
-    kMiPlay, kMiLoop, kMiFull, kMiMeasure, kMiOnly, kMiHide, kMiAllParts, kMiNextPart, kMiText, kMiClip0 = 100, kMiPart0 = 1000   // + index
+    kMiPlay, kMiLoop, kMiFull, kMiMeasure, kMiOnly, kMiHide, kMiAllParts, kMiNextPart, kMiText, kMiNext, kMiPrev, kMiClip0 = 100, kMiPart0 = 1000   // + index
 };
 
 // Overlay geometry (DIPs): shadow margins around the panel, a tooltip band above it.
@@ -169,6 +170,11 @@ std::vector<PartRow> PartRows(const Scene& s) {
             grow(r, p);
         }
     }
+    if (s.path) for (auto& r : s.path->runs) {
+        PartRow& p = o[size_t(r.part)];
+        p.tris += r.segs.size();
+        for (auto& g : r.segs) { grow(p, g.a); grow(p, g.b); }
+    }
     size_t drawn = 0;
     for (size_t i = 0; i < o.size(); ++i) { o[i].name = s.parts[i]; drawn += o[i].tris > 0; }
     return drawn > 1 ? o : std::vector<PartRow>();
@@ -185,6 +191,7 @@ struct LoadResult {
     std::vector<std::pair<std::wstring, std::wstring>> info;
     std::vector<std::pair<std::wstring, std::vector<std::pair<std::wstring, std::wstring>>>> infoLists;
     std::vector<PartRow> pieces;
+    std::shared_ptr<Toolpath> path;    // without its moves, which are on the graphics card
     bool needsFull = false;
     Stats stats;
     std::wstring blender, cachePath;
@@ -383,6 +390,18 @@ private:
     void CopySnapshot();
     void HandleDeviceLost();
     // animation
+    // ---- G-code: a layer, or a stretch of the program, instead of a time
+    size_t Steps() const { return path_ ? path_->steps.size() : 0; }
+    bool Bar() const { return Animated() || Steps() > 1; }
+    bool TravelShown() const { return path_ && path_->travel >= 0 && (hidden_.empty() || !hidden_[size_t(path_->travel)]); }
+    void ToggleTravel();
+    void GoStep(int64_t to);
+    void SetAlone(bool on);
+    std::wstring StepText(size_t i) const;
+    bool RenderSteps(ID2D1RenderTarget* rt, D2D1_SIZE_F sz);
+    std::shared_ptr<Toolpath> path_;
+    size_t step_ = 0;
+    bool alone_ = false;   // only this layer, without those below
     bool Animated() const { return anim_ && anim_->anim && !anim_->anim->clips.empty(); }
     bool HasBones() const { return anim_ && anim_->anim && anim_->anim->HasBones(); }
     const Anim& A() const { return *anim_->anim; }
@@ -563,6 +582,10 @@ void ModelPreviewer::StartLoad(bool reload) {
             res->infoLists = scene->infoLists;
             res->needsFull = scene->needsFullScene;
             res->pieces = PartRows(*scene);
+            if (scene->path) {
+                for (auto& p : scene->path->runs) { std::vector<PathSeg>().swap(p.segs); std::vector<uint32_t>().swap(p.end); }
+                res->path = std::move(scene->path);
+            }
             tex->materials = std::move(scene->materials);
             tex->obj = scene->obj;
             res->textures = tex;
@@ -662,6 +685,19 @@ void ModelPreviewer::OnLoaded(std::shared_ptr<LoadResult> res, bool reload) {
     infoLists_ = res->infoLists;
     if (pieces_.size() != res->pieces.size()) { hidden_.clear(); solo_ = -1; }
     pieces_ = std::move(res->pieces);
+    if (res->path) {
+        const bool first = !path_ || path_->steps.size() != res->path->steps.size();
+        path_ = std::move(res->path);
+        if (first) {
+            step_ = Steps() ? Steps() - 1 : 0;
+            alone_ = false;
+            if (path_->print && !pieces_.empty() && path_->travel >= 0) { hidden_.assign(pieces_.size(), 0); hidden_[size_t(path_->travel)] = 1; }
+        }
+        r_->SetSteps(alone_ ? step_ : 0, step_);
+        EnsureTimeline();
+        UpdateStatus();
+        RenderNow();
+    }
     if (!hidden_.empty()) { r_->SetHidden(hidden_); RenderNow(); }
     needsFull_ = res->needsFull;
     if (hasTextures_ && !res->obj) DecodeTextures(res->textures);
@@ -954,7 +990,7 @@ void ModelPreviewer::ShowFullPanel() {
         };
     }
     // Above the missing files panel when both are there.
-    float margin = (Animated() && ViewW() < 1500 ? 132.f : ViewW() < 1000 ? 76.f : kPillMargin) + (linkOv_ ? 58.f : 0.f);
+    float margin = (Bar() && ViewW() < 1500 ? 132.f : ViewW() < 1000 ? 76.f : kPillMargin) + (linkOv_ ? 58.f : 0.f);
     fullOv_->Place(ui::Anchor::BottomLeft, 340, 56 + kShT + kShB, margin);
     fullOv_->Keep(fullState_ == FullState::Running);
     fullOv_->Poke();
@@ -1148,7 +1184,7 @@ void ModelPreviewer::PlaceLinkPanel() {
     if (!linkOv_) return;
     // Bottom left; above the timeline / pill when the window is too narrow to stand beside them.
     float s = std::max(0.5f, host.Scale()), vw = ViewW() / s;
-    float margin = Animated() && vw < 1500 ? 132.f : vw < (linkOpen_ ? 1260.f : 1140.f) ? 76.f : kPillMargin;
+    float margin = Bar() && vw < 1500 ? 132.f : vw < (linkOpen_ ? 1260.f : 1140.f) ? 76.f : kPillMargin;
     if (!linkOpen_) { linkOv_->Place(ui::Anchor::BottomLeft, 340, 48 + kShT + kShB, margin); return; }
     float maxH = ViewH() / s - margin - 24, list = std::min(6.5f, float(std::max<size_t>(rows_.size(), 1))) * ui::Tok::RowH;
     linkOv_->Place(ui::Anchor::BottomLeft, 400, std::max(176.f, std::min(maxH, 146 + list)) + kShT + kShB, margin);
@@ -1449,6 +1485,7 @@ void ModelPreviewer::Fit(bool animate, bool resetAngles) {
     c.fovY = kFovY;   // after the camera of a Blender file
     // Leave room for the pill (and the timeline) at the bottom: aim a little lower so the model sits above them.
     c.dist = FitDistance(c, ViewW() / ViewH());
+    if (Bar() && path_) { c.dist *= 1.12f; c.target.y -= c.dist * 0.035f; }
     // Already fitted at this angle: a second Fit resets the angle too (like Fit <-> 100% in images).
     if (!resetAngles && animate && haveCam_) {
         Vec3 d = c.target - cam_.target;
@@ -1973,6 +2010,13 @@ bool ModelPreviewer::OnKey(UINT vk, bool ctrl, bool shift) {
         Note(playing_ ? L"Playing" : L"Paused");
         return true;
     }
+    if (path_) {
+        if (keys::Is(L"model.anim_prev_frame", vk, ctrl, shift)) { GoStep(int64_t(step_) - 1); return true; }
+        if (keys::Is(L"model.anim_next_frame", vk, ctrl, shift)) { GoStep(int64_t(step_) + 1); return true; }
+        if (keys::Is(L"model.wireframe", vk, ctrl, shift)) { ToggleTravel(); return true; }
+        if (keys::Is(L"model.textures", vk, ctrl, shift)) { SetAlone(!alone_); return true; }
+        if (keys::Is(L"model.anim_play", vk, ctrl, shift)) return true;
+    }
     if (keys::Is(L"model.anim_prev_frame", vk, ctrl, shift)) { if (Animated()) StepFrame(-1); return Animated(); }
     if (keys::Is(L"model.anim_next_frame", vk, ctrl, shift)) { if (Animated()) StepFrame(1); return Animated(); }
     if (keys::Is(L"model.bones", vk, ctrl, shift)) {
@@ -2024,11 +2068,19 @@ void ModelPreviewer::Toggle(bool& flag, const wchar_t* what) {
 
 // =============================================================== status + info
 void ModelPreviewer::UpdateStatus() {
-    if (!stats_.standIn.empty()) statusBase_ = L"No mesh · " + (stats_.bones ? Format(L"%llu bones", (unsigned long long)stats_.bones) : stats_.standIn);
+    if (path_) {
+        const float *a = stats_.fmin, *b = stats_.fmax;
+        statusBase_ = Length(b[0] - a[0]) + L" × " + Length(b[2] - a[2]) + L" × " + Length(b[1] - a[1]) + L" " + stats_.units;
+        if (path_->print) statusBase_ += Format(L" · %zu %s", Steps(), Steps() == 1 ? L"layer" : L"layers");
+        for (auto& r : info_) if (r.first == L"Printing time") statusBase_ += L" · " + r.second;
+        for (auto& l : infoLists_) if (l.first == L"Not followed") statusBase_ += L" · Not all of it is followed";
+        if (step_ + 1 < Steps() || alone_) statusBase_ += L" · " + StepText(step_);
+    }
+    else if (!stats_.standIn.empty()) statusBase_ = L"No mesh · " + (stats_.bones ? Format(L"%llu bones", (unsigned long long)stats_.bones) : stats_.standIn);
     else statusBase_ = Count(stats_.tris) + L" tris · " + Format(L"%llu mesh%s", (unsigned long long)stats_.meshes,
                                                                   stats_.meshes == 1 ? L"" : L"es");
     if (Animated()) statusBase_ += Format(L" · Animation · %d frames · ", Frames()) + Fps(A().fps);
-    if (!hidden_.empty()) statusBase_ += Format(L" · %zu of %zu parts shown", PartsShown(), PartsThere());
+    if (!hidden_.empty() && !path_) statusBase_ += Format(L" · %zu of %zu parts shown", PartsShown(), PartsThere());
     if (points_.size() == 2 && measuring_) statusBase_ += L" · " + Measured();
     statusBase_ += L" · " + stats_.format + L" · " + FormatSize(file_.size);
     std::wstring s = statusBase_;
@@ -2057,6 +2109,31 @@ void ModelPreviewer::BuildInfo(std::vector<InfoSection>& out) {
         for (auto& r : info_) bs.rows.push_back({r.first, r.second});
         bs.rows.push_back({L"Shown", usingFull_ ? L"Full scene, converted by Blender" : L"Fast view: meshes as stored, before modifiers"});
         out.push_back(std::move(bs));
+    }
+    if (path_) {
+        InfoSection g{L"Tool path", {}};
+        g.rows.push_back({L"Format", stats_.format});
+        for (auto& r : info_) if (r.first != L"Lines") g.rows.push_back({r.first, r.second});
+        const float *a = stats_.fmin, *b = stats_.fmax;
+        g.rows.push_back({L"Size (X × Y × Z)", Length(b[0] - a[0]) + L" × " + Length(b[2] - a[2]) + L" × " + Length(b[1] - a[1]) + L" " + stats_.units});
+        g.rows.push_back({L"X", Num(a[0]) + L" to " + Num(b[0])});
+        g.rows.push_back({L"Y", Num(-b[2]) + L" to " + Num(-a[2])});
+        g.rows.push_back({L"Z", Num(a[1]) + L" to " + Num(b[1])});
+        if (path_->print) g.rows.push_back({L"Layers", Grouped(Steps())});
+        for (auto& r : info_) if (r.first == L"Lines") g.rows.push_back({r.first, Grouped(_wcstoui64(r.second.c_str(), nullptr, 10))});
+        g.rows.push_back({L"Note", L"Only the moves are drawn. Nothing is sent to a machine"});
+        out.push_back(std::move(g));
+        for (auto& l : infoLists_) {
+            InfoSection sec{l.first, {}};
+            for (auto& r : l.second) sec.rows.push_back({r.first, r.second});
+            out.push_back(std::move(sec));
+        }
+        InfoSection ps{path_->print ? L"Kinds of line" : L"Moves", {}};
+        uint64_t n[64] = {};
+        for (auto& r : path_->runs) if (r.part >= 0 && r.part < 64) n[r.part] += r.count;
+        for (size_t i = 0; i < pieces_.size() && i < 64; ++i) if (n[i]) ps.rows.push_back({PartName(i), Grouped(n[i]) + (PartShown(i) ? L"" : L" · hidden")});
+        if (!ps.rows.empty()) out.push_back(std::move(ps));
+        return;
     }
     InfoSection m{L"3D model", {}};
     m.rows.push_back({L"Format", stats_.format});
@@ -2298,8 +2375,18 @@ void ModelPreviewer::BuildMenu(Menu& m) {
         }
         m.Separator();
     }
-    m.Add(kMiWire, L"Wireframe", keys::First(L"model.wireframe"), true, g_wire);
-    m.Add(kMiTex, L"Textures", keys::First(L"model.textures"), hasTextures_, hasTextures_ && g_tex);
+    if (path_) {
+        if (path_->travel >= 0 && !pieces_.empty()) m.Add(kMiWire, path_->print ? L"Travel moves" : L"Rapid moves", keys::First(L"model.wireframe"), true, TravelShown());
+        if (Steps() > 1) {
+            m.Add(kMiTex, path_->print ? L"Only this layer" : L"Only this stretch", keys::First(L"model.textures"), true, alone_);
+            m.Add(kMiNext, path_->print ? L"Next layer" : L"Forward", keys::First(L"model.anim_next_frame"), step_ + 1 < Steps());
+            m.Add(kMiPrev, path_->print ? L"Previous layer" : L"Back", keys::First(L"model.anim_prev_frame"), step_ > 0);
+            m.Separator();
+        }
+    } else {
+        m.Add(kMiWire, L"Wireframe", keys::First(L"model.wireframe"), true, g_wire);
+        m.Add(kMiTex, L"Textures", keys::First(L"model.textures"), hasTextures_, hasTextures_ && g_tex);
+    }
     m.Add(kMiGrid, L"Grid", keys::First(L"model.grid"), true, g_grid);
     m.Add(kMiTurn, L"Turntable", keys::First(L"model.turntable"), true, g_turn);
     if (HasBones()) m.Add(kMiBones, L"Bones", keys::First(L"model.bones"), true, g_bones);
@@ -2343,7 +2430,7 @@ void ModelPreviewer::BuildMenu(Menu& m) {
     if (CanConnect()) { m.Add(kMiConnect, L"Connect textures\u2026", keys::First(L"model.find_links")); m.Separator(); }
     m.Add(kMiSave, L"Save snapshot as PNG…");
     m.Add(kMiCopy, L"Copy snapshot");
-    if (file_.ext == L"dae") m.Add(kMiText, L"Show as text");
+    if (file_.ext == L"dae" || (path_ && stats_.format == L"G-code")) m.Add(kMiText, L"Show as text");
     m.Separator();
 }
 
@@ -2374,8 +2461,10 @@ void ModelPreviewer::OnMenu(UINT id) {
     case kMiFit: Fit(true, false); break;
     case kMiPlay: SetPlaying(!playing_); break;
     case kMiLoop: g_loop = !g_loop; if (tl_) tl_->Invalidate(); break;
-    case kMiWire: Toggle(g_wire, L"Wireframe"); break;
-    case kMiTex: if (hasTextures_) Toggle(g_tex, L"Textures"); break;
+    case kMiNext: GoStep(int64_t(step_) + 1); break;
+    case kMiPrev: GoStep(int64_t(step_) - 1); break;
+    case kMiWire: if (path_) ToggleTravel(); else Toggle(g_wire, L"Wireframe"); break;
+    case kMiTex: if (path_) SetAlone(!alone_); else if (hasTextures_) Toggle(g_tex, L"Textures"); break;
     case kMiGrid: Toggle(g_grid, L"Grid"); break;
     case kMiTurn: Toggle(g_turn, L"Turntable"); break;
     case kMiBones: if (HasBones()) Toggle(g_bones, L"Bones"); break;
@@ -2448,6 +2537,12 @@ std::wstring ModelPreviewer::Tip(ui::Button* b) const {
     };
     auto onOff = [](const wchar_t* what, bool on) { return std::wstring(what) + (on ? L": on" : L": off"); };
     if (b == &bFit_) return withKey(L"Fit to view", L"zoom_fit");
+    if (path_) {
+        if (b == &bWire_) return withKey(onOff(path_->print ? L"Travel moves" : L"Rapid moves", TravelShown()), L"model.wireframe");
+        if (b == &bTex_) return withKey(onOff(path_->print ? L"Only this layer" : L"Only this stretch", alone_), L"model.textures");
+        if (b == &bPrev_) return withKey(path_->print ? L"Previous layer" : L"Back", L"model.anim_prev_frame");
+        if (b == &bNext_) return withKey(path_->print ? L"Next layer" : L"Forward", L"model.anim_next_frame");
+    }
     if (b == &bWire_) return withKey(onOff(L"Wireframe", g_wire), L"model.wireframe");
     if (b == &bTex_) return withKey(onOff(L"Textures", g_tex), L"model.textures");
     if (b == &bGrid_) return withKey(onOff(L"Grid", g_grid), L"model.grid");
@@ -2476,10 +2571,16 @@ bool ModelPreviewer::RenderPill(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     bTex_.toggled = hasTextures_ && g_tex;
     bGrid_.toggled = g_grid;
     bTurn_.toggled = g_turn;
+    if (path_) {
+        bWire_.enabled = path_->travel >= 0 && !pieces_.empty();
+        bWire_.toggled = TravelShown();
+        bTex_.enabled = Steps() > 1;
+        bTex_.toggled = alone_;
+    }
     bBones_.toggled = g_bones;
     p.IconButton(bFit_, ui::Icon::FitPage, ui::Tok::Icon);
-    p.IconButton(bWire_, ui::Icon::Cube, ui::Tok::Icon);
-    p.IconButton(bTex_, ui::Icon::Picture, ui::Tok::Icon);
+    p.IconButton(bWire_, path_ ? 0xE816 : ui::Icon::Cube, ui::Tok::Icon);       // a route
+    p.IconButton(bTex_, path_ ? 0xE81E : ui::Icon::Picture, ui::Tok::Icon);     // sheets on top of each other
     p.IconButton(bGrid_, ui::Icon::Grid, ui::Tok::Icon);
     p.IconButton(bTurn_, ui::Icon::Rotate, ui::Tok::Icon);
     bMeasure_.toggled = measuring_;
@@ -2530,7 +2631,8 @@ bool ModelPreviewer::PillMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     bool c[6] = {bFit_.Track(msg, q), bWire_.Track(msg, q), bTex_.Track(msg, q), bGrid_.Track(msg, q), bTurn_.Track(msg, q),
                  bBones_.Track(msg, q)};
     if (c[0]) Fit(true, false);
-    if (c[1]) Toggle(g_wire, L"Wireframe");
+    if (c[1]) { if (!path_) Toggle(g_wire, L"Wireframe"); else if (bWire_.enabled) ToggleTravel(); }
+    if (c[2] && path_ && bTex_.enabled) SetAlone(!alone_);
     if (c[2] && hasTextures_) Toggle(g_tex, L"Textures");
     if (c[3]) Toggle(g_grid, L"Grid");
     if (c[4]) Toggle(g_turn, L"Turntable");
@@ -2545,7 +2647,7 @@ bool ModelPreviewer::PillMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
 // =============================================================== timeline overlay
 // [Play] [Prev] [Next] | =========o================ | frame 120 / 300  2.40 / 10.00 s | [Clip v] [Loop]
 void ModelPreviewer::EnsureTimeline() {
-    if (tl_ || !Animated()) return;
+    if (tl_ || !Bar()) return;
     tl_ = host.CreateOverlay();
     if (!tl_) return;
     tl_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderTimeline(rt, sz); };
@@ -2558,6 +2660,7 @@ void ModelPreviewer::EnsureTimeline() {
 }
 
 bool ModelPreviewer::RenderTimeline(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
+    if (Steps() > 1) return RenderSteps(rt, sz);
     if (!Animated()) return false;
     const Theme& th = host.GetTheme();
     ui::Painter p(rt, th, host.DWrite());
@@ -2646,10 +2749,11 @@ bool ModelPreviewer::RenderTimeline(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
 }
 
 bool ModelPreviewer::TimelineMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
-    if (!Animated()) return false;
+    if (!Bar()) return false;
     switch (msg) {
     case WM_MOUSEWHEEL: {
         int notches = GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
+        if (path_) { GoStep(int64_t(step_) + notches); return true; }
         if (notches) StepFrame(notches > 0 ? -1 : 1);   // wheel over the timeline steps frames
         return true;
     }
@@ -2660,6 +2764,14 @@ bool ModelPreviewer::TimelineMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     D2D1_POINT_2F q = inPanel || seek_.dragging ? pt : D2D1::Point2F(-1000, -1000);
     if (msg == WM_MOUSELEAVE && !seek_.dragging) q = D2D1::Point2F(-1000, -1000);
     bool wasDragging = seek_.dragging;
+    if (path_) {
+        if (seek_.Track(msg, q)) GoStep(std::llround(double(seek_.value) * double(Steps() - 1)));
+        if (tl_) tl_->Keep(true);
+        if (bPrev_.Track(msg, q)) GoStep(int64_t(step_) - 1);
+        if (bNext_.Track(msg, q)) GoStep(int64_t(step_) + 1);
+        if (tl_) tl_->Invalidate();
+        return (inPanel || seek_.dragging) && msg != WM_MOUSELEAVE;
+    }
     if (seek_.Track(msg, q)) {
         scrubbing_ = true;
         const Clip& c = A().clips[size_t(clip_)];
@@ -2676,12 +2788,87 @@ bool ModelPreviewer::TimelineMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     return (inPanel || seek_.dragging) && msg != WM_MOUSELEAVE;
 }
 
+// =============================================================== layers of a tool path
+std::wstring ModelPreviewer::StepText(size_t i) const {
+    if (i >= Steps()) return {};
+    const auto& s = path_->steps[i];
+    if (!path_->print) return L"Line " + Grouped(s.line);
+    return Format(L"Layer %zu of %zu", i + 1, Steps()) + Format(L" · %.2f ", s.z) + stats_.units;
+}
+
+void ModelPreviewer::GoStep(int64_t to) {
+    if (!Steps() || !r_) return;
+    const size_t s = size_t(std::clamp<int64_t>(to, 0, int64_t(Steps()) - 1));
+    if (s == step_) return;
+    step_ = s;
+    r_->SetSteps(alone_ ? step_ : 0, step_);
+    UpdateStatus();
+    if (tl_) tl_->Invalidate();
+    if (wnd_) InvalidateRect(wnd_, nullptr, FALSE);
+}
+
+void ModelPreviewer::SetAlone(bool on) {
+    if (Steps() < 2 || !r_) return;
+    alone_ = on;
+    r_->SetSteps(alone_ ? step_ : 0, step_);
+    Note(on ? (path_->print ? L"Only this layer" : L"Only this stretch") : (path_->print ? L"With the layers below" : L"With everything before"));
+    if (pill_) pill_->Invalidate();
+    if (wnd_) InvalidateRect(wnd_, nullptr, FALSE);
+}
+
+void ModelPreviewer::ToggleTravel() {
+    if (!path_ || path_->travel < 0 || pieces_.empty()) return;
+    std::vector<uint8_t> h = hidden_.empty() ? std::vector<uint8_t>(pieces_.size(), 0) : hidden_;
+    h[size_t(path_->travel)] ^= 1;
+    ShowParts(std::move(h));
+    Note(std::wstring(path_->print ? L"Travel moves" : L"Rapid moves") + (TravelShown() ? L" on" : L" off"));
+    if (pill_) pill_->Invalidate();
+}
+
+bool ModelPreviewer::RenderSteps(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
+    const Theme& th = host.GetTheme();
+    ui::Painter p(rt, th, host.DWrite());
+    const D2D1_RECT_F panel = D2D1::RectF(kShL, kTipBand + kShT, sz.width - kShR, kTipBand + kShT + ui::Tok::PillH);
+    p.Panel(panel, ui::Tok::Radius);
+    const D2D1_RECT_F inner = D2D1::RectF(panel.left + ui::Tok::PillPad, panel.top + ui::Tok::PillPad, panel.right - ui::Tok::PillPad, panel.bottom - ui::Tok::PillPad);
+    const float tw = std::min(std::ceil(p.MeasureText(StepText(Steps() - 1), ui::Tok::Caption)) + 8, (inner.right - inner.left) * 0.5f);
+    ui::Row row(inner);
+    const int prev = row.Left(ui::Tok::Btn), next = row.Left(ui::Tok::Btn), text = row.Right(tw);
+    row.Layout();
+    bPrev_.rect = row.Rect(prev);
+    bNext_.rect = row.Rect(next);
+    const D2D1_RECT_F tr = row.Rect(text);
+    const float sl = bNext_.rect.right + ui::Tok::GroupGap, sr = tr.left - ui::Tok::GroupGap, cy = (inner.top + inner.bottom) / 2;
+    seek_.rect = D2D1::RectF(sl, cy - ui::Tok::Btn / 2, std::max(sl + 20, sr), cy + ui::Tok::Btn / 2);
+    if (!seek_.dragging) seek_.value = Steps() > 1 ? float(double(step_) / double(Steps() - 1)) : 1.f;
+    bPrev_.enabled = step_ > 0;
+    bNext_.enabled = step_ + 1 < Steps();
+    p.IconButton(bPrev_, ui::Icon::Left, ui::Tok::Icon);
+    p.IconButton(bNext_, ui::Icon::Right, ui::Tok::Icon);
+    p.Slider(seek_);
+    p.Text(StepText(step_), tr, ui::Tok::Caption, th.text, 2);
+    bool animating = seek_.hoverAnim.Running() || bPrev_.hoverAnim.Running() || bNext_.hoverAnim.Running();
+    ui::Button* hov = bPrev_.hover && !bPrev_.pressed ? &bPrev_ : bNext_.hover && !bNext_.pressed ? &bNext_ : nullptr;
+    if (hov != tlTipBtn_) { tlTipBtn_ = hov; tlTipSince_ = NowMs(); }
+    if (tlTipBtn_) {
+        if (NowMs() - tlTipSince_ >= kTipDelayMs) p.Tooltip(Tip(tlTipBtn_), D2D1::Point2F((tlTipBtn_->rect.left + tlTipBtn_->rect.right) / 2, panel.top - 4));
+        else animating = true;
+    } else if (seek_.hover && seek_.hoverX >= 0 && !seek_.dragging)
+        p.Tooltip(StepText(size_t(std::llround(double(seek_.ValueAt(seek_.hoverX)) * double(Steps() - 1)))), D2D1::Point2F(seek_.hoverX, panel.top - 4));
+    return animating;
+}
+
 // =============================================================== loading overlay
 // =============================================================== parts and lengths
 void ModelPreviewer::Extent(float lo[3], float hi[3], bool framed) const {
     std::memcpy(lo, framed ? stats_.fmin : stats_.bmin, 12);
     std::memcpy(hi, framed ? stats_.fmax : stats_.bmax, 12);
     if (hidden_.empty()) return;
+    if (path_) {   // the moves without work don't count, shown or not
+        bool all = true;
+        for (size_t i = 0; i < hidden_.size(); ++i) all &= !hidden_[i] || int(i) == path_->travel;
+        if (all) return;
+    }
     bool any = false;
     for (size_t i = 0; i < pieces_.size(); ++i) {
         const PartRow& p = pieces_[i];
@@ -2862,7 +3049,7 @@ bool ModelPreviewer::RenderLoading(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     D2D1_RECT_F panel = D2D1::RectF(kShL, kShT, sz.width - kShR, sz.height - kShB);
     p.Panel(panel, 8.f);
     float v = std::clamp(progress_->load(), 0.f, 1.f);
-    p.Text(Format(L"Loading 3D model…  %d%%", int(v * 100)), D2D1::RectF(panel.left + 16, panel.top + 10, panel.right - 16, panel.top + 34),
+    p.Text(Format(IsPathExt(file_.ext) ? L"Reading the G-code…  %d%%" : L"Loading 3D model…  %d%%", int(v * 100)), D2D1::RectF(panel.left + 16, panel.top + 10, panel.right - 16, panel.top + 34),
            ui::Tok::Body, th.text);
     p.ProgressBar(D2D1::RectF(panel.left + 16, panel.top + 42, panel.right - 16, panel.top + 46), v);
     return false;
@@ -2874,7 +3061,7 @@ std::shared_ptr<Previewer> CreateModelPreviewer(IHost& h) { return std::make_sha
 
 bool MatchModel(const FileInfo& f) {
     return !f.isDir && ExtIn(f.ext, {L"gltf", L"glb", L"fbx", L"obj", L"stl", L"ply", L"off", L"3ds", L"3mf"}) || (!f.isDir && IsBlendExt(f.ext)) ||
-           (!f.isDir && f.ext == L"dae" && docs::json::NotebookAs(f.path) != docs::json::As::Text);
+           (!f.isDir && (f.ext == L"dae" || IsPathExt(f.ext)) && docs::json::NotebookAs(f.path) != docs::json::As::Text);
 }
 
 std::shared_ptr<Previewer> NewModelPreviewer(IHost& h) { return CreateModelPreviewer(h); }

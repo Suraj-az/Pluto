@@ -141,6 +141,8 @@ public:
     bool HasTextures() const { return !texSrv_.empty(); }
     // Parts (Scene::parts) that aren't drawn, one byte each; empty = everything is.
     void SetHidden(std::vector<uint8_t> hidden);
+    // Tool paths: only the steps from..to are drawn (both included).
+    void SetSteps(size_t from, size_t to) { stepFrom_ = from; stepTo_ = to; }
     // What is at a point of a w x h picture: the part (-1: it has none) and how far away along the view, in world units.
     struct Hit { bool ok = false; int part = -1; float distance = 0; };
     Hit Pick(const FrameCB& frame, const RenderOpts& opts, float x, float y, int w, int h);
@@ -205,6 +207,13 @@ private:
     std::vector<uint8_t> texKind_;   // per texture: 1 colour or data, 2 its alpha matters, 4 normal map
     std::mutex texLock_;
     bool indexed_ = false;
+    // tool path: one instance per move
+    struct GpuRun { ComPtr<ID3D11Buffer> vb; std::vector<uint32_t> end; int part; bool flat; };
+    std::vector<GpuRun> runs_;
+    size_t stepFrom_ = 0, stepTo_ = SIZE_MAX;
+    ComPtr<ID3D11VertexShader> vsPath_;
+    ComPtr<ID3D11InputLayout> pathLayout_;
+    void DrawPath(bool pick);
     // window
     HWND hwnd_ = nullptr;
     ComPtr<IDXGISwapChain1> swap_;

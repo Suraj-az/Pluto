@@ -3,6 +3,7 @@
 #ifdef GLIMPSE_WITH_MEDIA
 #include "media/media_proc.h"
 #endif
+#include "model/model_path.h"
 #include "model/model_links.h"
 #include "model/model_texmatch.h"
 #include "model/model_common.h"
@@ -740,6 +741,7 @@ bool LoadModel(const std::wstring& path, const std::wstring& ext, Scene& s, std:
     else if (ext == L"dae") ok = LoadDae(path, s, err, ctx);
     else if (ext == L"3mf") ok = Load3mf(path, s, err, ctx);
     else if (IsBlendExt(ext)) ok = LoadBlend(path, s, err, ctx);
+    else if (IsPathExt(ext)) return LoadGcode(path, s, err, ctx) && !ctx.Cancelled();   // no triangles and no textures
     else err = L"unknown 3D format";
     if (!ok) return false;
     if (ctx.Cancelled()) { err = L"cancelled"; return false; }

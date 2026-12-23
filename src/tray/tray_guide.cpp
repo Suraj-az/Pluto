@@ -87,13 +87,15 @@ const std::vector<Category>& Table() {
                                            L"Pluto uses embedded camera previews where available and can fall back to FFmpeg for supported formats."}}},
         {L"3D models", 0xF158, L"Blender, glTF, GLB, FBX, OBJ, STL, PLY, 3MF, COLLADA, 3DS",
          L"Check scale, find textures or export a pose.",
-         {{L"Blender", L"blend blend1 blend2"}, {L"glTF", L"gltf glb"}, {L"Autodesk FBX", L"fbx"}, {L"Wavefront OBJ", L"obj"}, {L"3D printing & scans", L"stl 3mf ply"}, {L"Exchange formats", L"dae 3ds off"}},
+         {{L"Blender", L"blend blend1 blend2"}, {L"glTF", L"gltf glb"}, {L"Autodesk FBX", L"fbx"}, {L"Wavefront OBJ", L"obj"}, {L"3D printing & scans", L"stl 3mf ply"}, {L"Exchange formats", L"dae 3ds off"}, {L"3D prints & milling (G-code)", L"gcode gco bgcode nc ngc cnc tap"}},
          {},
          {{0xE7C9, L"Mouse", L"Left-drag orbits, right- or middle-drag (or Shift+drag) pans, the wheel zooms, double-click fits the model."},
           {0xED5E, L"Measure and find parts", L"Measure (M) gives the length between two points you click and the size of the whole model. Right-click a part to show only that one or to hide it, "
                                               L"or step through them with N. The file isn't changed. A size without a unit means the file doesn't name one."},
           {0xE768, L"Animations", L"FBX and glTF / GLB files with baked animations play in the preview: a timeline and a clip picker "
                                   L"appear in the bar. The keys are listed under Animation above."},
+          {0xE81E, L"G-code", L"Shows the moves of a 3D print or a milling program. Drag the slider under it, or press , and . to go through the layers. X shows one layer on its own, "
+                              L"W the moves in between. The info panel names whatever a file asks for that isn't followed. Right-click for the text. Nothing is sent to a machine."},
           {0xE790, L"Textures", L"Use the link button to locate missing textures. Choose their folder, select files or drop them on the model. Pluto remembers the folder for nearby models."},
           {0xE8B9, L"Blender files", L"Scenes are shown without Blender: node materials with their packed textures, modifiers such as Mirror, Array and "
                                      L"Subdivision, instances and object animation. Load full scene needs a local copy of Blender."},

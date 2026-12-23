@@ -3,6 +3,7 @@
 // for prose. Syntax highlighting per visible line; tokenizer state at each line start is
 // precomputed on the worker for languages with multi-line constructs.
 #include "doc_json.h"
+#include "model/model_path.h"
 #include <algorithm>
 #include <cmath>
 
@@ -61,7 +62,7 @@ public:
         prose_ = LangProse(lang_);
         wrap_ = prose_ ? g_prefs.wrapProse : g_prefs.wrapCode;
         zoom_ = prose_ ? g_prefs.zoomProse : g_prefs.zoomCode;
-        if ((f.ext == L"ipynb" || f.ext == L"dae") && json::NotebookAnew(host, f.path)) {
+        if ((f.ext == L"ipynb" || f.ext == L"dae" || model::IsPathExt(f.ext)) && json::NotebookAnew(host, f.path)) {
             host.Post([h = &host, weak = weak_from_this()] { if (const auto p = weak.lock(); p && !p->Cancelled()) h->HostAction(L"reload"); });
             return;
         }
@@ -185,6 +186,7 @@ public:
             if (file_.ext == L"ipynb") m.Add(kNotebook, L"Show as notebook");
         }
         if (file_.ext == L"dae" && json::NotebookAs(file_.path) == json::As::Text) { m.Separator(); m.Add(kNotebook, L"Show as 3D model"); }
+        if (model::IsPathExt(file_.ext) && json::NotebookAs(file_.path) == json::As::Text) { m.Separator(); m.Add(kNotebook, L"Show as tool path"); }
         m.Separator();
         AddFindItem(m);
         m.Separator();

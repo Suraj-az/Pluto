@@ -37,7 +37,7 @@ bool SkipExt(const std::wstring& e) {
         L"pdf", L"txt", L"log", L"md", L"markdown", L"json", L"xml", L"html", L"htm", L"xhtml", L"css", L"js", L"mjs",
         L"ts", L"tsx", L"jsx", L"c", L"cc", L"cpp", L"cxx", L"h", L"hpp", L"cs", L"py", L"ps1", L"psm1", L"bat", L"cmd",
         L"ini", L"cfg", L"conf", L"yaml", L"yml", L"toml", L"csv", L"tsv", L"sql", L"java", L"go", L"rs", L"rb",
-        L"php", L"sh", L"lua", L"reg", L"gcode", L"bgcode",
+        L"php", L"sh", L"lua", L"reg", L"gcode", L"bgcode", L"gco", L"nc", L"ngc", L"cnc", L"tap",
         // our own native previewers
         L"zip", L"7z", L"rar", L"tar", L"gz", L"tgz", L"lnk", L"url"});
 }

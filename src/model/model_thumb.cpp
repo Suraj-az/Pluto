@@ -1,4 +1,5 @@
 // Pluto "model" module - a still picture of a 3D file (Explorer thumbnails, grid view). Any thread.
+#include "model/model_path.h"
 #include "model/model_blend.h"
 #include "model/model_common.h"
 #include "model/model_objgpu.h"
@@ -49,7 +50,8 @@ bool MakeThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wst
     WIN32_FILE_ATTRIBUTE_DATA fa{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) return false;
     uint64_t size = (uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
-    if (size > (ext == L"obj" || ext == L"ply" || ext == L"off" || ext == L"dae" ? 300ull : 1024ull) << 20) return false;   // not worth it for a picture
+    const bool lines = IsPathExt(ext);
+    if (size > (ext == L"obj" || ext == L"ply" || ext == L"off" || ext == L"dae" || lines ? 300ull : 1024ull) << 20) return false;   // not worth it for a picture
     if (IsBlendExt(ext) && BlendPicture(path, px, cancelled, out)) return true;
     Scene s;
     LoadCtx ctx;
@@ -58,6 +60,7 @@ bool MakeThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wst
     if (!LoadModel(path, ext, s, err, ctx) || ctx.Cancelled()) return false;
     Renderer r;
     if (!r.CreateDevice(err, ownDevice) || !r.Upload(s, err)) return false;
+    if (s.path && s.path->print && s.path->travel >= 0) { std::vector<uint8_t> h(s.parts.size(), 0); h[size_t(s.path->travel)] = 1; r.SetHidden(std::move(h)); }
     if (s.obj) {
         auto gpu = ObjGpu::Create(r.Device(), s);
         r.SetObjects(gpu);
