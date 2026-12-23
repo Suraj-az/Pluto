@@ -29,8 +29,8 @@
   },
   {
     "path": "THIRD-PARTY.txt",
-    "size": 3661,
-    "sha256": "B778EF81966230B3AE90AD67069AA86B15C9262C7A14EF8ED19444348249608F"
+    "size": 4169,
+    "sha256": "A107B60CE27B506FEA801C047C63F1F3E784B37102077FE893AEF3DD829170CD"
   },
   {
     "path": "licenses\\Draco-Apache-2.0.txt",
@@ -41,6 +41,11 @@
     "path": "licenses\\Media-Notices.txt",
     "size": 1365474,
     "sha256": "4C76B36397CF39A96B4915EA7C66A45B5E21DDCECEC44DD57AF9F0C80EB3CF6F"
+  },
+  {
+    "path": "licenses\\Rust-Notices.txt",
+    "size": 71424,
+    "sha256": "EB202B071E890611A8EA82AE67F0AC0B4F423FD220C2A526A2A36B5A08B9709C"
   },
   {
     "path": "licenses\\ffmpeg\\LICENSE",

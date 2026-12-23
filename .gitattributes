@@ -7,3 +7,4 @@ third_party/media/*.txt -text -whitespace
 third_party/media/NOTICES.txt conflict-marker-size=32
 third_party/pdfium/LICENSE -text
 third_party/pdfium/licenses/* -text
+rust/pluto_formats/NOTICES.txt -text
