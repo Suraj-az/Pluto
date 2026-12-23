@@ -53,7 +53,7 @@ const int kFitKB[] = {0, 100, 250, 500, 1024, 2048, 5120, 10240, -1};
 
 bool IsRawExtension(const std::wstring& e) {
     static const wchar_t* r[] = {L"cr2", L"cr3", L"crw", L"nef", L"nrw", L"arw", L"srf", L"sr2", L"dng", L"orf", L"rw2", L"raf",
-                                 L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw", L"raw", L"rwl", L"iiq"};
+                                 L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw", L"raw", L"rwl", L"iiq", L"ori", L"dcr"};
     for (auto* x : r) if (e == x) return true;
     return false;
 }
@@ -2815,7 +2815,7 @@ const wchar_t* const kExts[] = {L"jpg", L"jpeg", L"jpe", L"jfif", L"png", L"apng
                                 L"heic", L"heif", L"hif", L"avif", L"jxl", L"jxr", L"wdp", L"hdp", L"ico", L"cur", L"dds", L"psd",
                                 L"cr2", L"cr3", L"crw", L"nef", L"nrw", L"arw", L"srf", L"sr2",
                                 L"dng", L"orf", L"rw2", L"raf", L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw",
-                                L"raw", L"rwl", L"iiq",
+                                L"raw", L"rwl", L"iiq", L"ori", L"dcr",
                                 // decoded by ffmpeg (see DecodeViaFfmpeg)
                                 L"exr", L"dpx", L"cin", L"tga", L"icb", L"vda", L"vst", L"hdr", L"pic", L"pcx", L"sgi", L"rgb",
                                 L"rgba", L"bw", L"ras", L"sun", L"im1", L"im8", L"im24", L"im32", L"xwd", L"pbm", L"pgm", L"ppm",
@@ -2830,7 +2830,7 @@ bool MatchImage(const FileInfo& f) {
 void RegisterImageEditor() {
     RegisterEditor({L"edit.image", L"Images",
                     L"jpg jpeg jpe jfif png bmp dib gif tif tiff webp heic heif avif jxl ico cr2 cr3 crw nef nrw arw srf sr2 dng orf "
-                    L"rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq",
+                    L"rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq ori dcr",
                     L"Crop (aspect presets), rotate, flip, straighten, resize, pen, highlighter, line, arrow, rectangle, ellipse, text, "
                     L"redact (black box / pixelate / blur), brightness / contrast / exposure / auto levels / saturation / vibrance / hue / "
                     L"black & white with a tint / sharpen / blur, background and padding (canvas shape, margin, colour or blurred, round "

@@ -46,9 +46,9 @@ struct Type {
 inline const std::vector<Type>& Types() {
     static const std::vector<Type> t = {
         {L"thumbs_photos", Draw::Image, L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng bmp dib gif tif tiff webp heic heif avif ico jxr wdp hdp dds"},
-        {L"thumbs_photos", Draw::Raw, L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw rwl iiq"},
+        {L"thumbs_photos", Draw::Raw, L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw rwl iiq ori dcr"},
         {nullptr, Draw::Raw, L"raw"},
-        {nullptr, Draw::Image, L"cur hif"},
+        {nullptr, Draw::Image, L"cur ani hif"},
         {L"thumbs_clips", Draw::Video, L"mp4 m4v mkv webm avi wmv asf mpg mpeg mpe m2v m2ts mts m2t 3gp 3g2 3gpp 3gp2 mp4v wm lrv insv divx ogm"},
         {nullptr, Draw::Video, L"ts tsv xvid rm rmvb nut vc1 mod tod av1 obu bik"},
         {L"thumbs_music", Draw::Cover, L"mp3 m4a m4b flac ogg oga opus wma aif aiff ape wv mka"},
@@ -63,7 +63,8 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_images", Draw::Range, L"hdr fits pfm"},
         {nullptr, Draw::Range, L"fit fts pic"},
         {L"thumbs_images", Draw::Psd, L"psd psb"},
-        {L"thumbs_images", Draw::Svg, L"svg svgz"},
+        {L"thumbs_images", Draw::Svg, L"svg svgz emf wmf"},
+        {L"thumbs_images", Draw::Image, L"icns"},
         {L"thumbs_images", Draw::Still, L"dpx cin tga jp2 j2k jpx j2c jpc jpf jph qoi sgi pcx ppm pgm pbm pnm pam iff lbm ilbm"},
         {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm pcd wbmp"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},

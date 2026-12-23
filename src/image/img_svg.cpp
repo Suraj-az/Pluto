@@ -3,6 +3,7 @@
 // resvg (img_svg_full.h): the visible part at the zoom of the moment, on a worker, the last picture stretched meanwhile.
 // Registered as "image.svg".
 #include "image/img_common.h"
+#include "image/img_meta.h"
 #include "image/img_svg_full.h"
 #include "core/thumbs.h"
 #include <shlwapi.h>
@@ -98,17 +99,31 @@ HRESULT RenderSvg(IWICImagingFactory* wic, ID2D1Factory* d2d, const std::vector<
     return dc5->EndDraw();
 }
 
+bool IsMeta(const std::wstring& ext) { return !_wcsicmp(ext.c_str(), L"emf") || !_wcsicmp(ext.c_str(), L"wmf"); }
+
 // A drawing, by the renderer that shows all of it. Any thread.
 struct Drawing {
     std::shared_ptr<std::vector<uint8_t>> bytes;   // UTF-8
     std::shared_ptr<FullSvg> full;                 // nullptr: Direct2D
+    std::shared_ptr<Metafile> meta;                // not an SVG but an EMF or WMF
     std::wstring missing;                          // what isn't shown, "" = nothing known
     float w = 0, h = 0;
     bool hasViewBox = false;
 
+    // Drawn by us, piece by piece, and not by Direct2D on the graphics card.
+    bool Pieces() const { return full || meta; }
+    bool Draw(float sx, float sy, float dx, float dy, UINT pw, UINT ph, std::vector<uint32_t>& px) const {
+        return meta ? meta->Draw(sx, sy, dx, dy, pw, ph, px) : full->Draw(sx, sy, dx, dy, pw, ph, px);
+    }
+
     bool Open(IWICImagingFactory* wic, ID2D1Factory* d2d, const std::wstring& path, std::wstring& err) {
         std::vector<uint8_t> file;
-        if (!ReadWholeFile(path, file, kMaxSvgBytes) || file.empty()) { err = L"can't read SVG"; return false; }
+        if (!ReadWholeFile(path, file, kMaxSvgBytes) || file.empty()) { err = L"can't read the drawing"; return false; }
+        if (IsMeta(path.substr(path.find_last_of(L'.') + 1))) {
+            meta = Metafile::Open(file, err);
+            if (meta) { w = meta->W(); h = meta->H(); bytes = std::make_shared<std::vector<uint8_t>>(); }
+            return meta != nullptr;
+        }
         return Take(wic, d2d, std::move(file), err);
     }
     bool Take(IWICImagingFactory* wic, ID2D1Factory* d2d, std::vector<uint8_t> file, std::wstring& err) {
@@ -129,9 +144,9 @@ struct Drawing {
         return true;
     }
     HRESULT Bitmap(IWICImagingFactory* wic, ID2D1Factory* d2d, UINT bw, UINT bh, ComPtr<IWICBitmap>& out) const {
-        if (!full) return RenderSvg(wic, d2d, *bytes, bw, bh, hasViewBox, w, h, out);
+        if (!Pieces()) return RenderSvg(wic, d2d, *bytes, bw, bh, hasViewBox, w, h, out);
         std::vector<uint32_t> px;
-        if (!full->Draw(bw / w, bh / h, 0, 0, bw, bh, px)) return E_FAIL;
+        if (!Draw(bw / w, bh / h, 0, 0, bw, bh, px)) return E_FAIL;
         return wic->CreateBitmapFromMemory(bw, bh, GUID_WICPixelFormat32bppPBGRA, bw * 4, UINT(px.size() * 4), reinterpret_cast<BYTE*>(px.data()), &out);
     }
 };
@@ -155,7 +170,7 @@ public:
     }
 
 protected:
-    bool ContentHasAlpha() const override { return true; }
+    bool ContentHasAlpha() const override { return !d_.meta; }
     bool SeeThrough() const override { return seeThrough_; }
 
     // ---- Copy image: rasterized at the larger of 100% and the current zoom (capped), on a worker.
@@ -182,6 +197,7 @@ protected:
 
     enum : UINT { kMiCopySource = kMenuSubBase };
     void AddMenuItems(Menu& m) override {
+        if (d_.meta) return;
         m.Separator();
         m.Add(kMiCopySource, L"Copy SVG source", nullptr, d_.bytes != nullptr);
     }
@@ -194,7 +210,7 @@ protected:
 
     void DrawContent(ID2D1DeviceContext* dc, const D2D1_MATRIX_3X2_F& m) override {
         if (failed_ || !d_.bytes) return;
-        if (d_.full) { DrawFull(dc, m); return; }
+        if (d_.Pieces()) { DrawFull(dc, m); return; }
         ComPtr<ID2D1DeviceContext5> dc5;
         if (!doc_) {
             HRESULT hr = dc->QueryInterface(IID_PPV_ARGS(&dc5));
@@ -231,7 +247,7 @@ private:
 
     static bool Paint(const Drawing& d, double natural, Piece& p) {   // natural: natural pixels per CSS pixel
         const float k = float(p.zoom * natural);
-        return p.ok = d.full->Draw(k, k, float(-p.x), float(-p.y), UINT(p.w), UINT(p.h), p.px);
+        return p.ok = d.Draw(k, k, float(-p.x), float(-p.y), UINT(p.w), UINT(p.h), p.px);
     }
     static bool Clear(const std::vector<uint32_t>& px, UINT w, UINT h) {   // not the rounded outer row
         bool clear = false;
@@ -243,7 +259,7 @@ private:
     // comes along, so the first frame is complete.
     void Load(Loading& r) {
         if (!r.d.Open(host.WIC(), host.D2DFactory(), file_.path, r.err)) { r.d.bytes.reset(); return; }
-        if (!r.d.full || Cancelled()) return;
+        if (!r.d.Pieces() || Cancelled()) return;
         const double s = host.Scale();
         const int nw = std::max(1, int(std::lround(r.d.w * s))), nh = std::max(1, int(std::lround(r.d.h * s)));
         r.first.zoom = std::min(1.0, 1600.0 / std::max(nw, nh));
@@ -252,7 +268,7 @@ private:
         const double t0 = NowMs();
         if (!Paint(r.d, s, r.first)) { r.err = L"the drawing is too complex"; r.d.bytes.reset(); return; }
         r.clear = Clear(r.first.px, UINT(r.first.w), UINT(r.first.h));
-        Log(L"image.svg: full renderer, %d x %d in %.1f ms", r.first.w, r.first.h, NowMs() - t0);
+        Log(L"%s: %d x %d in %.1f ms", r.d.meta ? L"image.metafile" : L"image.svg: full renderer", r.first.w, r.first.h, NowMs() - t0);
     }
 
     void DrawFull(ID2D1DeviceContext* dc, const D2D1_MATRIX_3X2_F& m) {
@@ -322,11 +338,11 @@ private:
         float s = host.Scale();
         int pw = std::max(1, (int)std::lround(d_.w * s)), ph = std::max(1, (int)std::lround(d_.h * s));
         SetNaturalSize(pw, ph);
-        SetStatusBase(Format(L"%d × %d · SVG · %s%s%s", (int)std::lround(d_.w), (int)std::lround(d_.h),
+        SetStatusBase(Format(L"%d × %d · %s · %s%s%s", (int)std::lround(d_.w), (int)std::lround(d_.h), d_.meta ? d_.meta->Kind() : L"SVG",
                              FormatSize(file_.size).c_str(), d_.missing.empty() ? L"" : L" · ", d_.missing.c_str()));
         host.SetContentSize(pw, ph);
         SetReady();
-        if (d_.full) return;
+        if (d_.Pieces()) return;
         // Is it transparent anywhere? Found out after it is on screen, from a small drawing of it.
         auto self = std::static_pointer_cast<SvgPreviewer>(shared_from_this());
         auto clear = std::make_shared<bool>(false);
@@ -354,6 +370,7 @@ private:
 } // namespace
 
 bool MatchSvg(const FileInfo& f) { return !f.isDir && (f.ext == L"svg" || f.ext == L"svgz"); }
+bool MatchMetafile(const FileInfo& f) { return !f.isDir && IsMeta(f.ext); }
 
 std::shared_ptr<Previewer> CreateSvgPreviewer(IHost& h) { return std::make_shared<SvgPreviewer>(h); }
 

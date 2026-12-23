@@ -49,6 +49,13 @@ def summary(clip):
 def dib(im): return bmp(im)[14:]
 
 
+def placed(im, inch=96):
+    """The same with the header that says how large it is."""
+    h = struct.pack("<IHhhhhHI", 0x9AC6CDD7, 0, 0, 0, im.width, im.height, inch, 0); c = 0
+    for v in struct.unpack("<10H", h): c ^= v
+    return h + struct.pack("<H", c) + wmf(im)
+
+
 def wmf(im):
     """A metafile that only copies a bitmap: what old programs store as a preview."""
     w, h = im.size; d = dib(im); rec = []
@@ -235,6 +242,20 @@ def raw(ext, path, im):
         moov = box(b"moov", box(b"uuid", bytes.fromhex("85c0b687820f11e08111f4ce462b6a48") + box(b"CMT1", cmt) + box(b"THMB", bytes(12) + small)))
         prvw = box(b"uuid", bytes.fromhex("eaf42b5e1c984b88b9fbb7dc406e4d16") + bytes(8) + box(b"PRVW", bytes(12) + struct.pack(">I", len(turned)) + turned))
         return open(path, "wb").write(box(b"ftyp", b"crx \0\0\0\1crx isom") + moov + prvw + box(b"mdat", noise)) > 0
+    if ext == "x3f":   # Sigma: sections, with the directory at the end; stored on its side, the header says by how much
+        sec = lambda kind, w, h, b: b"SECi" + struct.pack("<6I", 0x20000, 2, kind, w, h, 0) + b
+        a, b, c = sec(11, 160, 120, small), sec(18, im.height * 2, im.width * 2, turned), sec(30, 6000, 4000, noise); at = [64, 64 + len(a), 64 + len(a) + len(b)]
+        d = (b"FOVb" + struct.pack("<I", 0x20002) + bytes(16) + struct.pack("<IIII", 0, im.width * 2, im.height * 2, 90)).ljust(64, b"\0") + a + b + c
+        return open(path, "wb").write(d + b"SECd" + struct.pack("<II", 0x20000, 3) + b"".join(struct.pack("<II", o, len(s)) + b"IMA2" for o, s in zip(at, (a, b, c))) + struct.pack("<I", len(d))) > 0
+    if ext == "mos":   # Leaf: the sensor's bare values as the TIFF picture, the JPEG among named packets
+        pk = lambda n, b: b"PKTS" + struct.pack(">I", 1) + n.ljust(40, b"\0") + struct.pack(">I", len(b)) + b
+        leaf = pk(b"camera_profile", pk(b"CamProf_name", b"Sample\0")) + pk(b"JPEG_preview_info", b"8\n640\n400\n1\0") + pk(b"JPEG_preview_data", big); bare = bytes([0, 9]) * (600 * 400)
+        d = tiff([[(0x100, 4, 1, 600), (0x101, 4, 1, 400), (0x102, 3, 1, 16), (0x103, 3, 1, 1), (0x106, 3, 1, 1), (0x111, 4, 1, ("blob", 1)), (0x115, 3, 1, 1), (0x116, 4, 1, 400), (0x117, 4, 1, len(bare)),
+                   (0x8606, 2, len(leaf), ("blob", 0))]], [leaf, bare], le=False)
+        return open(path, "wb").write(d) > 0
+    if ext in ("ori", "orf"):   # Olympus: the maker's note has its own directory, which points at the JPEG
+        note = bytearray(b"OLYMPUS\0II\3\0" + struct.pack("<H", 1) + struct.pack("<HHII", 0x2020, 13, 1, 30) + bytes(4) + struct.pack("<H", 2) + struct.pack("<HHII", 0x101, 4, 1, 60) + struct.pack("<HHII", 0x102, 4, 1, len(big)) + bytes(4)).ljust(60, b"\0") + big
+        d = tiff([[(0x112, 3, 1, 1), (0x8769, 4, 1, ("ifd", 1))], [(0x927C, 7, len(note), ("blob", 0))]], [bytes(note), noise]); return open(path, "wb").write(b"IIRS" + d[4:]) > 0
     if ext == "rw2": d = tiff([[(0x2E, 7, len(big), ("blob", 0)), (0x112, 3, 1, 1)]], [big, noise], magic=0x55)
     elif ext == "cr2":
         d = tiff([[(0x103, 3, 1, 6), (0x111, 4, 1, ("blob", 0)), (0x117, 4, 1, len(turned)), (0x112, 3, 1, 6), (0x14A, 4, 1, ("ifd", 1))],
@@ -246,7 +267,41 @@ def raw(ext, path, im):
     return open(path, "wb").write(d) > 0
 
 
-RAWS = "cr2 cr3 nef nrw arw srf sr2 dng rw2 raf pef srw 3fr erf kdc iiq rwl raw".split()
+RAWS = "cr2 cr3 nef nrw arw srf sr2 dng rw2 raf pef srw 3fr erf kdc iiq rwl raw x3f mos ori orf dcr".split()
+
+
+# ---------------------------------------------------------------- icons, cursors and metafiles
+def icns(im, small=False):
+    """A Mac icon: 32 pixels as packed colours with a mask, 256 as PNG, and a JPEG 2000 entry nothing here can read."""
+    ent = lambda n, b: n + struct.pack(">I", 8 + len(b)) + b
+    s = im.convert("RGB").resize((32, 32), 0); px = s.tobytes(); body = b""
+    for c in range(3):   # runs of one colour, up to 130 long
+        p, i = px[c::3], 0
+        while i < len(p):
+            n = 1
+            while i + n < len(p) and n < 130 and p[i + n] == p[i]: n += 1
+            if n >= 3: body += bytes([n + 125, p[i]])
+            else: body += bytes([n - 1]) + p[i:i + n]
+            i += n
+    d = ent(b"il32", body) + ent(b"l8mk", bytes([255] * 512 + [128] * 512))
+    if not small: d += ent(b"ic08", png(im.resize((256, 256), 0))) + ent(b"ic09", b"\0\0\0\x0cjP  \r\n\x87\n" + bytes(200))
+    return b"icns" + struct.pack(">I", 8 + len(d)) + d
+
+
+def ani(pics, order=(0, 1, 0, 2), rates=(6, 12, 6, 30)):
+    """An animated cursor: an icon per picture, an order and a time (sixtieths of a second) for each step."""
+    ck = lambda n, b: n + struct.pack("<I", len(b)) + b + bytes(len(b) & 1)
+    def ico(im): b = io.BytesIO(); im.save(b, "ICO", sizes=[im.size], bitmap_format="bmp"); return b.getvalue()
+    body = b"ACON" + ck(b"anih", struct.pack("<9I", 36, len(pics), len(order), 0, 0, 32, 1, 6, 3)) + ck(b"rate", struct.pack(f"<{len(rates)}I", *rates)) + ck(b"seq ", struct.pack(f"<{len(order)}I", *order))
+    body += ck(b"LIST", b"fram" + b"".join(ck(b"icon", ico(p)) for p in pics)); return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def emf(im):
+    """An enhanced metafile that only copies a bitmap, 160 x 100 mm."""
+    w, h = im.size; d = dib(im); head, bits = d[:40], d[40:]
+    rec = struct.pack("<II4i6i4IIIii", 81, 80 + len(d), 0, 0, w - 1, h - 1, 0, 0, 0, 0, w, h, 80, 40, 120, len(bits), 0, 0x00CC0020, w, h) + d
+    eof = struct.pack("<5I", 14, 20, 0, 16, 20); size = 88 + len(rec) + len(eof)
+    return struct.pack("<II4i4iIIIIHHIIIiiii", 1, 88, 0, 0, w - 1, h - 1, 0, 0, 16000, 10000, 0x464D4520, 0x10000, size, 3, 1, 0, 0, 0, 0, 1920, 1200, 960, 600) + rec + eof
 
 
 # ---------------------------------------------------------------- tracker music: one square wave, a few notes

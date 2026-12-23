@@ -44,7 +44,20 @@ def main():
         else: add(e, "image.saved", ("320 × 200", "saved preview"))
     for e in ("dwg", "skp", *ts.SAVED, "max", "sldprt", "sldasm", "slddrw"): add(e, "image.saved", ("saved preview",))
     for e in ("doc", "xls", "ppt", "pps", "vsd"): add(e, "image.saved_office", ("saved preview",))
-    for e in ("cr2", "cr3", "nef", "raf", "rw2"): add(e, "image.wic", ("640 × 400",))
+    # icons, cursors, metafiles
+    three = [PIC.resize((48, 48), 0).convert("RGBA"), Image.new("RGBA", (48, 48), (9, 200, 30, 255)), Image.new("RGBA", (32, 32), (250, 10, 10, 255))]
+    add("icns", "image.wic", ("256 × 256", "3 pictures", "JPEG 2000, not shown"), lambda p: p.write_bytes(ts.icns(PIC)))
+    add("ani", "image.wic", ("48 × 48", "4 frames"), lambda p: p.write_bytes(ts.ani(three)))
+    add("emf", "image.metafile", ("605 × 378",), lambda p: p.write_bytes(ts.emf(PIC)))
+    add("wmf", "image.metafile", ("320 × 200",), lambda p: p.write_bytes(ts.placed(PIC)))
+    (d / "small.icns").write_bytes(ts.icns(PIC, True)); cases.append(("small.icns", "image.wic", ("32 × 32",)))
+    (d / "bare.wmf").write_bytes(ts.wmf(PIC)); cases.append(("bare.wmf", "image.metafile", ("800 × 500",)))
+    b = bytearray(b"\0\0\0\x1cftypavis\0\0\0\0avifmif1miaf") + bytes(400); (d / "film.avif").write_bytes(b); cases.append(("film.avif", "info", ()))
+    b = ts.ani(three); (d / "one.ani").write_bytes(ts.ani(three[:1], (0,), (6,))); cases.append(("one.ani", "image.wic", ("48 × 48",)))
+    (d / "cut.ani").write_bytes(b[:300]); cases.append(("cut.ani", "info", ()))
+    b = ts.emf(PIC); (d / "cut.emf").write_bytes(b[:len(b) // 2]); cases.append(("cut.emf", "info", ()))
+    b = ts.icns(PIC); (d / "cut.icns").write_bytes(b[:200]); cases.append(("cut.icns", "info", ()))
+    for e in ("x3f", "mos", "ori", "cr2", "cr3", "nef", "raf", "rw2"): add(e, "image.wic", ("640 × 400",))
     (d / "nopdf.ai").write_bytes(ts.ai_without_pdf(PIC)); cases.append(("nopdf.ai", "image.saved", ("saved preview",)))
     # the name alone doesn't decide
     (d / "old.ai").write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n%%Creator: Adobe Illustrator\n" * 40); cases.append(("old.ai", "info", ()))
@@ -63,7 +76,7 @@ def main():
     (d / "sound.iff").write_bytes(b"FORM" + struct.pack(">I", len(body)) + body); cases.append(("sound.iff", "media.audio", ()))
     # names outside this PC's code page: tar.exe leaves them out, all of them must be listed
     ts.seven(d / "names.cb7", {n: b"hello " + bytes([65 + i]) for i, n in enumerate(("漫画/一.png", "漫画/二.png", "Книга.txt", "plain.txt"))})
-    cases.append(("names.cb7", "files.archive", ("4 files",)))
+    cases.append(("names.cb7", "files.archive", ("5 items",)))
     (d / "go.mod").write_text("module example.com/x\n\ngo 1.22\n"); cases.append(("go.mod", "docs.sniff", ()))
     (d / "id.key").write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"); cases.append(("id.key", "files.key", ()))
     (d / "mail.eml").write_text("From: a@example.com\nSubject: Hi\n\nBody\n"); cases.append(("mail.eml", "files.message", ()))
@@ -77,15 +90,25 @@ def main():
     state = lambda: {f.name: (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) for f in d.iterdir()}
     before = state()
 
+    env = {**os.environ, "PLUTO_TEST_DUMP_INFO": "1"}
+    def corners(name):   # the four colours of the sample, each where it belongs: cropped, turned or swapped shows here
+        t = out / (name + ".thumb.png"); subprocess.run([str(exe), "--thumb", str(d / name), str(t), "--px", "128"], timeout=60, capture_output=True)
+        if not t.exists(): return ["no thumbnail"]
+        p = np.asarray(Image.open(t).convert("RGB"), int); h, w = p.shape[:2]
+        off = [i for i, (y, x) in enumerate(((h // 4, w // 4), (h // 4, w * 3 // 4), (h * 3 // 4, w // 4), (h * 3 // 4, w * 3 // 4))) if abs(p[y, x] - CORNERS[i]).max() > 24]
+        return ["wrong colours at corner %s" % off] if off else []
     def run(c):
         name, viewer, words = c; rep = out / (name + ".txt")
-        try: p = subprocess.run([str(exe), "--snap", str(d / name), str(out / (name + ".png")), "--out", str(rep), "--log", "--script", "wait:50"], timeout=60, capture_output=True)
+        try: p = subprocess.run([str(exe), "--snap", str(d / name), str(out / (name + ".png")), "--out", str(rep), "--log", "--script", "wait:50;action:info.toggle;wait:300;info" if words else "wait:50"], timeout=60, capture_output=True, env=env)
         except subprocess.TimeoutExpired: return c, ["hang"], ""
         text = p.stdout.decode("utf-8", "replace") + (rep.read_text("utf-8-sig") if rep.exists() else "")
         m = re.search(r"previewer=(\S+)", text); seen = m[1] if m else "none"
         bad = [] if (seen.endswith(".info") if viewer == "info" else seen == viewer) else ["viewer " + seen]
         if p.returncode: bad.append("exit %d" % p.returncode)
         if words and (out / (name + ".png")).exists() is False: bad.append("no picture")
+        missing = [w for w in words if w not in text]
+        if missing: bad.append("not in the report: %s" % missing)
+        if name.startswith("good.") and viewer in ("image.wic", "image.metafile") or name in ("small.icns", "bare.wmf", "one.ani"): bad += corners(name)
         if name == "names.cb7" and "entries with Windows' archive library" not in text: bad.append("names left out")
         return c, bad, text
     failed = 0

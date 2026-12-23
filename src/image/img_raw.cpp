@@ -1,4 +1,4 @@
-// Pluto image module - camera RAW previews (img_raw.h). TIFF-based files (CR2, NEF, ARW, DNG, PEF, RW2, SRW ...), Fujifilm RAF and Canon CR3.
+// Pluto image module - camera RAW previews (img_raw.h). TIFF-based files (CR2, NEF, ARW, DNG, PEF, RW2, SRW ...), Fujifilm RAF, Canon CR3 and Sigma X3F.
 // Every offset is checked against the file, directories and candidates are counted, and only the chosen JPEG is read whole.
 #include "img_raw.h"
 #include "files/fil_picture.h"
@@ -74,6 +74,22 @@ public:
         }
     }
 
+    // Sigma: the directory is at the end, its pictures are plain JPEGs, one of them in full size.
+    void Sigma() {
+        uint8_t h[40], e[12];
+        if (f_.size < 64 || !f_.Read(0, h, 40) || !f_.Read(f_.size - 4, e, 4)) return;
+        if (Le32(h + 4) >> 16 < 4) orient = Le32(h + 36) == 90 ? 6 : Le32(h + 36) == 180 ? 3 : Le32(h + 36) == 270 ? 8 : 0;
+        const uint64_t dir = Le32(e);
+        if (!f_.Read(dir, h, 12) || memcmp(h, "SECd", 4)) return;
+        for (uint32_t i = 0; i < std::min(Le32(h + 8), 64u) && !stop_(); ++i) {
+            uint8_t s[28];
+            if (!f_.Read(dir + 12 + i * 12ull, e, 12)) return;
+            const uint64_t at = Le32(e), size = Le32(e + 4);
+            if (memcmp(e + 8, "IMA", 3) || size < 28 || !f_.Read(at, s, 28) || memcmp(s, "SECi", 4) || Le32(s + 12) != 18) continue;
+            Add(at + 28, size - 28);
+        }
+    }
+
 private:
     static uint32_t U32(const uint8_t* p, bool le) { return le ? Le32(p) : Be32(p); }
     static uint32_t U16(const uint8_t* p, bool le) { return le ? uint32_t(p[1]) << 8 | p[0] : uint32_t(p[0]) << 8 | p[1]; }
@@ -99,6 +115,9 @@ private:
             case 0x0201: jpeg = v; break;
             case 0x0202: jpegSize = v; break;
             case 0x002E: Add(base + v, count); break;             // Panasonic
+            case 0x8769: Dir(base, v, le, depth + 1); break;      // EXIF
+            case 0x927C: Note(base + v, count, depth); break;
+            case 0x8606: Leaf(base + v, count); break;
             case 0x014A:                                           // more directories
                 if (count == 1) Dir(base, v, le, depth + 1);
                 else for (uint32_t k = 0; k < std::min(count, 8u); ++k) {
@@ -111,6 +130,40 @@ private:
         if (jpeg) Add(base + jpeg, jpegSize);
         if (strip && strips == 1 && (comp == 6 || comp == 7)) Add(base + strip, stripSize);
         return U32(&t[size_t(n) * 12], le);
+    }
+
+    // Leaf: named packets in a row, one of them a small JPEG in colour. The picture the TIFF part describes is the bare sensor.
+    void Leaf(uint64_t at, uint64_t size) {
+        const uint64_t end = std::min(f_.size, at + size);
+        for (int i = 0; i < 64 && at + 52 < end; ++i) {
+            char h[53] = {};
+            if (!f_.Read(at, h, 52) || memcmp(h, "PKTS", 4)) return;
+            const uint32_t n = Be32(reinterpret_cast<uint8_t*>(h) + 48);
+            h[48] = 0;
+            at += 52;
+            if (!strcmp(h + 8, "JPEG_preview_data") && n <= end - at) Add(at, n);
+            at += n;
+        }
+    }
+
+    // Olympus and OM System keep their full-size JPEG in the maker's own directory: camera settings, start and length.
+    void Note(uint64_t at, uint64_t size, int depth) {
+        uint8_t h[16];
+        if (size < 32 || !f_.Read(at, h, 16)) return;
+        const int head = !memcmp(h, "OLYMPUS\0", 8) ? 12 : !memcmp(h, "OM SYSTEM\0", 10) ? 16 : 0;
+        if (!head || depth > 3) return;
+        const bool le = h[head - 4] == 'I';
+        const uint64_t set = Tag(at, uint64_t(head), le, 0x2020);
+        const uint64_t start = set ? Tag(at, set, le, 0x0101) : 0;
+        if (start) Add(at + start, Tag(at, set, le, 0x0102));
+    }
+    uint32_t Tag(uint64_t base, uint64_t at, bool le, uint32_t want) {
+        uint8_t c[2];
+        fil::Bytes t;
+        const uint32_t n = f_.Read(base + at, c, 2) ? U16(c, le) : 0;
+        if (!n || n > 2000 || !f_.Read(base + at + 2, size_t(n) * 12, t)) return 0;
+        for (uint32_t i = 0; i < n; ++i) if (U16(&t[size_t(i) * 12], le) == want) return U32(&t[size_t(i) * 12 + 8], le);
+        return 0;
     }
 
     const File& f_;
@@ -128,6 +181,7 @@ bool ReadRawJpeg(const std::wstring& path, UINT want, const std::function<bool()
     Finder x(f, stop);
     if (!memcmp(h, "FUJIFILMCCD-RAW", 15)) x.Add(Be32(h + 84), Be32(h + 88));
     else if (!memcmp(h + 4, "ftypcrx", 7)) x.Boxes(0, f.size, 0);
+    else if (!memcmp(h, "FOVb", 4)) x.Sigma();
     else x.Tiff(0, f.size);
     const Spot* best = nullptr;
     for (auto& s : x.spots) {

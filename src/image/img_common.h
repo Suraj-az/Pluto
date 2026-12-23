@@ -222,6 +222,14 @@ bool AnyTransparent(IWICBitmap* bgra);
 // Convert any source to 32bpp premultiplied BGRA pixels.
 HRESULT CopyToPbgra(IWICImagingFactory* f, IWICBitmapSource* src, UINT& w, UINT& h, std::vector<uint32_t>& out, uint64_t pixelLimit = 1ull << 28);
 UINT ReadMetaUInt(IWICMetadataQueryReader* q, const wchar_t* name, UINT def);
+// The pictures in an icon file: the one that was asked for, and what else there is.
+struct Icon {
+    ComPtr<IWICBitmap> bmp;
+    std::vector<InfoRow> sizes;
+};
+// Mac icons (img_icns.cpp): the smallest picture at least `want` pixels wide, else the largest one.
+bool ReadIcns(IWICImagingFactory* f, const std::wstring& path, UINT want, Icon& out);
+bool ReadAniIcon(IWICImagingFactory* f, const std::wstring& path, Icon& out);   // an animated cursor's first picture
 bool ReadWholeFile(const std::wstring& path, std::vector<uint8_t>& out, uint64_t maxBytes);
 // 2.2 advanced (lazy, once the info panel's Advanced part is open): per-channel minimum / maximum / mean of a
 // <= 512 px decode of the frame. Worker thread.
@@ -261,5 +269,6 @@ std::shared_ptr<Previewer> CreateStillPreviewer(IHost& h);
 std::shared_ptr<Previewer> CreateSvgPreviewer(IHost& h);
 bool MatchStill(const FileInfo& f);
 bool MatchSvg(const FileInfo& f);
+bool MatchMetafile(const FileInfo& f);
 
 } // namespace glimpse::img

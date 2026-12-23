@@ -34,7 +34,7 @@ constexpr UINT kMaxSide = 16384;
 
 const wchar_t* const kRawExts[] = {L"cr2", L"cr3", L"crw", L"nef", L"nrw", L"arw", L"srf", L"sr2", L"dng", L"orf",
                                    L"rw2", L"raf", L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw",
-                                   L"raw", L"rwl", L"iiq"};
+                                   L"raw", L"rwl", L"iiq", L"ori", L"dcr"};
 bool IsRaw(const std::wstring& e) {
     for (auto* r : kRawExts)
         if (e == r) return true;
@@ -45,7 +45,7 @@ std::wstring FormatLabel(const std::wstring& ext) {
     struct { const wchar_t* ext; const wchar_t* name; } map[] = {
         {L"jpg", L"JPEG"}, {L"jpeg", L"JPEG"}, {L"jpe", L"JPEG"}, {L"jfif", L"JPEG"}, {L"jfi", L"JPEG"}, {L"jif", L"JPEG"}, {L"pjp", L"JPEG"}, {L"pjpeg", L"JPEG"}, {L"insp", L"JPEG"}, {L"png", L"PNG"},
         {L"apng", L"APNG"}, {L"bmp", L"BMP"}, {L"dib", L"BMP"}, {L"gif", L"GIF"}, {L"tif", L"TIFF"},
-        {L"tiff", L"TIFF"}, {L"ico", L"ICO"}, {L"cur", L"CUR"}, {L"webp", L"WebP"}, {L"heic", L"HEIC"},
+        {L"tiff", L"TIFF"}, {L"ico", L"ICO"}, {L"cur", L"CUR"}, {L"ani", L"Animated cursor"}, {L"icns", L"Mac icon"}, {L"webp", L"WebP"}, {L"heic", L"HEIC"},
         {L"heif", L"HEIF"}, {L"avif", L"AVIF"}, {L"jxr", L"JPEG XR"}, {L"wdp", L"JPEG XR"}, {L"hdp", L"JPEG XR"},
         {L"dds", L"DDS"}, {L"jxl", L"JPEG XL"}, {L"psd", L"PSD"}, {L"psb", L"PSB"}, {L"dng", L"DNG"}};
     for (auto& m : map)
@@ -56,6 +56,18 @@ std::wstring FormatLabel(const std::wstring& ext) {
     std::wstring u = ext;
     for (auto& c : u) c = (wchar_t)towupper(c);
     return IsRaw(ext) ? u + L" RAW" : u;
+}
+
+// AVIF and HEIF can hold a short film. Windows' codecs read the still picture in front of it.
+bool IsPictureSequence(const std::wstring& path, const std::wstring& ext) {
+    if (!ExtIn(ext, {L"avif", L"heic", L"heif", L"hif"})) return false;
+    char h[12] = {};
+    DWORD n = 0;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    const bool ok = ReadFile(f, h, 12, &n, nullptr) && n == 12;
+    CloseHandle(f);
+    return ok && !memcmp(h + 4, "ftyp", 4) && (!memcmp(h + 8, "avis", 4) || !memcmp(h + 8, "msf1", 4) || !memcmp(h + 8, "hevc", 4));
 }
 
 UINT ReadOrientation(IWICBitmapFrameDecode* fr) {
@@ -533,9 +545,38 @@ private:
         if (((ext == L"png" || ext == L"apng") && IsAnimatedPng(file_.path)) || (ext == L"webp" && IsAnimatedWebp(file_.path))) {
             if (StartAnimation(r, nullptr)) return;
         }
+        if (ext == L"ani" && StartAnimation(r, nullptr)) return;
+        if (ext == L"ani" || ext == L"icns") {
+            Icon icon;
+            r.hr = E_FAIL;
+            r.err = L"no picture Pluto can read in this icon";
+            if (!(ext == L"ani" ? ReadAniIcon(f, file_.path, icon) : ReadIcns(f, file_.path, 0xFFFFFF, icon))) return;
+            UINT w = 0, h = 0;
+            icon.bmp->GetSize(&w, &h);
+            PostInfo(w, h, true, icon.sizes.size() > 1 ? Format(L" · %zu pictures", icon.sizes.size()) : L"");
+            auto self = Self();
+            auto sizes = std::make_shared<InfoSection>(InfoSection{L"Pictures in the file", std::move(icon.sizes)});
+            host.Post([self, sizes] { if (!self->Cancelled()) { self->sizes_ = std::move(*sizes); self->host.InfoChanged(); } });
+            r.bmp = icon.bmp;
+            r.seeThrough = AnyTransparent(r.bmp.Get());
+            r.hr = S_OK;
+            return;
+        }
         if (IsPsd(ext) && DecodePsdInitial(r)) return;
         ComPtr<IWICBitmapDecoder> dec;
-        HRESULT hr = f->CreateDecoderFromFilename(file_.path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
+        static const bool noCodec = _wgetenv(L"PLUTO_TEST_NO_RAW_CODEC") != nullptr;
+        HRESULT hr = noCodec && IsRaw(ext) ? WINCODEC_ERR_COMPONENTNOTFOUND
+                                           : f->CreateDecoderFromFilename(file_.path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
+        if (GUID kind{}; SUCCEEDED(hr) && IsRaw(ext) && SUCCEEDED(dec->GetContainerFormat(&kind)) && kind == GUID_ContainerFormatTiff) {
+            // Read as an ordinary TIFF: the first picture in it is a small one. The camera's own may be larger.
+            ComPtr<IWICBitmapFrameDecode> fr;
+            UINT w = 0, h = 0, bw = 0, bh = 0;
+            if (FAILED(dec->GetFrame(0, &fr)) || FAILED(fr->GetSize(&w, &h))) w = h = 0;
+            auto own = RawBitmap(f, file_.path, 0xFFFFFF, std::max(boxW_, boxH_), [this] { return Cancelled(); });
+            WICPixelFormatGUID pf{};
+            const bool sensor = fr && SUCCEEDED(fr->GetPixelFormat(&pf)) && (pf == GUID_WICPixelFormat16bppGray || pf == GUID_WICPixelFormat8bppGray);   // bare values, no colours
+            if (own && SUCCEEDED(own->GetSize(&bw, &bh)) && (sensor || std::max(bw, bh) >= std::min<UINT>(std::max(w, h), 1600))) { r.bmp = own; r.saved = L"The camera's preview (no RAW codec for this file)"; return; }
+        }
         if (FAILED(hr)) {
             r.hr = hr;
             r.err = Format(L"no WIC decoder (0x%08X)", hr);
@@ -575,6 +616,7 @@ private:
         bool alpha = FormatHasAlpha(f, pf);
         std::wstring extra;
         if ((ext == L"tif" || ext == L"tiff") && count > 1) extra = Format(L" · %u pages", count);
+        if (IsPictureSequence(file_.path, ext)) extra = L" · animation, only its first picture is shown";
         PostInfo(ow, oh, alpha, extra);
         double tHeader = NowMs();
 
@@ -867,6 +909,7 @@ public:
         // Until the metadata arrives (or for shell-thumbnail previews): what we already know.
         out.push_back({L"Image", {{L"Dimensions", Format(L"%d × %d px", NaturalW(), NaturalH())}, {L"Format", label_}}});
         if (thumbOnly_) out.back().rows.push_back({L"Shown", savedWhat_});
+        if (!sizes_.rows.empty()) out.push_back(sizes_);
         if (psd_) out.push_back(PsdLayersSection());
     }
 
@@ -1088,6 +1131,7 @@ private:
     UINT frameIdx_ = 0;                  // frame shown (biggest icon image); written by the worker before posting
     std::vector<InfoSection> info_;      // info panel, filled by RequestInfo
     bool infoReq_ = false;
+    InfoSection sizes_;                  // the pictures in a Mac icon
     InfoSection hist_;                   // 2.2 advanced histogram (lazy)
     bool histReq_ = false;
     std::wstring label_, statusPlain_;
@@ -1168,6 +1212,10 @@ HRESULT DecodeComparisonStill(const std::wstring& path, UINT boxW, UINT boxH,
 bool PictureThumb(IWICImagingFactory* f, const std::wstring& path, const std::wstring& ext, int px,
                   const std::function<bool()>& cancelled, thumbs::Pixels& out) {
     auto stop = [&] { return cancelled && cancelled(); };
+    if (ext == L"icns" || ext == L"ani") {
+        Icon icon;
+        return (ext == L"ani" ? ReadAniIcon(f, path, icon) : ReadIcns(f, path, UINT(px), icon)) && thumbs::FromBitmap(icon.bmp.Get(), px, f, out);
+    }
     if (IsRaw(ext)) {   // the camera's own JPEG: no codec needed, and only that part of the file is read
         auto jpeg = RawBitmap(f, path, UINT(std::max(px, 320)), UINT(px), stop);
         if (jpeg || stop()) return jpeg && thumbs::FromBitmap(jpeg.Get(), px, f, out);
@@ -1220,7 +1268,7 @@ bool PsdThumb(IWICImagingFactory* f, const std::wstring& path, int px, const std
 bool MatchStill(const FileInfo& f) {
     if (f.isDir) return false;
     return ExtIn(f.ext, {L"jpg", L"jpeg", L"jpe", L"jfif", L"jfi", L"jif", L"pjp", L"pjpeg", L"insp", L"png", L"apng", L"bmp", L"dib", L"gif", L"tif", L"tiff", L"ico",
-                         L"cur", L"webp", L"heic", L"heif", L"avif", L"jxr", L"wdp", L"hdp", L"dds", L"jxl", L"psd", L"psb"}) ||
+                         L"cur", L"ani", L"icns", L"webp", L"heic", L"heif", L"avif", L"jxr", L"wdp", L"hdp", L"dds", L"jxl", L"psd", L"psb"}) ||
            IsRaw(f.ext);
 }
 
@@ -1241,13 +1289,13 @@ void RegisterImagePreviewers() {
 #endif
     // exts must list exactly what MatchStill / MatchSvg accept (the RAW part is kRawExts).
     AddPreviewer({L"image.wic", kPrioSpecific, &img::MatchStill, &img::CreateStillPreviewer, L"Images",
-                  L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng bmp dib gif tif tiff ico cur webp heic heif avif jxr wdp hdp dds jxl psd psb "
-                  L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq",
+                  L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng bmp dib gif tif tiff ico cur ani icns webp heic heif avif jxr wdp hdp dds jxl psd psb "
+                  L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq ori dcr",
                   L"Still images through Windows Imaging Component, decoded at display size (JPEG uses DCT scaling) and "
                   L"again at full resolution when you zoom in. EXIF orientation and embedded ICC profiles (Display P3, "
                   L"Adobe RGB, CMYK) are honoured; HEIC/HEIF, AVIF, WebP and JPEG XL use the Microsoft Store extensions when "
                   L"they are installed, and FFmpeg otherwise. Camera RAW shows the embedded full-size preview when there is one, PSD / PSB "
-                  L"the composite, read directly, with the layer list in Info and Show layer in the menu. Animated GIF, APNG and animated WebP play with pause and a frame counter. "
+                  L"the composite, read directly, with the layer list in Info and Show layer in the menu. Animated GIF, APNG, animated WebP and Windows' animated cursors play with pause and a frame counter. Mac icons show their largest picture. "
                   L"Wheel zooms, drag pans, double-click toggles fit / 100%; right-click to copy the image, rotate it or "
                   L"set it as the desktop background."});
 #ifdef GLIMPSE_WITH_FILES
@@ -1265,5 +1313,7 @@ void RegisterImagePreviewers() {
                   L"patterns by resvg, with this PC's fonts. Nothing is loaded from the internet or from other files, scripts and animations don't "
                   L"run, and labels written as HTML inside a drawing (foreignObject) are left out, which the title bar says. Right-click to copy the "
                   L"drawing as an image or copy its SVG source."});
+    AddPreviewer({L"image.metafile", kPrioSpecific, &img::MatchMetafile, &img::CreateSvgPreviewer, L"Images", L"emf wmf",
+                  L"Windows metafiles (EMF, EMF+ and WMF), the drawings Office, Visio and old clip art use. Windows plays them back, on white paper and sharp at every zoom level, with this PC's fonts."});
 }
 } // namespace glimpse

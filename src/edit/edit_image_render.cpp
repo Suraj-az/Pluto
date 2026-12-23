@@ -1,5 +1,6 @@
 // Pluto - Quick Edit image editor: geometry, Direct2D composition (shared by the live view and the
 // full-resolution save), WIC loading and encoding. See edit_image.h for the coordinate spaces.
+#include "image/img_raw.h"
 #include "core/deps.h"
 #include "edit/edit_image_perspective.h"
 #include "edit/edit_av.h"
@@ -1065,7 +1066,7 @@ int EncoderForExt(const std::wstring& ext) {
 // ================================================================================ WIC: loading
 namespace {
 const wchar_t* const kRaw[] = {L"cr2", L"cr3", L"crw", L"nef", L"nrw", L"arw", L"srf", L"sr2", L"dng", L"orf", L"rw2", L"raf",
-                               L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw", L"raw", L"rwl", L"iiq"};
+                               L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw", L"raw", L"rwl", L"iiq", L"ori", L"dcr"};
 bool IsRawExt(const std::wstring& e) {
     for (auto* r : kRaw) if (e == r) return true;
     return false;
@@ -1185,6 +1186,16 @@ int EstimateJpegQuality(IWICBitmapFrameDecode* fr) {
 HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICBitmapDecoder>& dec,
                    ComPtr<IWICBitmapFrameDecode>& frame, ComPtr<IWICBitmapSource>& src, SourceInfo& info, bool decideRaw) {
     HRESULT hr = f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
+    const std::wstring ext = ToLower(path.substr(path.find_last_of(L'.') + 1));
+    UINT shot = 0;
+#ifdef GLIMPSE_WITH_IMAGE
+    if (glimpse::img::RawJpeg j; FAILED(hr) && IsRawExt(ext) && glimpse::img::ReadRawJpeg(path, 0xFFFFFF, nullptr, j)) {   // no codec: the camera's own picture
+        ComPtr<IStream> st;
+        st.Attach(SHCreateMemStream(j.data.data(), UINT(j.data.size())));
+        if (st) hr = f->CreateDecoderFromStream(st.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec);
+        shot = j.orient;
+    }
+#endif
     if (FAILED(hr)) return hr;
     UINT count = 0;
     dec->GetFrameCount(&count);
@@ -1202,13 +1213,12 @@ HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICB
     if (FAILED(hr = dec->GetFrame(fi, &frame))) return hr;
     UINT w = 0, h = 0;
     if (FAILED(hr = frame->GetSize(&w, &h)) || !w || !h) return FAILED(hr) ? hr : E_FAIL;
-    info.orient = ReadOrientation(frame.Get());
+    info.orient = shot ? shot : ReadOrientation(frame.Get());
     if (info.orient == 1 && cf == GUID_ContainerFormatPng) info.orient = PngOrientation(path);
     WICPixelFormatGUID pf{};
     frame->GetPixelFormat(&pf);
     info.alpha = HasAlpha(f, pf);
     src = frame;
-    std::wstring ext = ToLower(path.substr(path.find_last_of(L'.') + 1));
     if (decideRaw ? IsRawExt(ext) : info.usePreview) {
         // Camera RAW: the embedded JPEG preview is usually full size and far faster than demosaicing.
         ComPtr<IWICBitmapSource> pv;

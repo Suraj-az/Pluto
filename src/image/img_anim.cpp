@@ -398,6 +398,91 @@ private:
     std::vector<Frame> frames_;
 };
 
+// ---- animated cursors: a RIFF file with an icon per picture, the order and a time for each step
+class AniProvider final : public FrameProvider {
+public:
+    explicit AniProvider(IWICImagingFactory* f) : f_(f) {}
+    bool Init(const std::wstring& path) {
+        if (!ReadWholeFile(path, file_, 64u << 20) || file_.size() < 12 || memcmp(file_.data(), "RIFF", 4) || memcmp(file_.data() + 8, "ACON", 4)) return false;
+        const uint8_t* b = file_.data();
+        uint32_t steps = 0, rate = 6, flags = 0;
+        std::vector<uint32_t> rates, order;
+        for (size_t pos = 12, i = 0; pos + 8 <= file_.size() && i < 4096; ++i) {
+            const uint32_t len = LE32(b + pos + 4);
+            const uint8_t* d = b + pos + 8;
+            if (len > file_.size() - pos - 8) break;
+            if (!memcmp(b + pos, "anih", 4) && len >= 36) { steps = LE32(d + 8); rate = LE32(d + 28); flags = LE32(d + 32); }
+            else if (!memcmp(b + pos, "rate", 4)) for (uint32_t k = 0; k + 4 <= len && k < 40000; k += 4) rates.push_back(LE32(d + k));
+            else if (!memcmp(b + pos, "seq ", 4)) for (uint32_t k = 0; k + 4 <= len && k < 40000; k += 4) order.push_back(LE32(d + k));
+            else if (!memcmp(b + pos, "LIST", 4) && len >= 4 && !memcmp(d, "fram", 4)) {
+                for (size_t p = 4; p + 8 <= len && icons_.size() < 4096;) {
+                    const uint32_t n = LE32(d + p + 4);
+                    if (n > len - p - 8) break;
+                    if (!memcmp(d + p, "icon", 4)) icons_.push_back({pos + 8 + p + 8, n});
+                    p += 8 + size_t(n) + (n & 1);
+                }
+            }
+            pos += 8 + size_t(len) + (len & 1);
+        }
+        if (icons_.empty() || !(flags & 1)) return false;   // bare pixels without an icon header: nobody writes those
+        if (order.empty() || !(flags & 2)) { order.clear(); for (uint32_t i = 0; i < icons_.size(); ++i) order.push_back(i); }
+        if (steps && steps < order.size()) order.resize(steps);
+        for (size_t i = 0; i < order.size(); ++i) {
+            if (order[i] >= icons_.size()) return false;
+            const uint32_t t = i < rates.size() ? rates[i] : rate;   // in sixtieths of a second
+            steps_.push_back({order[i], UINT(std::clamp<uint64_t>(uint64_t(t) * 1000 / 60, 16, 60000))});
+        }
+        for (size_t i = 0; i < icons_.size(); ++i) {
+            UINT w = 0, h = 0;
+            auto fr = Biggest(i, w, h);
+            if (!fr) return false;
+            canvasW = std::max(canvasW, w);
+            canvasH = std::max(canvasH, h);
+        }
+        count = UINT(steps_.size());
+        return canvasW && canvasH && canvasW <= 1024 && canvasH <= 1024;
+    }
+    HRESULT Get(UINT i, RawFrame& r) override {
+        UINT w = 0, h = 0;
+        auto fr = Biggest(steps_[i].first, w, h);
+        std::vector<uint32_t> px;
+        HRESULT hr = fr ? CopyToPbgra(f_, fr.Get(), w, h, px, 1024 * 1024) : E_FAIL;
+        if (FAILED(hr)) return hr;
+        r.w = canvasW; r.h = canvasH;
+        r.px.assign(size_t(canvasW) * canvasH, 0);   // every step replaces the whole picture
+        for (UINT y = 0; y < h; ++y) memcpy(&r.px[size_t(y) * canvasW], &px[size_t(y) * w], size_t(w) * 4);
+        r.delayMs = steps_[i].second;
+        r.blend = false;
+        return S_OK;
+    }
+    bool First(Icon& out) {
+        UINT w = 0, h = 0;
+        auto fr = icons_.empty() ? nullptr : Biggest(0, w, h);
+        std::vector<uint32_t> px;
+        return fr && SUCCEEDED(CopyToPbgra(f_, fr.Get(), w, h, px, 1024 * 1024)) &&
+               SUCCEEDED(f_->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppPBGRA, w * 4, w * h * 4, reinterpret_cast<BYTE*>(px.data()), &out.bmp));
+    }
+private:
+    ComPtr<IWICBitmapFrameDecode> Biggest(size_t icon, UINT& w, UINT& h) {
+        ComPtr<IWICStream> st;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> best;
+        UINT n = 0;
+        if (FAILED(f_->CreateStream(&st)) || FAILED(st->InitializeFromMemory(file_.data() + icons_[icon].first, DWORD(icons_[icon].second))) ||
+            FAILED(f_->CreateDecoderFromStream(st.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrameCount(&n))) return nullptr;
+        for (UINT i = 0; i < std::min(n, 64u); ++i) {
+            ComPtr<IWICBitmapFrameDecode> fr;
+            UINT fw = 0, fh = 0;
+            if (SUCCEEDED(dec->GetFrame(i, &fr)) && SUCCEEDED(fr->GetSize(&fw, &fh)) && uint64_t(fw) * fh >= uint64_t(w) * h && fw && fh) { best = fr; w = fw; h = fh; }
+        }
+        return best;
+    }
+    IWICImagingFactory* f_;
+    std::vector<uint8_t> file_;
+    std::vector<std::pair<size_t, uint32_t>> icons_;   // where, length
+    std::vector<std::pair<uint32_t, UINT>> steps_;     // icon, ms
+};
+
 // ================================================================ composer
 class Composer final : public AnimSource {
 public:
@@ -510,6 +595,12 @@ private:
 
 } // namespace
 
+bool ReadAniIcon(IWICImagingFactory* f, const std::wstring& path, Icon& out) {
+    AniProvider p(f);
+    p.Init(path);
+    return p.First(out);
+}
+
 std::unique_ptr<AnimSource> OpenAnimation(IWICImagingFactory* f, const std::wstring& path, const std::wstring& ext,
                                           IWICBitmapDecoder* gifDecoder, UINT boxW, UINT boxH) {
     std::unique_ptr<FrameProvider> p;
@@ -519,6 +610,9 @@ std::unique_ptr<AnimSource> OpenAnimation(IWICImagingFactory* f, const std::wstr
     } else if (ext == L"webp") {
         auto w = std::make_unique<WebpProvider>(f);
         if (w->Init(path)) p = std::move(w);
+    } else if (ext == L"ani") {
+        auto a = std::make_unique<AniProvider>(f);
+        if (a->Init(path) && a->count > 1) p = std::move(a);
     } else {
         auto a = std::make_unique<ApngProvider>(f);
         if (a->Init(path)) p = std::move(a);
