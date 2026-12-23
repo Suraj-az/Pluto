@@ -251,6 +251,8 @@ public:
     virtual void OnDeviceLost() {}   // drop ID2D1Bitmap/brush etc.; Render will be called again
     // info panel: UI thread, cheap (return what is already known; call host.InfoChanged() when more arrives).
     virtual void BuildInfo(std::vector<InfoSection>& out) { (void)out; }
+    // The file got longer while it is shown (a log). true: the previewer reads what is new itself, the file isn't opened again.
+    virtual bool Grew(uint64_t size) { (void)size; return false; }
     // The file was saved again and is opened anew: what to put back (zoom, page, scroll or playback position), as this class likes it.
     // UI thread. Save: before Close, only when ready. Restore: on the new object, right after SetReady; the content may differ now.
     virtual std::vector<double> SaveView() { return {}; }

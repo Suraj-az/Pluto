@@ -74,7 +74,7 @@
 
 | Type | In the preview | In the editor |
 | --- | --- | --- |
-| **Text and code** | Syntax colours, find, line numbers | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
+| **Text and code** | Syntax colours, find, line numbers; long logs open at their end and follow new lines | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
 | **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |

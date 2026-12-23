@@ -142,6 +142,7 @@ const std::vector<Category>& Table() {
           {L"Databases", L"sqlite sqlite3 sqlitedb db db3 s3db sl3"}},
          {},
          {{0xE721, L"Find", L"Open Find, enter a phrase and use the arrows to step through matches."},
+          {0xE8A4, L"Long and growing logs", L"A long log opens at its end, and new lines appear as they are written. Scroll up and the view stays put; press End to follow again. For other parts of a long file, right-click and choose Part of the file."},
           {0xE8A5, L"Files without an extension", L"Makefile, Dockerfile, LICENSE, README, CHANGELOG, Gemfile, .gitignore, .env and similar "
                                                  L"names open as text too. Unknown files that look like text are detected automatically."},
           {0xE80A, L"SQLite databases", L"Click a table's name at the bottom. A long table is shown 20 000 rows at a time: use the arrows at the top, or right-click for the last rows. The database is only read, never changed."}},

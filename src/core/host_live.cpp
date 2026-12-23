@@ -48,6 +48,17 @@ void PreviewHost::LiveTick() {
 
 void PreviewHost::LiveSeen(const FileStamp& now) {
     if (now == FileStamp{file_.size, file_.modified}) { live_.same = 0; live_.since = 0; live_.seen = now; return; }
+    if (now.size > file_.size && cur_ && cur_->IsReady() && !live_.reloading) {
+        if (GetCapture() || ui::Flyout::IsOpen()) return;
+        if (cur_->Grew(now.size)) {
+            file_.size = now.size;
+            file_.modified = now.time;
+            live_.seen = now;
+            live_.since = 0;
+            live_.same = 0;
+            return;
+        }
+    }
     if (!live_.since) live_.since = NowMs();
     live_.same = now == live_.seen ? live_.same + 1 : 0;
     live_.seen = now;

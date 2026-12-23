@@ -151,9 +151,9 @@ def main():
                     with open(p, "a") as f: f.write(f"line {i}\n")
                     time.sleep(0.25)
             threading.Thread(target=go).start()
-        r = run("log", "server.log", lambda p: text(p, "start", 50), grow, "log:change;wait:5200;log:growing;wait:3500")
+        r = run("log", "output.txt", lambda p: text(p, "start", 50), grow, "log:change;wait:5200;log:growing;wait:3500")
         t = r.text.split("log: growing", 1)
-        check("a log that keeps growing is read on the way", r, during="live: reloaded" in t[0], after=len(t) == 2 and "live: reloaded" in t[1])
+        check("a text that keeps growing is read on the way (logs: test-logs.py)", r, during="live: reloaded" in t[0], after=len(t) == 2 and "live: reloaded" in t[1])
 
     def rich():
         r = run("rtf", "paper.rtf", lambda p: rtf(p, "old"), lambda p: rtf(p, "new"), "key:pgdn;wait:500;key:pgdn;wait:700;view;log:change;wait:3000;view")

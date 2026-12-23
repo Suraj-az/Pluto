@@ -55,10 +55,9 @@ std::wstring_view TextBuf::Line(size_t i) const {
     return std::wstring_view(text.data() + a, b - a);
 }
 
-namespace {
-
 // Valid UTF-8? An incomplete sequence at the very end is accepted when the data was truncated.
-bool IsValidUtf8(const unsigned char* p, size_t n, bool truncated, size_t* validLen) {
+bool IsValidUtf8(const char* text, size_t n, bool truncated, size_t* validLen) {
+    const unsigned char* p = (const unsigned char*)text;
     size_t i = 0;
     while (i < n) {
         // ASCII fast path, 8 bytes at a time
@@ -92,6 +91,7 @@ bool IsValidUtf8(const unsigned char* p, size_t n, bool truncated, size_t* valid
     return true;
 }
 
+namespace {
 std::wstring CodePageName(UINT cp) {
     switch (cp) {
     case 437: return L"OEM 437";
@@ -105,7 +105,9 @@ std::wstring CodePageName(UINT cp) {
     }
 }
 
-bool Decode(const char* p, size_t n, UINT cp, std::wstring& out) {
+} // namespace
+
+bool DecodeText(const char* p, size_t n, UINT cp, std::wstring& out) {
     out.clear();
     if (!n) return true;
     int len = MultiByteToWideChar(cp, 0, p, (int)n, nullptr, 0);
@@ -115,16 +117,33 @@ bool Decode(const char* p, size_t n, UINT cp, std::wstring& out) {
     return true;
 }
 
-} // namespace
+size_t WholeChars(UINT cp, const char* p, size_t n) {
+    CPINFO info{};
+    if (cp == CP_ACP) cp = AnsiCodePage();
+    if (!GetCPInfo(cp, &info) || info.MaxCharSize != 2) return n;
+    size_t i = n;
+    while (i && p[i - 1] != '\n') --i;
+    while (i < n) {
+        if (!IsDBCSLeadByteEx(cp, BYTE(p[i]))) ++i;
+        else if (i + 1 == n) return i;
+        else i += 2;
+    }
+    return n;
+}
 
 void BuildLineIndex(TextBuf& b) {
     b.starts.clear();
     b.lineNo.clear();
     b.maxLen = 0;
+    IndexLines(b, 0, 0, 0);
+}
+
+void IndexLines(TextBuf& b, size_t keep, uint32_t lineStart, uint32_t logical) {
+    b.starts.resize(keep);
     const wchar_t* s = b.text.data();
     const uint32_t n = (uint32_t)b.text.size();
-    b.starts.reserve(n / 40 + 16);
-    uint32_t lineStart = 0, logical = 0;
+    b.starts.reserve(keep + (n - lineStart) / 40 + 16);
+    const uint32_t kept = logical;
     bool chunked = false;
     std::vector<uint32_t> chunkLines;   // entries that are continuation chunks (rare)
     auto endLine = [&](uint32_t end) {
@@ -144,7 +163,7 @@ void BuildLineIndex(TextBuf& b) {
         }
     };
     uint32_t tabs = 0, maxTabsLen = 0;
-    for (uint32_t i = 0; i < n; ++i) {
+    for (uint32_t i = lineStart; i < n; ++i) {
         wchar_t c = s[i];
         if (c > L'\r') continue;
         if (c == L'\t') { ++tabs; continue; }
@@ -161,11 +180,12 @@ void BuildLineIndex(TextBuf& b) {
     b.maxLen = std::max(b.maxLen, std::min(maxTabsLen, kMaxChunk));
     b.starts.push_back(n);
     b.logicalLines = logical;
-    if (chunked) {
+    if (chunked || !b.lineNo.empty()) {
+        if (b.lineNo.empty()) for (size_t i = 0; i < keep; ++i) b.lineNo.push_back(uint32_t(i + 1));
         b.lineNo.resize(b.starts.size() - 1);
-        uint32_t ln = 0;
+        uint32_t ln = kept;
         size_t ci = 0;
-        for (size_t i = 0; i < b.lineNo.size(); ++i) {
+        for (size_t i = keep; i < b.lineNo.size(); ++i) {
             if (ci < chunkLines.size() && chunkLines[ci] == i) { b.lineNo[i] = 0; ++ci; }
             else b.lineNo[i] = ++ln;
         }
@@ -173,14 +193,16 @@ void BuildLineIndex(TextBuf& b) {
 }
 
 bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT fallbackCp, TextBuf& out,
-              std::wstring& err, const std::function<bool()>& cancelled) {
+              std::wstring& err, const std::function<bool()>& cancelled, const TextPart* part) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) { err = Format(L"cannot open (error %u)", GetLastError()); return false; }
     LARGE_INTEGER sz{};
     GetFileSizeEx(h, &sz);
     out.fileSize = (uint64_t)sz.QuadPart;
-    uint64_t want = std::min<uint64_t>(out.fileSize, capBytes);
+    uint64_t at = !part ? 0 : part->last ? (out.fileSize > capBytes ? out.fileSize - capBytes : 0) : std::min(part->from, out.fileSize);
+    if (at < 4096) { capBytes += at; at = 0; }
+    uint64_t want = std::min<uint64_t>(at ? 4096 : out.fileSize, capBytes);   // from the middle: the first bytes tell the encoding
     out.truncated = want < out.fileSize;
     std::string raw;
     raw.resize((size_t)want);
@@ -213,48 +235,106 @@ bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT f
             if (cancelled && cancelled()) { CloseHandle(h); err = L"cancelled"; return false; }
         }
     }
-    CloseHandle(h);
     raw.resize(got);
-    out.bytesRead = got;
-    if (cancelled && cancelled()) { err = L"cancelled"; return false; }
-
+    out.head = raw.substr(0, 1024);
     const unsigned char* p = (const unsigned char*)raw.data();
     size_t n = raw.size();
+    enum { Unknown, Bom8, Bom16LE, Bom16BE, Le, Be } first = Unknown;
+    if (n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) first = Bom8;
+    else if (n >= 2 && p[0] == 0xFF && p[1] == 0xFE) first = Bom16LE;
+    else if (n >= 2 && p[0] == 0xFE && p[1] == 0xFF) first = Bom16BE;
+    else {
+        size_t head = std::min<size_t>(n, 4096), zeroEven = 0, zeroOdd = 0;
+        for (size_t i = 0; i + 1 < head; i += 2) { zeroEven += p[i] == 0; zeroOdd += p[i + 1] == 0; }
+        if (head >= 16 && zeroOdd > head / 2 * 0.3 && zeroEven < head / 2 * 0.02) first = Le;
+        else if (head >= 16 && zeroEven > head / 2 * 0.3 && zeroOdd < head / 2 * 0.02) first = Be;
+    }
+    const bool wide = first >= Bom16LE;
+    const char nl = '\n';
+    auto lineEnd = [&](size_t i) { return wide ? (i & 1) == 0 && i + 1 < raw.size() && raw[i + (first == Bom16BE || first == Be)] == nl && raw[i + !(first == Bom16BE || first == Be)] == 0 : raw[i] == nl; };
+    if (at) {
+        if (wide) at &= ~uint64_t(1);
+        const uint64_t to = std::min(part->to > at ? std::min(part->to, at + capBytes) : at + capBytes, out.fileSize);
+        LARGE_INTEGER pos;
+        pos.QuadPart = LONGLONG(at);
+        SetFilePointerEx(h, pos, nullptr, FILE_BEGIN);
+        raw.resize(size_t(to - at));
+        got = 0;
+        while (got < raw.size()) {
+            DWORD rd = 0;
+            if (!ReadFile(h, raw.data() + got, (DWORD)std::min<size_t>(raw.size() - got, 4u << 20), &rd, nullptr) || rd == 0) break;
+            got += rd;
+            if (cancelled && cancelled()) break;
+        }
+        raw.resize(got);
+        if (!part->exact) {   // from the next line on, else from the next character
+            size_t skip = 0;
+            const size_t look = std::min<size_t>(raw.size(), 64u << 10);
+            for (size_t i = 0; i < look && !skip; ++i) if (lineEnd(i)) skip = i + (wide ? 2 : 1);
+            if (!skip && !wide) while (skip < 3 && skip < raw.size() && (raw[skip] & 0xC0) == 0x80) ++skip;
+            raw.erase(0, skip);
+            at += skip;
+        }
+        first = first == Bom16LE || first == Le ? Le : first == Bom16BE || first == Be ? Be : Unknown;
+        out.linesBefore = -1;
+    }
+    CloseHandle(h);
+    if (part && at + raw.size() < out.fileSize) {   // up to the end of a line
+        for (size_t i = raw.size(), low = raw.size() > (64u << 10) ? raw.size() - (64u << 10) : 0; i-- > low;)
+            if (lineEnd(i)) { raw.resize(i + (wide ? 2 : 1)); break; }
+    }
+    out.begin = at;
+    out.truncated = at || at + raw.size() < out.fileSize;
+    if (cancelled && cancelled()) { err = L"cancelled"; return false; }
+
+    p = (const unsigned char*)raw.data();
+    n = raw.size();
+    size_t used = n;   // whole characters
     auto decode16 = [&](size_t off, bool be) {
         size_t cnt = (n - off) / 2;
+        used = off + cnt * 2;
+        out.kind = be ? TextBuf::Utf16BE : TextBuf::Utf16LE;
         out.text.resize(cnt);
         memcpy(out.text.data(), p + off, cnt * 2);
         if (be) for (auto& c : out.text) c = wchar_t((c >> 8) | (c << 8));
         // a truncated read may end in the middle of a surrogate pair
-        if (out.truncated && !out.text.empty() && IS_HIGH_SURROGATE(out.text.back())) out.text.pop_back();
+        if (!out.text.empty() && IS_HIGH_SURROGATE(out.text.back())) { out.text.pop_back(); used -= 2; }
     };
-    if (n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) {
-        size_t valid = n;
-        IsValidUtf8(p + 3, n - 3, out.truncated, &valid);
-        Decode(raw.data() + 3, std::min(valid, n - 3), CP_UTF8, out.text);
+    if (first == Bom8) {
+        size_t valid = n - 3;
+        if (IsValidUtf8(raw.data() + 3, n - 3, true, &valid)) used = valid + 3; else valid = n - 3;
+        DecodeText(raw.data() + 3, valid, CP_UTF8, out.text);
         out.encoding = L"UTF-8 BOM";
         out.bom = L"UTF-8 (EF BB BF)";
-    } else if (n >= 2 && p[0] == 0xFF && p[1] == 0xFE) {
+    } else if (first == Bom16LE) {
         decode16(2, false); out.encoding = L"UTF-16 LE"; out.bom = L"UTF-16 LE (FF FE)";
-    } else if (n >= 2 && p[0] == 0xFE && p[1] == 0xFF) {
+    } else if (first == Bom16BE) {
         decode16(2, true); out.encoding = L"UTF-16 BE"; out.bom = L"UTF-16 BE (FE FF)";
     } else {
-        size_t head = std::min<size_t>(n, 4096), zeroEven = 0, zeroOdd = 0;
-        for (size_t i = 0; i + 1 < head; i += 2) { zeroEven += p[i] == 0; zeroOdd += p[i + 1] == 0; }
-        if (head >= 16 && zeroOdd > head / 2 * 0.3 && zeroEven < head / 2 * 0.02) { decode16(0, false); out.encoding = L"UTF-16 LE"; }
-        else if (head >= 16 && zeroEven > head / 2 * 0.3 && zeroOdd < head / 2 * 0.02) { decode16(0, true); out.encoding = L"UTF-16 BE"; }
+        if (first == Le) { decode16(0, false); out.encoding = L"UTF-16 LE"; }
+        else if (first == Be) { decode16(0, true); out.encoding = L"UTF-16 BE"; }
         else {
+            // A program may be writing the last character right now: half of one is fine when there are whole ones before it.
             size_t valid = n;
-            if (IsValidUtf8(p, n, out.truncated, &valid)) {
-                Decode(raw.data(), valid, CP_UTF8, out.text);
+            bool ok = IsValidUtf8(raw.data(), n, true, &valid);
+            if (ok && valid < n && !out.truncated && std::none_of(raw.begin(), raw.begin() + valid, [](char c) { return c & 0x80; })) { ok = false; out.splitEnd = true; }
+            if (ok) {
+                used = valid;
+                DecodeText(raw.data(), valid, CP_UTF8, out.text);
                 out.encoding = L"UTF-8";
             } else {
                 UINT cp = fallbackCp == CP_ACP ? AnsiCodePage() : fallbackCp;
-                if (!Decode(raw.data(), n, cp, out.text)) { err = L"cannot decode text"; return false; }
+                out.kind = TextBuf::Ansi;
+                out.cp = cp;
+                if (WholeChars(cp, raw.data(), n) < n) out.splitEnd = true;
+                if (!DecodeText(raw.data(), n, cp, out.text)) { err = L"cannot decode text"; return false; }
                 out.encoding = CodePageName(cp);
             }
         }
     }
+    out.end = at + used;
+    out.bytesRead = used;
+    out.tail = raw.substr(used - std::min<size_t>(used, 4096), std::min<size_t>(used, 4096));
     std::string().swap(raw);
     if (cancelled && cancelled()) { err = L"cancelled"; return false; }
     BuildLineIndex(out);
@@ -308,9 +388,21 @@ bool PrettyJson(const std::wstring& in, std::wstring& out) {
 }
 
 TextStats CountText(const TextBuf& b) {
-    TextStats st;
+    TextStats st = CountText(std::wstring_view(b.text));
     st.lines = b.logicalLines;
-    const std::wstring& t = b.text;
+    return st;
+}
+
+void TextStats::Add(const TextStats& n) {
+    words += n.words; chars += n.chars; crlf += n.crlf; lf += n.lf; cr += n.cr;
+    blank += n.blank; trailing += n.trailing; tabIndent += n.tabIndent; spaceIndent += n.spaceIndent; mixedIndent += n.mixedIndent;
+    if (n.longest > longest) { longest = n.longest; longestLine = rows + n.longestLine; }
+    if (!indentStep) indentStep = n.indentStep;
+    rows += n.rows;
+}
+
+TextStats CountText(std::wstring_view t) {
+    TextStats st;
     bool inWord = false;
     // 2.2 per-line facts: length, leading indentation, trailing white space.
     uint64_t lineLen = 0, lineNo = 1;
@@ -358,9 +450,17 @@ TextStats CountText(const TextBuf& b) {
         last = c;
     }
     if (lineLen || anyText) endLine();
+    st.rows = lineNo - 1;
     uint64_t best = 0;
     for (int d = 1; d <= 8; ++d) if (steps[d] > best) { best = steps[d]; st.indentStep = d; }
     return st;
+}
+
+std::wstring PartName(const TextBuf& b) {
+    const std::wstring size = FormatSize(b.bytesRead) + L" of " + FormatSize(b.fileSize);
+    if (!b.begin) return L"first " + size;
+    if (b.end + 4 > b.fileSize) return L"last " + size;
+    return FormatSize(b.bytesRead) + L" after the first " + FormatSize(b.begin) + L" of " + FormatSize(b.fileSize);
 }
 
 InfoSection TextAdvancedInfo(const TextBuf& b, const TextStats& st) {
@@ -377,7 +477,7 @@ InfoSection TextAdvancedInfo(const TextBuf& b, const TextStats& st) {
     s.rows.push_back({L"Indentation", ind});
     s.rows.push_back({L"Blank lines", FormatCount(st.blank)});
     s.rows.push_back({L"Trailing white space", st.trailing ? FormatCount(st.trailing) + L" lines" : L"None"});
-    if (b.truncated) s.rows.push_back({L"Counted", L"The first " + FormatSize(b.bytesRead)});
+    if (b.truncated) s.rows.push_back({L"Counted", L"The " + PartName(b)});
     return s;
 }
 
@@ -400,7 +500,7 @@ InfoSection TextInfo(const TextBuf& b, const TextStats& st, const wchar_t* kind)
     s.rows.push_back({L"Words", FormatCount(st.words)});
     s.rows.push_back({L"Characters", FormatCount(st.chars)});
     if (b.truncated)
-        s.rows.push_back({L"Counted", L"First " + FormatSize(b.bytesRead) + L" of " + FormatSize(b.fileSize) + L" (preview limit)"});
+        s.rows.push_back({L"Counted", L"The " + PartName(b) + L" (preview limit)"});
     return s;
 }
 

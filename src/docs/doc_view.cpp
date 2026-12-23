@@ -49,6 +49,20 @@ void ScrollView::ComputeMax() {
     maxValid_ = true;
 }
 
+bool ScrollView::AtBottom() {
+    if (Count() == 0) return true;
+    if (!maxValid_) ComputeMax();
+    return pendingY_ >= 0 && (top_ > maxTop_ || (top_ == maxTop_ && topOff_ >= maxOff_ - 1));
+}
+
+void ScrollView::ToBottom() {
+    pendingY_ = 0;
+    if (Count() == 0) return;
+    if (!maxValid_) ComputeMax();
+    top_ = maxTop_; topOff_ = maxOff_;
+    host.Invalidate();
+}
+
 void ScrollView::ClampBottom() {
     int n = Count();
     if (n == 0) { top_ = 0; topOff_ = 0; return; }
@@ -196,13 +210,7 @@ bool ScrollView::OnKey(UINT vk, bool ctrl, bool shift) {
     if (keys::Is(L"doc.page_up", vk, ctrl, shift)) { pendingY_ -= page; EnsureTimer(); return true; }
     if (keys::Is(L"doc.page_down", vk, ctrl, shift)) { pendingY_ += page; EnsureTimer(); return true; }
     if (keys::Is(L"doc.top", vk, ctrl, shift)) { pendingY_ = 0; top_ = 0; topOff_ = 0; scrollX_ = 0; host.Invalidate(); return true; }
-    if (keys::Is(L"doc.bottom", vk, ctrl, shift)) {
-        pendingY_ = 0;
-        if (!maxValid_) ComputeMax();
-        top_ = maxTop_; topOff_ = maxOff_;
-        host.Invalidate();
-        return true;
-    }
+    if (keys::Is(L"doc.bottom", vk, ctrl, shift)) { ToBottom(); return true; }
     if (keys::Is(L"zoom_in", vk, ctrl, shift)) { Zoom(+1); host.Invalidate(); return true; }
     if (keys::Is(L"zoom_out", vk, ctrl, shift)) { Zoom(-1); host.Invalidate(); return true; }
     if (keys::Is(L"zoom_fit", vk, ctrl, shift)) { Zoom(0); host.Invalidate(); return true; }
@@ -422,6 +430,29 @@ void ScrollView::Research() {
             find_->SetResult(curMatch_, (int)matches_.size(), false, matches_.size() >= kMaxMatches);
             host.Invalidate();
         });
+}
+
+void ScrollView::FindInNew(int dropped) {
+    if (!find_ || !find_->IsOpen() || find_->Query().empty()) return;
+    std::wstring q = find_->Query();
+    const bool mc = find_->MatchCase();
+    if (!mc) for (auto& c : q) c = Fold(c);
+    const SearchFn fn = MakeSearch(q, mc);
+    if (!fn) return;
+    searchGen_->fetch_add(1);
+    auto out = std::make_shared<std::vector<FindMatch>>();
+    auto live = searchGen_;
+    Async([fn, out, live, gen = live->load()] { fn(*out, [&] { return live->load(std::memory_order_relaxed) != gen; }); std::sort(out->begin(), out->end()); },
+          [this, out, live, gen = live->load(), was = curMatch_ >= 0 && curMatch_ < int(matches_.size()) ? matches_[curMatch_] : FindMatch{-1, 0, 0}, dropped] {
+              if (live->load() != gen || !find_ || !find_->IsOpen()) return;
+              matches_ = std::move(*out);
+              FindMatch key = was;
+              key.item -= dropped;
+              auto it = std::lower_bound(matches_.begin(), matches_.end(), key);
+              curMatch_ = was.item < 0 || matches_.empty() ? -1 : it == matches_.end() ? int(matches_.size()) - 1 : int(it - matches_.begin());
+              find_->SetResult(curMatch_, int(matches_.size()), false, matches_.size() >= kMaxMatches);
+              host.Invalidate();
+          });
 }
 
 void ScrollView::FindStep(int dir) {

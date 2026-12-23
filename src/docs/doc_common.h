@@ -157,6 +157,13 @@ struct TextBuf {
     uint64_t fileSize = 0;
     uint64_t bytesRead = 0;
     bool truncated = false;
+    // Where this is in the file, for long files that are read in parts and for logs that grow.
+    enum Kind { Ansi, Utf8, Utf16LE, Utf16BE } kind = Utf8;
+    UINT cp = CP_ACP;               // Ansi
+    uint64_t begin = 0, end = 0;    // bytes
+    int64_t linesBefore = 0;        // lines before the first one here; -1 = not known
+    bool splitEnd = false;          // ends in half a character, so the encoding is a guess
+    std::string head, tail;         // the first bytes of the file, and the ones before `end`: is it still the same file?
 
     size_t Count() const { return starts.empty() ? 0 : starts.size() - 1; }
     std::wstring_view Line(size_t i) const;   // without the line break
@@ -169,8 +176,21 @@ enum class LoadMode { Normal, Sniff };
 // fallbackCp: code page for non-UTF-8 8-bit text (CP_ACP, or 437 for .nfo). Returns false and
 // sets err for binary data / IO errors. cancelled() is polled between phases.
 bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT fallbackCp, TextBuf& out,
-              std::wstring& err, const std::function<bool()>& cancelled);
+              std::wstring& err, const std::function<bool()>& cancelled, const struct TextPart* part = nullptr);
+struct TextPart {                   // whole lines from the middle of a long file
+    uint64_t from = 0, to = 0;      // bytes; to 0 = as much as fits
+    bool last = false;              // the end of the file instead
+    bool exact = false;             // `from` is the beginning of a line
+};
 void BuildLineIndex(TextBuf& b);   // (re)build starts/lineNo/maxLen from b.text
+void IndexLines(TextBuf& b, size_t keep, uint32_t from, uint32_t lines);   // ... after the first `keep` display lines, which end at `from`
+bool IsValidUtf8(const char* p, size_t n, bool truncated, size_t* validLen);
+bool DecodeText(const char* p, size_t n, UINT cp, std::wstring& out);
+size_t WholeChars(UINT cp, const char* p, size_t n);   // n, or less when a two-byte character is cut in half
+// A file that got longer. More: `out` has the old text (without its first `dropped` display lines) and the new one.
+enum class Growth { None, More, TooMuch, Replaced };
+Growth ReadGrowth(const std::wstring& path, const TextBuf& old, uint64_t most, size_t keepChars, TextBuf& out, size_t& dropped);
+int64_t CountLinesBefore(const std::wstring& path, const TextBuf& b, const std::function<bool()>& stop);   // -1 = takes too long
 // Pretty-print minified JSON (2-space indent). Returns false if the text doesn't look like JSON.
 bool PrettyJson(const std::wstring& in, std::wstring& out);
 // Info panel: counted once on the loading worker; TextInfo builds the "Text" section from it.
@@ -180,10 +200,14 @@ struct TextStats {
     // by spaces / by both, and the most common step of space indentation
     uint64_t longest = 0, longestLine = 0, blank = 0, trailing = 0, tabIndent = 0, spaceIndent = 0, mixedIndent = 0;
     int indentStep = 0;
+    uint64_t rows = 0;              // lines seen here
+    void Add(const TextStats& next); // the text right after this one, which ends with a line break
 };
 // The advanced "Text details" section from the same counts.
+std::wstring PartName(const TextBuf& b);   // "first 8 MB of 1.2 GB"
 InfoSection TextAdvancedInfo(const TextBuf& b, const TextStats& st);
 TextStats CountText(const TextBuf& b);
+TextStats CountText(std::wstring_view t);
 InfoSection TextInfo(const TextBuf& b, const TextStats& st, const wchar_t* kind);
 
 // ---------------------------------------------------------------- syntax highlighting
@@ -282,6 +306,10 @@ protected:
     // Helpers for subclasses
     void InitView();                 // read the content size from the host
     void ResetScrollCache() { maxValid_ = false; }
+    bool AtTop() const { return top_ == 0 && topOff_ <= 0 && pendingY_ >= 0; }
+    bool AtBottom();
+    void ToBottom();
+    void FindInNew(int dropped);   // there are new lines at the end, and `dropped` ones went at the front: the open search goes on
     void ScrollBy(float dy);
     void ScrollToItem(int i, float off = 0);
     void ScrollX(float dx);
@@ -325,6 +353,7 @@ public:
     T* Find(int i) { auto it = m_.find(i); return it == m_.end() ? nullptr : &it->second; }
     T& Put(int i, T v) { return m_[i] = std::move(v); }
     void Clear() { m_.clear(); }
+    void Erase(int i) { m_.erase(i); }
     size_t Size() const { return m_.size(); }
     void Trim(int around, size_t maxItems, int keepRadius) {
         if (m_.size() <= maxItems) return;

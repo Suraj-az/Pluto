@@ -72,6 +72,7 @@ $suites = @(
     @('palettes',            'py', @('tools\test-palettes.py', $exe, "$out\palettes")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),
     @('live-refresh',        'py', @('tools\test-live-refresh.py', $exe, "$out\live")),
+    @('logs',                'py', @('tools\test-logs.py', $exe, "$out\logs")),
     @('thumbnails',          'py', @('src\thumbs\tools\thumb_matrix.py', $exe, "$out\thumbs", '--testdata', $TestData)),
     @('thumbnail-service',   'py', @('src\thumbs\tools\test_thumb_service.py', $bin, $TestData, "$out\thumb-service")),
     @('window-size',         'py', @('tools\test-window.py', $bin, $TestData, "$out\window")),

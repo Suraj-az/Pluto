@@ -1508,6 +1508,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (a == L"next") { Navigate(+1, repeat); return true; }
     if (a == L"prev") { Navigate(-1, repeat); return true; }
     if (a == L"reload") { OpenCurrent(false); return true; }
+    if (a == L"reload_live") { Reload(); return true; }   // the file on disk is another one now; the view stays where it is
     if (a == L"fullscreen") { ToggleFullscreen(); return true; }
     if (a == L"quick_edit") return OpenQuickEdit();
     if (a == L"sequence_play") return PlaySequence();

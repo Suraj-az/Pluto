@@ -10,7 +10,7 @@ namespace glimpse {
 namespace docs {
 namespace {
 
-constexpr uint64_t kTextCap = 8ull << 20;   // read at most the first 8 MB
+constexpr uint64_t kTextCap = 8ull << 20;   // read at most 8 MB at a time
 constexpr float kMonoSize = 13.f, kProseSize = 15.f;
 
 // View preferences chosen from the context menu stick for the rest of the session.
@@ -22,8 +22,24 @@ struct Loaded {
     std::vector<uint32_t> states;   // tokenizer state at the start of each entry (stateful langs)
     bool ok = false, pretty = false;
     TextStats stats;                // info panel (of the file as read, before JSON pretty-printing)
+    TextStats whole;                // ... up to the last line break, at `wholeTo`: a log goes on after it
+    size_t wholeTo = 0;
     std::wstring err;
+
+    void Count(const TextStats& before, size_t from) {
+        const std::wstring_view t = buf.text;
+        const size_t nl = t.rfind(L'\n');
+        whole = before;
+        wholeTo = nl == t.npos || nl + 1 < from ? from : nl + 1;
+        whole.Add(CountText(t.substr(from, wholeTo - from)));
+        stats = whole;
+        stats.Add(CountText(t.substr(wholeTo)));
+        stats.lines = buf.logicalLines;
+    }
 };
+
+// Programs add to these while they run.
+bool IsLog(const std::wstring& ext, const std::wstring& name) { return ext == L"log" || ext == L"out" || ext == L"err" || name.find(L".log.") != name.npos || name == L"syslog"; }
 
 struct SelPos {
     int line = 0;
@@ -38,11 +54,20 @@ public:
 
     void Open(const FileInfo& f) override {
         file_ = f;
+        log_ = follow_ = IsLog(f.ext, ToLower(f.name));
         std::wstring lname = ToLower(f.name);
         lang_ = sniff_ ? LangPlain() : LangForFile(f.ext, lname);
         prose_ = LangProse(lang_);
         wrap_ = prose_ ? g_prefs.wrapProse : g_prefs.wrapCode;
         zoom_ = prose_ ? g_prefs.zoomProse : g_prefs.zoomCode;
+        TextPart part;
+        part.last = log_;   // the end of a long log is what one looks for
+        Load(part, [this](const std::shared_ptr<Loaded>& res) { OnLoaded(res); });
+    }
+
+    void Load(const TextPart& part, std::function<void(const std::shared_ptr<Loaded>&)> done) {
+        loading_ = true;
+        const FileInfo& f = file_;
         UINT cp = (f.ext == L"nfo" || f.ext == L"diz") ? 437 : CP_ACP;
         bool json = !sniff_ && std::wstring(LangName(lang_)) == L"JSON" && f.ext != L"jsonl" && f.ext != L"ndjson";
         const LangInfo* lang = lang_;
@@ -50,12 +75,12 @@ public:
         auto res = std::make_shared<Loaded>();
         std::wstring path = f.path;
         Async(
-            [this, res, path, cp, json, lang, sniff] {
+            [this, res, path, cp, json, lang, sniff, part] {
                 auto cancelled = [this] { return Cancelled(); };
-                res->ok = LoadText(path, kTextCap, sniff ? LoadMode::Sniff : LoadMode::Normal, cp, res->buf, res->err, cancelled);
+                res->ok = LoadText(path, kTextCap, sniff ? LoadMode::Sniff : LoadMode::Normal, cp, res->buf, res->err, cancelled, &part);
                 if (!res->ok) return;
                 TextBuf& b = res->buf;
-                res->stats = CountText(b);
+                res->Count({}, 0);
                 // Minified JSON: one huge line is unreadable; pretty-print it (only whole files < 4 MB).
                 if (json && !b.truncated && b.text.size() < (4u << 20) &&
                     (b.logicalLines <= 3 || b.text.size() / std::max<uint32_t>(b.logicalLines, 1) > 300)) {
@@ -78,7 +103,34 @@ public:
                     }
                 }
             },
-            [this, res] { OnLoaded(res); });
+            [this, res, done] { loading_ = false; done(res); });
+    }
+
+    bool Grew(uint64_t size) override {
+        if (!buf_ || pretty_ || (!follow_ && !log_)) return false;
+        grown_ = std::max(grown_, size);
+        if (!loading_) ReadNew();
+        return true;
+    }
+
+    // The part of the file, and whether its end is followed: also when the file was replaced by a new one (a log that starts over).
+    std::vector<double> SaveView() override {
+        auto v = ScrollView::SaveView();
+        v.push_back(buf_ ? double(buf_->begin) : 0);
+        v.push_back(follow_ ? AtBottom() ? 2 : 1 : 0);
+        DumpForTest();
+        return v;
+    }
+    void RestoreView(const std::vector<double>& v) override {
+        if (v.size() != 5 || !buf_) return;
+        follow_ = v[4] > 0;
+        const std::vector<double> at(v.begin(), v.begin() + 3);
+        if (v[4] == 2) { GoEnd(); return; }
+        TextPart part;
+        part.from = uint64_t(v[3]);
+        part.exact = true;
+        if (part.from == buf_->begin || part.from >= buf_->fileSize) ScrollView::RestoreView(at);
+        else Load(part, [this, at](const std::shared_ptr<Loaded>& res) { if (Show(res)) ScrollView::RestoreView(at); });
     }
 
     void BuildInfo(std::vector<InfoSection>& out) override {
@@ -114,6 +166,15 @@ public:
         m.Separator();
         AddFindItem(m);
         m.Separator();
+        if (buf_ && buf_->truncated) {
+            const bool more = MoreAfter();
+            auto& sub = m.Sub(L"Part of the file", !loading_);
+            sub.Add(kPartFirst, L"Beginning", keys::First(L"doc.top").c_str(), buf_->begin > 0);
+            sub.Add(kPartBefore, L"Before this", nullptr, buf_->begin > 0);
+            sub.Add(kPartAfter, L"After this", nullptr, more);
+            sub.Add(kPartLast, L"End", keys::First(L"doc.bottom").c_str(), more);
+        }
+        if (buf_ && !pretty_) m.Add(kFollow, L"Follow new lines", nullptr, true, follow_);
         m.Add(kCmdWrap, L"Word wrap", nullptr, true, wrap_);
         m.Add(kCmdLineNumbers, L"Line numbers", nullptr, !prose_, !prose_ && g_prefs.lineNumbers);
         AddFontMenu(m);
@@ -124,8 +185,18 @@ public:
         case kCmdCopy: CopySelection(); return;
         case kCmdSelectAll: SelectAll(); return;
         case kCmdWrap: SetWrap(!wrap_); return;
+        case kPartFirst: GoPart(-2); return;
+        case kPartBefore: GoPart(-1); return;
+        case kPartAfter: GoPart(1); return;
+        case kPartLast: GoEnd(); return;
+        case kFollow:
+            follow_ = !follow_;
+            if (follow_) GoEnd();
+            UpdateStatus();
+            return;
         case kCmdLineNumbers:
             g_prefs.lineNumbers = !g_prefs.lineNumbers;
+            CountBefore();
             cache_.Clear();
             ResetScrollCache();
             ScrollBy(0);
@@ -233,6 +304,7 @@ protected:
 
     void EndFrame(ID2D1DeviceContext* dc) override {
         if (clipped_) { dc->PopAxisAlignedClip(); clipped_ = false; }
+        if (Following() != following_) { auto self = weak_from_this(); host.Post([this, self] { if (const auto p = self.lock(); p && !p->Cancelled()) UpdateStatus(); }); }
         if (!Gutter() || !buf_) return;
         const Theme& th = host.GetTheme();
         // gutter with line numbers
@@ -241,11 +313,11 @@ protected:
         brush_->SetColor(th.border);
         dc->FillRectangle(D2D1::RectF(gutterW_ - 1, 0, gutterW_, viewH_), brush_.Get());
         brush_->SetColor(WithAlpha(th.textDim, 0.85f));
-        wchar_t num[16];
+        wchar_t num[24];
         for (auto& d : drawn_) {
             uint32_t ln = buf_->LineNumber(d.i);
-            if (!ln) continue;
-            int len = swprintf_s(num, L"%u", ln);
+            if (!ln || before_ < 0) continue;
+            int len = swprintf_s(num, L"%lld", (long long)(before_ + ln));
             dc->DrawText(num, len, gutterFmt_.Get(), D2D1::RectF(0, d.y, gutterW_ - 10, d.y + lineH_), brush_.Get(),
                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
@@ -339,6 +411,12 @@ protected:
         (void)shift;
         if (buf_ && keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
         if (HasSelection() && keys::Is(L"doc.copy", vk, ctrl, shift)) { CopySelection(); return true; }   // else the host copies the file
+        if (!buf_ || loading_) return false;
+        // Past the edges of the part that is loaded.
+        if (buf_->begin > 0 && keys::Is(L"doc.top", vk, ctrl, shift)) { GoPart(-2); return true; }
+        if (buf_->begin > 0 && AtTop() && keys::Is(L"doc.page_up", vk, ctrl, shift)) { GoPart(-1); return true; }
+        if (MoreAfter() && keys::Is(L"doc.bottom", vk, ctrl, shift)) { GoEnd(); return true; }
+        if (MoreAfter() && AtBottom() && keys::Is(L"doc.page_down", vk, ctrl, shift)) { GoPart(1); return true; }
         return false;
     }
 
@@ -346,6 +424,145 @@ private:
     struct Entry { ComPtr<IDWriteTextLayout> tl; float h = 0; };
     struct Drawn { int i; float y; };
     static constexpr float kTextPad = 10.f;
+
+    enum : UINT { kPartFirst = 700, kPartBefore, kPartAfter, kPartLast, kFollow };
+
+    // PLUTO_TEST_DUMP_INFO=1 (tests): which part is shown, its words as a checksum, and the first and last lines on screen.
+    void DumpForTest() {
+        wchar_t v[4];
+        if (!GetEnvironmentVariableW(L"PLUTO_TEST_DUMP_INFO", v, 4) || !buf_) return;
+        using Crc = DWORD(NTAPI*)(DWORD, const void*, INT);
+        const auto crc = Crc(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlComputeCrc32"));
+        const DWORD sum = crc ? crc(0, buf_->text.data(), INT(buf_->text.size() * 2)) : 0;
+        const int last = drawn_.empty() ? 0 : std::min(drawn_.back().i, Count() - 1);
+        auto words = [&](int i) { return i < Count() ? WideToUtf8(std::wstring(buf_->Line(size_t(i)).substr(0, 60))) : std::string(); };
+        printf("text part %llu %llu of %llu lines %u before %lld entries %d sum %08lx follow %d stats %llu %llu %llu find %d of %zu\ntext top %lld %s\ntext end %lld %s\n", buf_->begin, buf_->end, buf_->fileSize, buf_->logicalLines,
+               (long long)before_, Count(), sum, int(Following()), stats_.rows, stats_.words, stats_.chars, curMatch_, matches_.size(), (long long)(before_ + (Count() ? buf_->LineNumber(size_t(top_)) : 0)), words(top_).c_str(),
+               (long long)(before_ + (Count() ? buf_->LineNumber(size_t(last)) : 0)), words(last).c_str());
+        fflush(stdout);
+    }
+
+    // ---------------------------------------------------------------- parts of a long file, and files that grow
+    bool MoreAfter() const { return buf_ && buf_->end + 4 < std::max(buf_->fileSize, grown_); }
+    bool Following() { return follow_ && grew_ && !MoreAfter() && AtBottom(); }
+
+    void GoPart(int d) {   // -2 the beginning, -1 before, 1 after
+        if (loading_ || !buf_) return;
+        TextPart p;
+        if (d == -1) { p.to = buf_->begin; p.from = p.to > kTextCap ? p.to - kTextCap : 0; }
+        else if (d == 1) { p.from = buf_->end; p.exact = true; }
+        Load(p, [this, d](const std::shared_ptr<Loaded>& res) {
+            if (!Show(res)) return;
+            if (d == -1) ToBottom(); else ScrollToItem(0);
+        });
+        host.SetStatus(L"Loading…");
+    }
+    void GoEnd() {
+        if (!buf_) return;
+        if (!MoreAfter()) { ToBottom(); return; }
+        if (loading_) return;
+        TextPart p;
+        p.last = true;
+        Load(p, [this](const std::shared_ptr<Loaded>& res) { if (Show(res)) ToBottom(); });
+        host.SetStatus(L"Loading…");
+    }
+    bool Show(const std::shared_ptr<Loaded>& res) {
+        if (!res->ok) { UpdateStatus(); host.SetStatusNote(L"Could not read this part"); return false; }
+        Take(*res);
+        hasSel_ = false;
+        cache_.Clear();
+        ResetScrollCache();
+        measuredW_ = 0;
+        Widths();
+        top_ = 0; topOff_ = 0;
+        UpdateStatus();
+        FindInNew(0);
+        host.InfoChanged();
+        host.Invalidate();
+        return true;
+    }
+    void Take(Loaded& res) {
+        buf_ = std::make_shared<TextBuf>(std::move(res.buf));
+        states_ = std::move(res.states);
+        stats_ = res.stats; whole_ = res.whole; wholeTo_ = res.wholeTo;
+        grown_ = std::max(grown_, buf_->fileSize);
+        before_ = buf_->linesBefore;
+        lost_ = 0;
+        part_->fetch_add(1);
+        CountBefore();
+    }
+    void CountBefore() {
+        if (!buf_ || before_ >= 0 || !Gutter() || GetDriveTypeW(file_.path.substr(0, 3).c_str()) == DRIVE_REMOTE || file_.path.rfind(L"\\\\", 0) == 0) return;
+        // Line numbers: the lines before this part are counted while it is shown.
+        auto n = std::make_shared<int64_t>(-1);
+        Async([this, n, b = buf_, path = file_.path, live = part_, gen = part_->load()] { *n = CountLinesBefore(path, *b, [&] { return Cancelled() || live->load() != gen; }); },
+              [this, n, live = part_, gen = part_->load()] {
+                  if (*n < 0 || live->load() != gen) return;
+                  before_ = *n + lost_;
+                  Widths();
+                  UpdateStatus();
+                  host.Invalidate();
+              });
+    }
+
+    void ReadNew() {
+        if (!buf_ || grown_ <= buf_->fileSize) return;
+        const bool stay = follow_ && AtBottom();
+        // Someone reads further up: nothing is taken away there, and when much has come the rest waits until they go to the end.
+        if (!stay && buf_->text.size() > kTextCap * 3) { UpdateStatus(); return; }
+        loading_ = true;
+        auto res = std::make_shared<Loaded>();
+        auto how = std::make_shared<Growth>(Growth::None);
+        auto dropped = std::make_shared<size_t>(0);
+        Async([this, res, how, dropped, stay, old = buf_, states = states_, whole = whole_, wholeTo = wholeTo_, path = file_.path, lang = lang_]() mutable {
+                *how = ReadGrowth(path, *old, kTextCap, stay ? size_t(kTextCap) : 0, res->buf, *dropped);
+                if (*how != Growth::More) return;
+                if (*dropped) res->Count({}, 0); else res->Count(whole, wholeTo);
+                if (!LangStateful(lang)) return;
+                const TextBuf& b = res->buf;
+                states.erase(states.begin(), states.begin() + std::min(*dropped, states.size()));
+                size_t i = states.empty() ? 0 : std::min(states.size(), b.Count()) - 1;
+                uint32_t st = states.empty() ? 0 : states[i];
+                states.resize(b.Count());
+                for (; i < b.Count(); ++i) {
+                    states[i] = st;
+                    const std::wstring_view l = b.Line(i);
+                    Tokenize(lang, l.data(), l.size(), st, nullptr);
+                }
+                res->states = std::move(states);
+            },
+            [this, res, how, dropped, stay, had = grown_] {
+                loading_ = false;
+                if (*how == Growth::Replaced) { host.HostAction(L"reload_live"); return; }
+                if (*how == Growth::TooMuch) { if (stay) GoEnd(); else UpdateStatus(); return; }
+                if (*how == Growth::More) {
+                    // Scrolled up meanwhile, and what was looked at went: the new part can wait for the next look.
+                    const bool end = follow_ && AtBottom();
+                    const int gone = int(*dropped), last = Count() - 1;
+                    const int64_t lines = gone ? int64_t(buf_->LineNumber(size_t(gone))) - 1 : 0;
+                    lost_ += lines;
+                    if (before_ >= 0) before_ += lines;
+                    if (gone || (last >= 0 && !buf_->LineNumber(size_t(last)))) cache_.Clear();
+                    else cache_.Erase(last);   // it may go on now
+                    buf_ = std::make_shared<TextBuf>(std::move(res->buf));
+                    states_ = std::move(res->states);
+                    stats_ = res->stats; whole_ = res->whole; wholeTo_ = res->wholeTo;
+                    if (gone) {
+                        top_ = std::max(0, top_ - gone);
+                        for (SelPos* p : {&selA_, &selB_}) { if (p->line < gone) *p = {0, 0}; else p->line -= gone; }
+                    }
+                    grew_ = true;
+                    ResetScrollCache();
+                    Widths();
+                    if (end) ToBottom();
+                    UpdateStatus();
+                    FindInNew(gone);
+                    host.InfoChanged();
+                    host.Invalidate();
+                }
+                if (grown_ > had) ReadNew();
+            });
+    }
 
     bool Gutter() const { return !prose_ && g_prefs.lineNumbers; }
     float TextX() const {
@@ -384,10 +601,8 @@ private:
 
     void OnLoaded(const std::shared_ptr<Loaded>& res) {
         if (!res->ok) { host.Fail(L"text: " + res->err); return; }
-        buf_ = std::make_shared<TextBuf>(std::move(res->buf));
-        states_ = std::move(res->states);
+        Take(*res);
         pretty_ = res->pretty;
-        stats_ = res->stats;
         InitView();
         CreateFormats();
         // Window size: wide enough for the longest line (within reason), tall enough for short files.
@@ -403,19 +618,29 @@ private:
         }
         host.SetContentSize(int(w * s), int(h * s));
         InitView();   // SetContentSize may have resized the window synchronously
+        if (buf_->begin > 0) ToBottom();
         UpdateStatus();
         SetReady();
-
     }
 
+    static std::wstring PartSize(const TextBuf& b) {
+        if (b.end + 4 > b.fileSize) return FormatSize(b.bytesRead) + L" of " + FormatSize(b.fileSize);
+        return Format(L"%d%% to %d%% of ", int(b.begin * 100 / b.fileSize), int(b.end * 100 / b.fileSize)) + FormatSize(b.fileSize);
+    }
     void UpdateStatus() {
         if (!buf_) return;
-        std::wstring st = buf_->encoding + L" · " + FormatCount(buf_->logicalLines) + (buf_->logicalLines == 1 ? L" line" : L" lines");
+        following_ = Following();
+        const uint64_t lines = buf_->logicalLines + (MoreAfter() ? 0 : uint64_t(std::max<int64_t>(0, before_)));
+        std::wstring st;   // the title bar has little room: what isn't usual comes first
+        if (following_) st = L"Following · ";
+        else if (grew_ && follow_ && MoreAfter()) st = L"New lines at the end · ";
+        if (buf_->begin > 0) st += (MoreAfter() ? L"" : L"Last ") + PartSize(*buf_) + L" · ";
+        st += buf_->encoding + L" · " + FormatCount(lines) + (lines == 1 ? L" line" : L" lines");
         st += L" · ";
         st += sniff_ ? L"Text" : LangName(lang_);
         if (pretty_) st += L" (formatted)";
         if (zoom_) st += Format(L" · %d%%", int(std::lround(std::pow(1.1, zoom_) * 100)));
-        if (buf_->truncated) st += L" · Showing first " + FormatSize(buf_->bytesRead) + L" of " + FormatSize(buf_->fileSize);
+        if (buf_->truncated && !buf_->begin) st += L" · Showing " + PartName(*buf_);
         host.SetStatus(st);
     }
 
@@ -460,12 +685,18 @@ private:
                 gutterFmt_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 gutterFmt_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             }
-            int digits = 1;
-            for (uint32_t v = buf_ ? buf_->logicalLines : 1; v >= 10; v /= 10) ++digits;
-            gutterW_ = std::ceil(std::max(digits, 3) * charW_ * 0.92f + 22.f);
-            estW_ = buf_ ? buf_->maxLen * charW_ : 0;
+            Widths();
         }
         measuredW_ = 0;
+    }
+    void Widths() {
+        if (prose_) return;
+        uint64_t lines = buf_ ? buf_->logicalLines : 1;
+        if (buf_ && buf_->begin) lines += before_ >= 0 ? uint64_t(before_) : uint64_t(double(buf_->begin) / std::max<uint64_t>(1, buf_->bytesRead) * buf_->logicalLines);
+        int digits = 1;
+        for (uint64_t v = lines; v >= 10; v /= 10) ++digits;
+        gutterW_ = std::ceil(std::max(digits, 3) * charW_ * 0.92f + 22.f);
+        estW_ = buf_ ? buf_->maxLen * charW_ : 0;
     }
 
     Entry& Layout(int i) {
@@ -526,7 +757,13 @@ private:
     const LangInfo* lang_ = nullptr;
     bool prose_ = false, pretty_ = false;
     std::shared_ptr<TextBuf> buf_;
-    TextStats stats_;
+    TextStats stats_, whole_;
+    size_t wholeTo_ = 0;
+    bool log_ = false, follow_ = false;       // a log; new lines at the end are kept in view while the end is in view
+    bool loading_ = false, grew_ = false, following_ = false;
+    uint64_t grown_ = 0;                      // size of the file as last heard
+    int64_t before_ = 0, lost_ = 0;           // lines before the first one here (-1 = not counted); lines that went at the front since the part was loaded
+    std::shared_ptr<std::atomic<uint64_t>> part_ = std::make_shared<std::atomic<uint64_t>>(0);
     std::vector<uint32_t> states_;
     ComPtr<IDWriteTextFormat> fmt_, gutterFmt_;
     ComPtr<ID2D1SolidColorBrush> tok_[TK_Count];
