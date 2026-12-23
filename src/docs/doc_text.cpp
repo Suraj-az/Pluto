@@ -2,7 +2,7 @@
 // monospace + line numbers + horizontal scrolling for code/logs/data, proportional + word wrap
 // for prose. Syntax highlighting per visible line; tokenizer state at each line start is
 // precomputed on the worker for languages with multi-line constructs.
-#include "doc_common.h"
+#include "doc_json.h"
 #include <algorithm>
 #include <cmath>
 
@@ -24,6 +24,7 @@ struct Loaded {
     TextStats stats;                // info panel (of the file as read, before JSON pretty-printing)
     TextStats whole;                // ... up to the last line break, at `wholeTo`: a log goes on after it
     size_t wholeTo = 0;
+    uint32_t goFrom = 0, goTo = 0;  // the value that was selected in the tree
     std::wstring err;
 
     void Count(const TextStats& before, size_t from) {
@@ -60,6 +61,11 @@ public:
         prose_ = LangProse(lang_);
         wrap_ = prose_ ? g_prefs.wrapProse : g_prefs.wrapCode;
         zoom_ = prose_ ? g_prefs.zoomProse : g_prefs.zoomCode;
+        if (f.ext == L"ipynb" && json::NotebookAnew(host, f.path)) {
+            host.Post([h = &host, weak = weak_from_this()] { if (const auto p = weak.lock(); p && !p->Cancelled()) h->HostAction(L"reload"); });
+            return;
+        }
+        carried_ = json::Carried(f.path);
         TextPart part;
         part.last = log_;   // the end of a long log is what one looks for
         Load(part, [this](const std::shared_ptr<Loaded>& res) { OnLoaded(res); });
@@ -75,7 +81,7 @@ public:
         auto res = std::make_shared<Loaded>();
         std::wstring path = f.path;
         Async(
-            [this, res, path, cp, json, lang, sniff, part] {
+            [this, res, path, cp, json, lang, sniff, part, carried = std::exchange(carried_, UINT32_MAX), lines = json::IsLines(f.ext)] {
                 auto cancelled = [this] { return Cancelled(); };
                 res->ok = LoadText(path, kTextCap, sniff ? LoadMode::Sniff : LoadMode::Normal, cp, res->buf, res->err, cancelled, &part);
                 if (!res->ok) return;
@@ -89,6 +95,15 @@ public:
                         b.text.swap(pretty);
                         BuildLineIndex(b);
                         res->pretty = true;
+                    }
+                }
+                if (carried != UINT32_MAX) {
+                    json::Tree t;
+                    json::Parse(b.text, lines, t, cancelled);
+                    if (carried < t.nodes.size()) {
+                        const auto& v = t.nodes[carried];
+                        res->goFrom = v.keyLen ? v.key : v.at;
+                        res->goTo = v.at + (v.Holds() ? 1 : v.len);
                     }
                 }
                 if (LangStateful(lang) && !Cancelled()) {
@@ -163,6 +178,12 @@ public:
     void BuildMenu(Menu& m) override {
         m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), HasSelection());
         m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), Count() > 0);
+        if (Json()) {
+            m.Add(kJsonPath, L"Copy JSON path", nullptr, hasSel_);
+            m.Separator();
+            m.Add(kJsonTree, L"Show as tree");
+            if (file_.ext == L"ipynb") m.Add(kNotebook, L"Show as notebook");
+        }
         m.Separator();
         AddFindItem(m);
         m.Separator();
@@ -185,6 +206,9 @@ public:
         case kCmdCopy: CopySelection(); return;
         case kCmdSelectAll: SelectAll(); return;
         case kCmdWrap: SetWrap(!wrap_); return;
+        case kJsonPath: AtCaret(false); return;
+        case kJsonTree: AtCaret(true); return;
+        case kNotebook: json::SetNotebookAs(host, file_.path, json::As::Cells); host.HostAction(L"reload"); return;
         case kPartFirst: GoPart(-2); return;
         case kPartBefore: GoPart(-1); return;
         case kPartAfter: GoPart(1); return;
@@ -425,7 +449,7 @@ private:
     struct Drawn { int i; float y; };
     static constexpr float kTextPad = 10.f;
 
-    enum : UINT { kPartFirst = 700, kPartBefore, kPartAfter, kPartLast, kFollow };
+    enum : UINT { kPartFirst = 700, kPartBefore, kPartAfter, kPartLast, kFollow, kJsonPath, kJsonTree, kNotebook };
 
     // PLUTO_TEST_DUMP_INFO=1 (tests): which part is shown, its words as a checksum, and the first and last lines on screen.
     void DumpForTest() {
@@ -619,8 +643,47 @@ private:
         host.SetContentSize(int(w * s), int(h * s));
         InitView();   // SetContentSize may have resized the window synchronously
         if (buf_->begin > 0) ToBottom();
+        if (res->goTo) {
+            selA_ = PosAt(res->goFrom);
+            selB_ = PosAt(res->goTo);
+            hasSel_ = true;
+            ScrollToItem(std::max(0, selA_.line - int(viewH_ / lineH_ / 3)));
+        }
         UpdateStatus();
         SetReady();
+    }
+
+    SelPos PosAt(uint32_t offset) const {
+        const auto it = std::upper_bound(buf_->starts.begin(), buf_->starts.end() - 1, offset);
+        const int line = int(it - buf_->starts.begin()) - 1;
+        return {std::max(0, line), offset - buf_->starts[size_t(std::max(0, line))]};
+    }
+    bool Json() const { return !sniff_ && json::IsJson(file_.ext) && buf_ && !buf_->truncated; }
+    // The value at the caret, then: 0 its path to the clipboard, 1 the tree with it selected.
+    void AtCaret(bool tree) {
+        const bool any = hasSel_;
+        const SelPos p = std::min(selA_, selB_);
+        const uint32_t at = any ? buf_->starts[size_t(p.line)] + p.pos : 0;
+        auto node = std::make_shared<uint32_t>(UINT32_MAX);
+        auto path = std::make_shared<std::wstring>();
+        Async([this, buf = buf_, at, node, path, lines = json::IsLines(file_.ext)] {
+                json::Tree t;
+                json::Parse(buf->text, lines, t, [this] { return Cancelled(); });
+                // Between two values, or past what could be read: no path rather than a wrong one.
+                if (t.error.empty() || at < t.errorAt) *node = json::At(t, at);
+                *path = json::PathOf(buf->text, t, *node);
+            },
+            [this, node, path, tree, any] {
+                if (tree) {
+                    json::Carry(file_.path, any ? *node : UINT32_MAX);
+                    if (file_.ext == L"ipynb") json::SetNotebookAs(host, file_.path, json::As::Tree); else json::SetTreeOn(true);
+                    host.HostAction(L"reload");
+                    return;
+                }
+                if (path->empty()) { host.SetStatusNote(L"There is no readable JSON here"); return; }
+                CopyTextToClipboard(host.Window(), *path);
+                host.SetStatusNote(L"Copied: " + *path);
+            });
     }
 
     static std::wstring PartSize(const TextBuf& b) {
@@ -760,6 +823,7 @@ private:
     TextStats stats_, whole_;
     size_t wholeTo_ = 0;
     bool log_ = false, follow_ = false;       // a log; new lines at the end are kept in view while the end is in view
+    uint32_t carried_ = UINT32_MAX;           // a value from the tree
     bool loading_ = false, grew_ = false, following_ = false;
     uint64_t grown_ = 0;                      // size of the file as last heard
     int64_t before_ = 0, lost_ = 0;           // lines before the first one here (-1 = not counted); lines that went at the front since the part was loaded

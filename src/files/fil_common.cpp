@@ -10,6 +10,7 @@ void RegisterFilePreviewers() {
     RegisterOfficePreviewer();
     RegisterArchivePreviewer();
     RegisterComicPreviewer();
+    RegisterNotebookPreviewer();
     RegisterFontPreviewer();
     RegisterFolderPreviewer();
     RegisterShortcutPreviewer();

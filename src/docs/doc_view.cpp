@@ -422,7 +422,7 @@ void ScrollView::Research() {
             curMatch_ = -1;
             if (!matches_.empty()) {
                 // first match at or after the top of the view
-                FindMatch key{top_, 0, 0};
+                FindMatch key{FindFrom(), 0, 0};
                 auto it = std::lower_bound(matches_.begin(), matches_.end(), key);
                 curMatch_ = it == matches_.end() ? 0 : int(it - matches_.begin());
                 RevealMatch(matches_[curMatch_]);

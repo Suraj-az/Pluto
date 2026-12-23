@@ -1,5 +1,6 @@
 // Pluto "files" module - paragraphs, lists, tables and pictures as DirectWrite layouts.
 #include "fil_flow.h"
+#include "docs/doc_common.h"
 #include "ui/ui.h"
 #include <cmath>
 
@@ -12,8 +13,13 @@ double Lum(D2D1_COLOR_F c) {
 }
 double Contrast(D2D1_COLOR_F a, D2D1_COLOR_F b) { const double x = Lum(a), y = Lum(b); return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05); }
 bool Grey(uint32_t c) { const int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255; return std::max({r, g, b}) - std::min({r, g, b}) < 14; }
-uint32_t FillOn(const Theme& th, uint32_t fill) { return fill == kNone || (th.dark && fill >= 0xEEEEEE && Grey(fill)) ? kNone : fill; }
+uint32_t FillOn(const Theme& th, uint32_t fill) {
+    if (fill == kGround) return th.dark ? 0x2B2B2B : 0xF3F3F3;
+    if (fill == kAlarm) return th.dark ? 0x3B2727 : 0xFBEAEA;
+    return fill == kNone || (th.dark && fill >= 0xEEEEEE && Grey(fill)) ? kNone : fill;
+}
 D2D1_COLOR_F InkOn(const Theme& th, uint32_t color, uint32_t fill) {
+    if (color != kNone && (color >> 24) == (kToken >> 24)) return docs::TokenColor(docs::TokKind(color & 0xFF), th.dark);
     const D2D1_COLOR_F back = fill == kNone ? th.bg : D2D1::ColorF(fill);
     if (color == kNone || (fill == kNone && Grey(color) && th.dark && color < 0x505050)) {
         if (fill == kNone) return th.text;
@@ -70,7 +76,8 @@ void Gallery::Kick() {
     queue_.erase(queue_.begin(), queue_.begin() + ptrdiff_t(jobs->size()));
     busy_ = true;
     async_([jobs, z = zip_, path = path_, wic = host_.WIC()] {
-            if (z->Entries().empty() && !z->Open(path, 100000)) return;
+            const bool inside = std::any_of(jobs->begin(), jobs->end(), [](const Job& j) { return !j.data; });   // of the package
+            if (inside && z->Entries().empty() && !z->Open(path, 100000)) return;
             for (auto& j : *jobs) {
                 if (j.data) { try { j.ok = DecodeAny(wic, *j.data, j.px, j.out); } catch (const std::exception&) {} continue; }
                 std::string raw;

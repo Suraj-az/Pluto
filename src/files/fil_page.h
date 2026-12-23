@@ -82,6 +82,9 @@ bool ReadOdt(const std::wstring& path, Page& p, std::wstring& err, const Stop& s
 Page FromPlain(doc::Doc&& d);
 
 using Reader = bool (*)(const std::wstring& path, const std::wstring& ext, Page& p, std::wstring& err, const Stop& stop);
+inline constexpr const wchar_t* kShowWhole = L"#\x1whole";   // a link of a notebook: long results without folding
 std::shared_ptr<Previewer> CreateView(IHost& h, Reader read, int w, int hgt);   // its first size, DIPs
 
 } // namespace glimpse::fil::page
+
+namespace glimpse::fil::notebook { void ShowWhole(const std::wstring& path, bool on); }

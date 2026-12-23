@@ -6,6 +6,7 @@
 #include "fil_pill.h"
 #include "fil_textview.h"
 #include "core/menu.h"
+#include "docs/doc_json.h"
 #include "ui/ui.h"
 #include <cmath>
 
@@ -17,6 +18,7 @@ public:
     PageView(IHost& h, Reader r, int w, int hgt) : TextView(h), read_(r), w0_(w), h0_(hgt), gallery_(h, [this](std::function<void()> work, std::function<void()> done) { Async(std::move(work), std::move(done)); }), flow_(h, gallery_) {}
 
     void Open(const FileInfo& f) override {
+        file_ = f;
         const float s = host.Scale();
         host.SetContentSize(int(w0_ * s), int(h0_ * s));
         auto p = std::make_shared<Page>();
@@ -32,6 +34,7 @@ public:
                 if (!*ok || p->blocks.empty()) { host.Fail(err->empty() ? L"nothing to show" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : *err == epub::kShop ? PreviewIssue::Shop : PreviewIssue::None); return; }
                 page_ = p;
                 gallery_.Open(f.path, &page_->pictures);
+                gallery_.paper = file_.ext == L"ipynb";   // plots are drawn in black
                 flow_.tables = &page_->tables;
                 Number();
                 if (page_->book) Pill();
@@ -202,7 +205,7 @@ public:
         if (!more) { host.StopTimer(); ticking_ = false; }
     }
 
-    enum : UINT { kCopy = 1, kAll, kFind, kOpen, kCopyLink, kBack, kPrev, kNext, kHeading = 1000, kChapter = 5000 };
+    enum : UINT { kCopy = 1, kAll, kFind, kOpen, kCopyLink, kBack, kPrev, kNext, kAsText, kAsTree, kHeading = 1000, kChapter = 5000 };
     void BuildMenu(Menu& m) override {
         if (!page_) return;
         m.Add(kCopy, L"Copy", keys::First(L"doc.copy"), Selected());
@@ -213,6 +216,12 @@ public:
         ScreenToClient(host.ContentWindow(), &p);
         const float s = host.Scale();
         menuLink_ = LinkAt(D2D1::Point2F(p.x / s, p.y / s));
+        if (file_.ext == L"ipynb") {
+            m.Separator();
+            m.Add(kAsText, L"Show as text");
+            m.Add(kAsTree, L"Show as tree");
+        }
+        if (menuLink_ >= 0 && page_->links[size_t(menuLink_)] == kShowWhole) menuLink_ = -1;
         if (menuLink_ >= 0) { m.Separator(); m.Add(kOpen, page_->links[size_t(menuLink_)][0] == L'#' ? L"Go to" : L"Open link"); m.Add(kCopyLink, L"Copy link"); }
         if (page_->book) {
             const int now = ChapterNow();
@@ -239,6 +248,7 @@ public:
         else if (id == kOpen) { if (menuLink_ >= 0) Follow(menuLink_); }
         else if (id == kCopyLink) { if (menuLink_ >= 0) CopyText(host.Window(), page_->links[size_t(menuLink_)]); }
         else if (id == kBack) Back();
+        else if (id == kAsText || id == kAsTree) { docs::json::SetNotebookAs(host, file_.path, id == kAsText ? docs::json::As::Text : docs::json::As::Tree); host.HostAction(L"reload"); }
         else if (id == kPrev || id == kNext) Chapter(id == kPrev ? -1 : 1);
         else if (id >= kChapter) { if (id - kChapter < page_->chapters.size()) Jump(page_->chapters[id - kChapter].leaf); }
         else if (id >= kHeading) Reveal({int(id - kHeading), 0}, 24);
@@ -478,6 +488,7 @@ private:
         const std::wstring& l = page_->links[size_t(link)];
         if (TestDump()) Out(L"doc follow = %s", l.c_str());
         if (WebLink(l)) { docs::LaunchUrl(host, l); return; }
+        if (l == kShowWhole) { notebook::ShowWhole(file_.path, true); host.HostAction(L"reload_live"); return; }
         if (l[0] != L'#') { host.SetStatusNote(L"This link points to a file. Right-click to copy it."); return; }
         for (auto& [name, leaf] : page_->marks) if (_wcsicmp(name.c_str(), l.c_str() + 1) == 0 && !leaves_.empty()) { if (page_->book) Jump(leaf); else Reveal({int(std::min(leaf, leaves_.size() - 1)), 0}, 24); return; }
     }
@@ -553,6 +564,7 @@ private:
     static constexpr float kTop = 28, kPeek = 14;   // a chapter that was jumped to starts this far below the edge
     Reader read_;
     int w0_, h0_;
+    FileInfo file_;
     std::shared_ptr<Page> page_;
     Gallery gallery_;
     Flow flow_;

@@ -74,7 +74,7 @@
 
 | Type | In the preview | In the editor |
 | --- | --- | --- |
-| **Text and code** | Syntax colours, find, line numbers; long logs open at their end and follow new lines | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
+| **Text and code** | Syntax colours, find, line numbers; long logs open at their end and follow new lines; JSON as a tree with the path of each value; Jupyter notebooks with their saved results | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
 | **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
@@ -158,6 +158,7 @@ Scripting & shell: `py`, `pyw`, `pyi`, `pyx`, `rb`, `rake`, `gemspec`, `pl`, `pm
 Java, .NET & mobile: `java`, `kt`, `kts`, `scala`, `sc`, `sbt`, `groovy`, `gvy`, `gradle`, `swift`, `dart`, `m`, `mm`, `fs`, `fsx`, `fsi`<br>
 Systems & functional: `go`, `rs`, `zig`, `zon`, `nim`, `nims`, `v`, `sv`, `svh`, `vhd`, `vhdl`, `asm`, `s`, `hs`, `lhs`, `elm`, `ml`, `mli`, `clj`, `cljs`, `cljc`, `edn`, `ex`, `exs`, `erl`, `hrl`, `el`, `lisp`, `scm`, `rkt`<br>
 Shaders: `hlsl`, `hlsli`, `fx`, `fxh`, `glsl`, `vert`, `frag`, `comp`, `geom`, `wgsl`, `shader`, `cg`<br>
+Notebooks: `ipynb`<br>
 Data & config: `json`, `jsonc`, `json5`, `jsonl`, `ndjson`, `geojson`, `xml`, `xaml`, `xsd`, `xsl`, `xslt`, `yaml`, `yml`, `toml`, `ini`, `cfg`, `conf`, `config`, `cnf`, `env`, `properties`, `plist`, `reg`, `inf`, `manifest`, `lock`, `resx`<br>
 Query & schema: `sql`, `psql`, `pgsql`, `graphql`, `gql`, `proto`<br>
 Build & project: `cmake`, `mk`, `mak`, `makefile`, `dockerfile`, `csproj`, `vcxproj`, `vbproj`, `fsproj`, `sln`, `props`, `targets`, `filters`, `nuspec`, `natvis`, `user`, `ruleset`, `code-workspace`, `storyboard`, `xib`, `wxs`, `fcpxml`, `service`, `desktop`<br>

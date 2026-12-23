@@ -1,5 +1,6 @@
 // docs module registration: PDF (PDFium), markdown, CSV/TSV, text/code, maybe-text sniffing.
 #include "doc_common.h"
+#include "doc_json.h"
 #include <algorithm>
 #include <unordered_set>
 
@@ -11,7 +12,7 @@ using ExtSet = std::unordered_set<std::wstring>;
 
 const ExtSet& TextExts() {
     static const ExtSet s = {
-        L"txt", L"text", L"log", L"md", L"markdown", L"mdown", L"mkd", L"json", L"jsonc", L"json5", L"xml", L"xaml",
+        L"txt", L"text", L"log", L"md", L"markdown", L"mdown", L"mkd", L"json", L"jsonc", L"json5", L"ipynb", L"xml", L"xaml",
         L"yaml", L"yml", L"toml", L"ini", L"cfg", L"conf", L"env", L"properties", L"csv", L"tsv", L"c", L"h", L"cpp",
         L"cc", L"cxx", L"hpp", L"hh", L"hxx", L"inl", L"cs", L"java", L"kt", L"kts", L"swift", L"go", L"rs", L"py",
         L"pyw", L"pyi", L"rb", L"php", L"js", L"mjs", L"cjs", L"ts", L"tsx", L"jsx", L"css", L"scss", L"sass", L"less",
@@ -153,6 +154,13 @@ void RegisterDocPreviewers() {
                 L"(\"700 MB\" < \"1.2 GB\"), percentages and currency sort numerically, text sorts naturally. Find "
                 L"(Ctrl+F) highlights matching cells. Right-click: Copy cell / row / selection, Sort, Find.";
     AddPreviewer(csv);
+    PreviewerDesc tree{L"docs.json", kPrioDocument, json::MatchTree, json::CreateTreePreviewer};   // only when it was chosen
+    tree.category = L"Text & code";
+    tree.exts = L"";
+    tree.about = L"JSON as a tree of fields and items, chosen with Show as tree in the menu of the text view. Click an arrow or double-click to open "
+                 L"and close, then use the arrow keys. The path of the selected value is at the bottom and can be copied, like the value itself. Find opens "
+                 L"what holds a match. Comments and trailing commas are fine; a damaged file is shown up to the place where reading stopped.";
+    AddPreviewer(tree);
     PreviewerDesc text{L"docs.text", kPrioDocument, MatchText, CreateTextPreviewer};
     text.category = L"Text & code";
     text.exts = TextExtList();

@@ -11,6 +11,8 @@ namespace glimpse::fil::page {
 double Lum(D2D1_COLOR_F c);
 double Contrast(D2D1_COLOR_F a, D2D1_COLOR_F b);
 bool Grey(uint32_t c);
+// Pluto's own colours in a page it makes itself (notebooks), different on a light and a dark page.
+inline constexpr uint32_t kToken = 0x01000000, kGround = 0x02000000, kAlarm = 0x02000001;   // kToken | docs::TokKind; behind code; behind an error
 uint32_t FillOn(const Theme& th, uint32_t fill);                    // near-white fills aren't drawn on a dark page
 D2D1_COLOR_F InkOn(const Theme& th, uint32_t color, uint32_t fill);  // stays readable; fill = kNone: on the page
 D2D1_COLOR_F LineOn(const Theme& th, uint32_t color);

@@ -30,6 +30,11 @@ D2D1_COLOR_F Hex(uint32_t rgb, float a) {
 }
 
 bool CopyTextToClipboard(HWND owner, const std::wstring& text) {
+    if (wchar_t v[4]; GetEnvironmentVariableW(L"PLUTO_TEST_DUMP_INFO", v, 4)) {   // tests leave the clipboard alone
+        printf("copied = %s\n", WideToUtf8(text).c_str());
+        fflush(stdout);
+        return true;
+    }
     if (!OpenClipboard(owner)) return false;
     EmptyClipboard();
     size_t bytes = (text.size() + 1) * sizeof(wchar_t);

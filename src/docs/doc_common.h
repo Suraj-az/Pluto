@@ -269,6 +269,7 @@ protected:
     void OpenFind();
     void CloseFind();
     void FindStep(int dir);
+    virtual int FindFrom() { return top_; }                // the item a search starts at
     void Research();                                       // re-run the current query (data/order changed)
     // Matches of an item: [first, last) pointers into matches_; IsCurrent(m) for the current one.
     std::pair<const FindMatch*, const FindMatch*> MatchesIn(int item) const;
@@ -350,7 +351,7 @@ private:
 // Small LRU-ish cache of per-item objects keyed by item index; evicts items far from the anchor.
 template <class T> class ItemCache {
 public:
-    T* Find(int i) { auto it = m_.find(i); return it == m_.end() ? nullptr : &it->second; }
+    T* Find(int i) { auto it = m_.find(i); return it == m_.end() ? nullptr : std::addressof(it->second); }
     T& Put(int i, T v) { return m_[i] = std::move(v); }
     void Clear() { m_.clear(); }
     void Erase(int i) { m_.erase(i); }
