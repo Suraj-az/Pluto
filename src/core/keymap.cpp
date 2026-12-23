@@ -111,6 +111,7 @@ const std::vector<Action> kActions = {
     {L"edit.redo",       L"Editor", L"Redo",                         L"Ctrl+Y / Ctrl+Shift+Z"},
     {L"edit.close",      L"Editor", L"Close the editor",             L"Esc"},
     {L"edit.export",     L"Editor", L"Export",                       L"Ctrl+E"},
+    {L"edit.cell_newline", L"Editor", L"Workbook: new line in the cell", L"Alt+Enter"},
     {L"edit.rename",     L"Editor", L"Rename (name used when saving)", L"F2"},
     // image editor tools
     {L"edit.image_inspector", L"Editor", L"Image: show or hide properties", L"F4"},

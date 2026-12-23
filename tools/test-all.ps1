@@ -88,6 +88,9 @@ $suites += ,@('deps', 'ps', @('src\tray\tools\test-deps.ps1', '-Build', $binRel,
 # The app-window harness: settings persistence, parser limits and the Settings self-test.
 $harness = Join-Path $root 'build\appwin-harness\appwin_harness.exe'
 $suites += ,@('harness-build',       'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel))
+# The workbook editor, with two console checks of its model and of the formulas.
+foreach ($check in 'sheet_check', 'calc_check') { $suites += ,@("build-$($check.Replace('_', '-'))", 'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel, '-Source', "src\edit\tools\$check.cpp")) }
+$suites += ,@('workbook-editor',     'py', @('src\edit\tools\test-sheet-editor.py', $exe, "$out\workbooks", (Split-Path $harness)))
 $suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 

@@ -117,7 +117,7 @@
         return true;
     }
     std::set<std::pair<size_t, size_t>> slideEdits_;
-    size_t reviewRun_ = 0, sharedEdits_ = 0;
+    size_t reviewRun_ = 0;
     void SlideChangesPanel(Panel& p) {
         if (slideEdits_.empty()) return;
         reviewRun_ = std::min(reviewRun_, slideEdits_.size() - 1);
@@ -153,15 +153,6 @@
                 else slideEdits_.erase({change.part, change.node});
             }
             if (change.nowChanged != change.wasChanged) {
-                if (DocKind() == Kind::Excel) {
-                    const auto& cell = part.labels[part.nodes[change.node].para];
-                    if (cell.shared != SIZE_MAX) {
-                        if (change.nowChanged) ++sharedEdits_; else --sharedEdits_;
-                        if (cell.uses == 1) {
-                            if (change.nowChanged) ++part.sharedOnly; else --part.sharedOnly;
-                        }
-                    }
-                }
                 if (change.nowChanged) ++part.changes;
                 else --part.changes;
             }
@@ -234,9 +225,7 @@
                    {ui::Icon::Next, L"Next", [this] { StepMatch(1); }}});
         p.Buttons({{0, L"Read in context", [this] { Jump(int(matches_[active_].row)); SwitchView(View::Read); }}});
         if (capped_) { p.Label(L"More than 5,000 matches. Narrow the search before making changes."); return; }
-        if (locked_) p.Label(DocKind() == Kind::Excel ?
-            L"Some cells are hidden, merged or ambiguous. Choose an editable result." :
-            L"Fields, tracked changes and unsupported text are read-only. Choose an editable match.");
+        if (locked_) p.Label(L"Fields, tracked changes and unsupported text are read-only. Choose an editable match.");
         p.Section(replace_.empty() ? L"Remove matching text" : L"Replace text");
         p.Label(L"Click a row for one change. Check boxes to group several. New text uses the first run’s formatting.");
         p.Buttons({{0, L"Replace this", [this] { ApplyMatches(Scope::Current); }, true, !m.locked}});

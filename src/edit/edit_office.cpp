@@ -1,10 +1,9 @@
-// Pluto - Quick Edit: Office documents (edit.office) - Word (docx/docm/dotx/dotm), Excel (xlsx/xlsm/xltx),
-// PowerPoint (pptx/pptm/ppsx/potx) and OpenDocument text (odt).
+// Pluto - Quick Edit: Office documents (edit.office) - Word (docx/docm/dotx/dotm), PowerPoint
+// (pptx/pptm/ppsx/potx) and OpenDocument text (odt). Workbooks have an editor of their own: edit_sheet.cpp.
 //
 // Deliberately small and safe: Pluto doesn't lay documents out, so it edits only what it can change without
 // touching formatting:
-//   - Find & replace text everywhere (body, headers / footers, foot- / endnotes, slides + notes, shared strings
-//     and inline cell text). Matches may span formatting runs: the replacement goes into the run where the
+//   - Find & replace text everywhere (body, headers / footers, foot- / endnotes, slides + notes). Matches may span formatting runs: the replacement goes into the run where the
 //     match starts, so it takes that run's formatting.
 //   - Document properties (title, subject, author, keywords, category, comments) and "clear personal info".
 //   - Save as plain text.
@@ -27,67 +26,7 @@ using doc::TextField;
 using zipw::ToUtf8;
 using zipw::FromUtf8;
 
-enum class Kind { Word, Excel, Slides, Odt };
-
-// ------------------------------------------------------------------ XML text helpers
-std::wstring XmlDecode(const std::string& s) {
-    std::wstring w = FromUtf8(s), o;
-    o.reserve(w.size());
-    for (size_t i = 0; i < w.size(); ++i) {
-        if (w[i] != L'&') { o += w[i]; continue; }
-        size_t e = w.find(L';', i);
-        if (e == std::wstring::npos || e - i > 10) { o += w[i]; continue; }
-        std::wstring ent = w.substr(i + 1, e - i - 1);
-        if (ent == L"amp") o += L'&';
-        else if (ent == L"lt") o += L'<';
-        else if (ent == L"gt") o += L'>';
-        else if (ent == L"quot") o += L'"';
-        else if (ent == L"apos") o += L'\'';
-        else if (!ent.empty() && ent[0] == L'#') {
-            unsigned long cp = ent.size() > 1 && (ent[1] == L'x' || ent[1] == L'X') ? wcstoul(ent.c_str() + 2, nullptr, 16) : wcstoul(ent.c_str() + 1, nullptr, 10);
-            if (cp >= 0x10000) { cp -= 0x10000; o += wchar_t(0xD800 + (cp >> 10)); o += wchar_t(0xDC00 + (cp & 0x3FF)); }
-            else o += wchar_t(cp);
-        } else { o += w.substr(i, e - i + 1); }
-        i = e;
-    }
-    return o;
-}
-std::string XmlEncode(const std::wstring& w) {
-    std::wstring o;
-    for (wchar_t c : w) {
-        switch (c) {
-        case L'&': o += L"&amp;"; break;
-        case L'<': o += L"&lt;"; break;
-        case L'>': o += L"&gt;"; break;
-        case L'"': o += L"&quot;"; break;
-        default: o += c;
-        }
-    }
-    return ToUtf8(o);
-}
-
-// XmlLite is a Windows component, delay-loaded only for Office Quick Edit.
-using XmlVisitor = std::function<bool(IXmlReader*, std::wstring_view)>;
-bool ValidXml(const std::string& bytes, const XmlVisitor& visit = {}) {
-    static const auto createReader = [] {
-        HMODULE module = LoadLibraryExW(L"xmllite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return module ? reinterpret_cast<decltype(&CreateXmlReader)>(GetProcAddress(module, "CreateXmlReader")) : nullptr;
-    }();
-    if (!createReader) return false;
-    ComPtr<IStream> stream;
-    stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), UINT(bytes.size())));
-    ComPtr<IXmlReader> xml;
-    if (!stream || FAILED(createReader(IID_PPV_ARGS(&xml), nullptr)) || FAILED(xml->SetInput(stream.Get()))) return false;
-    XmlNodeType type;
-    HRESULT result;
-    while ((result = xml->Read(&type)) == S_OK) {
-        if (visit && type == XmlNodeType_Element) {
-            const wchar_t* local = nullptr;
-            if (xml->GetLocalName(&local, nullptr) != S_OK || !visit(xml.Get(), local)) return false;
-        }
-    }
-    return result == S_FALSE;
-}
+#include "edit_office_xml.h"
 
 enum class Section { All, Body, Header, Footer, Notes, Unknown };
 
@@ -102,35 +41,17 @@ struct TNode {
     bool locked = false;
 };
 
-struct CellLabel {
-    std::wstring address;
-    size_t begin = 0, end = 0, first = 0, limit = 0;
-    size_t shared = SIZE_MAX, uses = 0;
-    unsigned row = 0, column = 0;
-    bool locked = false;
-};
-
 struct Part {
     std::wstring name;            // entry name
     std::string xml;
     std::vector<TNode> nodes;
-    std::vector<CellLabel> labels;
-    size_t tableStart = 0, tableEnd = 0;
     int paras = 0;
-    size_t changes = 0, sharedOnly = 0;
+    size_t changes = 0;
     size_t rank = SIZE_MAX;
     std::wstring label;
 };
 
 #include "edit_office_outline.h"
-#include "edit_office_package.h"
-
-bool TagIs(const std::string& x, size_t i, const char* name) {   // x[i] == '<'
-    size_t n = strlen(name);
-    if (x.compare(i + 1, n, name) != 0) return false;
-    char c = i + 1 + n < x.size() ? x[i + 1 + n] : '>';
-    return c == '>' || c == ' ' || c == '/' || c == '\t' || c == '\r' || c == '\n';
-}
 
 #include "edit_office_document.h"
 
@@ -162,57 +83,7 @@ std::string Rebuild(const Part& p, const std::vector<TNode>& nodes, size_t first
     return out;
 }
 
-#include "edit_office_cells.h"
-
-// ------------------------------------------------------------------ properties
-struct Prop { const char* ooxml; const char* odf; const wchar_t* label; };
-const Prop kProps[] = {
-    {"dc:title", "dc:title", L"Title"},
-    {"dc:subject", "dc:subject", L"Subject"},
-    {"dc:creator", "meta:initial-creator", L"Author"},
-    {"cp:keywords", "meta:keyword", L"Keywords"},
-    {"cp:category", nullptr, L"Category"},
-    {"dc:description", "dc:description", L"Comments"},
-};
-constexpr int kNumProps = 6;
-
-std::wstring GetElem(const std::string& xml, const char* tag) {
-    if (!tag) return {};
-    std::string open = std::string("<") + tag, close = std::string("</") + tag + ">";
-    size_t i = xml.find(open);
-    while (i != std::string::npos && !TagIs(xml, i, tag)) i = xml.find(open, i + 1);
-    if (i == std::string::npos) return {};
-    size_t gt = xml.find('>', i);
-    if (gt == std::string::npos || xml[gt - 1] == '/') return {};
-    size_t e = xml.find(close, gt);
-    return e == std::string::npos ? std::wstring() : XmlDecode(xml.substr(gt + 1, e - gt - 1));
-}
-
-void SetElem(std::string& xml, const char* tag, const std::wstring& v, const char* rootClose) {
-    if (!tag) return;
-    std::string open = std::string("<") + tag, close = std::string("</") + tag + ">";
-    size_t i = xml.find(open);
-    while (i != std::string::npos && !TagIs(xml, i, tag)) i = xml.find(open, i + 1);
-    if (i != std::string::npos) {
-        size_t gt = xml.find('>', i);
-        if (gt == std::string::npos) return;
-        if (xml[gt - 1] == '/') {   // <dc:title/>
-            xml.replace(gt - 1, 2, ">" + XmlEncode(v) + close);
-            return;
-        }
-        size_t e = xml.find(close, gt);
-        if (e != std::string::npos) xml.replace(gt + 1, e - gt - 1, XmlEncode(v));
-        return;
-    }
-    if (v.empty()) return;
-    size_t rc = xml.rfind(rootClose);
-    if (rc == std::string::npos) return;
-    std::string prefix(tag, strchr(tag, ':') - tag);
-    const char* ns = prefix == "dc" ? "http://purl.org/dc/elements/1.1/" :
-                     prefix == "cp" ? "http://schemas.openxmlformats.org/package/2006/metadata/core-properties" :
-                                      "urn:oasis:names:tc:opendocument:xmlns:meta:1.0";
-    xml.insert(rc, std::string("<") + tag + " xmlns:" + prefix + "=\"" + ns + "\">" + XmlEncode(v) + close);
-}
+#include "edit_office_props.h"
 
 // ------------------------------------------------------------------ matches
 struct Match {
@@ -231,7 +102,6 @@ protected:
 
     Kind DocKind() const {
         std::wstring e = packageExt_;
-        if (e == L"xlsx" || e == L"xlsm" || e == L"xltx") return Kind::Excel;
         if (e == L"pptx" || e == L"pptm" || e == L"ppsx" || e == L"potx") return Kind::Slides;
         if (e == L"odt") return Kind::Odt;
         return Kind::Word;
@@ -247,8 +117,7 @@ protected:
         case Kind::Word:
             return n == L"word/document.xml" || n == L"word/footnotes.xml" || n == L"word/endnotes.xml" ||
                    numbered(L"word/header") || numbered(L"word/footer");
-        case Kind::Excel:
-            return n == L"xl/sharedStrings.xml" || numbered(L"xl/worksheets/sheet");
+        case Kind::Excel: break;
         case Kind::Slides:
             return numbered(L"ppt/slides/slide") || numbered(L"ppt/notesSlides/notesSlide");
         case Kind::Odt:
@@ -267,7 +136,7 @@ protected:
         packageExt_ = Ext();
         inputPath_ = path;
         auto policy = std::make_shared<PackagePolicy>();
-        policy->macros = packageExt_ == L"docm" || packageExt_ == L"dotm" || packageExt_ == L"xlsm" || packageExt_ == L"pptm";
+        policy->macros = packageExt_ == L"docm" || packageExt_ == L"dotm" || packageExt_ == L"pptm";
         Kind kind = DocKind();
         RunJob(L"Opening", [this, zr, parts, meta, path, kind, policy, outline](Job& j, std::wstring& e) {
                 if (!zr->Open(path, e)) { e = L"not an Office package (" + e + L")"; return false; }
@@ -277,7 +146,6 @@ protected:
                 auto& es = zr->Entries();
                 std::set<std::wstring> names;
                 uint64_t editableBytes = 0;
-                bool unmapped = false;
                 for (size_t i = 0; i < es.size(); ++i) {
                     if (j.Cancelled()) { e = L"cancelled"; return false; }
                     const auto name = ToLower(es[i].name);
@@ -289,7 +157,7 @@ protected:
                     if ((es[i].flags & 1) || (es[i].csize > es[i].usize && es[i].csize - es[i].usize > (8ull << 20))) {
                         e = L"Use the owning app for this encrypted or unsupported package."; return false;
                     }
-                    if (name == L"word/settings.xml" || name == L"xl/workbook.xml" || name == L"ppt/presentation.xml") {
+                    if (name == L"word/settings.xml" || name == L"ppt/presentation.xml") {
                         std::string settings;
                         if (!zr->ExtractToMemory(es[i], settings, e, 8ull << 20) || !policy->Inspect(settings, j)) {
                             e = L"Could not check document protection in " + es[i].name; return false;
@@ -305,8 +173,6 @@ protected:
                             e = L"open encrypted documents in their owning app"; return false;
                         }
                     }
-                    if (kind == Kind::Excel && name.starts_with(L"xl/worksheets/") && name.ends_with(L".xml") &&
-                        !TextPart(es[i].name)) unmapped = true;
                     bool isMeta = es[i].name == metaName;
                     if (!isMeta && !TextPart(es[i].name)) continue;
                     if (es[i].usize > (32ull << 20) || (editableBytes += es[i].usize) > (64ull << 20)) {
@@ -320,16 +186,16 @@ protected:
                         e = L"Quick Edit requires well-formed UTF-8 XML in " + p.name; return false;
                     }
                     if (isMeta) { *meta = std::move(p); continue; }
-                    if (kind != Kind::Excel && !DocumentRuns(p, kind, j)) { e = L"Unsupported document structure."; return false; }
+                    if (!DocumentRuns(p, kind, j)) { e = L"Unsupported document structure."; return false; }
                     parts->push_back(std::move(p));
                 }
-                const wchar_t* mainPart = kind == Kind::Word ? L"word/document.xml" : kind == Kind::Excel ? L"xl/workbook.xml" :
+                const wchar_t* mainPart = kind == Kind::Word ? L"word/document.xml" :
                                           kind == Kind::Slides ? L"ppt/presentation.xml" : L"content.xml";
                 if (!names.contains(mainPart)) { e = L"the main document part is missing"; return false; }
                 // reading order: body first, then headers / footers / notes; slides by number
                 std::stable_sort(parts->begin(), parts->end(), [](const Part& a, const Part& b) {
                     auto rank = [](const std::wstring& n) {
-                        if (n == L"word/document.xml" || n == L"content.xml" || n == L"xl/sharedStrings.xml") return 0;
+                        if (n == L"word/document.xml" || n == L"content.xml") return 0;
                         if (n.find(L"slides/slide") != std::wstring::npos) return 1;
                         return 2;
                     };
@@ -338,7 +204,6 @@ protected:
                     return StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0;
                 });
                 OrderParts(*zr, kind, *parts);
-                if (kind == Kind::Excel && !IndexWorkbook(*parts, j, e, unmapped)) return false;
                 if (kind == Kind::Slides) MapNotes(*zr, *parts, j);
                 return IndexPassages(*parts, *outline, j);
             },
@@ -401,7 +266,6 @@ protected:
     // ------------------------------------------------------------------ panel
     std::wstring PanelTitle() override {
         switch (DocKind()) {
-        case Kind::Excel: return L"Workbook";
         case Kind::Slides: return L"Presentation";
         default: return L"Document";
         }
@@ -410,8 +274,7 @@ protected:
         bool metaChanged = clearPersonal_ || !std::equal(std::begin(props_), std::end(props_), std::begin(origProps_));
         bool odt = DocKind() == Kind::Odt;
         size_t count = metaChanged ? (meta_.name.empty() ? (odt ? 2 : 3) : 1) : 0;
-        for (const auto& part : parts_) count += part.changes != part.sharedOnly;
-        if (sharedEdits_) ++count;
+        for (const auto& part : parts_) count += part.changes != 0;
         if (!count) return;
         p.Section(Format(L"%zu changed part%s", count, count == 1 ? L"" : L"s"));
         if (metaChanged) {
@@ -419,8 +282,7 @@ protected:
             if (meta_.name.empty()) p.Label(odt ? L"META-INF/manifest.xml" : L"[Content_Types].xml and _rels/.rels");
         }
         size_t shown = 0;
-        if (sharedEdits_) p.Label(L"xl/sharedStrings.xml");
-        for (const auto& part : parts_) if (part.changes != part.sharedOnly) {
+        for (const auto& part : parts_) if (part.changes) {
             if (++shown > 8) { p.Label(L"More changed parts in this document"); break; }
             p.Label(part.name);
         }
@@ -507,8 +369,6 @@ protected:
         if (n.find(L"footnotes") != std::wstring::npos) return L"Footnote";
         if (n.find(L"endnotes") != std::wstring::npos) return L"Endnote";
         if (n == L"styles.xml") return L"Header / footer";
-        if (n == L"xl/sharedStrings.xml") return L"Cells";
-        if (n.find(L"worksheets/") != std::wstring::npos) return L"Cells (" + NameOf(n).substr(0, NameOf(n).size() - 4) + L")";
         if (n.find(L"notesSlide") != std::wstring::npos) return L"Notes " + Digits(n);
         if (n.find(L"slides/slide") != std::wstring::npos) return L"Slide " + Digits(n);
         return NameOf(n);
@@ -649,8 +509,7 @@ protected:
     std::wstring PlainText() const {
         std::wstring s;
         for (auto& p : parts_) {
-            if (PartLabel(p.name) != L"Body" && p.name.find(L"slides/slide") == std::wstring::npos &&
-                p.name != L"xl/sharedStrings.xml" && !p.name.starts_with(L"xl/worksheets/")) continue;
+            if (PartLabel(p.name) != L"Body" && p.name.find(L"slides/slide") == std::wstring::npos) continue;
             int last = -1;
             for (auto& n : p.nodes) {
                 if (n.para != last && last != -1) s += L"\r\n";
@@ -676,94 +535,14 @@ protected:
     }
     bool WriteDocument(const std::wstring& tmp, Job& j, std::wstring& err) {
         Modified changed;
-        if (DocKind() == Kind::Excel) {
-            if (!WriteWorkbook(parts_, changed, j, err)) return false;
-        } else for (const auto& p : parts_) {
+        for (const auto& p : parts_) {
             if (j.Cancelled()) return false;
             if (p.changes) changed[p.name] = Rebuild(p, p.nodes, 0, p.nodes.size(), 0, p.xml.size());
         }
-        bool odt = DocKind() == Kind::Odt;
-        bool propsChanged = clearPersonal_;
-        for (int i = 0; i < kNumProps; ++i) if (props_[i] != origProps_[i]) propsChanged = true;
-        if (propsChanged && !meta_.name.empty()) {
-            if (meta_.xml.find("<!--") != meta_.xml.npos || meta_.xml.find("<![CDATA[") != meta_.xml.npos) {
-                err = L"open this document in its owning app to edit complex metadata"; return {};
-            }
-            std::string x = meta_.xml;
-            const char* root = odt ? "</office:meta>" : "</cp:coreProperties>";
-            for (int i = 0; i < kNumProps; ++i) {
-                const char* tag = odt ? kProps[i].odf : kProps[i].ooxml;
-                if (props_[i] != origProps_[i] || (i == 2 && clearPersonal_)) SetElem(x, tag, props_[i], root);
-            }
-            if (clearPersonal_) {
-                SetElem(x, odt ? "dc:creator" : "cp:lastModifiedBy", L"", root);
-                if (odt) SetElem(x, "meta:initial-creator", L"", root);
-            }
-            for (int i = 0; i < kNumProps; ++i) {
-                auto tag = odt ? kProps[i].odf : kProps[i].ooxml;
-                if (tag && props_[i] != origProps_[i] && GetElem(x, tag) != props_[i]) {
-                    err = L"open this document in its owning app to change these properties"; return {};
-                }
-            }
-            changed[meta_.name] = std::move(x);
-        }
-        // No properties part yet: create one and register it (content types + package relationship / manifest).
         std::vector<std::pair<std::wstring, std::string>> added;
-        bool createMeta = propsChanged && meta_.name.empty();
-        std::wstring vals[kNumProps];
-        for (int i = 0; i < kNumProps; ++i) vals[i] = props_[i];
-        if (createMeta) {
-            std::string x;
-            if (odt) {
-                x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
-                    "xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
-                    "office:version=\"1.2\"><office:meta>";
-                for (int i = 0; i < kNumProps; ++i)
-                    if (kProps[i].odf && !vals[i].empty()) x += std::string("<") + kProps[i].odf + ">" + XmlEncode(vals[i]) + "</" + kProps[i].odf + ">";
-                x += "</office:meta></office:document-meta>";
-                added.push_back({L"meta.xml", x});
-            } else {
-                x = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<cp:coreProperties "
-                    "xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" "
-                    "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" "
-                    "xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">";
-                for (int i = 0; i < kNumProps; ++i)
-                    if (!vals[i].empty()) x += std::string("<") + kProps[i].ooxml + ">" + XmlEncode(vals[i]) + "</" + kProps[i].ooxml + ">";
-                x += "</cp:coreProperties>";
-                added.push_back({L"docProps/core.xml", x});
-            }
-        }
+        if (!ChangeProps(DocKind() == Kind::Odt, *zr_, meta_.name, meta_.xml, props_, origProps_, clearPersonal_, changed, added, err)) return false;
         auto zr = zr_;
         auto& e = err;
-        if (createMeta) {
-            // patch the package index so the new part is found
-            auto patch = [&](const wchar_t* name, const char* closeTag, const std::string& ins) {
-                for (auto& en : zr->Entries()) {
-                    if (en.name != name) continue;
-                    std::string x;
-                    if (!zr->ExtractToMemory(en, x, e)) return false;
-                    if (x.find("rIdPlutoCore") != x.npos || x.find(odt ? "meta.xml" : "docProps/core.xml") != x.npos ||
-                        (en.name == L"_rels/.rels" && x.find("metadata/core-properties") != x.npos)) {
-                        e = L"existing package registration needs the owning app"; return false;
-                    }
-                    size_t at = x.rfind(closeTag);
-                    if (at == std::string::npos) { e = L"unsupported package index in " + en.name; return false; }
-                    x.insert(at, ins);
-                    changed[name] = x;
-                    return true;
-                }
-                e = L"missing package index: " + std::wstring(name); return false;
-            };
-            if (odt) {
-                if (!patch(L"META-INF/manifest.xml", "</manifest:manifest>",
-                      "<manifest:file-entry manifest:full-path=\"meta.xml\" manifest:media-type=\"text/xml\"/>")) return false;
-            } else {
-                if (!patch(L"[Content_Types].xml", "</Types>",
-                      "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>")) return false;
-                if (!patch(L"_rels/.rels", "</Relationships>",
-                      "<Relationship Id=\"rIdPlutoCore\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/>")) return false;
-            }
-        }
         for (const auto& [name, xml] : changed) if (!ValidXml(xml)) { e = L"could not validate " + name; return false; }
         for (const auto& [name, xml] : added) if (!ValidXml(xml)) { e = L"could not validate " + name; return false; }
         zipw::ZipWriter w;
@@ -845,7 +624,7 @@ private:
 
 bool MatchOffice(const FileInfo& f) {
     if (f.isDir) return false;
-    static const wchar_t* e[] = {L"docx", L"docm", L"dotx", L"dotm", L"xlsx", L"xlsm", L"xltx", L"pptx", L"pptm", L"ppsx", L"potx", L"odt"};
+    static const wchar_t* e[] = {L"docx", L"docm", L"dotx", L"dotm", L"pptx", L"pptm", L"ppsx", L"potx", L"odt"};
     for (auto* x : e) if (f.ext == x) return true;
     return false;
 }
@@ -853,9 +632,9 @@ bool MatchOffice(const FileInfo& f) {
 } // namespace
 
 void RegisterOfficeEditor() {
-    RegisterEditor({L"edit.office", L"Office", L"docx docm dotx dotm xlsx xlsm xltx pptx pptm ppsx potx odt",
-                    L"Read text by section, sheet or slide. Find and replace supported passages (body, headers / footers, "
-                    L"notes, slides, cells; matches across formatting runs; match case, whole words), document properties "
+    RegisterEditor({L"edit.office", L"Office", L"docx docm dotx dotm pptx pptm ppsx potx odt",
+                    L"Read text by section or slide. Find and replace supported passages (body, headers / footers, "
+                    L"notes, slides; matches across formatting runs; match case, whole words), document properties "
                     L"(title, subject, author, keywords, category, comments), clear personal info, save as plain text. "
                     L"Formatting, images and all other content are copied unchanged.",
                     MatchOffice, [](const EditorContext& c) { return Launch(std::make_unique<OfficeEditor>(), c); }});

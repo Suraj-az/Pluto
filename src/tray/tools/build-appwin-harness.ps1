@@ -6,7 +6,8 @@
     build\appwin-harness\appwin_harness.exe selftest
     build\appwin-harness\appwin_harness.exe shoot build\appwin-harness\shots
 #>
-param([string]$From = 'build\appui', [switch]$ParserAsan)
+param([string]$From = 'build\appui', [switch]$ParserAsan,
+      [string]$Source = 'src\tray\tools\appwin_harness.cpp')   # another console check on the same objects, e.g. src\edit\tools\sheet_check.cpp
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $from = Join-Path $root $From
@@ -18,6 +19,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 Initialize-PlutoMsvc
 
 $src = Join-Path $root 'src'
+$tool = [IO.Path]::GetFileNameWithoutExtension($Source)
 # app\main.obj has its own wWinMain; shellhook\ objects belong to the hook DLLs (x86 among them).
 $objs = Get-ChildItem (Join-Path $from 'obj') -Recurse -Filter *.obj |
     Where-Object { $_.Directory.Name -ne 'app' -and $_.FullName -notmatch '\\obj\\(shellhook|menu)\\' } | ForEach-Object FullName
@@ -37,7 +39,7 @@ if ($ParserAsan) {
     }
 }
 $cl = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', '/Zi', '/FS', '/GS', '/O2', '/MT', '/DNDEBUG') + $defs +
-      @("/I$src", "/Fo$out\\", "/Fd$out\vc.pdb", "/Fe$out\appwin_harness.exe", "$src\tray\tools\appwin_harness.cpp") + $objs + @($res) +
+      @("/I$src", "/Fo$out\\", "/Fd$out\vc.pdb", "/Fe$out\$tool.exe", (Join-Path $root $Source)) + $objs + @($res) +
       @('/link', '/SUBSYSTEM:CONSOLE', '/MANIFEST:EMBED', "/MANIFESTINPUT:$src\app\pluto.manifest",
         'user32.lib', 'gdi32.lib', 'shell32.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib', 'advapi32.lib', 'comctl32.lib',
         'd2d1.lib', 'd3d11.lib', 'dxgi.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib', 'propsys.lib', 'psapi.lib', 'shcore.lib',
@@ -51,4 +53,4 @@ if ($ParserAsan) {
     $runtime = Get-Command clang_rt.asan_dynamic-x86_64.dll -ErrorAction Stop
     Copy-Item -LiteralPath $runtime.Source -Destination $out -Force
 }
-Write-Host "Built $out\appwin_harness.exe"
+Write-Host "Built $out\$tool.exe"

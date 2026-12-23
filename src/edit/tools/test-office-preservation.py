@@ -103,10 +103,10 @@ book = Workbook()
 book.active["A1"] = "one two"
 book.active["A2"] = '="one two"'
 book.save(excel)
-out = edited(excel, "excel", "xl/worksheets/sheet1.xml", "docProps/core.xml")
+out = edited(excel, "excel", "xl/worksheets/sheet1.xml", "docProps/core.xml", 2)
 book = load_workbook(out)
 assert book.properties.title == "Example" and book.active["A1"].value == "updated"
-assert book.active["A2"].value == '="one two"'
+assert book.active["A2"].value == '="updated"'      # words in formulas are found too
 
 slides = root / "slides.pptx"
 deck = Presentation()
@@ -168,7 +168,7 @@ subprocess.run([*signer, "-Path", str(signed_copy), "-Verify"], timeout=30, chec
 src = root / "custom.xlsx"
 with ZipFile(excel) as archive:
     rewrite(excel, src, {"xl/worksheets/sheetBackup.xml": archive.read("xl/worksheets/sheet1.xml")})
-edited(src, "custom", "xl/worksheets/sheet1.xml", "docProps/core.xml")
+edited(src, "custom", "xl/worksheets/sheet1.xml", "docProps/core.xml", 2)
 
 # Save once, then undo and save another copy. The original package remains the basis for both.
 first, second = root / "first.docx", root / "second.docx"
@@ -214,7 +214,11 @@ shared = root / "shared.xlsx"
 with xlsxwriter.Workbook(shared) as workbook:
     worksheet = workbook.add_worksheet()
     worksheet.write_rich_string("A1", workbook.add_format({"bold": True}), "one ", "two tail")
-out = edited(shared, "shared", "xl/sharedStrings.xml", "docProps/core.xml")
+out = root / "shared-copy.xlsx"
+run("shared", shared, ["x:find=one two", "expect:matches=1", "x:replace=updated", "x:replace_all", *saved(out)])
+compare(shared, out, ["xl/worksheets/sheet1.xml", "xl/sharedStrings.xml"])
+with ZipFile(out) as archive:
+    assert b"tail" not in archive.read("xl/sharedStrings.xml")   # words that are gone don't stay behind
 assert load_workbook(out).active["A1"].value == "updated tail"
 if len(sys.argv) == 4:
     # Use the example from the XlsxWriter 3.3.5 source distribution, as inert data.

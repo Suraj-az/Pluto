@@ -4,7 +4,6 @@ import re
 from docx import Document
 from odf.opendocument import OpenDocumentText
 from odf.text import H, P
-from openpyxl import Workbook
 from pptx import Presentation
 
 from office_checks import root, run
@@ -49,17 +48,9 @@ deck.save(root/"slides.pptx")
 check("slides", root/"slides.pptx", ["press:Next", "x:navigator"],
       ["Slide 1 | First on screen", "Slide 2 | First in package"])
 
-book = Workbook()
-book.active.title = "Profit & loss"
-book.active["A1"] = "March"
-book.create_sheet("Overview")["B2"] = "Summary"
-book.save(root/"book.xlsx")
-check("book", root/"book.xlsx", ["key:End", "x:navigator"],
-      ["Profit & loss | March", "Overview | Summary"])
-
-for ext, obj in [("docx", Document()), ("odt", OpenDocumentText()), ("xlsx", Workbook()), ("pptx", Presentation())]:
+for ext, obj in [("docx", Document()), ("odt", OpenDocumentText()), ("pptx", Presentation())]:
     src = root/("blank." + ext)
     obj.save(str(src))
     check("empty-" + ext, src, ["key:End", "key:Down", "key:Home"],
-          ["No inline text" if ext == "xlsx" else "passages=0"])
+          ["passages=0"])
 print("PASS Office outline, reading order, navigation, original hashes and timestamps")

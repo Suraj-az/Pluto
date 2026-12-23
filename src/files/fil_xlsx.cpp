@@ -341,7 +341,12 @@ void Conditional(Book& b, std::vector<Rule>& rules, const Styles& st, const Stop
     c->rules = std::move(rules);
     c->st = st;
     c->Rows(b, 0, b.sheet.rows - 1, stop);
-    if (b.edit) b.recolor = [c](Book& to, int r0, int r1) { c->Rows(to, r0, r1, [] { return false; }); };
+    if (!b.edit) return;
+    b.recolor = [c](Book& to, int r0, int r1) { c->Rows(to, r0, r1, [] { return false; }); };
+    b.rules = [c](std::vector<Book::Rule>& v, bool write) {
+        if (!write) { v.clear(); for (auto& r : c->rules) v.push_back({r.where, r.formula}); return; }
+        for (size_t i = 0; i < std::min(v.size(), c->rules.size()); ++i) { c->rules[i].where = v[i].where; c->rules[i].formula = v[i].formula; }
+    };
 }
 
 // ---------------------------------------------------------------- tables: Excel keeps their colours only as a style's name
@@ -358,6 +363,7 @@ void TableLook(const std::string& xml, const std::wstring& part, const Theme& th
         if (k != 1 || t.close) continue;
         const auto q = Local(t.qname);
         if (q == "table") {
+            if (!area.empty()) continue;        // its alternative text comes in a second element of this name
             area = Ranges(Attr(t.attrs, "ref"));
             const auto h = Attr(t.attrs, "headerRowCount");
             if (!h.empty()) head = atoi(h.c_str());
@@ -678,6 +684,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
                 row = r.empty() ? row + 1 : atoi(r.c_str()) - 1;
                 col = -1;
                 rowsSeen = std::max(rowsSeen, row + 1);
+                if (b.edit && On(t.attrs, "customHeight")) s.fixedRows.push_back(row);
                 if (On(t.attrs, "hidden")) s.rowHeights[row] = 0;
                 else if (const auto h = Attr(t.attrs, "ht"); !h.empty()) s.rowHeights[row] = float(std::clamp(Num(h), 0.0, 409.5) * 96 / 72);
             } else if (q == "col") {

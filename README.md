@@ -77,7 +77,7 @@
 | **Text and code** | Syntax colours, find, line numbers | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
-| **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Fix a passage, cell label or speaker note, find and replace, edit or clear personal info |
+| **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
 | **SQLite databases** | Tables and their first rows, read only | Preview only |
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |

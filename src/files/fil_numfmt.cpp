@@ -359,6 +359,11 @@ std::wstring Numeric(const Section& x, double v) {
 
 } // namespace
 
+std::wstring PlainFormula(std::wstring f) {
+    for (const wchar_t* w : {L"_xlfn.", L"_xlws.", L"_xlpm."}) for (size_t p = 0; (p = f.find(w, p)) != std::wstring::npos;) f.erase(p, 6);
+    return f;
+}
+
 std::wstring BuiltinFormat(int id) {
     switch (id) {
     case 1: return L"0"; case 2: return L"0.00"; case 3: return L"#,##0"; case 4: return L"#,##0.00";

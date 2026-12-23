@@ -1,17 +1,10 @@
 // Inside OfficeEditor. Filtering replaces only the navigation index. Edits
 // and undo actions always address the same package part and text nodes.
     Section section_ = Section::All;
-    size_t sheet_ = SIZE_MAX;
     bool correcting_ = false;
     TextField correction_;
 
     std::wstring PassageLabel(const Passage& row) const {
-        if (DocKind() == Kind::Excel && row.limit) {
-            const auto& p = parts_[row.part];
-            const auto& n = p.nodes[row.first];
-            const auto& cell = p.labels[n.para];
-            return LabelOf(row.part) + L" · " + cell.address + (n.locked ? L" · Read-only" : L"");
-        }
         if (DocKind() == Kind::Slides && row.limit)
             return LabelOf(row.part) + Format(L" · Shape %u", parts_[row.part].nodes[row.first].shape);
         if (DocKind() == Kind::Odt && row.limit) {
@@ -23,14 +16,13 @@
         }
         return LabelOf(row.part);
     }
-    void SetSection(Section wanted, size_t sheet = SIZE_MAX) {
-        if (JobRunning() || (wanted == section_ && sheet == sheet_) || correcting_) return;
+    void SetSection(Section wanted) {
+        if (JobRunning() || wanted == section_ || correcting_) return;
         auto rows = std::make_shared<Outline>();
-        RunJob(L"Finding passages", [this, wanted, rows, sheet](Job& job, std::wstring&) {
-            return IndexPassages(parts_, *rows, job, wanted, sheet);
-        }, [this, wanted, rows, sheet](bool ok, bool, const std::wstring&) {
+        RunJob(L"Finding passages", [this, wanted, rows](Job& job, std::wstring&) {
+            return IndexPassages(parts_, *rows, job, wanted);
+        }, [this, wanted, rows](bool ok, bool, const std::wstring&) {
             if (!ok) return;
-            sheet_ = sheet;
             section_ = wanted;
             outline_ = std::move(*rows);
             current_ = 0;
@@ -49,8 +41,7 @@
         size_t n = 0;
         for (size_t i = row.first; i < row.limit; ++i) {
             const auto& node = parts_[row.part].nodes[i];
-            if (node.locked) return DocKind() == Kind::Excel ? L"This cell is hidden, merged or cannot be edited safely." :
-                L"Read-only field, tracked change or unsupported text.";
+            if (node.locked) return L"Read-only field, tracked change or unsupported text.";
             n += node.text.size();
             if (n > 4096 || node.text.find_first_of(L"\r\n\t") != node.text.npos)
                 return L"Use Find and replace for long or multiline passages.";
@@ -58,21 +49,7 @@
         return nullptr;
     }
     void SectionsPanel(Panel& p) {
-        if (DocKind() == Kind::Excel) {
-            std::vector<size_t> ids{SIZE_MAX};
-            std::vector<std::wstring> sheets{L"All worksheets"};
-            int current = 0;
-            for (size_t i = 0; i < parts_.size(); ++i) if (parts_[i].name.starts_with(L"xl/worksheets/")) {
-                if (sheet_ == i) current = int(ids.size());
-                ids.push_back(i);
-                sheets.push_back(LabelOf(i));
-            }
-            p.Dropdown(L"Worksheet", sheets, current, [this, ids](int i) { SetSection(Section::All, ids.at(i)); });
-            if (view_ == View::Read && current_ < outline_.rows.size()) {
-                const auto& row = outline_.rows[current_];
-                if (row.limit) p.Label(PassageLabel(row), false);
-            }
-        } else if (DocKind() == Kind::Slides) {
+        if (DocKind() == Kind::Slides) {
             int current = section_ == Section::Notes ? 2 : section_ == Section::Body ? 1 : 0;
             p.Dropdown(L"Section", {L"Slides and notes", L"Slides only", L"Speaker notes only"}, current,
                        [this](int i) { SetSection(i == 2 ? Section::Notes : i == 1 ? Section::Body : Section::All); });
@@ -83,7 +60,7 @@
         p.Numbers({{L"Passage", double(current_ + 1), 1, double(outline_.rows.size()), 0, L"",
                     [this](double n) { Jump(int(n) - 1); }}});
         if (auto message = CorrectionBlock()) p.Label(message);
-        else p.Buttons({{ui::Icon::Edit, DocKind() == Kind::Excel ? L"Correct cell" : L"Correct passage", [this] {
+        else p.Buttons({{ui::Icon::Edit, L"Correct passage", [this] {
             if (CorrectionBlock()) return;
             const auto& row = outline_.rows[current_];
             std::wstring text;
@@ -148,5 +125,5 @@
         EndCorrection();
         auto flip = [this, patch] { Flip(*patch); };
         flip();
-        PushUndo(DocKind() == Kind::Excel ? L"Correct cell" : L"Correct passage", flip, flip, {}, patch->bytes);
+        PushUndo(L"Correct passage", flip, flip, {}, patch->bytes);
     }

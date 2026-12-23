@@ -11,6 +11,7 @@ void RegisterFolderEditor();  // edit_rename.cpp (batch rename)
 void RegisterShortcutEditor(); // edit_shortcut.cpp (.lnk / .url)
 void RegisterArchiveEditor();  // edit_archive.cpp
 void RegisterOfficeEditor();   // edit_office.cpp
+void RegisterSheetEditor();    // edit_sheet.cpp (Excel workbooks)
 void RegisterModelEditor();    // edit_model.cpp (needs the model module)
 void RegisterFontEditor();     // edit_font.cpp
 }
@@ -24,6 +25,7 @@ void RegisterEditors() {
     edit::RegisterShortcutEditor();
     edit::RegisterArchiveEditor();
     edit::RegisterOfficeEditor();
+    edit::RegisterSheetEditor();
     edit::RegisterModelEditor();
     edit::RegisterFontEditor();
     // Last: GLIMPSE_EDIT_TEST="<file>|<script>|<out dir>" opens an editor right away and runs the script.

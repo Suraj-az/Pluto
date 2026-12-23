@@ -1,8 +1,6 @@
 """Use a fresh directory. Dependencies are the Office preservation suite and psutil."""
 from zipfile import ZipFile
 from docx import Document
-import xlsxwriter
-from openpyxl import load_workbook
 
 from office_checks import root, run
 
@@ -63,18 +61,4 @@ run("boundary", many, [*index("abc."), "expect:matches=5000", "x:replace=abcde."
     "undo", "waitjob", "expect:matches=5000"])
 assert Document(root/"limit.docx").paragraphs[0].text == "abcde." * 5000 + "abc"
 
-shared = root/"shared.xlsx"
-with xlsxwriter.Workbook(shared) as book:
-    a = book.add_worksheet("Alpha")
-    b = book.add_worksheet("Beta")
-    a.write("A1", "Hill")
-    b.write("A1", "Hill")
-    a.write("B1", "Hill Avenue")
-# The editor indexes both uses of the shared label. Select only Alpha!B1.
-log = run("shared", shared, [*index("Hill"), "expect:matches=3", "x:results", "x:replace=Meadow",
-          "snap:cells.png", "x:pick=2", "press:Replace this", "waitjob", *save("copy.xlsx")])
-assert "read-only" not in log
-result = load_workbook(root/"copy.xlsx")
-assert result["Alpha"]["A1"].value == result["Beta"]["A1"].value == "Hill"
-assert result["Alpha"]["B1"].value == "Meadow Avenue"
-print("PASS single, checked, all, Undo, Redo, stale, 5000/5001, styled runs and independent shared cells")
+print("PASS single, checked, all, Undo, Redo, stale, 5000/5001, and styled runs")

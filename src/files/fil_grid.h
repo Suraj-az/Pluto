@@ -32,6 +32,7 @@ protected:
     virtual void GridTimer(bool on) = 0;           // on: call GridTick about every 15 ms
     virtual D2D1_SIZE_F GridSize() const = 0;      // DIPs
     virtual void GridGo(int sheet) = 0;            // a tab was clicked
+    virtual Cur Main() const { return act_; }   // of the selected cells the one that is meant: its content is shown
     virtual void OnSelection() {}
     virtual void OnColumnSize(int col, float was) { (void)col; (void)was; }
     virtual void DrawOver(ID2D1DeviceContext*, const Theme&) {}   // over the cells, under headings and bars
@@ -367,7 +368,7 @@ protected:
         GridInvalidate();
     }
     std::wstring Address() const {
-        const Range r = Sel(), m = Merged(act_.r, act_.c);
+        const Range r = Sel(), m = Merged(Main().r, Main().c);
         const auto& heads = book_->sheet.heads;
         auto name = [&](int c) { return heads.empty() ? ColName(c) : size_t(c) < heads.size() ? heads[size_t(c)] : L""; };
         if (mode_ == Mode::Cols) return r.c0 == r.c1 ? name(r.c0) : name(r.c0) + L":" + name(r.c1);
@@ -524,7 +525,7 @@ protected:
                 for (int i = 0; i < 6; ++i) Fill(dc, D2D1::RectF(x - 6 + i, y + i, x, y + i + 1), D2D1::ColorF(0xE0533D));
             }
         // The selection: a frame, a tint, and the active cell left clear.
-        const Range q = Sel(), a = Merged(act_.r, act_.c);
+        const Range q = Sel(), a = Merged(Main().r, Main().c);
         if (q.r1 >= r0 && q.r0 <= r1 && q.c1 >= c0 && q.c0 <= c1) {
             const D2D1_RECT_F f = D2D1::RectF(xOf(q.c0) - 1, yOf(q.r0) - 1, xOf(q.c1 + 1), yOf(q.r1 + 1));
             if (q.r0 != a.r0 || q.r1 != a.r1 || q.c0 != a.c0 || q.c1 != a.c1) {
@@ -665,7 +666,7 @@ protected:
     void Note(ID2D1DeviceContext* dc, const Theme& th) {   // the note of the selected cell, beside it
         const std::wstring t = user_ ? NoteOf(act_) : std::wstring();
         if (t.empty() || drag_ != Drag::None) return;
-        const Range m = Merged(act_.r, act_.c);
+        const Range m = Merged(Main().r, Main().c);
         const float x1 = float(numW_ - (m.c0 * 1.0 < book_->sheet.freezeCols && fw_ > 0 ? 0 : sx_) + X(m.c1 + 1)), y0 = float(Top() - (m.r0 < book_->sheet.freezeRows && fh_ > 0 ? 0 : sy_) + Y(m.r0));
         if (y0 < Top() - 4 || y0 > Bottom() - 20) return;
         ComPtr<IDWriteTextFormat> f;
@@ -699,7 +700,11 @@ protected:
         if (sw) p.Text(stats, D2D1::RectF(W_ - sw, top, W_ - 12, H_), 12, th.textDim, 2);
         tabs_.clear();
         float x = 8;
-        for (auto& n : book_->names) { const float w = std::clamp(p.MeasureText(n, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 26, 48.f, 260.f); tabs_.push_back(D2D1::RectF(x, top + 1, x + w, H_)); x += w + 2; }
+        for (auto& n : book_->names) {
+            if (const size_t i = tabs_.size(); i < book_->hidden.size() && book_->hidden[i]) { tabs_.push_back(D2D1::RectF(x, top + 1, x, H_)); continue; }
+            const float w = std::clamp(p.MeasureText(n, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 26, 48.f, 260.f); tabs_.push_back(D2D1::RectF(x, top + 1, x + w, H_));
+            x += w + 2;
+        }
         const auto& at = tabs_[book_->current];
         if (tabReveal_) { if (at.right - tabX_ > room - 30) tabX_ = at.right - room + 30; if (at.left - tabX_ < 30) tabX_ = at.left - 30; tabReveal_ = false; }
         tabX_ = std::clamp(tabX_, 0.f, std::max(0.f, x - room));
@@ -707,7 +712,7 @@ protected:
         for (size_t i = 0; i < tabs_.size(); ++i) {
             auto& r = tabs_[i];
             r.left -= tabX_; r.right -= tabX_;
-            if (r.right < 0 || r.left > room) continue;
+            if (r.right < 0 || r.left > room || r.right <= r.left) continue;
             const bool now = i == book_->current;
             if (now) { Fill(dc, r, th.bg); Fill(dc, D2D1::RectF(r.left + 10, H_ - 5, r.right - 10, H_ - 2), book_->tabs.size() > i && book_->tabs[i] != kNone ? D2D1::ColorF(book_->tabs[i]) : th.accent); }
             else if (int(i) == hoverTab_) p.FillRound(D2D1::RectF(r.left, r.top + 4, r.right, r.bottom - 4), 4, th.subtleHover);

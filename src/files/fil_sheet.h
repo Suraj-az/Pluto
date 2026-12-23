@@ -59,6 +59,7 @@ struct Sheet {
     std::vector<std::pair<Range, uint32_t>> colStyles;   // empty cells take the style of their column
     std::vector<Range> arrays, pivots;          // cells that belong together
     std::vector<Table> tables;
+    std::vector<int> fixedRows;                 // somebody chose their height
     bool locked = false;                        // protected
 
     const Cell* RowBegin(int r) const { return r >= 0 && r < rows ? cells.data() + rowStart[size_t(r)] : nullptr; }
@@ -89,6 +90,8 @@ struct Book {
     std::vector<Name> defined;
     size_t fileStyles = 0;                      // the styles after these are made up from conditional formats and tables
     std::function<void(Book&, int, int)> recolor;   // conditional formats of these rows, from the cells as they are now
+    struct Rule { std::vector<Range> where; std::vector<std::string> formula; };
+    std::function<void(std::vector<Rule>&, bool write)> rules;   // what they apply to, for when rows and columns move
 
     uint32_t Add(std::wstring s) { if (s.empty()) return 0; strings.push_back(std::move(s)); return uint32_t(strings.size() - 1); }
     const std::wstring& Text(uint32_t i) const { return strings[i < strings.size() ? i : 0]; }
@@ -103,6 +106,7 @@ std::wstring BuiltinFormat(int id);             // numFmtId below 164
 bool IsDateFormat(const std::wstring& code);
 std::wstring ColName(int c);                    // 0 = A
 bool ParseRef(std::string_view s, int& row, int& col);   // "$B$12" -> 11, 1
+std::wstring PlainFormula(std::wstring f);     // without the "_xlfn." a file puts before newer functions
 std::string ShiftFormula(const std::string& f, int rows, int cols);   // as copying a formula there does
 
 // Cells come in any order while reading; Finish sorts them into rows and works out the size.

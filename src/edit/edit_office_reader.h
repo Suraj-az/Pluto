@@ -31,7 +31,6 @@
     }
     std::wstring LabelOf(size_t index) const {
         const auto& part = parts_[index];
-        if (part.name == L"xl/sharedStrings.xml") return L"Shared labels";
         return part.label.empty() ? PartLabel(part.name) : part.label;
     }
     std::wstring PassageText(size_t row, size_t limit) const {
@@ -72,7 +71,7 @@
             for (size_t i = start; i < std::min(start + 32, sections.size()); ++i) {
                 auto row = sections[i];
                 auto label = PassageLabel(outline_.rows[row]);
-                if (outline_.rows[row].limit && DocKind() != Kind::Excel) label += L" · " + PassageText(row, 36);
+                if (outline_.rows[row].limit) label += L" · " + PassageText(row, 36);
                 options.push_back(label);
             }
             p.Dropdown(L"Outline", std::move(options), int(active - start),
@@ -84,7 +83,6 @@
         }
         p.Section(L"Text view");
         p.Label(L"Use the arrow keys to read passages. Open the original to see full layout, images and long passages.");
-        if (DocKind() == Kind::Excel) p.Label(L"Each entry is a single text cell. Formulas, dates and numbers are omitted. Hidden and merged labels are read-only.");
         p.Buttons({{0, L"Open original in default app", [this] { OpenOriginal(); }}});
     }
     void DrawPassages(ui::Painter& p, ID2D1DeviceContext* dc) {
@@ -134,7 +132,6 @@
         const auto& part = parts_[row.part];
         return Format(L"passages=%zu sections=%zu row=%zu id=%s#%d ", outline_.rows.size(), outline_.sections.size(),
                       current_ + 1, part.name.c_str(), row.limit ? part.nodes[row.first].para : -1)
-               + ((DocKind() == Kind::Slides || DocKind() == Kind::Excel) ? LabelOf(row.part) : PassageLabel(row)) + L" | " + PassageText(current_, 80)
-               + (DocKind() == Kind::Excel && row.limit ? L" · " + PassageLabel(row) : L"")
+               + (DocKind() == Kind::Slides ? LabelOf(row.part) : PassageLabel(row)) + L" | " + PassageText(current_, 80)
                + (DocKind() == Kind::Slides && row.limit ? Format(L" · Shape %u", part.nodes[row.first].shape) : L"");
     }

@@ -1,17 +1,5 @@
 // The same XmlLite reader walks navigation and relationship records. It never
 // follows external resources or opens the document in an automation server.
-std::wstring Attr(IXmlReader* r, const wchar_t* name) {
-    if (r->MoveToFirstAttribute() != S_OK) return {};
-    std::wstring out;
-    do {
-        const wchar_t *key = nullptr, *value = nullptr;
-        if (r->GetQualifiedName(&key, nullptr) == S_OK && !wcscmp(name, key) &&
-            r->GetValue(&value, nullptr) == S_OK) { out = value; break; }
-    } while (r->MoveToNextAttribute() == S_OK);
-    r->MoveToElement();
-    return out;
-}
-
 struct Passage { unsigned part, first, limit; };
 struct Outline {
     std::vector<Passage> rows;
@@ -21,9 +9,8 @@ struct Outline {
 
 // Presentation order is independent of the numeric suffix of slideN.xml.
 void OrderParts(zipw::ZipReader& zr, Kind kind, std::vector<Part>& parts) {
-    bool book = kind == Kind::Excel;
-    if (!book && kind != Kind::Slides) return;
-    std::wstring dir = book ? L"xl/" : L"ppt/", main = book ? L"workbook.xml" : L"presentation.xml";
+    if (kind != Kind::Slides) return;
+    const std::wstring dir = L"ppt/", main = L"presentation.xml";
     std::map<std::wstring, std::wstring> links;
     std::map<std::wstring, std::pair<size_t, std::wstring>> order;
     for (bool rel : {true, false}) {
@@ -36,13 +23,11 @@ void OrderParts(zipw::ZipReader& zr, Kind kind, std::vector<Part>& parts) {
                 if (rel && tag == L"Relationship" && Attr(r, L"TargetMode") != L"External") {
                     auto target = Attr(r, L"Target");
                     if (!target.empty()) links[Attr(r, L"Id")] = target[0] == '/' ? target.substr(1) : dir + target;
-                } else if (!rel && tag == (book ? L"sheet" : L"sldId")) {
+                } else if (!rel && tag == L"sldId") {
                     auto link = links.find(Attr(r, L"r:id"));
                     if (link != links.end()) {
                         size_t n = order.size() + 1;
-                        auto label = book ? Attr(r, L"name") : Format(L"Slide %zu", n);
-                        if (book && ToLower(Attr(r, L"state")).ends_with(L"hidden")) label += L" (hidden)";
-                        order.emplace(link->second, std::make_pair(n, label.substr(0, 128)));
+                        order.emplace(link->second, std::make_pair(n, Format(L"Slide %zu", n)));
                     }
                 }
                 return true;
@@ -108,9 +93,8 @@ void MapNotes(zipw::ZipReader& zr, std::vector<Part>& parts, Job& job) {
     std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.rank < b.rank; });
 }
 
-bool IndexPassages(const std::vector<Part>& parts, Outline& out, Job& job, Section section = Section::All, size_t sheet = SIZE_MAX) {
+bool IndexPassages(const std::vector<Part>& parts, Outline& out, Job& job, Section section = Section::All) {
     for (unsigned i = 0; i < parts.size(); ++i) {
-        if (sheet != SIZE_MAX && sheet != i) continue;
         const Part& part = parts[i];
         const auto& nodes = part.nodes;
         if (part.name.starts_with(L"ppt/") && section != Section::All &&

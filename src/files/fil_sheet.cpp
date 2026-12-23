@@ -107,7 +107,7 @@ public:
     void OnMenu(UINT id) override {
         if (!book_) return;
         if (id == kCopy) Copy();
-        else if (id == kCopyShown) { if (auto c = book_->sheet.At(act_.r, act_.c)) CopyText(host.Window(), book_->Text(c->formula)); }
+        else if (id == kCopyShown) { if (auto c = book_->sheet.At(act_.r, act_.c)) CopyText(host.Window(), PlainFormula(book_->Text(c->formula))); }
         else if (id == kAll) SelectAll();
         else if (id == kFind) OpenFind();
         else if (id == kOpen) OpenLink();
@@ -219,7 +219,7 @@ private:
         p.Text(Address(), D2D1::RectF(10, 0, aw, kBarH - 1), 13, th.text, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         Fill(dc, D2D1::RectF(aw + 4, 9, aw + 5, kBarH - 10), th.border);
         const Cell* c = book_->sheet.At(act_.r, act_.c);
-        std::wstring t = !c ? L"" : c->formula ? book_->Text(c->formula) : book_->Value(*c);
+        std::wstring t = !c ? L"" : c->formula ? PlainFormula(book_->Text(c->formula)) : book_->Value(*c);
         const std::wstring link = LinkOf(act_);
         float right = W_ - 8;
         link_.enabled = !link.empty() && user_;

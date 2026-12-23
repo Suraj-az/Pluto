@@ -159,7 +159,7 @@ const std::vector<Category>& Table() {
          {{L"Shortcuts", L"lnk url"}}, {},
          {{0xE8B7, L"Folders and drives", L"Drives show free space. A shortcut preview shows the saved target without launching it."}}},
         {L"Office", 0xE8A5, L"Read Word, Excel, PowerPoint, e-mail and Outlook messages, rich text and contacts without Office",
-         L"Correct passages, cell labels or speaker notes.",
+         L"Edit cells and formulas, correct passages or speaker notes.",
          {{L"Word & documents", L"docx docm dotx dotm doc dot rtf odt ott"},
           {L"Excel & spreadsheets", L"xlsx xlsm xltx xltm xlsb xls xlt ods ots"},
           {L"PowerPoint & presentations", L"pptx pptm ppsx ppsm potx potm ppt pps odp otp odg otg"},
@@ -451,10 +451,18 @@ private:
                    L"Clear the filter and check the whole table before saving a copy.");
         } else if (cat == L"Office") {
             if (!CategoryOn(L"Office")) Setting(b, detail::kSetTypes, L"Office previews are off", L"Turn on Office in File types to preview these documents.");
-            b.Step(1, L"Find the right passage", L"Use Edit for text corrections. In Read, choose the section, sheet or slide. "
+            b.Section(L"Excel workbooks");
+            b.TextCard(0xE80A, L"Edit in the grid", L"Choose Edit, click a cell and type. Start with = for a formula and click cells to use them in it. Results are worked out at once. "
+                       L"A small corner marks a result Pluto can't work out: the last one stays, and Excel calculates it when it opens the file.");
+            b.TextCard(0xE8C8, L"Copy, fill and arrange", L"Copy, cut and paste cells, also from other programs. Drag the small square at the corner of a selection to continue a series. "
+                       L"Right-click to insert or delete rows and columns. The panel changes bold, colours, borders and number formats.");
+            b.TextCard(0xE8A5, L"What stays as it is", L"Charts, pivot tables, pictures and macros are kept in the file but edited only in Excel. "
+                       L"A cell with several fonts gets a single one when its text changes.");
+            b.Section(L"Word and PowerPoint");
+            b.Step(1, L"Find the right passage", L"Use Edit for text corrections. In Read, choose the section or slide. "
                    L"Check headers, footers and speaker notes separately from the main text.");
             b.Step(2, L"Correct the text", L"Choose Correct passage for a single fix. For repeated text, review matches and select which to replace. "
-                   L"In spreadsheets, check the cell address before changing a label. Use the original app for formulas and layout.");
+                   L"Use the original app for layout.");
             b.Step(3, L"Check a separate copy", L"Open the result in the authoring app to verify positioning, fonts and page breaks. "
                    L"Protection or an unsupported document structure can prevent editing.");
         } else if (cat == L"Archives") {

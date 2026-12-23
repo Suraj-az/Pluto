@@ -1,24 +1,5 @@
 // XML has already passed XmlLite validation. Keep original UTF-8 byte
 // positions for the writer. Never serialize a complete part to change text.
-// The byte range excludes quotes. Text resembling an attribute inside
-// another quoted value must not count as a field marker or xml:space.
-std::pair<size_t, size_t> AttributeSpan(std::string_view tag, std::string_view wanted) {
-    size_t i = tag.find_first_of(" \t\r\n");
-    while (i < tag.size()) {
-        i = tag.find_first_not_of(" \t\r\n", i);
-        if (i == tag.npos || tag[i] == '/' || tag[i] == '>') break;
-        auto keyEnd = tag.find_first_of("= \t\r\n", i);
-        if (keyEnd == tag.npos) break;
-        auto quote = tag.find_first_of("\"'", keyEnd);
-        if (quote == tag.npos) break;
-        auto end = tag.find(tag[quote], quote + 1);
-        if (end == tag.npos) break;
-        if (tag.substr(i, keyEnd - i) == wanted) return {quote + 1, end - quote - 1};
-        i = end + 1;
-    }
-    return {tag.npos, 0};
-}
-
 bool DocumentRuns(Part& part, Kind kind, Job& job) {
     bool odt = kind == Kind::Odt, slides = kind == Kind::Slides;
     bool notes = part.name.starts_with(L"ppt/notesSlides/");
