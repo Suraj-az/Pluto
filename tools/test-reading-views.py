@@ -1,4 +1,4 @@
-"""Reading views without Office: Outlook messages, rich text, contact cards and SQLite databases.
+"""Reading views without Office: e-mail files, Outlook messages, rich text, contact cards and SQLite databases.
 
     python tools/test-reading-views.py <Pluto.exe> <new work folder>
 
@@ -38,7 +38,40 @@ def lzfu(rtf):   # literals only
 SENT = 134_100_000_000_000_000   # a FILETIME late in 2025
 
 
+def mails(d):
+    from email.message import EmailMessage
+    import base64
+    m = EmailMessage()
+    m["From"] = "Zoë Example <zoe@example.com>"; m["To"] = "Team <team@example.com>, Боб <bob@example.com>"; m["Cc"] = "audit@example.com"
+    m["Subject"] = "Größe — 新しい見積もり " + "ä" * 60; m["Date"] = "Wed, 23 Dec 2026 10:20:30 +0000"; m["X-Mailer"] = "Test 1.0"
+    m.set_content("Hello,\nsecond line\n\nПривет, 世界\n"); m.add_alternative("<p>only in the HTML</p>", subtype="html")
+    m.add_attachment(bytes(20480), maintype="application", subtype="pdf", filename="Rechnung März.pdf")
+    m.add_attachment("a,b\n", filename="list.csv")
+    m.add_attachment(b"MZ" + bytes(198), maintype="application", subtype="octet-stream", filename="setup.exe")
+    inner = EmailMessage(); inner["Subject"] = "Vorher"; inner["From"] = "x@example.com"; inner.set_content("inside"); m.add_attachment(inner)
+    (d / "full.eml").write_bytes(m.as_bytes())
+    head = b"From: a@example.com\r\nTo: b@example.com\r\nMIME-Version: 1.0\r\n"
+    page = '<html><head><title>no</title><style>p{color:red}</style></head><body><script>alert(1)</script><p>Café &amp; bar</p><img src="http://127.0.0.1:9/track.png"><a href="http://127.0.0.1:9/x">link</a><ul><li>one</ul></body></html>'
+    (d / "html.eml").write_bytes(head + b"Subject: Only HTML\r\nContent-Type: text/html; charset=windows-1252\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.encodebytes(page.encode("cp1252")))
+    (d / "stub.eml").write_bytes(head + b"Subject: Stub\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: multipart/alternative; boundary=\"r a\"\r\n\r\n--r a\r\nContent-Type: text/plain\r\n\r\nPlease use a program that shows HTML.\r\n"
+        b"--r a\r\nContent-Type: text/html\r\n\r\n<p>" + b"What was written. " * 20 + b"</p>\r\n--r a--\r\n--r\r\nContent-Type: image/png; name=logo.png\r\nContent-ID: <l>\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--r--\r\n")
+    (d / "russian.eml").write_bytes(head.replace(b"\r\n", b"\n") + b"Subject: =?koi8-r?B?" + base64.b64encode("Тест".encode("koi8-r")) + b"?=\nContent-Type: text/plain; charset=windows-1251; format=flowed\nContent-Transfer-Encoding: quoted-printable\n\n=CF=F0=E8=E2=E5=F2, =\n=EC=E8=F0 \nund weiter\n> quoted \n> on\n-- \nme\n")
+    (d / "japanese.eml").write_bytes(head + b"Subject: =?ISO-2022-JP?B?" + base64.b64encode("日本語の件名".encode("iso-2022-jp")) + b"?=\r\nContent-Type: text/plain; charset=ISO-2022-JP\r\n\r\n" + "本文です".encode("iso-2022-jp") + b"\r\n")
+    # one name in pieces, a letter cut between two encoded words, no closing boundary
+    (d / "pieces.eml").write_bytes(head + b"Subject: =?utf-8?Q?Gr=C3?=\r\n =?utf-8?Q?=B6=C3=9Fe_a?= and b\r\nContent-Type: multipart/mixed; boundary=\"=_x\"\r\n\r\npreamble\r\n--=_x\r\n\r\nThe text\r\n--=_xy is text\r\n"
+        b"--=_x\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename*0*=utf-8''%E4%B8%96; filename*1*=%E7%95%8C; filename*2=\".zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\nQUJD\r\nREVG")
+    (d / "locked.eml").write_bytes(head + b"Subject: Secret\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=e\r\n\r\n--e\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--e\r\nContent-Type: application/octet-stream; name=encrypted.asc\r\n\r\n-----BEGIN PGP MESSAGE-----\r\n--e--\r\n")
+    nest = b""
+    for i in range(3000): nest += b"Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n" % (i, i)
+    (d / "nested.eml").write_bytes(head + b"Subject: Nested\r\n" + nest + b"\r\ndeep")
+    (d / "parts.eml").write_bytes(head + b"Subject: Many\r\nContent-Type: multipart/mixed; boundary=p\r\n\r\n" + b"--p\r\nContent-Type: a/b\r\n\r\nx\r\n" * 200000)
+    (d / "marks.eml").write_bytes(head + b"Subject: Marks\r\nContent-Type: text/html\r\n\r\n" + b"&" * 3000000 + b"<" * 3000000)
+    (d / "notes.eml").write_bytes(b"Just some words that somebody saved under this name.\n" * 3)
+    (d / "empty.eml").write_bytes(b"")
+
+
 def samples(d):
+    mails(d)
     msg(d / "plain.msg", {0x1A: "IPM.Note", 0x37: "Größe — 新しい見積もり", 0xC1A: "Zoë Example", 0x5D01: "zoe@example.com", 0xE04: "Team; Боб", 0xE03: "Audit",
                           0x1000: "Hello,\r\nsecond line\r\n\r\nПривет, 世界\r\n"}, fixed=[(0x39, 0x40, SENT)],
         files=[("Rechnung März.pdf", b"x" * 20480), ("setup.exe", b"MZ" * 100), ("forwarded", None)])
@@ -92,12 +125,22 @@ CASES = {   # file: (viewer, words that must be there, words that must not)
     "rich.msg": (V, ["status = Outlook appointment", "para = Привет", "para = two"], []),
     "old.msg": (V, ["heading = Тест", "para = Тело"], []),
     "other.msg": (INFO, [], []),
+    "full.eml": (V, ["status = E-mail message  ·  ", "heading = Größe — 新しい見積もり " + "ä" * 60, "From | Zoë Example <zoe@example.com>", "To | Team <team@example.com>, Боб <bob@example.com>", "Cc | audit@example.com", "Sent | 23",
+                     "para = Hello,↵second line", "para = Привет, 世界", "4 ATTACHMENTS", "Rechnung März.pdf | 20.0 KB", "list.csv | 4 bytes", "setup.exe | 200 bytes", "Message: Vorher | ", "Test 1.0"], ["only in the HTML", "inside"]),
+    "html.eml": (V, ["para = Café & bar", "• one"], ["alert", "color", "track.png", "127.0.0.1", "para = no"]),
+    "stub.eml": (V, ["para = What was written. What was"], ["Please use", "ATTACHMENT"]),
+    "russian.eml": (V, ["heading = Тест", "para = Привет, мир und weiter↵> quoted on↵--"], []),
+    "japanese.eml": (V, ["heading = 日本語の件名", "para = 本文です"], []),
+    "pieces.eml": (V, ["heading = Größe a and b", "para = The text↵--=_xy is text", "1 ATTACHMENT", "世界.zip | 6 bytes"], ["preamble"]),
+    "locked.eml": (V, ["This message is encrypted", "encrypted.asc", "Encrypted"], []),
+    "nested.eml": (V, ["heading = Nested"], []), "parts.eml": (V, ["heading = Many"], []), "marks.eml": (V, ["heading = Marks"], []),
+    "notes.eml": ("docs.sniff", [], []), "empty.eml": (INFO, [], []),
     "doc.rtf": (V, ["heading = Quarterly überäll", "sub = Part two", "para = First tab bold\u00a0end €5 — dash", "para = Привет 日本", "para = • item", "para = shown↵below", "para = link text",
                     "row = A1 | B1 | ", "row = A2 | B2 more | ", "para = after the end"], ["hidden", "HYPERLINK", "Secret", "generator", "89504e47", "0102", "Arial", "heading 1"]),
     "empty.rtf": (V, ["no text"], []), "wrong.rtf": (INFO, [], []), "deep.rtf": (V, ["para = start"], []),
     "people.vcf": (V, ["2 contacts", "heading = Dr. Jürgen Müller", "Company | Example GmbH, Research", "Phone (mobile) | +49 170 000", "Email (work) | j@example.com",
                        "Address (home) | Haupt, Str. 1, Köln, 50667, Germany", "para = line one↵line two", "heading = 太郎 山田", "Phone (home) | 03-0000"], ["AAAA", "BBBB"]),
-    "ansi.vcf": (V, ["heading = Иван"], []), "none.vcf": (INFO, [], []),
+    "ansi.vcf": (V, ["heading = Иван"], []), "none.vcf": ("docs.sniff", [], []),
     "win.contact": (V, ["heading = Åse Example", "Email | ase@example.com", "Phone | 22 00", "para = Met in Oslo"], []),
     "shop #1 %20.sqlite": (S, ["sheet = empty", "sheet = order items", "sheet = zlist", "sheet = cheap  (view)", "sheet size = 0 x 2", "heads = x | y | ", "Tables = 3", "Views = 1", "Indexes = 1"], []),
     "held.db": (S, ["row = in the file", "cut = changes another program hasn’t written yet", "Write-ahead log"], ["still waiting"]),

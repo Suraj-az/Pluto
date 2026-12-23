@@ -1,13 +1,12 @@
 // Pluto "files" module - Outlook messages (.msg), contact cards (.vcf) and Windows contacts (.contact) for the reading view.
 // Text only: nothing a message points at is fetched, attachments are listed by name and size and never opened.
-#include "fil_doc.h"
+#include "fil_mail.h"
 #include <objbase.h>
 #include <objidl.h>
 #include <cstring>
 #pragma comment(lib, "ole32.lib")
 
 namespace glimpse::fil::doc {
-namespace {
 
 std::wstring Decode(const char* s, size_t n, UINT cp) {
     if (!n) return {};
@@ -76,8 +75,9 @@ std::wstring HtmlText(const std::wstring& h) {
             continue;
         }
         if (c == L'&') {
-            size_t e = h.find(L';', p);
-            if (e != h.npos && e - p < 12) {
+            size_t e = p + 1;
+            while (e < h.size() && e - p < 12 && h[e] != L';') ++e;
+            if (e < h.size() && h[e] == L';') {
                 const std::wstring n = h.substr(p + 1, e - p - 1);
                 static const struct { const wchar_t* n; wchar_t c; } names[] = {
                     {L"amp", L'&'}, {L"lt", L'<'}, {L"gt", L'>'}, {L"quot", L'"'}, {L"apos", L'\''}, {L"nbsp", L' '}, {L"copy", 0xA9}, {L"reg", 0xAE},
@@ -103,6 +103,8 @@ std::wstring HtmlText(const std::wstring& h) {
     }
     return o;
 }
+
+namespace {
 
 // "LZFu": how Outlook packs an RTF body.
 bool UnpackRtf(const std::string& in, std::string& out) {
@@ -277,7 +279,6 @@ bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
 }
 
 // ================================================================ contact cards
-namespace {
 
 std::string Quoted(const std::string& s) {   // quoted-printable
     std::string o;
@@ -289,6 +290,7 @@ std::string Quoted(const std::string& s) {   // quoted-printable
     }
     return o;
 }
+namespace {
 // "a;b;c" with \; \, \n escapes; parts joined for people.
 std::wstring Value(const std::wstring& s, const wchar_t* join) {
     std::wstring o, part;
@@ -356,12 +358,7 @@ bool ReadVcf(const std::string& in, Doc& d, const Stop& stop) {
         UINT cp = utf8 ? 65001 : GetACP();
         if (size_t c = par.find("CHARSET="); c != par.npos) {
             const std::string cs = par.substr(c + 8, par.find(';', c) == par.npos ? par.npos : par.find(';', c) - c - 8);
-            if (cs == "UTF-8") cp = 65001;
-            else if (cs == "SHIFT_JIS") cp = 932;
-            else if (cs == "GB2312" || cs == "GBK") cp = 936;
-            else if (cs == "BIG5") cp = 950;
-            else if (cs.rfind("WINDOWS-", 0) == 0) cp = UINT(atoi(cs.c_str() + 8));
-            else if (cs == "ISO-8859-1") cp = 1252;
+            if (const UINT named = CodePage(cs)) cp = named;
         }
         const std::wstring v = Decode(raw.data(), raw.size(), cp);
         std::wstring kind;

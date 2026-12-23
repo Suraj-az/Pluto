@@ -184,15 +184,15 @@ void RegisterOfficePreviewer() {
     auto make = [](IHost& h) {
         return fil::page::CreateView(h, [](const std::wstring& path, const std::wstring& e, fil::page::Page& o, std::wstring& err, const Stop& stop) {
             Doc d;
-            if (!(e == L"rtf" ? ReadRtf(path, d, err, stop) : e == L"msg" ? ReadMsg(path, d, err, stop) : ReadContacts(path, e, d, err, stop))) return false;
+            if (!(e == L"rtf" ? ReadRtf(path, d, err, stop) : e == L"msg" ? ReadMsg(path, d, err, stop) : e == L"eml" ? ReadEml(path, d, err, stop) : ReadContacts(path, e, d, err, stop))) return false;
             o = fil::page::FromPlain(std::move(d));
             return true;
         }, 900, 900);
     };
-    PreviewerDesc m{L"files.message", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"msg", L"rtf", L"vcf", L"contact"}); }, make};
+    PreviewerDesc m{L"files.message", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"msg", L"eml", L"rtf", L"vcf", L"contact"}); }, make};
     m.category = L"Office";
-    m.exts = L"msg rtf vcf contact";
-    m.about = L"Outlook messages, rich text and contact cards without Office. A message shows who wrote it to whom and when, its text and the "
+    m.exts = L"msg eml rtf vcf contact";
+    m.about = L"E-mail files, Outlook messages, rich text and contact cards without Office. A message shows who wrote it to whom and when, its text and the "
               L"names and sizes of its attachments. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
               L"text and tables, contact cards every name, number and address in the file.";
     AddPreviewer(m);

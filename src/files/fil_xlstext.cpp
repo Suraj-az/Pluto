@@ -1,6 +1,7 @@
 // Pluto "files" module - what web pages and accounting programs export under the name xls although it is text: Excel's XML of 2003,
 // HTML tables, and values with tabs, semicolons or commas between them.
 #include "fil_xl.h"
+#include "fil_mail.h"
 
 namespace glimpse::fil::sheet {
 namespace {
@@ -36,9 +37,7 @@ bool Load(const std::wstring& path, std::string& s, bool& cut) {
     if (p != head.npos) {
         while (p < head.size() && (head[p] == '"' || head[p] == '\'')) ++p;
         const std::string name = head.substr(p, head.find_first_of("\"'> ;?", p) - p);
-        cp = name == "iso-8859-1" || name == "latin1" || name == "us-ascii" ? 1252 : name.rfind("windows-", 0) == 0 ? UINT(atoi(name.c_str() + 8)) : name.rfind("iso-8859-", 0) == 0 ? 28590u + UINT(atoi(name.c_str() + 9))
-           : name == "gb2312" || name == "gbk" ? 936 : name == "gb18030" ? 54936 : name == "big5" ? 950 : name == "shift_jis" ? 932 : name == "euc-kr" ? 949 : 0;
-        if (!IsValidCodePage(cp)) cp = 0;
+        cp = doc::CodePage(name);
     }
     if (!cp && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0)) cp = GetACP() == CP_UTF8 ? 1252 : GetACP();
     if (cp) s = Convert(s, cp);

@@ -155,7 +155,7 @@ const std::vector<Category>& Table() {
          L"Rename a batch or fix a shortcut target.",
          {{L"Shortcuts", L"lnk url"}}, {},
          {{0xE8B7, L"Folders and drives", L"Drives show free space. A shortcut preview shows the saved target without launching it."}}},
-        {L"Office", 0xE8A5, L"Read Word, Excel, PowerPoint, Outlook messages, rich text and contacts without Office",
+        {L"Office", 0xE8A5, L"Read Word, Excel, PowerPoint, e-mail and Outlook messages, rich text and contacts without Office",
          L"Correct passages, cell labels or speaker notes.",
          {{L"Word & documents", L"docx docm dotx dotm doc dot rtf odt ott"},
           {L"Excel & spreadsheets", L"xlsx xlsm xltx xltm xlsb xls xlt ods ots"},

@@ -161,6 +161,7 @@ struct Doc {
 using Stop = std::function<bool()>;
 bool ReadRtf(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
 void ParseRtf(const std::string& rtf, Doc& d, const Stop& stop);
+bool ReadEml(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
 bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
 bool ReadContacts(const std::wstring& path, const std::wstring& ext, Doc& d, std::wstring& err, const Stop& stop);
 
