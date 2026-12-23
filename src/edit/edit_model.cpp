@@ -25,6 +25,7 @@
 #include <charconv>
 #include <cstring>
 #include <map>
+#include <set>
 
 namespace glimpse::edit {
 namespace {
@@ -296,14 +297,33 @@ struct GltfDoc {
             if (!slots[i].Read(s.textures[i], bytes, err)) return {};
             std::string mime = slots[i].ext == L".png" ? "image/png" : "image/jpeg";
             int v = View(bytes.data(), bytes.size(), 0);
-            if (nTex) { images += ","; textures += ","; }
+            if (nTex) images += ",";
             images += "{\"bufferView\":" + std::to_string(v) + ",\"mimeType\":\"" + mime + "\"}";
-            textures += "{\"source\":" + std::to_string(nTex) + ",\"sampler\":0}";
             texIndex[i] = nTex++;
         }
+        // One texture entry per picture and way of repeating it: how it repeats belongs to the sampler.
+        std::vector<std::pair<int, int>> used;
+        std::vector<int> samplers;
         auto texRef = [&](const TexRef& r) -> std::string {
             if (r.tex < 0 || size_t(r.tex) >= texIndex.size() || texIndex[size_t(r.tex)] < 0) return {};
-            return "{\"index\":" + std::to_string(texIndex[size_t(r.tex)]) + (r.uv ? ",\"texCoord\":1" : "") + "}";
+            const std::pair<int, int> key{texIndex[size_t(r.tex)], r.wrapU * 3 + r.wrapV};
+            size_t at = std::find(used.begin(), used.end(), key) - used.begin();
+            if (at == used.size()) {
+                size_t how = std::find(samplers.begin(), samplers.end(), key.second) - samplers.begin();
+                if (how == samplers.size()) samplers.push_back(key.second);
+                textures += std::string(used.empty() ? "" : ",") + "{\"source\":" + std::to_string(key.first) + ",\"sampler\":" + std::to_string(how) + "}";
+                used.push_back(key);
+            }
+            std::string one = "{\"index\":" + std::to_string(at) + (r.uv ? ",\"texCoord\":1" : "");
+            UvPlace p;
+            if (UvPlace::Of(r, p) && !p.Plain()) {
+                char b[256];
+                snprintf(b, sizeof b, ",\"extensions\":{\"KHR_texture_transform\":{\"offset\":[%.9g,%.9g],\"rotation\":%.9g,\"scale\":[%.9g,%.9g]}}",
+                         p.offset[0], p.offset[1], p.rotation, p.scale[0], p.scale[1]);
+                one += b;
+                extensions.insert("KHR_texture_transform");
+            }
+            return one + "}";
         };
         std::string mats;
         for (size_t i = 0; i < s.materials.size(); ++i) {
@@ -315,7 +335,7 @@ struct GltfDoc {
             std::string bt = texRef(m.map[kTexBase]);
             if (!bt.empty()) one += ",\"baseColorTexture\":" + bt;
             // glTF's metallic-roughness map is one image (G roughness, B metal): only when both come from it.
-            if (!m.specGloss && m.map[kTexRough].tex >= 0 && m.map[kTexRough].tex == m.map[kTexMetal].tex && m.map[kTexRough].channel == 1)
+            if (OneMetalRoughMap(m))
                 if (std::string mr = texRef(m.map[kTexRough]); !mr.empty()) one += ",\"metallicRoughnessTexture\":" + mr;
             one += "}";
             if (std::string nt = texRef(m.map[kTexNormal]); !nt.empty()) {
@@ -323,15 +343,26 @@ struct GltfDoc {
                 snprintf(b, sizeof b, ",\"scale\":%.4g}", m.normalScale);
                 one += ",\"normalTexture\":" + nt + b;
             }
-            if (std::string ot = texRef(m.map[kTexOcclusion]); !ot.empty() && m.map[kTexOcclusion].channel == 0) one += ",\"occlusionTexture\":" + ot;
+            if (std::string ot = texRef(m.map[kTexOcclusion]); !ot.empty() && m.map[kTexOcclusion].channel == 0) {
+                ot.pop_back();
+                snprintf(b, sizeof b, ",\"strength\":%.4g}", std::clamp(m.occlusion, 0.f, 1.f));
+                one += ",\"occlusionTexture\":" + ot + b;
+            }
             if (std::string et = texRef(m.map[kTexEmissive]); !et.empty()) one += ",\"emissiveTexture\":" + et;
+            std::string extra;
+            if (m.unlit) { extra = "\"KHR_materials_unlit\":{}"; extensions.insert("KHR_materials_unlit"); }
             float em = std::max({m.emissive[0], m.emissive[1], m.emissive[2]});
             if (em > 0) {
                 float k = em > 1 ? em : 1.f;   // > 1: KHR_materials_emissive_strength
                 snprintf(b, sizeof b, ",\"emissiveFactor\":[%.6g,%.6g,%.6g]", m.emissive[0] / k, m.emissive[1] / k, m.emissive[2] / k);
                 one += b;
-                if (k > 1) { snprintf(b, sizeof b, ",\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":%.6g}}", k); one += b; usesStrength = true; }
+                if (k > 1) {
+                    snprintf(b, sizeof b, "\"KHR_materials_emissive_strength\":{\"emissiveStrength\":%.6g}", k);
+                    extra += (extra.empty() ? "" : ",") + std::string(b);
+                    extensions.insert("KHR_materials_emissive_strength");
+                }
             }
+            if (!extra.empty()) one += ",\"extensions\":{" + extra + "}";
             if (m.alpha == AlphaMode::Blend) one += ",\"alphaMode\":\"BLEND\"";
             else if (m.alpha == AlphaMode::Mask) { snprintf(b, sizeof b, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":%.4g", m.cutoff); one += b; }
             one += m.doubleSided ? ",\"doubleSided\":true}" : "}";
@@ -340,10 +371,18 @@ struct GltfDoc {
         }
         std::string out;
         if (!mats.empty()) out += ",\"materials\":[" + mats + "]";
-        if (nTex) out += ",\"images\":[" + images + "],\"textures\":[" + textures + "],\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987}]";
+        if (nTex) out += ",\"images\":[" + images + "]";
+        if (!used.empty()) {
+            out += ",\"textures\":[" + textures + "],\"samplers\":[";
+            static constexpr int kWrap[3] = {10497, 33071, 33648};   // repeat, clamp, mirror
+            for (size_t i = 0; i < samplers.size(); ++i)
+                out += std::string(i ? "," : "") + "{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":" + std::to_string(kWrap[samplers[i] / 3 % 3]) +
+                       ",\"wrapT\":" + std::to_string(kWrap[samplers[i] % 3]) + "}";
+            out += "]";
+        }
         return out;
     }
-    bool usesStrength = false;
+    std::set<std::string> extensions;
     bool Write(const std::wstring& path, std::string json, bool binary, std::wstring& err) {
         Align();
         json += ",\"accessors\":[" + accessors + "],\"bufferViews\":[" + views + "],\"buffers\":[{\"byteLength\":" + std::to_string(bin.size());
@@ -369,7 +408,9 @@ struct GltfDoc {
     }
     std::string Asset() const {
         std::string a = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Pluto Quick Edit\"}";
-        if (usesStrength) a += ",\"extensionsUsed\":[\"KHR_materials_emissive_strength\"]";
+        std::string list;
+        for (auto& name : extensions) list += (list.empty() ? "\"" : ",\"") + name + "\"";
+        if (!list.empty()) a += ",\"extensionsUsed\":[" + list + "]";
         return a;
     }
 };

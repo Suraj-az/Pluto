@@ -18,17 +18,25 @@
                 if (++shown > 3) { text += Format(L" and %zu more", files.images.size() - 3); break; }
                 text += L", " + name;
             }
-            text += L"\nY-up. Base colour and normal maps use PNG or JPEG copies. Other material channels and a second UV set are omitted.";
+            text += L"\nY-up. Base colour and normal maps are saved as separate pictures.";
         } else if (fmt == kStl) {
-            text = L"One STL · Z-up. Geometry and face normals only. No colours, materials, UVs or textures.";
+            text = L"One STL · Z-up. Shape only, with one normal per face.";
         } else if (fmt == kPly) {
-            text = L"One PLY · Y-up. Available normals, vertex colours and the first UV set. No material or texture files.";
+            text = L"One PLY · Y-up. Shape, normals, vertex colours and UV coordinates.";
         } else if (mesh) {
             text = fmt == kGltf ? L"One glTF" : L"One GLB";
-            text += L" · Y-up, metres. Embeds available PNG and JPEG textures. Some material channels and separate opacity maps can be lost.";
+            text += L" · Y-up, metres. PNG and JPEG textures are inside the file.";
             if (!fileUnit_) text += L" File units are unknown. Each coordinate will be treated as a metre.";
         }
         if (Animated()) text += fmt == kGlbAnim ? L"\nIncludes the selected animation range." : L"\nOnly the current pose is saved.";
+        if (mesh || fmt == kStl || fmt == kPly) {
+            const auto lost = ExportLosses(*orig_, slots_, mesh && fmt != kObj, fmt == kObj, fmt == kPly);
+            if (lost.empty()) text += L"\nNothing else this model uses is lost.";
+            else {
+                text += L"\nLost from this model:";
+                for (auto& line : lost) text += L"\n• " + line;
+            }
+        }
         if (mesh) {
             size_t unavailable = 0, relinked = 0;
             for (auto& slot : slots_) { unavailable += slot.ext.empty(); relinked += !!slot.replacement; }
@@ -130,7 +138,8 @@
     bool ReviewOutput(int fmt, const std::wstring& path, std::wstring& err) {
         if (fmt != kObj && fmt != kGlb && fmt != kGlbAnim && fmt != kGltf && fmt != kStl && fmt != kPly) return true;
         const bool textured = !slots_.empty() || !orig_->missingFiles.empty();
-        if (fmt != kObj && !textured && !Animated()) return true;
+        if (fmt != kObj && !textured && !Animated() &&
+            ExportLosses(*orig_, slots_, fmt != kStl && fmt != kPly, false, fmt == kPly).empty()) return true;
         auto body = NameOf(path) + L"\n" + Manifest(fmt, path);
         if (fmt == kObj) body += L"\nExisting companion files will block this export.";
         if (Ask(L"Review model export", body, {L"&Export"}, L"", nullptr, 0) >= 0) return true;

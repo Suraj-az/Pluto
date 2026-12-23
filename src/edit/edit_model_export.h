@@ -42,6 +42,85 @@ struct ExportTexture {
 };
 using ExportTextures = std::vector<ExportTexture>;
 
+// A map's place on the surface as glTF stores it: offset, rotation and scale. False for a slanted one, which it can't hold.
+struct UvPlace {
+    float offset[2] = {0, 0}, scale[2] = {1, 1}, rotation = 0;
+    bool Plain() const { return !offset[0] && !offset[1] && !rotation && scale[0] == 1 && scale[1] == 1; }
+    static bool Of(const TexRef& r, UvPlace& p) {
+        const float* x = r.xf;
+        p = {};
+        p.offset[0] = x[2]; p.offset[1] = x[5];
+        if (!x[1] && !x[3]) { p.scale[0] = x[0]; p.scale[1] = x[4]; return true; }
+        p.scale[0] = std::hypot(x[0], x[3]);
+        if (p.scale[0] < 1e-9f) return false;
+        const float c = x[0] / p.scale[0], s = -x[3] / p.scale[0];
+        p.rotation = std::atan2(s, c);
+        p.scale[1] = s * x[1] + c * x[4];
+        const float slack = 1e-4f * std::max(1.f, std::fabs(p.scale[1]));
+        return std::fabs(s * p.scale[1] - x[1]) < slack && std::fabs(c * p.scale[1] - x[4]) < slack;
+    }
+};
+bool OneMetalRoughMap(const Material& m) {
+    return !m.specGloss && m.map[kTexRough].tex >= 0 && m.map[kTexRough].tex == m.map[kTexMetal].tex && m.map[kTexRough].channel == 1;
+}
+
+// What this model has that the format can't hold. Looks at the materials in use, not at what a format could lose in general.
+std::vector<std::wstring> ExportLosses(const Scene& s, const ExportTextures& slots, bool gltf, bool obj, bool ply) {
+    std::vector<std::wstring> lost;
+    size_t slanted = 0, placed = 0, rough = 0, specular = 0, occlusion = 0, glow = 0, metal = 0, opacity = 0, cut = 0, normals = 0;
+    size_t pictures = 0, coloured = 0, unlit = 0;
+    std::set<int> masks, green;
+    auto has = [&](const TexRef& r) { return r.tex >= 0 && size_t(r.tex) < slots.size() && !slots[r.tex].ext.empty(); };
+    for (const Material& m : s.materials) {
+        bool anySlant = false, anyPlace = false, anyPicture = false;
+        for (int k = 0; k < kTexSlots; ++k) {
+            const TexRef& r = m.map[k];
+            if (!has(r)) continue;
+            anyPicture = true;
+            UvPlace p;
+            anySlant |= !UvPlace::Of(r, p);
+            if (k == kTexBase || k == kTexNormal) anyPlace |= !p.Plain() || r.wrapU || r.wrapV || r.uv;
+            if (!s.textures[r.tex].alphaPath.empty() || !s.textures[r.tex].alphaEncoded.empty()) masks.insert(r.tex);
+            if (s.textures[r.tex].flipGreen) green.insert(r.tex);
+        }
+        slanted += anySlant; placed += anyPlace; pictures += anyPicture;
+        rough += (has(m.map[kTexRough]) || has(m.map[kTexMetal])) && !(gltf && OneMetalRoughMap(m));
+        specular += m.specGloss || has(m.map[kTexSpecular]);
+        occlusion += has(m.map[kTexOcclusion]) && !(gltf && m.map[kTexOcclusion].channel == 0);
+        glow += has(m.map[kTexEmissive]);
+        metal += !m.specGloss && m.metallic > 0 && !has(m.map[kTexMetal]);
+        opacity += m.alpha == AlphaMode::Blend;
+        cut += m.alpha == AlphaMode::Mask;
+        normals += has(m.map[kTexNormal]);
+        unlit += m.unlit;
+        coloured += std::fabs(m.base[0] - .7f) + std::fabs(m.base[1] - .7f) + std::fabs(m.base[2] - .7f) + std::fabs(m.base[3] - 1.f) > .01f;
+    }
+    auto add = [&](size_t n, const wchar_t* what) { if (n) lost.push_back(Format(L"%s (%zu material%s)", what, n, n == 1 ? L"" : L"s")); };
+    if (gltf || obj) {
+        add(rough, gltf ? L"Separate roughness or metal maps" : L"Roughness and metal maps");
+        add(specular, L"Specular colours and maps");
+        add(occlusion, L"Occlusion maps");
+        if (!masks.empty()) lost.push_back(Format(L"Separate opacity pictures (%zu)", masks.size()));
+        if (!green.empty()) lost.push_back(Format(L"The direction of DirectX normal maps, which will look inverted (%zu)", green.size()));
+    }
+    if (gltf) add(slanted, L"Slanted texture placement");
+    if (obj) {
+        add(placed, L"Texture placement, repeats or second UV set");
+        add(glow, L"Glow maps");
+        add(metal, L"Metal and roughness values");
+        add(cut, L"Cut-out opacity");
+        add(unlit, L"Unlit shading");
+    }
+    if (!gltf && !obj) {
+        add(pictures, L"Texture pictures");
+        add(coloured + (pictures ? 0 : opacity), L"Material colours");
+        if (!ply && !s.uv.empty()) lost.push_back(L"UV coordinates");
+        if (!ply && !s.col.empty()) lost.push_back(L"Vertex colours");
+    }
+    if (!gltf && !s.uv1.empty()) lost.push_back(L"The second UV set");
+    return lost;
+}
+
 struct ObjFiles {
     std::wstring material;
     std::map<int, std::wstring> images;
