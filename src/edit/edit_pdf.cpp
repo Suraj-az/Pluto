@@ -81,6 +81,7 @@ struct ApiOpt {
     F(FPDF_GetSignatureCount); F(FPDFPageObj_Destroy);
     F(FPDF_GetMetaText); F(FPDFPage_New); F(FPDFPageObj_NewImageObj); F(FPDFImageObj_LoadJpegFileInline);
     F(FPDFImageObj_SetBitmap); F(FPDFImageObj_SetMatrix); F(FPDFPage_Flatten); F(FPDFPage_GetAnnot); F(FPDFPage_CloseAnnot); F(FPDFAnnot_GetSubtype);
+    F(FPDFPage_CreateAnnot); F(FPDFAnnot_GetRect); F(FPDFAnnot_SetRect); F(FPDFAnnot_GetLink); F(FPDFAnnot_SetURI); F(FPDFLink_GetAction); F(FPDFAction_GetURIPath);
 #undef F
     bool Forms() const { return FPDFPage_Flatten && FPDFPage_GetAnnot && FPDFPage_CloseAnnot && FPDFAnnot_GetSubtype; }
     bool Images() const { return FPDFPage_New && FPDFPageObj_NewImageObj && FPDFImageObj_LoadJpegFileInline && FPDFImageObj_SetBitmap && FPDFImageObj_SetMatrix; }
@@ -118,6 +119,7 @@ bool EnsureApi(std::wstring& err) {   // engine thread
     O(FPDF_GetSignatureCount); O(FPDFPageObj_Destroy);
     O(FPDF_GetMetaText); O(FPDFPage_New); O(FPDFPageObj_NewImageObj); O(FPDFImageObj_LoadJpegFileInline);
     O(FPDFImageObj_SetBitmap); O(FPDFImageObj_SetMatrix); O(FPDFPage_Flatten); O(FPDFPage_GetAnnot); O(FPDFPage_CloseAnnot); O(FPDFAnnot_GetSubtype);
+    O(FPDFPage_CreateAnnot); O(FPDFAnnot_GetRect); O(FPDFAnnot_SetRect); O(FPDFAnnot_GetLink); O(FPDFAnnot_SetURI); O(FPDFLink_GetAction); O(FPDFAction_GetURIPath);
 #undef O
     g_api.ok = true;
     return true;
@@ -574,6 +576,38 @@ bool HasFields(FPDF_PAGE page) {
     return found;
 }
 
+// Draws the fields of a page into it. That takes every annotation off the page, so its web links are put back.
+bool DrawFields(FPDF_DOCUMENT doc, FPDF_PAGE page) {
+    if (!g_opt.Forms()) return false;
+    struct Link { FS_RECTF box; std::string uri; };
+    std::vector<Link> links;
+    const bool canLink = g_opt.FPDFPage_CreateAnnot && g_opt.FPDFAnnot_GetRect && g_opt.FPDFAnnot_SetRect && g_opt.FPDFAnnot_GetLink &&
+                         g_opt.FPDFAnnot_SetURI && g_opt.FPDFLink_GetAction && g_opt.FPDFAction_GetURIPath;
+    for (int i = 0, n = canLink ? g_opt.FPDFPage_GetAnnotCount(page) : 0; i < n; ++i) {
+        FPDF_ANNOTATION note = g_opt.FPDFPage_GetAnnot(page, i);
+        if (!note) continue;
+        Link link{};
+        FPDF_LINK from = g_opt.FPDFAnnot_GetSubtype(note) == FPDF_ANNOT_LINK ? g_opt.FPDFAnnot_GetLink(note) : nullptr;
+        FPDF_ACTION action = from ? g_opt.FPDFLink_GetAction(from) : nullptr;
+        const unsigned long size = action ? g_opt.FPDFAction_GetURIPath(doc, action, nullptr, 0) : 0;
+        if (size > 1 && size < 65536 && g_opt.FPDFAnnot_GetRect(note, &link.box)) {
+            link.uri.resize(size);
+            g_opt.FPDFAction_GetURIPath(doc, action, link.uri.data(), size);
+            link.uri.resize(strlen(link.uri.c_str()));
+            links.push_back(std::move(link));
+        }
+        g_opt.FPDFPage_CloseAnnot(note);
+    }
+    if (g_opt.FPDFPage_Flatten(page, FLAT_NORMALDISPLAY) == FLATTEN_FAIL) return false;
+    for (const Link& link : links)
+        if (FPDF_ANNOTATION note = g_opt.FPDFPage_CreateAnnot(page, FPDF_ANNOT_LINK)) {
+            g_opt.FPDFAnnot_SetRect(note, &link.box);
+            g_opt.FPDFAnnot_SetURI(note, link.uri.c_str());
+            g_opt.FPDFPage_CloseAnnot(note);
+        }
+    return true;
+}
+
 bool BuildAndSave(Engine& e, const Model& m, const std::wstring& out, std::wstring& err, Job& job,
                   const PdfMeta* meta = nullptr, float progressStart = 0, float progressSpan = 1) {
     if (!EnsureApi(err)) return false;
@@ -639,7 +673,7 @@ bool BuildAndSave(Engine& e, const Model& m, const std::wstring& out, std::wstri
         if (e.sources[pr.src]->risks & Forms) {
             FPDF_PAGE form = A.FPDF_LoadPage(doc, (int)i);
             const bool fields = form && HasFields(form);
-            const bool drawn = !fields || (g_opt.Forms() && g_opt.FPDFPage_Flatten(form, FLAT_NORMALDISPLAY) != FLATTEN_FAIL);
+            const bool drawn = !fields || DrawFields(doc, form);
             if (form) A.FPDF_ClosePage(form);
             if (!drawn) { ok = false; err = Format(L"Couldn't keep the form answers on page %zu.", i + 1); break; }
         }

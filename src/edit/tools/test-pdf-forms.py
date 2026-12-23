@@ -19,6 +19,7 @@ def form(name, drawn=True):
             w = pymupdf.Widget(); w.field_name, w.field_type, w.rect = f"field{i}", kind, pymupdf.Rect(60, 60 + 60 * i, 260, 84 + 60 * i)
             if kind == pymupdf.PDF_WIDGET_TYPE_COMBOBOX: w.choice_values = ["FirstChoice", "SecondChoice"]
             w.field_value = value; first.add_widget(w)
+        first.insert_link({"kind": pymupdf.LINK_URI, "uri": "https://example.com/help", "from": pymupdf.Rect(300, 20, 400, 40)})
         second.insert_text((60, 60), "Terms"); second.insert_link({"kind": pymupdf.LINK_URI, "uri": "https://example.com/terms", "from": pymupdf.Rect(50, 40, 120, 70)})
         w = pymupdf.Widget(); w.field_name, w.field_type, w.field_value, w.rect = "last", pymupdf.PDF_WIDGET_TYPE_TEXT, "TurnedAnswer", pymupdf.Rect(60, 200, 260, 224); third.add_widget(w); third.set_rotation(90)
         if not drawn:   # some programs store the answer only and leave drawing it to the reader
@@ -45,6 +46,7 @@ session(src, "copy", ["x:cover:2,200,200,240,240", f"saveas:{copy}", "waitjob"])
 for reader in words(copy): assert {"FilledAnswer", "SecondChoice"} <= reader[0] and "Terms" in reader[1] and "TurnedAnswer" in reader[2], reader
 for i, (a, b) in enumerate(zip(pictures(src), pictures(copy))): assert i == 1 or np.abs(a - b).max() == 0, (i, np.abs(a - b).mean())
 with pymupdf.open(copy) as doc: assert [l["uri"] for l in doc[1].get_links()] == ["https://example.com/terms"], "the link on a page without fields is lost"
+with pymupdf.open(copy) as doc: assert [(l["uri"], l["from"]) for l in doc[0].get_links()] == [("https://example.com/help", pymupdf.Rect(300, 20, 400, 40))], doc[0].get_links()
 session(src, "turned", ["x:rotate_all_right", f"saveas:{turned}", "waitjob"])
 for a, b in zip(pictures(src), pictures(turned)): assert np.abs(np.rot90(a, -1) - b).mean() < .6, np.abs(np.rot90(a, -1) - b).mean()
 bare, out = form("bare.pdf", drawn=False), root / "bare copy.pdf"
