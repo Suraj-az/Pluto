@@ -42,7 +42,7 @@ def main():
     for e in ts.PACKAGE:
         if e in ("ods", "odp", "odg", "vsdx"): add(e, "image.saved_office", ("saved preview",))
         else: add(e, "image.saved", ("320 × 200", "saved preview"))
-    for e in ("dwg", "skp", "max", "sldprt", "sldasm", "slddrw"): add(e, "image.saved", ("saved preview",))
+    for e in ("dwg", "skp", *ts.SAVED, "max", "sldprt", "sldasm", "slddrw"): add(e, "image.saved", ("saved preview",))
     for e in ("doc", "xls", "ppt", "pps", "vsd"): add(e, "image.saved_office", ("saved preview",))
     for e in ("cr2", "cr3", "nef", "raf", "rw2"): add(e, "image.wic", ("640 × 400",))
     (d / "nopdf.ai").write_bytes(ts.ai_without_pdf(PIC)); cases.append(("nopdf.ai", "image.saved", ("saved preview",)))
@@ -57,7 +57,7 @@ def main():
     b = ts.dib(PIC); (d / "riff.cdr").write_bytes(b"RIFF" + struct.pack("<I", len(b) + 26) + b"CDR9vrsn\2\0\0\0\x84\3DISP" + struct.pack("<II", len(b) + 4, 8) + b); cases.append(("riff.cdr", "image.saved", ("saved preview",)))
     # other files with these names: text goes to the text viewer, sound to the player
     for n, t in (("list.db", "one,two\n"), ("genes.vcf", "##fileformat=VCFv4.2\n#CHROM\tPOS\n1\t100\n"), ("log.msg", "a plain note\n"), ("flow.max", "p max 9 14\nn 1 s\n"),
-                 ("drawing.fig", "#FIG 3.2\nLandscape\n"), ("names.contact", "Ann, Ben\n"), ("rules.xd", "rule one\n"), ("notes.sqlite", "select 1;\n")):
+                 ("drawing.fig", "#FIG 3.2\nLandscape\n"), ("names.contact", "Ann, Ben\n"), ("rules.xd", "rule one\n"), ("notes.sqlite", "select 1;\n"), ("curl.clip", "curl [url]\n"), ("strings.af", "af_ZA hello\n")):
         (d / n).write_text(t * 20); cases.append((n, "docs.sniff", ()))
     pcm = bytes((i * 5) & 127 for i in range(8000)); body = b"8SVXVHDR" + struct.pack(">IIIIHBBI", 20, 8000, 0, 32, 8000, 1, 0, 65536) + b"BODY" + struct.pack(">I", 8000) + pcm
     (d / "sound.iff").write_bytes(b"FORM" + struct.pack(">I", len(body)) + body); cases.append(("sound.iff", "media.audio", ()))

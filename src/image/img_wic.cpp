@@ -1250,9 +1250,9 @@ void RegisterImagePreviewers() {
                   L"set it as the desktop background."});
 #ifdef GLIMPSE_WITH_FILES
     AddPreviewer({L"image.saved", kPrioMediaAlt, &img::MatchSaved, &img::CreateStillPreviewer, L"Design files",
-                  L"kra ora sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw",
+                  L"kra ora sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn",
                   L"The preview picture that Krita, OpenRaster, Sketch, Adobe XD, Figma, XMind, Procreate, Apple iWork, CorelDRAW, FreeCAD, AutoCAD, "
-                  L"SketchUp, 3ds Max and SolidWorks save inside their files. It is as large as the program made it, marked “saved preview”, "
+                  L"SketchUp, 3ds Max, SolidWorks, Affinity, InDesign, Clip Studio Paint and Paint.NET save inside their files. It is as large as the program made it, marked “saved preview”, "
                   L"and shows how the file looked when it was last saved. Krita and OpenRaster files also list their layers, and the menu shows one of them alone, without its masks and effects. Artboards and geometry aren't read. A file saved without a preview shows its details."});
     AddPreviewer({L"image.saved_office", kPrioMediaAlt, &img::MatchSavedOffice, &img::CreateStillPreviewer, L"Office",
                   L"ods odp odg vsdx vsd ppt pps doc xls",

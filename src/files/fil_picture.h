@@ -55,6 +55,8 @@ inline uint32_t Le16(const uint8_t* p) { return uint32_t(p[1]) << 8 | p[0]; }
 bool Decode(IWICImagingFactory* wic, const uint8_t* data, size_t n, int px, thumbs::Pixels& out, UINT* w0 = nullptr, UINT* h0 = nullptr, size_t cap = kMaxPicture);
 bool DrawMetafile(const std::string& data, bool emf, int px, thumbs::Pixels& out);
 
+bool ClipPicture(const File& f, const std::function<bool()>& stop, Bytes& out);   // fil_clip.cpp: Clip Studio Paint, as a PNG
+
 // fil_saved.cpp: the picture a design file keeps of itself.
 bool IsSaved(const std::wstring& ext);         // design, CAD and project files
 bool IsSavedOffice(const std::wstring& ext);   // documents without a reader of their own

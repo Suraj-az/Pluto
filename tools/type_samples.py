@@ -73,12 +73,17 @@ def compound(path, im, how):
 COMPOUND = {"sldprt": "png", "sldasm": "png", "slddrw": "dib", "max": "wmf", "ppt": "wmf", "pps": "jpeg", "doc": "wmf", "xls": "dib", "vsd": "wmf"}
 
 # ---------------------------------------------------------------- packages: (small picture, large picture)
+def xmp_packet(*pages):
+    import base64
+    t = [base64.b64encode(jpeg(im)).decode() for im in pages]
+    return ("<?xpacket begin=''?><x:xmpmeta xmlns:x='adobe:ns:meta/'><xmp:Thumbnails><rdf:Alt>" + "".join(
+        "<rdf:li><xmpGImg:format>JPEG</xmpGImg:format><xmpGImg:image>" + "&#xA;".join(x[i:i + 76] for i in range(0, len(x), 76)) + "</xmpGImg:image></rdf:li>" for x in t)
+        + "</rdf:Alt></xmp:Thumbnails></x:xmpmeta>").encode()
+
+
 def ai_without_pdf(im):
     """What Illustrator writes with "Create PDF Compatible File" off: one page that says so, and a small JPEG in the XMP packet."""
-    import base64, io
-    b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=95); t = base64.b64encode(b.getvalue()).decode()
-    xmp = ("<?xpacket begin=''?><x:xmpmeta xmlns:x='adobe:ns:meta/'><xmp:Thumbnails><rdf:Alt><rdf:li><xmpGImg:format>JPEG</xmpGImg:format><xmpGImg:image>"
-           + "&#xA;".join(t[i:i + 76] for i in range(0, len(t), 76)) + "</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails></x:xmpmeta>").encode()
+    xmp = xmp_packet(im)
     text = b"BT /F1 12 Tf 40 700 Td (This is an Adobe Illustrator File that was) Tj 0 -14 Td (saved without PDF Content.) Tj ET"
     objs = [b"<</Type/Catalog/Pages 2 0 R/Metadata 6 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
@@ -112,6 +117,46 @@ def dwg(path, im):
     mark = bytes.fromhex("1f256d07d43628289d57ca3f9d44102b"); d = png(im); junk = b"\0" * 80
     at = 512 + 21 + 18
     return open(path, "wb").write(head + mark + struct.pack("<IB", 0, 2) + struct.pack("<BII", 1, at, 80) + struct.pack("<BII", 6, at + 80, len(d)) + junk + d + bytes(999)) > 0
+
+
+def affinity(path, im):     # an embedded picture first, the preview last
+    d = png(im)
+    return open(path, "wb").write(b"\0\xffKA\x0b\0\x08\0nsrP#Inf" + bytes(900) + png(im.convert("L").resize((90, 60))) + b"#FAT" + bytes(300) + b"\xff" * 4 + b"Thmb\1\0\0\0"
+                                  + struct.pack("<IIII", len(d) + 41, 29, 0, len(d) + 28) + b"\0\0\1" + d + bytes(8)) > 0
+
+
+def indd(path, im):         # the second copy of the first page is the newer one; the first points at the wrong place
+    other = im.rotate(180)
+    head = lambda turn, pages: (bytes.fromhex("0606edf5d81d46e5bd31efe7fe74b71d") + b"DOCUMENT\1" + bytes(239) + struct.pack("<QII", turn, 0, 0) + struct.pack("<I", pages)).ljust(4096, b"\0")
+    obj = lambda d: bytes.fromhex("de3939795188 4b6c8e63eef8aee0dd38".replace(" ", "")) + struct.pack("<IIII", 1, 0, len(d), 0) + d + bytes.fromhex("fdcedb70f786 4b4fa4d3c728b3417106".replace(" ", "")) + bytes(16)
+    xmp = xmp_packet(im, other)
+    return open(path, "wb").write(head(4, 2) + head(5, 3) + bytes(4096) + obj(b"private words " * 50) + obj(struct.pack("<I", len(xmp)) + xmp)) > 0
+
+
+def idml(path, im):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", "application/vnd.adobe.indesign-idml-package"); z.writestr("Stories/Story_u1.xml", "<x>private words</x>" * 500); z.writestr("META-INF/metadata.xml", xmp_packet(im))
+    return True
+
+
+def clip(path, im):
+    import os, sqlite3
+    tmp = path + ".tmp"
+    db = sqlite3.connect(tmp); db.execute("CREATE TABLE Project(a)"); db.executemany("INSERT INTO Project VALUES(?)", [("private words " * 20,)] * 300)
+    db.execute("CREATE TABLE CanvasPreview(_PW_ID INTEGER PRIMARY KEY, CanvasId INTEGER, ImageData BLOB)"); db.execute("INSERT INTO CanvasPreview VALUES(1, 1, ?)", (png(im),)); db.commit(); db.close()
+    data = open(tmp, "rb").read(); os.remove(tmp)
+    chunk = lambda n, d: b"CHNK" + n + struct.pack(">Q", len(d)) + d
+    body = chunk(b"Head", bytes(40)) + chunk(b"Exta", b"x" * 7001) + chunk(b"SQLi", data) + chunk(b"Foot", b"")
+    return open(path, "wb").write(b"CSFCHUNK" + struct.pack(">QQ", len(body) + 24, 24) + body) > 0
+
+
+def pdn(path, im):
+    import base64
+    x = f'<pdnImage width="{im.width}" height="{im.height}" layers="1" savedWithVersion="4.21.1.1"><custom><thumb png="{base64.b64encode(png(im)).decode()}" /></custom></pdnImage>'.encode()
+    return open(path, "wb").write(b"PDN3" + struct.pack("<I", len(x))[:3] + x + b"\0\1" + bytes(900)) > 0
+
+
+SAVED = {"afdesign": affinity, "afphoto": affinity, "afpub": affinity, "af": affinity, "indd": indd, "idml": idml, "clip": clip, "pdn": pdn}
 
 
 def skp(path, im):
@@ -267,6 +312,7 @@ def make(ext, path, im):
     if ext in COMPOUND: return compound(path, im, COMPOUND[ext])
     if ext in RAWS: return raw(ext, path, im)
     if ext in TRACKERS: return open(path, "wb").write(tracker(ext, path)) > 0
+    if ext in SAVED: return SAVED[ext](path, im)
     if ext == "dwg": return dwg(path, im)
     if ext == "skp": return skp(path, im)
     if ext in ("flc", "fli"): return flic(path, im, ext == "fli")

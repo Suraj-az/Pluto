@@ -101,9 +101,9 @@ const std::vector<Category>& Table() {
                                       L"to another drive or machine."},
           {0xE946, L"Info panel", L"The info panel lists the project's details next to the preview; every value can be copied "
                                   L"(see Browse and inspect)."}}},
-        {L"Design files", 0xE771, L"Krita, Sketch, XD, Figma, CorelDRAW, AutoCAD, SketchUp, SolidWorks and more",
+        {L"Design files", 0xE771, L"Affinity, InDesign, Krita, Sketch, Figma, CorelDRAW, AutoCAD, SolidWorks and more",
          L"",
-         {{L"Painting & layout", L"kra ora procreate cdr"}, {L"Interface design", L"sketch xd fig"}, {L"CAD & 3D", L"dwg skp max fcstd sldprt sldasm slddrw"},
+         {{L"Painting & layout", L"kra ora procreate clip pdn cdr afdesign afphoto afpub af indd idml"}, {L"Interface design", L"sketch xd fig"}, {L"CAD & 3D", L"dwg skp max fcstd sldprt sldasm slddrw"},
           {L"Documents & maps", L"pages numbers key xmind"}, {L"Palettes & LUTs", L"aco ase cube"}},
          {},
          {{0xE946, L"The saved picture", L"These programs store a picture of the work inside the file. Pluto shows that one, at the size it was saved, and says so in the title bar. "

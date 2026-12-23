@@ -135,7 +135,7 @@ Houdini: `hip`, `hiplc`, `hipnc`
 
 **Design files**<br>
 Pluto shows the picture these programs save inside the file, and the layers of `kra` and `ora`.<br>
-Painting & layout: `kra`, `ora`, `procreate`, `cdr`<br>
+Painting & layout: `kra`, `ora`, `procreate`, `clip`, `pdn`, `cdr`, `afdesign`, `afphoto`, `afpub`, `af`, `indd`, `idml`<br>
 Interface design: `sketch`, `xd`, `fig`<br>
 CAD & 3D: `dwg`, `skp`, `max`, `fcstd`, `sldprt`, `sldasm`, `slddrw`<br>
 Documents & maps: `pages`, `numbers`, `key`, `xmind`<br>

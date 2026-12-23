@@ -36,6 +36,14 @@ const Kind kDesign[] = {
     {L"sldprt", L"SolidWorks part", L""},
     {L"sldasm", L"SolidWorks assembly", L""},
     {L"slddrw", L"SolidWorks drawing", L""},
+    {L"afdesign", L"Affinity Designer", L""},
+    {L"afphoto", L"Affinity Photo", L""},
+    {L"afpub", L"Affinity Publisher", L""},
+    {L"af", L"Affinity", L""},
+    {L"indd", L"Adobe InDesign", L""},
+    {L"idml", L"Adobe InDesign (IDML)", L""},
+    {L"clip", L"Clip Studio Paint", L""},
+    {L"pdn", L"Paint.NET", L""},
     {L"ai", L"Adobe Illustrator", L""},   // only for files saved without PDF data; docs.pdf shows the others
 };
 const wchar_t kOpc[] = L"docProps/thumbnail.png|docProps/thumbnail.jpeg|docProps/thumbnail.jpg|docProps/thumbnail.emf|docProps/thumbnail.wmf";
@@ -114,17 +122,11 @@ struct Best {
     }
 };
 
-// Adobe programs keep a small JPEG in the XMP packet near the start, as base64 with line breaks written out as "&#xA;".
-void Xmp(const File& f, Best& best) {
-    std::string d(size_t(std::min<uint64_t>(f.size, 2u << 20)), '\0');
-    if (d.empty() || !f.Read(0, d.data(), d.size())) return;
-    const char tag[] = "<xmpGImg:image>";
-    const size_t at = d.find(tag), end = at == std::string::npos ? at : d.find('<', at + sizeof tag - 1);
-    if (end == std::string::npos) return;
+Bytes Base64(const std::string& d, size_t at, size_t end) {      // line breaks may be written out as "&#xA;"
     Bytes b;
     uint32_t v = 0;
     int bits = 0;
-    for (size_t i = at + sizeof tag - 1; i < end && d[i] != '='; ++i) {
+    for (size_t i = at; i < end && d[i] != '='; ++i) {
         const char c = d[i];
         if (c == '&') { while (i < end && d[i] != ';') ++i; continue; }
         const int n = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
@@ -132,7 +134,65 @@ void Xmp(const File& f, Best& best) {
         v = v << 6 | uint32_t(n);
         if ((bits += 6) >= 8) b.push_back(uint8_t(v >> (bits -= 8)));
     }
+    return b;
+}
+void Encoded(const std::string& d, const std::string& before, char after, Best& best) {
+    const size_t at = d.find(before), end = at == std::string::npos ? at : d.find(after, at + before.size());
+    if (end == std::string::npos) return;
+    const Bytes b = Base64(d, at + before.size(), end);
     if (!b.empty()) best.Try(b.data(), b.size());
+}
+// Adobe programs keep a small JPEG in the XMP packet, the first page first.
+void Xmp(const std::string& d, Best& best) { Encoded(d, "<xmpGImg:image>", '<', best); }
+void Xmp(const File& f, Best& best) {
+    std::string d(size_t(std::min<uint64_t>(f.size, 2u << 20)), '\0');
+    if (!d.empty() && f.Read(0, d.data(), d.size())) Xmp(d, best);
+}
+
+// InDesign: two copies of the first page, the newer one counts. It says where a row of objects begins, and the XMP packet is one of them.
+void InDesign(const File& f, const std::function<bool()>& stop, Best& best) {
+    static constexpr uint8_t doc[16] = {0x06, 0x06, 0xED, 0xF5, 0xD8, 0x1D, 0x46, 0xE5, 0xBD, 0x31, 0xEF, 0xE7, 0xFE, 0x74, 0xB7, 0x1D};
+    static constexpr uint8_t object[16] = {0xDE, 0x39, 0x39, 0x79, 0x51, 0x88, 0x4B, 0x6C, 0x8E, 0x63, 0xEE, 0xF8, 0xAE, 0xE0, 0xDD, 0x38};
+    uint8_t a[2][284];
+    if (!f.Read(0, a[0], 284) || !f.Read(4096, a[1], 284) || memcmp(a[0], doc, 16)) return;
+    const auto turn = [](const uint8_t* p) { return uint64_t(Le32(p + 268)) << 32 | Le32(p + 264); };
+    const uint8_t* m = !memcmp(a[1], doc, 16) && turn(a[1]) > turn(a[0]) ? a[1] : a[0];
+    uint64_t at = uint64_t(Le32(m + 280)) * 4096;
+    for (int i = 0; i < 100000 && at >= 8192 && !stop(); ++i) {
+        uint8_t h[32], x[16];
+        if (!f.Read(at, h, 32) || memcmp(h, object, 16)) return;
+        const uint32_t n = Le32(h + 24);
+        if (n > 60 && n <= (64u << 20) && f.Read(at + 32, x, 16) && !memcmp(x + 4, "<?xpacket", 9)) {
+            std::string d(n - 4, '\0');
+            if (f.Read(at + 36, d.data(), d.size())) Xmp(d, best);
+            return;
+        }
+        at += 64ull + n;
+    }
+}
+
+// Affinity: the last part of the file is "Thmb", a PNG of at most 512 pixels.
+void Affinity(const File& f, Best& best) {
+    const uint64_t n = std::min<uint64_t>(f.size, 4u << 20);
+    std::string d(size_t(n), '\0');
+    if (n < 64 || !f.Read(f.size - n, d.data(), d.size())) return;
+    const size_t at = d.rfind("Thmb\1"), png = at == std::string::npos ? at : d.find("\x89PNG\r\n", at);
+    if (png != std::string::npos && png - at < 64) best.Try(reinterpret_cast<const uint8_t*>(d.data()) + png, d.size() - png);
+}
+
+// Paint.NET: a short XML in front of the layers.
+void PaintNet(const File& f, Best& best) {
+    uint8_t h[7];
+    if (!f.Read(0, h, 7)) return;
+    std::string d(size_t(h[4]) | size_t(h[5]) << 8 | size_t(h[6]) << 16, '\0');
+    if (d.size() > 64 && f.Read(7, d.data(), d.size())) Encoded(d, "<thumb png=\"", '"', best);
+}
+
+void Idml(const std::wstring& path, Best& best) {
+    zip::Archive z;
+    std::string d;
+    if (!z.Open(path, 20000, nullptr, 16u << 20)) return;
+    if (const zip::Entry* e = z.Find(L"META-INF/metadata.xml"); e && z.Extract(*e, d, 16u << 20)) Xmp(d, best);
 }
 
 void Package(const std::wstring& path, const wchar_t* members, const std::function<bool()>& stop, Best& best) {
@@ -307,6 +367,11 @@ bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::
         if (ext == L"dwg") Dwg(f, best);
         else if (ext == L"skp") Pngs(f, stop, best);
         else if (ext == L"ai") Xmp(f, best);
+        else if (ext == L"indd") InDesign(f, stop, best);
+        else if (ext == L"pdn" && !memcmp(h, "PDN3", 4)) PaintNet(f, best);
+        else if (ext == L"idml" && h[0] == 'P' && h[1] == 'K') Idml(path, best);
+        else if (ExtIn(ext, {L"afdesign", L"afphoto", L"afpub", L"af"}) && !memcmp(h, "\0\xFFKA", 4)) Affinity(f, best);
+        else if (Bytes b; ext == L"clip" && ClipPicture(f, stop, b)) best.Try(b.data(), b.size());
         else if (ext == L"cdr" && !memcmp(h, "RIFF", 4)) Riff(f, best);
         else if (ExtIn(ext, {L"sldprt", L"sldasm", L"slddrw"}) && memcmp(h, "\xD0\xCF\x11\xE0", 4)) SolidWorks(f, stop, best);
     }
