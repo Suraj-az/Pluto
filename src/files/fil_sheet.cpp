@@ -2,6 +2,7 @@
 //
 // Top: the selected cell's address and everything in it. Middle: the cells, with the frozen rows and columns of the file. Bottom: the
 // sheets, and count / sum / average of the selection. Only the cells on screen are laid out, so a million rows scroll like ten.
+#include "fil_flow.h"
 #include "fil_sheet.h"
 #include "core/keymap.h"
 #include "core/menu.h"
@@ -15,20 +16,11 @@ namespace {
 
 using docs::FindBar;
 using docs::FindMatch;
+using page::TestDump;
+using page::WebLink;
 
 constexpr float kBarH = 36, kHeadH = 22, kTabsH = 34, kPad = 3, kAddress = 92;
 
-double Lum(D2D1_COLOR_F c) {
-    auto f = [](float v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
-    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
-}
-double Contrast(D2D1_COLOR_F a, D2D1_COLOR_F b) { const double x = Lum(a), y = Lum(b); return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05); }
-bool Grey(uint32_t c) { const int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255; return std::max({r, g, b}) - std::min({r, g, b}) < 14; }
-
-bool TestDump() {
-    static const bool on = [] { wchar_t v[4] = {}; return GetEnvironmentVariableW(L"PLUTO_TEST_DUMP_INFO", v, 4) && v[0] == L'1'; }();
-    return on;
-}
 std::wstring OneLine(std::wstring s) { std::erase(s, L'\r'); for (auto& c : s) if (c == L'\n' || c == L'\t') c = L' '; return s; }
 
 class SheetView final : public Previewer {
@@ -524,7 +516,6 @@ private:
     }
     std::wstring LinkOf(Cur c) const { auto it = book_->sheet.links.find(Key(c.r, c.c)); return it == book_->sheet.links.end() ? std::wstring() : it->second; }
     std::wstring NoteOf(Cur c) const { auto it = book_->sheet.notes.find(Key(c.r, c.c)); return it == book_->sheet.notes.end() ? std::wstring() : it->second; }
-    static bool WebLink(const std::wstring& l) { const auto s = ToLower(l.substr(0, 8)); return s.starts_with(L"http://") || s.starts_with(L"https://") || s.starts_with(L"mailto:"); }
     void OpenLink() {
         const std::wstring l = LinkOf(act_);
         if (WebLink(l)) { docs::LaunchUrl(host, l); return; }
@@ -622,25 +613,9 @@ private:
     }
 
     // ---------------------------------------------------------------- colours: the file's on Pluto's page, light or dark
-    uint32_t FillOf(const Style& s) const { return s.fill == kNone || (host.GetTheme().dark && s.fill >= 0xEEEEEE && Grey(s.fill)) ? kNone : s.fill; }
-    D2D1_COLOR_F Ink(uint32_t color, uint32_t fill) const {
-        const Theme& th = host.GetTheme();
-        const D2D1_COLOR_F back = fill == kNone ? th.bg : D2D1::ColorF(fill);
-        if (color == kNone || (fill == kNone && Grey(color) && th.dark && color < 0x505050)) {
-            if (fill == kNone) return th.text;
-            return Lum(back) > 0.3 ? D2D1::ColorF(0x111111) : D2D1::ColorF(0xFFFFFF);
-        }
-        D2D1_COLOR_F c = D2D1::ColorF(color);
-        const D2D1_COLOR_F to = Lum(back) > 0.3 ? D2D1::ColorF(0x000000) : D2D1::ColorF(0xFFFFFF);
-        // The file's own fill is the author's choice; on our page the colour has to stay readable.
-        for (int i = 0; fill == kNone && i < 8 && Contrast(c, back) < 3.2; ++i) c = ui::Mix(c, to, 0.2f);
-        return c;
-    }
-    D2D1_COLOR_F Line(uint32_t c) const {
-        const Theme& th = host.GetTheme();
-        if (!th.dark) return D2D1::ColorF(c);
-        return Grey(c) ? ui::Mix(th.bg, th.text, c < 0x909090 ? 0.5f : 0.2f) : D2D1::ColorF(c);
-    }
+    uint32_t FillOf(const Style& s) const { return page::FillOn(host.GetTheme(), s.fill); }
+    D2D1_COLOR_F Ink(uint32_t color, uint32_t fill) const { return page::InkOn(host.GetTheme(), color, fill); }
+    D2D1_COLOR_F Line(uint32_t c) const { return page::LineOn(host.GetTheme(), c); }
     void Fill(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { br_->SetColor(c); dc->FillRectangle(r, br_.Get()); }
 
     // ---------------------------------------------------------------- one quarter of the grid. ox, oy: where cell A1 would be.

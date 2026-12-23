@@ -1,6 +1,7 @@
 // Native Office reader: text-only reading view of docx / pptx /
 // odt, extracted with the native zip reader and a tiny XML tag scanner.
 #include "fil_doc.h"
+#include "fil_page.h"
 #include "fil_sheet.h"
 #include "fil_zip.h"
 #include "core/menu.h"
@@ -810,18 +811,33 @@ std::vector<InfoSection> fil::ReadOfficeInfo(const std::wstring& path) {
 void RegisterOfficePreviewer() {
     PreviewerDesc d{L"files.office", kPrioHandler - 5,
                     [](const FileInfo& f) {
-                        return !f.isDir && ExtIn(f.ext, {L"docx", L"docm", L"dotx", L"dotm", L"pptx", L"pptm", L"ppsx", L"potx", L"odt"});
+                        return !f.isDir && ExtIn(f.ext, {L"pptx", L"pptm", L"ppsx", L"potx"});
                     },
                     [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<OfficePreviewer>(h); }};
     d.category = L"Office";
-    d.exts = L"docx docm dotx dotm pptx pptm ppsx potx odt";
+    d.exts = L"pptx pptm ppsx potx";
     d.about = L"Pluto reads modern Word, PowerPoint and OpenDocument text files directly. "
               L"See headings, paragraphs, tables and each "
               L"slide's text, extracted natively from the file - nothing is launched. Drag to select text, double-click "
               L"a word, Ctrl+C or right-click to copy.";
     AddPreviewer(d);
 
-    auto make = [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<OfficePreviewer>(h); };
+    PreviewerDesc w{L"files.word", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"docx", L"docm", L"dotx", L"dotm", L"odt", L"ott"}); },
+                    [](IHost& h) { return fil::page::CreateView(h, [](const std::wstring& p, const std::wstring& x, fil::page::Page& o, std::wstring& e, const Stop& s) { // by what is inside: either is sometimes saved with the other's name
+                            if (x[0] == L'o') return fil::page::ReadOdt(p, o, e, s) || (o = {}, fil::page::ReadDocx(p, o, e, s));
+                            return fil::page::ReadDocx(p, o, e, s) || (o = {}, fil::page::ReadOdt(p, o, e, s)); }, 900, 1000); }};
+    w.category = L"Office";
+    w.exts = L"docx docm dotx dotm odt ott";
+    AddPreviewer(w);
+
+    auto make = [](IHost& h) {
+        return fil::page::CreateView(h, [](const std::wstring& path, const std::wstring& e, fil::page::Page& o, std::wstring& err, const Stop& stop) {
+            Doc d;
+            if (!(e == L"rtf" ? ReadRtf(path, d, err, stop) : e == L"msg" ? ReadMsg(path, d, err, stop) : ReadContacts(path, e, d, err, stop))) return false;
+            o = fil::page::FromPlain(std::move(d));
+            return true;
+        }, 900, 900);
+    };
     PreviewerDesc m{L"files.message", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"msg", L"rtf", L"vcf", L"contact"}); }, make};
     m.category = L"Office";
     m.exts = L"msg rtf vcf contact";

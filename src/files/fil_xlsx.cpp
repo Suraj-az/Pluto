@@ -1,73 +1,16 @@
 // Pluto "files" module - Excel workbooks (xlsx, xlsm, xltx): one worksheet with its values, formulas, look and layout.
 // Everything comes out of the package itself: nothing is calculated, no link is followed, no macro is looked at.
-#include "fil_doc.h"
+#include "fil_opc.h"
 #include "fil_sheet.h"
-#include "fil_zip.h"
 #include <cmath>
 #include <map>
 
 namespace glimpse::fil::sheet {
 namespace {
 
-using doc::AppendText;
-using doc::Attr;
-using doc::Tag;
-using doc::Xml;
+using namespace opc;
 constexpr size_t kMaxPart = 192u << 20, kMaxStrings = 96u << 20, kMaxSmall = 24u << 20;
 constexpr size_t kCellText = 32767;   // what Excel allows in one cell
-
-std::wstring Wide(const std::string& s) { return Utf8ToWide(s.c_str(), s.size()); }
-std::string_view Local(std::string_view q) { const size_t p = q.find(':'); return p == std::string_view::npos ? q : q.substr(p + 1); }
-bool On(std::string_view attrs, const char* name, bool missing = false) { const auto v = Attr(attrs, name); return v.empty() ? missing : v != "0" && v != "false"; }
-double Num(const std::string& s, double missing = 0) { return s.empty() ? missing : strtod(s.c_str(), nullptr); }
-
-struct Rel { std::wstring target; bool outside = false; std::string type; };
-using Rels = std::map<std::string, Rel>;
-
-struct Package {
-    zip::Archive z;
-    const Stop& stop;
-    explicit Package(const Stop& s) : stop(s) {}
-    bool Read(const std::wstring& name, std::string& out, size_t cap = kMaxSmall, bool* cut = nullptr) {
-        out.clear();
-        const zip::Entry* e = z.Find(name.c_str());
-        return e && z.Extract(*e, out, cap, cut) && !stop();
-    }
-    // The relationships of a part, their targets as names inside the package.
-    Rels Links(const std::wstring& part) {
-        Rels r;
-        const size_t s = part.rfind(L'/');
-        const std::wstring dir = s == std::wstring::npos ? L"" : part.substr(0, s + 1);
-        std::string xml;
-        if (!Read(dir + L"_rels/" + part.substr(dir.size()) + L".rels", xml)) return r;
-        Xml x(xml);
-        Tag t;
-        std::string_view text;
-        for (int k; (k = x.Next(t, text)) != 0;) {
-            if (k != 1 || t.close || Local(t.qname) != "Relationship") continue;
-            Rel l;
-            l.outside = Attr(t.attrs, "TargetMode") == "External";
-            std::wstring to = Wide(Attr(t.attrs, "Target"));
-            if (!l.outside) {
-                if (!to.empty() && to[0] == L'/') to.erase(0, 1);
-                else {
-                    std::wstring base = dir;
-                    while (to.starts_with(L"../")) {
-                        to.erase(0, 3);
-                        const size_t p = base.size() > 1 ? base.rfind(L'/', base.size() - 2) : std::wstring::npos;
-                        base.resize(p == std::wstring::npos ? 0 : p + 1);
-                    }
-                    to = base + to;
-                }
-            }
-            l.target = std::move(to);
-            const auto type = Attr(t.attrs, "Type");
-            l.type = type.substr(type.rfind('/') + 1);
-            r.emplace(Attr(t.attrs, "Id"), std::move(l));
-        }
-        return r;
-    }
-};
 
 // ---------------------------------------------------------------- colours
 constexpr uint32_t kIndexed[64] = {
@@ -76,25 +19,14 @@ constexpr uint32_t kIndexed[64] = {
     0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF, 0x800080, 0x800000, 0x008080, 0x0000FF, 0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99,
     0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696, 0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399, 0x333333};
 
-uint32_t Tint(uint32_t rgb, double t) {   // lighter or darker, in HSL as Excel does
-    if (t == 0) return rgb;
-    double r = (rgb >> 16 & 255) / 255.0, g = (rgb >> 8 & 255) / 255.0, b = (rgb & 255) / 255.0;
-    const double hi = std::max({r, g, b}), lo = std::min({r, g, b}), d = hi - lo;
-    double h = 0, s = 0, l = (hi + lo) / 2;
-    if (d > 0) {
-        s = l > 0.5 ? d / (2 - hi - lo) : d / (hi + lo);
-        h = hi == r ? (g - b) / d + (g < b ? 6 : 0) : hi == g ? (b - r) / d + 2 : (r - g) / d + 4;
-        h /= 6;
+// "_x000D_" is how the format writes a character XML can't hold.
+std::wstring Escapes(std::wstring s) {
+    for (size_t p = 0; (p = s.find(L"_x", p)) != std::wstring::npos; ++p) {
+        if (p + 7 > s.size() || s[p + 6] != L'_' || s.find_first_not_of(L"0123456789abcdefABCDEF", p + 2) != p + 6) continue;
+        s.replace(p, 7, 1, wchar_t(wcstoul(s.substr(p + 2, 4).c_str(), nullptr, 16)));
     }
-    l = std::clamp(t < 0 ? l * (1 + t) : l * (1 - t) + t, 0.0, 1.0);
-    const double q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
-    auto ch = [&](double x) {
-        if (x < 0) x += 1;
-        if (x > 1) x -= 1;
-        const double v = x < 1 / 6.0 ? p + (q - p) * 6 * x : x < 0.5 ? q : x < 2 / 3.0 ? p + (q - p) * (2 / 3.0 - x) * 6 : p;
-        return uint32_t(std::lround(std::clamp(v, 0.0, 1.0) * 255));
-    };
-    return ch(h + 1 / 3.0) << 16 | ch(h) << 8 | ch(h - 1 / 3.0);
+    std::erase(s, L'\r');
+    return s;
 }
 
 struct Theme {
@@ -495,7 +427,7 @@ bool SharedStrings(Package& p, const std::wstring& part, std::vector<uint32_t>& 
             const auto q = Local(t.qname);
             if (q == "si") {
                 if (!t.close) cur.clear();
-                if (t.close || t.self) { if (cur.size() > kCellText * 3) cur.resize(kCellText * 3); at.push_back(b.Add(Wide(cur))); if (!(++n & 4095) && p.stop()) return false; }
+                if (t.close || t.self) { if (cur.size() > kCellText * 3) cur.resize(kCellText * 3); at.push_back(b.Add(Escapes(Wide(cur)))); if (!(++n & 4095) && p.stop()) return false; }
             } else if (q == "rPh") { if (!t.self) hint += t.close ? -1 : 1; }   // how to pronounce it
             else if (q == "t") inT = !t.close && !t.self;
         } else if (inT && !hint) {
@@ -588,7 +520,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             if (q == "workbookPr") b.date1904 = On(t.attrs, "date1904");
             if (q != "sheet") continue;
             const auto state = Attr(t.attrs, "state");
-            auto it = rels.find(Attr(t.attrs, "r:id"));
+            auto it = rels.find(RelId(t.attrs));
             if (it == rels.end() || it->second.outside) continue;
             if (state == "hidden" || state == "veryHidden") { ++hidden; continue; }
             if (it->second.type != "worksheet") continue;   // a sheet that is one chart, old dialog sheets
@@ -651,7 +583,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
                 cell.text = !val.empty() && i < shared.size() ? shared[i] : 0;
                 cell.kind = cell.text ? Cell::Text : Cell::Empty;
             } else if (type == "str" || type == "inlineStr") {
-                cell.text = b.Add(Wide(val.substr(0, kCellText * 3)));
+                cell.text = b.Add(Escapes(Wide(val.substr(0, kCellText * 3))));
                 cell.kind = cell.text ? Cell::Text : Cell::Empty;
             } else if (type == "b") { cell.kind = val.empty() ? Cell::Empty : Cell::Bool; cell.num = val == "1" || val == "true"; }
             else if (type == "e") { cell.kind = Cell::Error; cell.text = b.Add(Wide(val)); }
@@ -719,7 +651,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             } else if (q == "tabColor" && !t.close) b.tabs[b.current] = th.Of(t.attrs);
             else if (q == "mergeCell" && !t.close) { if (s.merges.size() < 50000) for (auto& r : Ranges(Attr(t.attrs, "ref"))) if (r.r1 > r.r0 || r.c1 > r.c0) s.merges.push_back(r); }
             else if (q == "hyperlink" && !t.close) {
-                auto to = Attr(t.attrs, "r:id");
+                auto to = RelId(t.attrs);
                 const auto place = Attr(t.attrs, "location");
                 if (!to.empty()) links.push_back({Attr(t.attrs, "ref"), to});
                 else if (!place.empty()) links.push_back({Attr(t.attrs, "ref"), "#" + place});
