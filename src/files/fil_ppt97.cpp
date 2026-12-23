@@ -135,6 +135,7 @@ public:
         else if (!At(e.ref, r)) return s;
         if (r.type != kSlide) return s;
         out_ = s.get();
+        letters_ = 0;
         entry_ = &e;
         number_ = int(i) + first_;
         const View slide = r.data;
@@ -219,8 +220,8 @@ private:
         if (r.type == kTextChars) { w.text.clear(); for (size_t i = 0; i + 1 < r.data.n && i < 2000000; i += 2) w.text += wchar_t(r.data.U16(i)); }
         else if (r.type == kTextBytes) { w.text.clear(); for (size_t i = 0; i < std::min<size_t>(r.data.n, 1000000); ++i) w.text += wchar_t(r.data.U8(i)); }
         else if (r.type == kStyleText) w.look = r.data;
-        else if (r.type == kNumberAt || r.type == kDateAt || r.type == kAnyDateAt || r.type == kFooterAt) w.marks.push_back({r.data.U32(0), r.type});
-        else if (r.type == kInteractive) { if (Record a; r.inst == 0 && ole::Find(r.data, kInteractiveAtom, a)) w.links.push_back({0, 0, a.data.U32(4)}); }
+        else if (r.type == kNumberAt || r.type == kDateAt || r.type == kAnyDateAt || r.type == kFooterAt) { if (w.marks.size() < 1000) w.marks.push_back({r.data.U32(0), r.type}); }
+        else if (r.type == kInteractive) { if (Record a; r.inst == 0 && w.links.size() < 1000 && ole::Find(r.data, kInteractiveAtom, a)) w.links.push_back({0, 0, a.data.U32(4)}); }
         else if (r.type == kLinkRange && r.inst == 0 && !w.links.empty()) { w.links.back().from = r.data.U32(0); w.links.back().to = r.data.U32(4); }
     }
     void Environment(const View& v) {
@@ -339,7 +340,7 @@ private:
         if (deep > 30) return;
         Record r, x;
         bool first = true;
-        for (size_t k = 0; ole::Next(v, k, r) && out_->shapes.size() < 20000; first = false) {
+        for (size_t k = 0; ole::Next(v, k, r) && out_->shapes.size() < 20000 && !stop_(); first = false) {
             if (r.type == kGroup) { Group(r.data, at, deep + 1); continue; }
             if (r.type != kShape) continue;
             if (first) {   // the group itself: its place, and the space inside
@@ -528,7 +529,7 @@ private:
             std::vector<Words> all;
             Record x;
             for (size_t k = 0; ole::Next(words, k, x);) {
-                if (x.type == kOutlineRef && entry_ && !under_ && x.data.U32(0) < entry_->texts.size()) all.push_back(entry_->texts[x.data.U32(0)]);
+                if (x.type == kOutlineRef && entry_ && !under_ && x.data.U32(0) < entry_->texts.size() && all.size() < 100 && letters_ < 2000000) all.push_back(entry_->texts[x.data.U32(0)]);
                 else Text(x, all);
             }
             for (auto& t : all) Paragraphs(t, s.text);
@@ -555,7 +556,7 @@ private:
     void Paragraphs(const Words& w, std::vector<Block>& to) {
         const std::wstring& text = w.text;
         const Levels& levels = styles_[std::clamp(w.type, 0, 8)];
-        if (to.size() > 20000) return;
+        if (to.size() > 20000 || (letters_ += text.size() + 16) > 2000000) return;   // a text can be named by any number of shapes
         struct ParaRun { size_t end; int level; uint32_t mask; size_t at; };
         struct CharRun { size_t end; uint32_t mask; size_t at; };
         std::vector<ParaRun> paras;
@@ -665,6 +666,7 @@ private:
     std::wstring footer_, date_;
     uint16_t shown_ = 0;
     bool under_ = false;
+    size_t letters_ = 0;   // on this slide
     size_t next_ = 0;
     int first_ = 1, number_ = 1;
     float w_ = 960, h_ = 720;

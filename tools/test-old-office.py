@@ -195,6 +195,9 @@ def main():
     lost = bytearray(show); at = lost.index(P("<HHI", 0, 0xFF6, 20)); lost[at + 16:at + 20] = b"\xff\xff\xff\x7f"
     t, rc = view("lost.ppt", bytes(lost)); check("without the list of parts the slides are still found", "slides = 3 of" in t and "https" not in t, t)
 
+    big = words(1, "word " * 200000); many = b"".join(shape(1, 10, 10, 100, 100, text=refs(0)) for _ in range(6000))
+    t, rc = view("crowd.ppt", deck([slide(many, flags=0)], master, outline=[big]), "wait:300", 40); check("thousands of shapes with one huge text", rc == 0 and "previewer=files.slides" in t, t[:600])
+
     # ---- damaged on purpose: nothing may crash or hang
     rng = random.Random(11); jobs = []
     for kind, whole in (("doc", word(letter, feet=feet)), ("ppt", show)):
