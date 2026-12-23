@@ -73,6 +73,7 @@ const std::vector<Category>& Table() {
          {{L"Everyday", L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng gif bmp dib webp tif tiff ico cur ani icns"},
           {L"Modern", L"heic heif hif avif jxl jxr wdp hdp qoi"},
           {L"Vector", L"svg svgz emf wmf"},
+          {L"CAD drawings", L"dxf"},
           {L"Pro / VFX", L"exr dpx cin hdr pic tga icb vda vst psd psb dds sgi rgb rgba bw pfm phm"},
           {L"Camera RAW", L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq ori dcr"},
           {L"Pixel art", L"aseprite ase"},
@@ -83,6 +84,8 @@ const std::vector<Category>& Table() {
          {{0xE8A3, L"Zoom", L"Turn the wheel to zoom at the pointer. Drag to pan. Double-click to switch between fit and actual size."},
           {0xE706, L"FITS, HDR and EXR", L"These hold more range than a screen can show. The button at the top left changes the stretch or the exposure, the plane (N) or the pass. "
                                         L"For FITS, HDR and PFM the number under the pointer is the one in the file. Only the view changes, never the file."},
+          {0xECC6, L"CAD drawings (DXF)", L"The button at the top left switches layers, opens the layouts (N), turns a drawing with height and gives a dark or light background. "
+                                          L"The place under the pointer is shown in the units of the drawing. Solids and linked files aren't drawn."},
           {0xE768, L"Animations and sprites", L"Press K to pause a GIF, APNG, WebP, cursor, Lottie animation or Aseprite sprite, then , and . to go one frame back or on. Right-click a sprite to play one of its tags. "
                                                    L"A .json file that holds a Lottie animation plays too; right-click it for its text."},
           {0xE946, L"HEIC, AVIF, JPEG XL and RAW", L"Windows codecs can add support for these formats. Some files need a matching codec. "

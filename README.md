@@ -115,6 +115,7 @@ Other: `mp2`, `mpa`, `amr`, `mpc`, `spx`, `au`, `snd`, `ra`
 Everyday: `jpg`, `jpeg`, `jpe`, `jfif`, `jfi`, `jif`, `pjp`, `pjpeg`, `insp`, `png`, `apng`, `gif`, `bmp`, `dib`, `webp`, `tif`, `tiff`, `ico`, `cur`, `ani`, `icns`<br>
 Modern: `heic`, `heif`, `hif`, `avif`, `jxl`, `jxr`, `wdp`, `hdp`, `qoi`<br>
 Vector: `svg`, `svgz`, `emf`, `wmf`<br>
+CAD drawings: `dxf`<br>
 Pro / VFX: `exr`, `dpx`, `cin`, `hdr`, `pic`, `tga`, `icb`, `vda`, `vst`, `psd`, `psb`, `dds`, `sgi`, `rgb`, `rgba`, `bw`, `pfm`, `phm`<br>
 Camera RAW: `cr2`, `cr3`, `crw`, `nef`, `nrw`, `arw`, `srf`, `sr2`, `dng`, `orf`, `rw2`, `raf`, `pef`, `srw`, `x3f`, `3fr`, `erf`, `kdc`, `mos`, `mrw`, `raw`, `rwl`, `iiq`, `ori`, `dcr`<br>
 Pixel art: `aseprite`, `ase`<br>

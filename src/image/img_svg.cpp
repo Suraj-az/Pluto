@@ -4,6 +4,7 @@
 // Registered as "image.svg".
 #include "image/img_common.h"
 #include "image/img_meta.h"
+#include "image/img_pieces.h"
 #include "image/img_svg_full.h"
 #include "core/thumbs.h"
 #include <shlwapi.h>
@@ -151,9 +152,9 @@ struct Drawing {
     }
 };
 
-class SvgPreviewer final : public ZoomView {
+class SvgPreviewer final : public PieceView {
 public:
-    using ZoomView::ZoomView;
+    using PieceView::PieceView;
 
     void Open(const FileInfo& f) override {
         file_ = f;
@@ -163,9 +164,8 @@ public:
     }
 
     void Close() override {
-        ZoomView::Close();
+        PieceView::Close();
         doc_.Reset();
-        pic_.Reset();
         d_ = {};
     }
 
@@ -206,11 +206,11 @@ protected:
         bool ok = PutClipText(host.Window(), SvgText(*d_.bytes));
         Note(ok ? L"SVG source copied" : L"Copy failed");
     }
-    void DropDeviceResources() override { doc_.Reset(); pic_.Reset(); }
+    void DropDeviceResources() override { doc_.Reset(); PieceView::DropDeviceResources(); }
 
     void DrawContent(ID2D1DeviceContext* dc, const D2D1_MATRIX_3X2_F& m) override {
         if (failed_ || !d_.bytes) return;
-        if (d_.Pieces()) { DrawFull(dc, m); return; }
+        if (d_.Pieces()) { DrawPieces(dc, m); return; }
         ComPtr<ID2D1DeviceContext5> dc5;
         if (!doc_) {
             HRESULT hr = dc->QueryInterface(IID_PPV_ARGS(&dc5));
@@ -231,13 +231,6 @@ protected:
     }
 
 private:
-    // A piece of the drawing at one zoom, in device pixels of the whole picture (the view isn't turned yet).
-    struct Piece {
-        double zoom = 0;           // device pixels per natural pixel
-        int x = 0, y = 0, w = 0, h = 0;
-        std::vector<uint32_t> px;
-        bool ok = false;
-    };
     struct Loading {
         std::wstring err;
         Drawing d;
@@ -245,7 +238,7 @@ private:
         bool clear = false;
     };
 
-    static bool Paint(const Drawing& d, double natural, Piece& p) {   // natural: natural pixels per CSS pixel
+    static bool DrawPiece(const Drawing& d, double natural, Piece& p) {   // natural: natural pixels per CSS pixel
         const float k = float(p.zoom * natural);
         return p.ok = d.Draw(k, k, float(-p.x), float(-p.y), UINT(p.w), UINT(p.h), p.px);
     }
@@ -266,59 +259,13 @@ private:
         r.first.w = std::max(1, int(std::ceil(nw * r.first.zoom)));
         r.first.h = std::max(1, int(std::ceil(nh * r.first.zoom)));
         const double t0 = NowMs();
-        if (!Paint(r.d, s, r.first)) { r.err = L"the drawing is too complex"; r.d.bytes.reset(); return; }
+        if (!DrawPiece(r.d, s, r.first)) { r.err = L"the drawing is too complex"; r.d.bytes.reset(); return; }
         r.clear = Clear(r.first.px, UINT(r.first.w), UINT(r.first.h));
         Log(L"%s: %d x %d in %.1f ms", r.d.meta ? L"image.metafile" : L"image.svg: full renderer", r.first.w, r.first.h, NowMs() - t0);
     }
 
-    void DrawFull(ID2D1DeviceContext* dc, const D2D1_MATRIX_3X2_F& m) {
-        const double z = DisplayZoom();
-        const int all[2] = {std::max(1, int(std::ceil(NaturalW() * z))), std::max(1, int(std::ceil(NaturalH() * z)))};
-        // What is visible, in device pixels of the picture.
-        D2D1::Matrix3x2F back = *D2D1::Matrix3x2F::ReinterpretBaseType(&m);
-        const D2D1_SIZE_F size = dc->GetSize();
-        int v[4] = {0, 0, all[0], all[1]};
-        if (back.Invert()) {
-            float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
-            for (auto c : {D2D1::Point2F(0, 0), D2D1::Point2F(size.width, 0), D2D1::Point2F(0, size.height), D2D1::Point2F(size.width, size.height)}) {
-                const auto p = back.TransformPoint(c);
-                lo[0] = std::min(lo[0], p.x); lo[1] = std::min(lo[1], p.y);
-                hi[0] = std::max(hi[0], p.x); hi[1] = std::max(hi[1], p.y);
-            }
-            for (int i = 0; i < 2; ++i) {
-                v[i] = std::clamp(int(std::floor(lo[i] * z)), 0, all[i] - 1);
-                v[i + 2] = std::clamp(int(std::ceil(hi[i] * z)), v[i] + 1, all[i]);
-            }
-        }
-        const bool fits = have_.zoom == z && have_.x <= v[0] && have_.y <= v[1] && have_.x + have_.w >= v[2] && have_.y + have_.h >= v[3];
-        if (!fits && !painting_) {
-            auto p = std::make_shared<Piece>();
-            p->zoom = z;
-            const bool whole = uint64_t(all[0]) * all[1] <= 6'000'000 && std::max(all[0], all[1]) <= 8192;
-            constexpr int edge = 200;   // for the next bit of a drag
-            const int x0 = whole ? 0 : std::max(0, v[0] - edge), y0 = whole ? 0 : std::max(0, v[1] - edge);
-            const int x1 = whole ? all[0] : std::min(all[0], v[2] + edge), y1 = whole ? all[1] : std::min(all[1], v[3] + edge);
-            p->x = x0; p->y = y0; p->w = std::min(x1 - x0, 8192); p->h = std::min(y1 - y0, 8192);
-            painting_ = true;
-            auto self = std::static_pointer_cast<SvgPreviewer>(shared_from_this());
-            Async([p, d = d_, s = host.Scale()] { Paint(d, s, *p); },
-                  [self, p] {
-                      self->painting_ = false;
-                      if (p->ok) { self->have_ = std::move(*p); self->pic_.Reset(); }
-                      else self->have_.zoom = p->zoom;   // keeps the old picture instead of trying for ever
-                      self->host.Invalidate();
-                  });
-        }
-        if (!pic_ && have_.ok) {
-            const float dpi = 96;
-            dc->CreateBitmap(D2D1::SizeU(UINT(have_.w), UINT(have_.h)), have_.px.data(), UINT(have_.w) * 4,
-                             D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi), &pic_);
-            picZoom_ = have_.zoom;
-        }
-        if (!pic_) return;
-        const float k = float(1 / picZoom_);
-        dc->DrawBitmap(pic_.Get(), D2D1::RectF(have_.x * k, have_.y * k, (have_.x + have_.w) * k, (have_.y + have_.h) * k), 1.f,
-                       picZoom_ == z ? D2D1_INTERPOLATION_MODE_LINEAR : PickInterpolation(std::min(z / picZoom_, 3.0)));
+    Paint Painter() override {
+        return [d = d_, s = double(host.Scale())](Piece& p, const std::function<bool()>&) { return DrawPiece(d, s, p); };
     }
 
     // Worker: the document as a w x h bitmap.
@@ -332,7 +279,7 @@ private:
     void Loaded(Loading& r) {
         if (!r.d.bytes) { host.Fail(r.err); return; }
         d_ = std::move(r.d);
-        have_ = std::move(r.first);
+        SetPiece(std::move(r.first));
         seeThrough_ = r.clear;
         // 100% = CSS pixels at the window's DPI, like a browser.
         float s = host.Scale();
@@ -361,10 +308,7 @@ private:
     FileInfo file_;
     Drawing d_;
     ComPtr<ID2D1SvgDocument> doc_;
-    Piece have_;                       // full renderer: the last picture
-    ComPtr<ID2D1Bitmap1> pic_;         // ... on the GPU
-    double picZoom_ = 1;
-    bool painting_ = false, failed_ = false, copyPending_ = false, seeThrough_ = false;
+    bool failed_ = false, copyPending_ = false, seeThrough_ = false;
 };
 
 } // namespace

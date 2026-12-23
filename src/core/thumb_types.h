@@ -11,7 +11,7 @@
 
 namespace glimpse::thumbs {
 
-enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Range, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages, Lottie };
+enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Range, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages, Lottie, Cad };
 
 struct Group {
     const wchar_t* key;      // pluto.ini
@@ -74,6 +74,7 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_docs", Draw::Mogrt, L"mogrt"},
         {L"thumbs_docs", Draw::Pur, L"pur"},
         {L"thumbs_docs", Draw::Hip, L"hip hiplc hipnc"},
+        {L"thumbs_design", Draw::Cad, L"dxf"},
         {L"thumbs_design", Draw::Saved, L"kra ora xcf sketch xd fig xmind procreate pages numbers cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn"},
         {nullptr, Draw::Saved, L"key doc xls ppt pps vsd"},   // .key is also a key file; Windows looks into old Office files itself
         {L"thumbs_unreal", Draw::Unreal, L"uasset umap"},
@@ -122,6 +123,7 @@ inline const wchar_t* DrawLabel(Draw d) {
     case Draw::Range: return L"the first picture, stretched to be visible";
     case Draw::Svg: return L"the drawing";
     case Draw::Lottie: return L"a frame of the animation";
+    case Draw::Cad: return L"the drawing";
     case Draw::Video: return L"a frame";
     case Draw::Cover: return L"the stored cover, else the shape of the sound";
     case Draw::Pages: return L"the first page, or four pictures";

@@ -1436,5 +1436,9 @@ void RegisterImagePreviewers() {
                   L"Nothing outside the file is loaded and no script runs."});
     AddPreviewer({L"image.metafile", kPrioSpecific, &img::MatchMetafile, &img::CreateSvgPreviewer, L"Images", L"emf wmf",
                   L"Windows metafiles (EMF, EMF+ and WMF), the drawings Office, Visio and old clip art use. Windows plays them back, on white paper and sharp at every zoom level, with this PC's fonts."});
+    AddPreviewer({L"image.cad", kPrioSpecific, &img::MatchCad, &img::CreateCadPreviewer, L"Images", L"dxf",
+                  L"CAD drawings saved as DXF, text or binary, from AutoCAD and most other programs: lines, curves, hatches, dimensions, texts, blocks, line types and colours, sharp at every zoom level. "
+                  L"The button at the top left switches layers on and off, opens the layouts and turns a drawing with height. The numbers beside it are the place under the pointer. "
+                  L"Solids and surfaces aren't drawn and the info panel counts them. Letters in AutoCAD's own fonts are shown in Arial. Linked pictures and drawings are never opened."});
 }
 } // namespace glimpse

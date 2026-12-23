@@ -275,5 +275,7 @@ std::shared_ptr<Previewer> CreateSvgPreviewer(IHost& h);
 bool MatchStill(const FileInfo& f);
 bool MatchSvg(const FileInfo& f);
 bool MatchMetafile(const FileInfo& f);
+bool MatchCad(const FileInfo& f);
+std::shared_ptr<Previewer> CreateCadPreviewer(IHost& h);
 
 } // namespace glimpse::img

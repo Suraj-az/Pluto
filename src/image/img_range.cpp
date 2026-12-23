@@ -258,6 +258,7 @@ public:
         ui::Painter p(dc, host.GetTheme(), host.DWrite());
         const std::wstring text = busy_ ? L"Reading\u2026" : Caption() + L"  \u25BE";
         choose_.rect = {12, 12, std::min(rc.right - 14, 12 + std::max(130.f, p.MeasureText(text, ui::Tok::Text) + 32)), 44};
+        p.Panel(choose_.rect);
         p.TextButton(choose_, text);
         if (const std::wstring s = Reading(); !s.empty()) {
             const float w = p.MeasureText(s, ui::Tok::TextSm) + 24;
