@@ -43,4 +43,24 @@ rows = [f"{i % 10000:05},{i}" for i in range(100000)]
 log = check("large", table(rows), table(rows[:10000]), dupes, 90000)
 assert "groups=10000 skipped=0" in log
 print(next(line for line in log.splitlines() if "cleanup changes=" in line))
+# With a filter on, only the rows it shows change unless all rows are chosen
+data = ("id,team,note\n" + "".join(f"{i:03}, {'Gold' if i % 3 else 'Blue'} ,{i % 2}\n" for i in range(30))).encode()
+lines = data.splitlines(True)
+gold = b"".join(l.replace(b" Gold ", b"Gold") for l in lines)
+narrow = ["x:cell:1,1", "press:Find and filter", "set:Column contains=gold", "press:Apply filters", "waitjob", "x:cell:1,1", "press:Clean rows"]
+log = session("shown", data, [*narrow, *review, "snap:shown.png", *apply, "x:filter_state", *save("shown", "some.csv"), "undo", *save("shown", "same.csv"),
+    "redo", *save("shown", "again.csv")], "csv")
+assert "cleanup changes=20" in log and "visible 20/30" in log, log
+assert [(root/"shown"/f).read_bytes() for f in ("some.csv", "same.csv", "again.csv")] == [gold, data, gold]
+log = session("hidden", data, [*narrow, "set:Rows to clean=All rows (30)", *review, *apply, *save("hidden", "all.csv")], "csv")
+assert "cleanup changes=30" in log and (root/"hidden/all.csv").read_bytes() == gold.replace(b" Blue ", b"Blue")
+# Repeated notes among the shown rows go; the same note on a hidden row stays
+log = session("shown-dupes", data, ["x:cell:1,2", "press:Find and filter", "set:Filter column=B · team", "set:Column contains=gold", "press:Apply filters", "waitjob",
+    "x:cell:1,2", "press:Clean rows", "set:Cleanup=Remove duplicates", *review, *apply, "x:filter_state", *save("shown-dupes", "some.csv"), "undo", *save("shown-dupes", "same.csv")], "csv")
+kept, seen = [lines[0]], set()
+for l in lines[1:]:
+    if b"Gold" in l and l[-2:] in seen: continue
+    if b"Gold" in l: seen.add(l[-2:])
+    kept.append(l)
+assert (root/"shown-dupes/some.csv").read_bytes() == b"".join(kept) and (root/"shown-dupes/same.csv").read_bytes() == data, log
 print("PASS cleanup, preview, undo/redo, stable survivors, case, blanks, repeated headers and stale proposals")

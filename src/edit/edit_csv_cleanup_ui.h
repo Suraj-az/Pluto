@@ -2,7 +2,7 @@
 // field, or slots for rows to move out. Undo swaps these values back in place.
     struct CleanOptions {
         int mode = 0, first = 0, last = 0;
-        bool all = false, exact = true, keepBlank = true;
+        bool all = false, exact = true, keepBlank = true, visible = false;   // visible: only the rows a filter shows
         std::wstring find, replace;
     };
     struct CleanPlan {
@@ -27,7 +27,7 @@
         return bytes;
     }
     static bool PlanCleanup(const std::vector<Row>& rows, int from, const CleanOptions& o,
-                            CleanPlan& plan, Job& job, std::wstring& err) {
+                            CleanPlan& plan, Job& job, std::wstring& err, const Hits* view = nullptr) {
         constexpr size_t budget = 16u << 20;
         size_t payload = 0;
         int a = o.all ? 0 : o.first, b = o.all ? int(rows.front().cells.size()) - 1 : o.last;
@@ -54,8 +54,11 @@
         // and no number parsing, so "01" stays distinct from "1".
         std::unordered_map<uint32_t, bool, decltype(hash), decltype(same)> seen(0, hash, same);
         auto tooMuch = [&] { err = L"This cleanup exceeds the review limit. Try fewer columns or a smaller table."; return false; };
-        for (uint32_t r = from; r < rows.size(); ++r) {
-            if (!(r % 128) && job.Cancelled()) return false;
+        const size_t count = view ? view->size() : rows.size();
+        for (size_t at = from; at < count; ++at) {
+            if (!(at % 128) && job.Cancelled()) return false;
+            const uint32_t r = view ? (*view)[at].slot : uint32_t(at);
+            if (r >= rows.size() || (view && rows[r].id != (*view)[at].id)) { err = L"The table changed. Apply the filter again."; return false; }
             auto& fields = rows[r].cells;
             if (o.mode == 2) {
                 if (o.keepBlank && std::any_of(fields.begin()+a, fields.begin()+b+1, [](const auto& s) { return s.empty(); })) {
@@ -109,8 +112,8 @@
     void PreviewCleanup() {
         if (!clean_ || JobRunning()) return;
         auto plan = std::make_shared<CleanPlan>();
-        RunJob(L"Checking changes", [plan, options = *clean_, table = table_, from = FirstData()](Job& job, std::wstring& err) {
-            return PlanCleanup(*table, from, options, *plan, job, err);
+        RunJob(L"Checking changes", [plan, options = *clean_, table = table_, view = clean_->visible ? view_ : nullptr, from = FirstData()](Job& job, std::wstring& err) {
+            return PlanCleanup(*table, from, options, *plan, job, err, view.get());
         }, [this, plan](bool ok, bool cancelled, const std::wstring& err) {
             if (!ok) { if (!cancelled) Note(err, true); return; }
             proposal_ = plan;
@@ -138,7 +141,7 @@
             }
         }
         plan.applied = !plan.applied;
-        active_.row = std::min(active_.row, int(rows_.size()) - 1);
+        active_.row = std::min(active_.row, std::max(0, ViewCount() - 1));
         anchor_ = active_;
         MeasureColumns(); Reveal();
     }
@@ -146,6 +149,7 @@
         if (!clean_ || !proposal_ || !proposal_->Count()) return;
         auto plan = std::move(proposal_);
         clean_.reset();
+        if (!plan->removed.empty() && view_) { ResetView(); filterPanel_ = false; }   // the rows move: the filter's places are gone
         auto swap = [this, plan] { SwapCleanup(*plan); };
         swap();
         RecordStructure(plan->removed.empty() ? L"Clean cells" : L"Remove duplicates", swap, swap, {}, plan->bytes);
@@ -156,7 +160,18 @@
         clean_ = std::make_shared<CleanOptions>();
         clean_->first = Sel0().col;
         clean_->last = Sel1().col;
+        clean_->visible = view_ != nullptr;
         RebuildPanel();
+    }
+    void ShowSlot(uint32_t slot) {
+        int row = int(slot);
+        if (view_) {
+            auto it = std::lower_bound(view_->begin(), view_->end(), slot, [](const Hit& h, uint32_t s) { return h.slot < s; });
+            if (it == view_->end() || it->slot != slot) { Note(L"The filter hides this row."); return; }
+            row = int(it - view_->begin());
+        }
+        active_ = anchor_ = {row, active_.col};
+        Reveal();
     }
     static std::wstring PreviewValue(const std::wstring& s) {
         if (s.empty()) return L"(empty)";
@@ -168,7 +183,10 @@
     void CleanupPanel(Panel& p) {
         auto o = clean_;
         auto back = [this] { proposal_.reset(); clean_.reset(); RebuildPanel(); Invalidate(); };
-        p.Label(header_ ? L"All data rows · first row stays pinned" : L"All rows, including the first");
+        const size_t rowCount = rows_.size() - FirstData(), shown = view_ ? ViewCount() - FirstData() : rowCount;
+        if (o->visible) p.Label(Format(L"Only the %zu rows the filter shows. The other %zu stay as they are.", shown, rowCount - shown), false);
+        else if (view_) p.Label(Format(L"All %zu rows, also the %zu the filter hides.", rowCount, rowCount - shown), false);
+        else p.Label(header_ ? L"All data rows · first row stays pinned" : L"All rows, including the first");
         auto selected = o->first == o->last ? ColName(o->first) : ColLetter(o->first) + L" – " + ColLetter(o->last);
         if (auto plan = proposal_) {
             p.Section(o->mode == 2 ? L"Remove duplicates" : o->mode == 1 ? L"Replace text" : L"Trim spaces");
@@ -192,8 +210,8 @@
                 for (int c = start; c <= std::min(end, start+3); ++c)
                     p.Label(ColLetter(c) + L" · " + PreviewValue(rows_[item.row].cells[c]));
                 if (end > start+3) p.Label(Format(L"Plus %d other key columns", end - start - 3));
-                p.Buttons({{0, L"Show kept", [this, r = item.keep] { active_ = anchor_ = {int(r), active_.col}; Reveal(); }},
-                           {0, L"Show removed", [this, r = item.row] { active_ = anchor_ = {int(r), active_.col}; Reveal(); }}});
+                p.Buttons({{0, L"Show kept", [this, r = item.keep] { ShowSlot(r); }},
+                           {0, L"Show removed", [this, r = item.row] { ShowSlot(r); }}});
             } else {
                 auto& patch = plan->patches[example_];
                 p.Label(ColLetter(patch.col) + std::to_wstring(patch.row + 1 - FirstData()), false);
@@ -202,6 +220,8 @@
             }
             return;
         }
+        if (view_) p.Dropdown(L"Rows to clean", {Format(L"Rows shown (%zu)", shown), Format(L"All rows (%zu)", rowCount)}, o->visible ? 0 : 1,
+            [this, o](int v) { o->visible = v == 0; RebuildPanel(); });
         p.Dropdown(L"Cleanup", {L"Trim spaces", L"Replace text", L"Remove duplicates"}, o->mode,
             [this, o](int v) { o->mode = v; RebuildPanel(); });
         p.Label(L"Selected columns · " + selected);

@@ -481,7 +481,7 @@ private:
                    L"Keep identifiers as text to preserve leading zeros.");
             b.Step(2, L"Find rows", L"Use Find and filter to narrow the table. Keep the first row as a header when appropriate. "
                    L"Check the filter before pasting a block. Review overwritten cells, blanks and expansion.");
-            b.Step(3, L"Check changes", L"Select columns and choose Clean rows. Inspect the examples before trimming values or removing duplicates. "
+            b.Step(3, L"Check changes", L"Select columns and choose Clean rows. With a filter on, choose the rows shown or all rows. Inspect the examples before trimming values or removing duplicates. "
                    L"Clear the filter and check the whole table before saving a copy.");
         } else if (cat == L"Office") {
             if (!CategoryOn(L"Office")) Setting(b, detail::kSetTypes, L"Office previews are off", L"Turn on Office in File types to preview these documents.");

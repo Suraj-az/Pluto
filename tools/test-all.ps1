@@ -107,8 +107,11 @@ $suites += ,@('deps', 'ps', @('src\tray\tools\test-deps.ps1', '-Build', $binRel,
 $harness = Join-Path $root 'build\appwin-harness\appwin_harness.exe'
 $suites += ,@('harness-build',       'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel))
 # The other editors: each script takes the app and a new folder.
-foreach ($kind in 'pdf') {
-    foreach ($t in Get-ChildItem (Join-Path $root "src\edit\tools\test-$kind-*.py")) { $suites += ,@($t.BaseName.Substring(5), 'py', @("src\edit\tools\$($t.Name)", $exe, "$out\$($t.BaseName)")) }
+foreach ($kind in 'pdf', 'csv', 'text', 'office', 'large') {
+    foreach ($t in Get-ChildItem (Join-Path $root "src\edit\tools\test-$kind-*.py")) {
+        if ($t.BaseName -in 'test-office-preservation', 'test-office-reference') { continue }   # listed above; needs another program
+        $suites += ,@($t.BaseName.Substring(5), 'py', @("src\edit\tools\$($t.Name)", $exe, "$out\$($t.BaseName)"))
+    }
 }
 # The workbook editor, with two console checks of its model and of the formulas.
 foreach ($check in 'sheet_check', 'calc_check') { $suites += ,@("build-$($check.Replace('_', '-'))", 'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel, '-Source', "src\edit\tools\$check.cpp")) }

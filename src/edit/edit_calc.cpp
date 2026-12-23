@@ -242,7 +242,8 @@ struct Parser {
         if (p < f.size() && f[p] == L'(') {
             ++p;
             for (auto& ch : w) ch = wchar_t(towupper(ch));
-            for (auto pre : {L"_XLFN.", L"_XLWS.", L"_XLUDF."}) if (w.starts_with(pre)) w.erase(0, wcslen(pre));
+            for (auto pre : {L"_XLFN.", L"_XLWS."})   // _xludf. marks a function of the workbook's own: never one of ours
+                if (w.starts_with(pre)) w.erase(0, wcslen(pre));
             Ast x; x.op = Ast::Call; x.name = std::move(w);
             if (Peek() == L')') { ++p; return Add(std::move(x)); }
             for (;;) {

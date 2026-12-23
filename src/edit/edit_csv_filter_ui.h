@@ -158,7 +158,8 @@
             if (NoMatches()) p.Label(L"No matching rows. Change the filters or clear them.", false);
             if (refreshNeeded_) p.Label(L"Rows stay visible as you edit. Apply filters to refresh.", false);
             p.Label(L"Save keeps all rows. Export creates a separate file beside the original with uniform line endings.");
-            p.Buttons({{0, L"Export visible rows", [this] { ExportRows(); }, false, !NoMatches()}});
+            p.Buttons({{0, L"Export visible rows", [this] { ExportRows(); }, false, !NoMatches()},
+                       {0, L"Clean rows", [this] { OpenCleanup(); }, false, !NoMatches()}});
             p.Section(L"Sort visible rows");
             p.Dropdown(L"Sort column", names, active_.col, [this](int c) { active_.col = anchor_.col = c; Reveal(); });
             p.Buttons({{0, L"Sort A→Z", [this] { SortBy(active_.col, true); }, false, !NoMatches(), L"Sort ascending"},

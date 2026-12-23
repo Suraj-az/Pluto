@@ -240,8 +240,8 @@ protected:
         if (!loaded_) return;
         if (paste_) { PastePanel(p); return; }
         if (import_) { ImportPanel(p); return; }
-        if (filterPanel_) { FilterPanel(p); return; }
         if (clean_) { CleanupPanel(p); return; }
+        if (filterPanel_) { FilterPanel(p); return; }
         if (!textMode_) p.Buttons({{ui::Icon::Search, L"Find and filter", [this] { ShowFilter(); }},
                                    {0, L"Clean rows", [this] { OpenCleanup(); }}});
         if (CanReviewImport()) p.Buttons({{ui::Icon::Grid, L"Review import", [this] { InspectImport(); }}});
