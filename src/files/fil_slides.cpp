@@ -30,8 +30,9 @@ public:
                 const double t0 = NowMs();
                 try {
                     // by what is inside: either is sometimes saved with the other's name
-                    for (int turn = 0; turn < 2 && !*ok; ++turn) { *d = {}; reader_ = (turn == 0) == odf ? ReadOdp(stop) : ReadPptx(stop); *ok = reader_->Open(f.path, *d, *err); }
-                    if (*ok) { d->info = ReadOfficeInfo(f.path); Fetch(*got, d->count, 45); }
+                    if (std::string head; doc::ReadAll(f.path, 4, head) && head == "\xD0\xCF\x11\xE0") { reader_ = ReadPpt97(stop); *ok = reader_->Open(f.path, *d, *err); }
+                    else for (int turn = 0; turn < 2 && !*ok; ++turn) { *d = {}; reader_ = (turn == 0) == odf ? ReadOdp(stop) : ReadPptx(stop); *ok = reader_->Open(f.path, *d, *err); }
+                    if (*ok) { if (d->info.empty()) d->info = ReadOfficeInfo(f.path); Fetch(*got, d->count, 45); }
                 } catch (const std::exception&) { *ok = false; }
                 if (*ok) Log(L"slides: %zu of %zu in %.0f ms", got->slides.size(), d->count, NowMs() - t0);
                 else if (*err != doc::kLocked && !self->Cancelled() && doc::Locked(f.path)) *err = doc::kLocked;

@@ -81,6 +81,10 @@ struct Page {
 using Stop = std::function<bool()>;
 bool ReadDocx(const std::wstring& path, Page& p, std::wstring& err, const Stop& stop);
 bool ReadOdt(const std::wstring& path, Page& p, std::wstring& err, const Stop& stop);
+bool ReadDoc97(const std::wstring& path, Page& p, std::wstring& err, const Stop& stop);   // Word 6 to 2003
+std::wstring CountAs(int n, const std::string& kind);            // a number as a list writes it: "upperRoman"
+wchar_t SymbolChar(wchar_t c, const std::wstring& font);         // what symbol fonts keep in their private places, as characters every font has
+inline wchar_t Upper(wchar_t c) { CharUpperBuffW(&c, 1); return c; }   // also of letters with accents, which towupper leaves alone
 Page FromPlain(doc::Doc&& d);
 
 using Reader = bool (*)(const std::wstring& path, const std::wstring& ext, Page& p, std::wstring& err, const Stop& stop);

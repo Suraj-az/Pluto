@@ -1036,8 +1036,8 @@ static void OfficeDefaultTests(AppWindow* s) {
     s->Select(detail::kSetTypes); Pump(60);
     s->TestClick(L"Office"); Pump(60);
     Check(CategoryOn(L"Office") && names(file(L"docx")).find(L"files.word") != std::wstring::npos, "Office on: documents are previewed");
-    Check(names(file(L"rtf")).find(L"files.message") == 0 && names(file(L"doc")).find(L"image.saved_office") == 0 && names(file(L"eml")).find(L"files.handler") == std::wstring::npos,
-          "Office on: rich text is read, an old document shows its saved picture, no handler runs");
+    Check(names(file(L"rtf")).find(L"files.message") == 0 && names(file(L"doc")).find(L"files.word97") == 0 && names(file(L"doc")).find(L"image.saved_office") != std::wstring::npos && names(file(L"ppt")).find(L"files.slides") == 0 && names(file(L"eml")).find(L"files.handler") == std::wstring::npos,
+          "Office on: rich text and old documents are read, their saved picture stays the way out, no handler runs");
     Check(!CfgBool(L"office.handlers", false), "Toggling Office does not enable external handlers");
 }
 

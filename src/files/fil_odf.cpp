@@ -32,7 +32,7 @@ std::wstring Count(int n, const std::string& f) {
         static const std::pair<int, const wchar_t*> r[] = {{1000, L"m"}, {900, L"cm"}, {500, L"d"}, {400, L"cd"}, {100, L"c"}, {90, L"xc"}, {50, L"l"}, {40, L"xl"}, {10, L"x"}, {9, L"ix"}, {5, L"v"}, {4, L"iv"}, {1, L"i"}};
         std::wstring s;
         for (int left = std::clamp(n, 0, 9999); auto& x : r) while (left >= x.first) { s += x.second; left -= x.first; }
-        if (f[0] == 'I') for (auto& c : s) c = towupper(c);
+        if (f[0] == 'I') for (auto& c : s) c = page::Upper(c);
         return s;
     }
     return f.empty() ? std::wstring() : std::to_wstring(n);
@@ -133,7 +133,7 @@ void Writer::Put(Text& x, const Look& l, std::wstring s) {
     if (s.empty() || l.hidden) return;
     Block& b = *x.b;
     const uint32_t at = uint32_t(b.text.size());
-    if (l.caps) for (auto& c : s) c = towupper(c);
+    if (l.caps) for (auto& c : s) c = page::Upper(c);
     b.text += s;
     if (!b.runs.empty() && b.runs.back().look == l && b.runs.back().start + b.runs.back().len == at) b.runs.back().len += uint32_t(s.size());
     else b.runs.push_back({at, uint32_t(s.size()), l});

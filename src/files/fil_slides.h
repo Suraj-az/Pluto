@@ -78,6 +78,7 @@ bool DrawChart(const opc::Tree& t, const D2D1_RECT_F& r, const ChartStyle& st, s
 
 std::unique_ptr<Reader> ReadPptx(const page::Stop& stop);
 std::unique_ptr<Reader> ReadOdp(const page::Stop& stop);
+std::unique_ptr<Reader> ReadPpt97(const page::Stop& stop);
 std::shared_ptr<Previewer> CreateView(IHost& h);
 
 } // namespace glimpse::fil::slides

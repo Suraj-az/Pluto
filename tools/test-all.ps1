@@ -75,6 +75,7 @@ $suites = @(
     @('range',               'py', @('tools\test-range.py', $exe, "$out\range")),
     @('sprites',             'py', @('tools\test-sprites.py', $exe, "$out\sprites")),
     @('gcode',               'py', @('tools\test-gcode.py', $exe, "$out\gcode")),
+    @('old-office',          'py', @('tools\test-old-office.py', $exe, "$out\old-office")),
     @('lottie',              'py', @('tools\test-lottie.py', $exe, "$out\lottie")),
     @('palettes',            'py', @('tools\test-palettes.py', $exe, "$out\palettes")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),

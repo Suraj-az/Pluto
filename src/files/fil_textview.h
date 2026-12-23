@@ -135,7 +135,7 @@ protected:
         for (size_t p = 0; (p = s.find(L'\xFFFC', p)) != std::wstring::npos;) s.replace(p, 1, L"[picture]");
         std::erase(s, L'\r');
         for (auto& c : s) if (c < L' ') c = c == L'\n' ? L'\x21B5' : L' ';
-        return s.substr(0, 700);
+        return s.substr(0, 20000);
     }
 
     std::vector<Leaf> leaves_;

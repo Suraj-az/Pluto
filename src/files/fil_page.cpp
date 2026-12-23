@@ -538,18 +538,21 @@ private:
         for (size_t i = 0; i < page_->chapters.size() && i < 60; ++i) Out(L"doc chapter = %zu %d %s", page_->chapters[i].leaf, page_->chapters[i].depth, Flat(page_->chapters[i].title).c_str());
         Out(L"doc size = %zu paragraphs, %zu tables, %zu pictures, width %.0f", leaves_.size(), page_->tables.size(), page_->pictures.size(), page_->width);
         size_t looks = 0;
-        for (size_t i = 0; i < page_->blocks.size() && i < 1500; ++i) {
+        const auto say = [](const wchar_t* what, const std::wstring& s) { for (size_t at = 0; at == 0 || at < s.size(); at += 1000) Out(L"doc %s = %s", at ? L"more" : what, s.substr(at, 1000).c_str()); };   // a line of the log has an end
+        wchar_t most[8] = L"";
+        GetEnvironmentVariableW(L"PLUTO_TEST_DUMP_BLOCKS", most, 8);
+        for (size_t i = 0; i < page_->blocks.size() && i < (most[0] ? size_t(_wtoi(most)) : 1500); ++i) {
             const Block& b = page_->blocks[i];
             if (b.kind == Block::Grid) {
                 const Table& t = page_->tables[size_t(b.table)];
                 for (size_t r = 0; r < t.rows.size() && r < 260; ++r) {
                     std::wstring l;
                     for (auto& c : t.rows[r].cells) l += CellText(c) + L" | ";
-                    Out(L"doc row = %s", Flat(l).c_str());
+                    say(L"row", Flat(l));
                 }
                 continue;
             }
-            Out(L"doc %s = %s%s", kinds[b.kind], b.label.empty() ? L"" : (b.label + L" > ").c_str(), Flat(b.text).c_str());
+            say(kinds[b.kind], (b.label.empty() ? L"" : b.label + L" > ") + Flat(b.text));
             if (page_->plain) continue;
             for (auto& r : b.runs) {
                 if (++looks > 400 || !r.len) break;

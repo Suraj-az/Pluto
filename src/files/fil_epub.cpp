@@ -600,7 +600,7 @@ private:
                 if (c == L' ' && (cur_.text.empty() || cur_.text.back() == L' ' || cur_.text.back() == L'\n')) continue;
             } else if (c == L'\r') continue;
             else if (c == L'\t') { for (int k = 0; k < 4; ++k) Letter(L' '); continue; }
-            Letter(now_.upper ? wchar_t(towupper(c)) : c);
+            Letter(now_.upper ? Upper(c) : c);
         }
     }
     void Letter(wchar_t c) {
@@ -608,7 +608,7 @@ private:
         if (cur_.text.empty()) Begin();
         Look l = now_.look;
         l.size = std::min(l.size, lead_ * 1.5f);   // drop caps
-        if (l.caps) { if (iswlower(c)) { c = wchar_t(towupper(c)); l.size *= 0.8f; } l.caps = false; }
+        if (l.caps) { if (const wchar_t u = Upper(c); u != c) { c = u; l.size *= 0.8f; } l.caps = false; }
         if (cur_.runs.empty() || !(cur_.runs.back().look == l)) cur_.runs.push_back({uint32_t(cur_.text.size()), 0, l});
         cur_.text += c;
         ++cur_.runs.back().len;

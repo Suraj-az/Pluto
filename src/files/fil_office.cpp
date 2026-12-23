@@ -160,11 +160,11 @@ std::vector<InfoSection> fil::ReadOfficeInfo(const std::wstring& path) {
 }
 
 void RegisterOfficePreviewer() {
-    PreviewerDesc d{L"files.slides", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"pptx", L"pptm", L"ppsx", L"ppsm", L"potx", L"potm", L"odp", L"otp", L"odg", L"otg"}); },
+    PreviewerDesc d{L"files.slides", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"pptx", L"pptm", L"ppsx", L"ppsm", L"potx", L"potm", L"ppt", L"pps", L"odp", L"otp", L"odg", L"otg"}); },
                     [](IHost& h) { return fil::slides::CreateView(h); }};
     d.category = L"Office";
-    d.exts = L"pptx pptm ppsx ppsm potx potm odp otp odg otg";
-    d.about = L"PowerPoint and OpenDocument presentations and drawings, slide below slide, as they were laid out: pictures, shapes, tables and "
+    d.exts = L"pptx pptm ppsx ppsm potx potm ppt pps odp otp odg otg";
+    d.about = L"PowerPoint presentations, also the old ones, and OpenDocument presentations and drawings, slide below slide, as they were laid out: pictures, shapes, tables and "
               L"text in their places and colours. PgUp / PgDn turn the slides; after a click the arrow keys do too, and Esc gives them back. "
               L"Drag over text to select it, Ctrl+F searches every slide, Ctrl+wheel zooms, and the menu lists the slides by title. Links "
               L"open on a click. Animations, sounds and macros are never run; charts are named but not drawn.";
@@ -180,6 +180,19 @@ void RegisterOfficePreviewer() {
               L"zooms, and the menu jumps to a heading. Links open on a click; pictures from the internet are never fetched and macros are "
               L"never run.";
     AddPreviewer(w);
+
+    PreviewerDesc o{L"files.word97", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"doc", L"dot"}); },
+                    [](IHost& h) { return fil::page::CreateView(h, [](const std::wstring& p, const std::wstring&, fil::page::Page& o, std::wstring& e, const Stop& s) {   // by what is inside: other texts are often saved as .doc
+                            std::string head;
+                            ReadAll(p, 8, head);
+                            if (head.starts_with("PK")) return fil::page::ReadDocx(p, o, e, s) || (o = {}, fil::page::ReadOdt(p, o, e, s));
+                            if (head.starts_with("{\\rtf")) { Doc d; if (!ReadRtf(p, d, e, s)) return false; o = fil::page::FromPlain(std::move(d)); return true; }
+                            return fil::page::ReadDoc97(p, o, e, s); }, 900, 1000); }};
+    o.category = L"Office";
+    o.exts = L"doc dot";
+    o.about = L"Documents of Word 97 to 2003 without Office, with their headings, lists, tables, pictures, links and notes; of Word 6 and 95 the text "
+              L"and tables. Drag to select, Ctrl+C copies, Ctrl+F finds, Ctrl+wheel zooms, and the menu jumps to a heading. Macros are never run.";
+    AddPreviewer(o);
 
     auto make = [](IHost& h) {
         return fil::page::CreateView(h, [](const std::wstring& path, const std::wstring& e, fil::page::Page& o, std::wstring& err, const Stop& stop) {

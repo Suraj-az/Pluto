@@ -623,7 +623,7 @@ private:
             auto put = [&](std::wstring s, const Look& look) {
                 if (s.empty()) return;
                 for (auto& c : s) if (c == 0xFFFC || (c < L' ' && c != L'\n' && c != L'\t')) c = c == 0x0B ? L'\n' : L' ';
-                if (look.caps) for (auto& c : s) c = towupper(c);
+                if (look.caps) for (auto& c : s) c = page::Upper(c);
                 const uint32_t at = uint32_t(b.text.size());
                 b.text += s;
                 b.runs.push_back({at, uint32_t(s.size()), look});

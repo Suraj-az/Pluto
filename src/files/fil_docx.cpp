@@ -237,33 +237,6 @@ private:
     }
     void Indent(const Format& of, Format& to) const { if (auto l = LevelOf(of.num, of.level); l && l->indent) { to.b.left = l->left; to.b.first = l->first; } }
 
-    static std::wstring Count(int n, const std::string& kind) {
-        if (kind == "lowerLetter" || kind == "upperLetter") { std::wstring s(size_t(std::max(0, (n - 1) / 26) % 20 + 1), wchar_t((kind[0] == 'l' ? L'a' : L'A') + std::max(0, n - 1) % 26)); return s; }
-        if (kind == "lowerRoman" || kind == "upperRoman") {
-            static const std::pair<int, const wchar_t*> r[] = {{1000, L"m"}, {900, L"cm"}, {500, L"d"}, {400, L"cd"}, {100, L"c"}, {90, L"xc"}, {50, L"l"}, {40, L"xl"}, {10, L"x"}, {9, L"ix"}, {5, L"v"}, {4, L"iv"}, {1, L"i"}};
-            std::wstring s;
-            for (int left = std::clamp(n, 0, 9999); auto& x : r) while (left >= x.first) { s += x.second; left -= x.first; }
-            if (kind[0] == 'u') for (auto& c : s) c = towupper(c);
-            return s;
-        }
-        if (kind == "decimalZero") return Format2(n);
-        if (kind == "none") return {};
-        return std::to_wstring(n);
-    }
-    static std::wstring Format2(int n) { return n < 10 ? L"0" + std::to_wstring(n) : std::to_wstring(n); }
-    // What symbol fonts keep in their private places, as characters every font has.
-    static wchar_t Symbol(wchar_t c, const std::wstring& font) {
-        const wchar_t k = c >= 0xF000 && c <= 0xF0FF ? wchar_t(c - 0xF000) : c;
-        if (_wcsicmp(font.c_str(), L"Symbol") == 0) return k == 0xB7 ? 0x2022 : k == 0xA8 ? 0x2666 : k == 0xAE ? 0x2192 : k == 0xD8 ? 0x00AC : k == 0xB0 ? 0x00B0 : k == 0xB1 ? 0x00B1 : k == 0xB3 ? 0x2265 : k == 0xA3 ? 0x2264 : k == 0x6D ? 0x03BC : k == 0x61 ? 0x03B1 : k == 0x62 ? 0x03B2 : k == 0x44 ? 0x0394 : k == 0x57 ? 0x03A9 : c >= 0xF000 && c <= 0xF0FF ? 0x2022 : c;
-        if (_wcsnicmp(font.c_str(), L"Wingdings", 9) == 0) {
-            switch (k) {
-            case 0xA7: return 0x25AA; case 0xD8: return 0x27A2; case 0xFC: return 0x2713; case 0xFB: return 0x2717; case 0x76: return 0x2756; case 0xE0: case 0xE8: return 0x2192; case 0xDF: return 0x2190;
-            case 0x71: return 0x2751; case 0x6E: return 0x25A0; case 0x6C: return 0x25CF; case 0xA8: case 0x6F: return 0x2610; case 0xFE: return 0x2611; case 0xFD: return 0x2612; case 0x4A: return 0x263A; case 0x9F: return 0x2022; case 0x75: return 0x25C6;
-            }
-            return 0x25AA;
-        }
-        return c >= 0xF000 && c <= 0xF0FF ? 0x2022 : c;
-    }
     void Bullet(const Format& f, Block& b, Look look) {
         const Level* l = LevelOf(f.num, f.level);
         if (!l) return;
@@ -276,13 +249,13 @@ private:
         if (num_) Chars(*num_, l->rpr, look);
         look.underline = false;
         std::wstring s;
-        if (l->kind == "bullet") { for (wchar_t ch : l->text) s += Symbol(ch, look.font); look.font.clear(); if (s.empty()) s = L"\x2022"; }
+        if (l->kind == "bullet") { for (wchar_t ch : l->text) s += SymbolChar(ch, look.font); look.font.clear(); if (s.empty()) s = L"\x2022"; }
         else for (size_t i = 0; i < l->text.size(); ++i) {
             if (l->text[i] != L'%' || i + 1 >= l->text.size() || !iswdigit(l->text[i + 1])) { s += l->text[i]; continue; }
             const int lv = l->text[++i] - L'1';
             const Level* o = LevelOf(f.num, lv);
             const auto v = c.find(lv);
-            s += Count(v != c.end() ? v->second : o ? o->start : 1, o ? o->kind : "decimal");
+            s += CountAs(v != c.end() ? v->second : o ? o->start : 1, o ? o->kind : "decimal");
         }
         b.label = s;
         b.labelLook = look;
@@ -389,7 +362,7 @@ private:
         Block& b = *x.b;
         const uint32_t at = uint32_t(b.text.size());
         b.text += s;
-        if (l.caps) for (size_t i = at; i < b.text.size(); ++i) b.text[i] = towupper(b.text[i]);
+        if (l.caps) CharUpperBuffW(b.text.data() + at, DWORD(b.text.size() - at));
         if (!b.runs.empty() && b.runs.back().look == l && b.runs.back().start + b.runs.back().len == at) b.runs.back().len += uint32_t(s.size());
         else b.runs.push_back({at, uint32_t(s.size()), l});
     }
@@ -441,7 +414,7 @@ private:
             else if (name == "noBreakHyphen") Put(x, l, L"\x2011");
             else if (name == "sym") {
                 const wchar_t c = wchar_t(strtoul(t.At(k, "w:char").c_str(), nullptr, 16));
-                if (c) Put(x, l, std::wstring(1, Symbol(c, Wide(t.At(k, "w:font")))));
+                if (c) Put(x, l, std::wstring(1, SymbolChar(c, Wide(t.At(k, "w:font")))));
             }
             else if (name == "fldChar") {
                 const auto type = t.At(k, "w:fldCharType");
@@ -455,7 +428,7 @@ private:
                 list.push_back(t.At(k, "w:id"));
                 Look s = l;
                 s.script = 1;
-                Put(x, s, name[0] == 'f' ? std::to_wstring(list.size()) : Count(int(list.size()), "lowerRoman"));
+                Put(x, s, name[0] == 'f' ? std::to_wstring(list.size()) : CountAs(int(list.size()), "lowerRoman"));
             }
             else if (name == "drawing" || name == "pict" || name == "object") Drawing(k, x, l);
             else if (name == "AlternateContent") { const uint32_t c = t.Kid(k, "Choice"); if (c) Pieces(c, x, l); }
@@ -674,7 +647,7 @@ private:
             Blocks(it->second, out_.blocks, nullptr, 0);
             if (at < out_.blocks.size() && out_.blocks[at].kind != Block::Grid) {
                 Block& b = out_.blocks[at];
-                b.label = name[0] == 'f' ? std::to_wstring(i + 1) : Count(int(i) + 1, "lowerRoman");
+                b.label = name[0] == 'f' ? std::to_wstring(i + 1) : CountAs(int(i) + 1, "lowerRoman");
                 b.labelLook = b.runs.empty() ? base_ : b.runs[0].look;
                 b.left = std::max(b.left, 24.f);
                 b.first = -24;
@@ -705,6 +678,33 @@ private:
 };
 
 } // namespace
+
+std::wstring CountAs(int n, const std::string& kind) {
+    if (kind == "lowerLetter" || kind == "upperLetter") { std::wstring s(size_t(std::max(0, (n - 1) / 26) % 20 + 1), wchar_t((kind[0] == 'l' ? L'a' : L'A') + std::max(0, n - 1) % 26)); return s; }
+    if (kind == "lowerRoman" || kind == "upperRoman") {
+        static const std::pair<int, const wchar_t*> r[] = {{1000, L"m"}, {900, L"cm"}, {500, L"d"}, {400, L"cd"}, {100, L"c"}, {90, L"xc"}, {50, L"l"}, {40, L"xl"}, {10, L"x"}, {9, L"ix"}, {5, L"v"}, {4, L"iv"}, {1, L"i"}};
+        std::wstring s;
+        for (int left = std::clamp(n, 0, 9999); auto& x : r) while (left >= x.first) { s += x.second; left -= x.first; }
+        if (kind[0] == 'u') for (auto& c : s) c = towupper(c);
+        return s;
+    }
+    if (kind == "decimalZero") return n < 10 ? L"0" + std::to_wstring(n) : std::to_wstring(n);
+    if (kind == "none") return {};
+    return std::to_wstring(n);
+}
+// What symbol fonts keep in their private places, as characters every font has.
+wchar_t SymbolChar(wchar_t c, const std::wstring& font) {
+    const wchar_t k = c >= 0xF000 && c <= 0xF0FF ? wchar_t(c - 0xF000) : c;
+    if (_wcsicmp(font.c_str(), L"Symbol") == 0) return k == 0xB7 ? 0x2022 : k == 0xA8 ? 0x2666 : k == 0xAE ? 0x2192 : k == 0xD8 ? 0x00AC : k == 0xB0 ? 0x00B0 : k == 0xB1 ? 0x00B1 : k == 0xB3 ? 0x2265 : k == 0xA3 ? 0x2264 : k == 0x6D ? 0x03BC : k == 0x61 ? 0x03B1 : k == 0x62 ? 0x03B2 : k == 0x44 ? 0x0394 : k == 0x57 ? 0x03A9 : c >= 0xF000 && c <= 0xF0FF ? 0x2022 : c;
+    if (_wcsnicmp(font.c_str(), L"Wingdings", 9) == 0) {
+        switch (k) {
+        case 0xA7: return 0x25AA; case 0xD8: return 0x27A2; case 0xFC: return 0x2713; case 0xFB: return 0x2717; case 0x76: return 0x2756; case 0xE0: case 0xE8: return 0x2192; case 0xDF: return 0x2190;
+        case 0x71: return 0x2751; case 0x6E: return 0x25A0; case 0x6C: return 0x25CF; case 0xA8: case 0x6F: return 0x2610; case 0xFE: return 0x2611; case 0xFD: return 0x2612; case 0x4A: return 0x263A; case 0x9F: return 0x2022; case 0x75: return 0x25C6;
+        }
+        return 0x25AA;
+    }
+    return c >= 0xF000 && c <= 0xF0FF ? 0x2022 : c;
+}
 
 bool ReadDocx(const std::wstring& path, Page& p, std::wstring& err, const Stop& stop) {
     Package z(stop);
