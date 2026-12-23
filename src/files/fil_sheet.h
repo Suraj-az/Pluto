@@ -1,5 +1,5 @@
 // Pluto "files" module - worksheets: what one sheet of a workbook (or one table of a database) holds, and the grid that shows it.
-// Read by fil_xlsx.cpp and fil_sqlite.cpp, numbers and dates worded by fil_numfmt.cpp, drawn by fil_sheet.cpp.
+// Read by fil_xlsx.cpp, fil_xlsb.cpp, fil_xls.cpp, fil_ods.cpp and fil_sqlite.cpp, numbers and dates worded by fil_numfmt.cpp, drawn by fil_sheet.cpp.
 #pragma once
 #include "fil_common.h"
 #include <functional>
@@ -96,6 +96,10 @@ struct Builder {
 
 using Stop = std::function<bool()>;
 bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop);
+bool ReadXlsb(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop);
+bool ReadXls(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop);
+bool ReadXlsText(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop);
+bool ReadOds(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop);
 bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop);
 
 using Reader = bool (*)(const std::wstring&, size_t, Book&, std::wstring&, const Stop&);

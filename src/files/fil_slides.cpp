@@ -34,9 +34,10 @@ public:
                     if (*ok) { d->info = ReadOfficeInfo(f.path); Fetch(*got, d->count, 45); }
                 } catch (const std::exception&) { *ok = false; }
                 if (*ok) Log(L"slides: %zu of %zu in %.0f ms", got->slides.size(), d->count, NowMs() - t0);
+                else if (*err != doc::kLocked && !self->Cancelled() && doc::Locked(f.path)) *err = doc::kLocked;
             },
             [=, this] {
-                if (!*ok || !deck_->count) { host.Fail(err->empty() ? L"nothing to show" : *err); return; }
+                if (!*ok || !deck_->count) { host.Fail(err->empty() ? L"nothing to show" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : PreviewIssue::None); return; }
                 gallery_.Open(f.path, &deck_->pictures);
                 const float k = std::min(1120 / deck_->w, 760 / deck_->h);
                 host.SetContentSize(int((deck_->w * k + 2 * kSide) * s), int((deck_->h * k + kHead + kFoot) * s));

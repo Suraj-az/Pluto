@@ -1,7 +1,6 @@
 // Pluto "files" module - Excel workbooks (xlsx, xlsm, xltx): one worksheet with its values, formulas, look and layout.
 // Everything comes out of the package itself: nothing is calculated, no link is followed, no macro is looked at.
-#include "fil_opc.h"
-#include "fil_sheet.h"
+#include "fil_xl.h"
 #include <cmath>
 #include <map>
 
@@ -10,15 +9,7 @@ namespace {
 
 using namespace opc;
 constexpr size_t kMaxPart = 192u << 20, kMaxStrings = 96u << 20, kMaxSmall = 24u << 20;
-constexpr size_t kCellText = 32767;   // what Excel allows in one cell
-
 // ---------------------------------------------------------------- colours
-constexpr uint32_t kIndexed[64] = {
-    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF,
-    0x800000, 0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080, 0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF,
-    0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF, 0x800080, 0x800000, 0x008080, 0x0000FF, 0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99,
-    0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696, 0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399, 0x333333};
-
 // "_x000D_" is how the format writes a character XML can't hold.
 std::wstring Escapes(std::wstring s) {
     for (size_t p = 0; (p = s.find(L"_x", p)) != std::wstring::npos; ++p) {
@@ -27,38 +18,6 @@ std::wstring Escapes(std::wstring s) {
     }
     std::erase(s, L'\r');
     return s;
-}
-
-struct Theme {
-    std::vector<uint32_t> colors{0xFFFFFF, 0x000000, 0xE7E6E6, 0x44546A, 0x4472C4, 0xED7D31, 0xA5A5A5, 0xFFC000, 0x5B9BD5, 0x70AD47, 0x0563C1, 0x954F72};
-    std::vector<uint32_t> indexed{kIndexed, kIndexed + 64};
-    uint32_t Of(std::string_view attrs) const {
-        const auto rgb = Attr(attrs, "rgb"), theme = Attr(attrs, "theme"), index = Attr(attrs, "indexed");
-        const double tint = Num(Attr(attrs, "tint"));
-        if (rgb.size() >= 6) return Tint(uint32_t(strtoul(rgb.c_str() + rgb.size() - 6, nullptr, 16)), tint);
-        if (!theme.empty()) { const size_t i = size_t(atoi(theme.c_str())); return i < colors.size() ? Tint(colors[i], tint) : kNone; }
-        if (!index.empty()) { const size_t i = size_t(atoi(index.c_str())); return i < indexed.size() ? Tint(indexed[i], tint) : kNone; }   // 64, 65: automatic
-        return kNone;
-    }
-};
-
-void ReadTheme(const std::string& xml, Theme& th) {
-    Xml x(xml);
-    Tag t;
-    std::string_view text;
-    std::vector<uint32_t> c;
-    bool in = false;
-    for (int k; (k = x.Next(t, text)) != 0;) {
-        if (k != 1) continue;
-        const auto q = Local(t.qname);
-        if (q == "clrScheme") { if (t.close) break; in = true; }
-        else if (in && !t.close && q == "srgbClr") c.push_back(uint32_t(strtoul(Attr(t.attrs, "val").c_str(), nullptr, 16)) & 0xFFFFFF);
-        else if (in && !t.close && q == "sysClr") { const auto v = Attr(t.attrs, "lastClr"); c.push_back(v.empty() ? (Attr(t.attrs, "val") == "window" ? 0xFFFFFF : 0) : uint32_t(strtoul(v.c_str(), nullptr, 16)) & 0xFFFFFF); }
-    }
-    if (c.size() < 12) return;
-    std::swap(c[0], c[1]);   // the file lists dark 1, light 1, dark 2, light 2; cells count light first
-    std::swap(c[2], c[3]);
-    th.colors = std::move(c);
 }
 
 // ---------------------------------------------------------------- styles.xml
@@ -463,6 +422,36 @@ void ReadNotes(const std::string& xml, Sheet& s) {
     }
 }
 
+} // namespace
+
+uint32_t Theme::Of(std::string_view attrs) const {
+    const auto rgb = Attr(attrs, "rgb"), theme = Attr(attrs, "theme"), index = Attr(attrs, "indexed");
+    const double tint = Num(Attr(attrs, "tint"));
+    if (rgb.size() >= 6) return Tint(uint32_t(strtoul(rgb.c_str() + rgb.size() - 6, nullptr, 16)), tint);
+    if (!theme.empty()) { const size_t i = size_t(atoi(theme.c_str())); return i < colors.size() ? Tint(colors[i], tint) : kNone; }
+    if (!index.empty()) { const size_t i = size_t(atoi(index.c_str())); return i < indexed.size() ? Tint(indexed[i], tint) : kNone; }   // 64, 65: automatic
+    return kNone;
+}
+
+void ReadTheme(const std::string& xml, Theme& th) {
+    Xml x(xml);
+    Tag t;
+    std::string_view text;
+    std::vector<uint32_t> c;
+    bool in = false;
+    for (int k; (k = x.Next(t, text)) != 0;) {
+        if (k != 1) continue;
+        const auto q = Local(t.qname);
+        if (q == "clrScheme") { if (t.close) break; in = true; }
+        else if (in && !t.close && q == "srgbClr") c.push_back(uint32_t(strtoul(Attr(t.attrs, "val").c_str(), nullptr, 16)) & 0xFFFFFF);
+        else if (in && !t.close && q == "sysClr") { const auto v = Attr(t.attrs, "lastClr"); c.push_back(v.empty() ? (Attr(t.attrs, "val") == "window" ? 0xFFFFFF : 0) : uint32_t(strtoul(v.c_str(), nullptr, 16)) & 0xFFFFFF); }
+    }
+    if (c.size() < 12) return;
+    std::swap(c[0], c[1]);   // the file lists dark 1, light 1, dark 2, light 2; cells count light first
+    std::swap(c[2], c[3]);
+    th.colors = std::move(c);
+}
+
 // Rows without a height of their own grow with their wrapped text when Excel opens them.
 void Heights(Book& b, const Stop& stop) {
     Sheet& s = b.sheet;
@@ -495,7 +484,18 @@ void Heights(Book& b, const Stop& stop) {
     }
 }
 
-} // namespace
+void SheetInfo(Book& b, size_t formulas, size_t hidden) {
+    const Sheet& s = b.sheet;
+    InfoSection w{L"Worksheet", {}};
+    w.rows.push_back({L"Name", b.names[b.current]});
+    w.rows.push_back({L"Rows", Group(uint64_t(s.rows))});
+    w.rows.push_back({L"Columns", Group(uint64_t(s.cols))});
+    if (formulas) w.rows.push_back({L"Formulas", Group(formulas)});
+    if (!s.notes.empty()) w.rows.push_back({L"Notes", Group(s.notes.size())});
+    if (!s.links.empty()) w.rows.push_back({L"Links", Group(s.links.size())});
+    if (hidden) w.rows.push_back({L"Hidden sheets", Group(hidden)});
+    b.info.insert(b.info.begin(), std::move(w));
+}
 
 bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop) {
     Package p(stop);
@@ -546,7 +546,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
     if (!sharedPart.empty() && !SharedStrings(p, sharedPart, shared, b)) b.cut = L"some text";
     if (stop()) return false;
     // The size a column width counts in: the widest digit of the default font.
-    const float digit = std::max(5.f, std::round((b.styles.empty() ? 11.f : b.styles[0].size) * 96 / 72 * 0.507f));
+    const float digit = Digit(b);
 
     const std::wstring part = parts[b.current];
     bool cut = false;
@@ -704,15 +704,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
     if (!more.empty()) b.cut += (b.cut.empty() ? L"" : L", ") + more;
     b.status = L"Excel workbook  ·  " + b.names[b.current];
     b.info = ReadOfficeInfo(path);
-    InfoSection w{L"Worksheet", {}};
-    w.rows.push_back({L"Name", b.names[b.current]});
-    w.rows.push_back({L"Rows", Group(uint64_t(s.rows))});
-    w.rows.push_back({L"Columns", Group(uint64_t(s.cols))});
-    if (formulas) w.rows.push_back({L"Formulas", Group(formulas)});
-    if (!s.notes.empty()) w.rows.push_back({L"Notes", Group(s.notes.size())});
-    if (!s.links.empty()) w.rows.push_back({L"Links", Group(s.links.size())});
-    if (hidden) w.rows.push_back({L"Hidden sheets", Group(hidden)});
-    b.info.insert(b.info.begin(), std::move(w));
+    SheetInfo(b, formulas, hidden);
     return true;
 }
 

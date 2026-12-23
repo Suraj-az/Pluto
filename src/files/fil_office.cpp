@@ -6,6 +6,7 @@
 #include "fil_slides.h"
 #include "fil_zip.h"
 #include "core/menu.h"
+#include <objidl.h>
 
 namespace glimpse {
 using namespace fil::doc;
@@ -79,9 +80,20 @@ std::wstring OdfDuration(const std::wstring& d) {   // "PT1H2M3S"
 }
 } // namespace
 
+bool fil::doc::Locked(const std::wstring& path) {
+    ComPtr<IStorage> root;
+    ComPtr<IStream> st;
+    if (SUCCEEDED(StgOpenStorage(path.c_str(), nullptr, STGM_READ | STGM_TRANSACTED | STGM_SHARE_DENY_NONE, nullptr, 0, &root)))
+        return SUCCEEDED(root->OpenStream(L"EncryptedPackage", nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st));
+    zip::Archive z;
+    std::string m;
+    const zip::Entry* e = z.Open(path, 100000) ? z.Find(L"META-INF/manifest.xml") : nullptr;
+    return e && z.Extract(*e, m, 4u << 20) && m.find("encryption-data") != m.npos;
+}
+
 bool fil::IsOfficeZip(const std::wstring& ext) {
-    return ExtIn(ext, {L"docx", L"docm", L"dotx", L"dotm", L"xlsx", L"xlsm", L"xltx", L"pptx", L"pptm", L"ppsx", L"potx",
-                       L"odt", L"ods", L"odp", L"odg", L"ott"});
+    return ExtIn(ext, {L"docx", L"docm", L"dotx", L"dotm", L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb", L"pptx", L"pptm", L"ppsx", L"ppsm", L"potx", L"potm",
+                       L"odt", L"ods", L"odp", L"odg", L"ott", L"ots", L"otp", L"otg"});
 }
 
 std::vector<InfoSection> fil::ReadOfficeInfo(const std::wstring& path) {
@@ -184,16 +196,30 @@ void RegisterOfficePreviewer() {
               L"names and sizes of its attachments. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
               L"text and tables, contact cards every name, number and address in the file.";
     AddPreviewer(m);
-    PreviewerDesc x{L"files.sheet", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"xlsx", L"xlsm", L"xltx"}); },
-                    [](IHost& h) { return fil::sheet::CreateView(h, fil::sheet::ReadXlsx); }};
+    PreviewerDesc x{L"files.sheet", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb", L"xls", L"xlt", L"ods", L"ots"}); },
+                    [](IHost& h) { return fil::sheet::CreateView(h, [](const std::wstring& p, size_t i, fil::sheet::Book& b, std::wstring& e, const Stop& s) {   // by what is inside: programs save one under the name of another
+                            const auto dot = p.rfind(L'.');
+                            const std::wstring x = dot == std::wstring::npos ? L"" : p.substr(dot + 1);
+                            using namespace fil::sheet;
+                            std::wstring first;
+                            const Reader order[] = {ReadXlsx, ReadXlsb, ReadOds, ReadXls, ReadXlsText};
+                            const int start = !_wcsicmp(x.c_str(), L"xlsb") ? 1 : towlower(x[0]) == L'o' ? 2 : !_wcsicmp(x.c_str(), L"xls") || !_wcsicmp(x.c_str(), L"xlt") ? 3 : 0;
+                            for (int n = 0; n < 5; ++n) {
+                                b = Book{};
+                                if (order[(start + n) % 5](p, i, b, e, s)) return true;
+                                if (s()) return false;
+                                if (!n) first = e;
+                            }
+                            e = first;
+                            return false; }); }};
     x.category = L"Office";
-    x.exts = L"xlsx xlsm xltx";
-    x.about = L"Excel workbooks as a real grid: click a cell to see everything in it at the top, with its formula, link and note. Drag or "
+    x.exts = L"xlsx xlsm xltx xltm xlsb xls xlt ods ots";
+    x.about = L"Excel workbooks, also the old and the binary ones, and OpenDocument spreadsheets as a real grid: click a cell to see everything in it at the top, with its formula, link and note. Drag or "
               L"Shift+click for a range, click a letter or number for a whole column or row, Ctrl+C pastes into Excel as cells. The sheets "
               L"are at the bottom (Ctrl+PgUp / Ctrl+PgDn), next to the count, average and sum of the selection. Colours, number formats, "
               L"merged cells, column widths and frozen rows come from the file. Arrow keys move the cell after a click, Esc gives them "
               L"back. Ctrl+F finds, Ctrl+wheel zooms, drag a column's edge to widen it. Formulas show their saved result and are never "
-              L"calculated; charts and pictures in a sheet are named but not drawn.";
+              L"calculated; in xls and xlsb files only the result is shown; charts and pictures in a sheet are named but not drawn.";
     AddPreviewer(x);
     PreviewerDesc q{L"files.sqlite", kPrioDocument, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"sqlite", L"sqlite3", L"sqlitedb", L"db", L"db3", L"s3db", L"sl3"}); },
                     [](IHost& h) { return fil::sheet::CreateView(h, fil::sheet::ReadSqlite); }};

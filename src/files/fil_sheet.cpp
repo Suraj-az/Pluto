@@ -294,11 +294,12 @@ private:
                 const double t0 = NowMs();
                 try { *ok = read_(file_.path, which, *b, *err, [self] { return self->Cancelled(); }); } catch (const std::exception&) { *ok = false; }
                 if (*ok) Log(L"sheet: %zu cells, %d x %d in %.0f ms", b->sheet.cells.size(), b->sheet.rows, b->sheet.cols, NowMs() - t0);
+                else if (*err != doc::kLocked && !self->Cancelled() && doc::Locked(file_.path)) *err = doc::kLocked;
             },
             [=, this] {
                 loading_ = false;
                 if (!*ok) {
-                    if (first) host.Fail(err->empty() ? L"not a workbook" : *err);
+                    if (first) host.Fail(err->empty() ? L"not a workbook" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : PreviewIssue::None);
                     else host.SetStatus(L"Could not read this sheet");
                     return;
                 }

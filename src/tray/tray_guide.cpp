@@ -158,7 +158,7 @@ const std::vector<Category>& Table() {
         {L"Office", 0xE8A5, L"Read Word, Excel, PowerPoint, Outlook messages, rich text and contacts without Office",
          L"Correct passages, cell labels or speaker notes.",
          {{L"Word & documents", L"docx docm dotx dotm doc dot rtf odt ott"},
-          {L"Excel & spreadsheets", L"xlsx xlsm xltx xls xlsb ods"},
+          {L"Excel & spreadsheets", L"xlsx xlsm xltx xltm xlsb xls xlt ods ots"},
           {L"PowerPoint & presentations", L"pptx pptm ppsx ppsm potx potm ppt pps odp otp odg otg"},
           {L"Outlook & more", L"msg eml vcf contact pub vsd vsdx"}},
          {}, {{0xE946, L"Without Office", L"Workbooks open as a real grid: click a cell for its value and formula, and pick the sheet at the bottom. Documents keep their headings, tables and pictures, and slides look as they were laid out. Ctrl+F searches all of it. "

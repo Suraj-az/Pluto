@@ -24,9 +24,10 @@ public:
                 const double t0 = NowMs();
                 try { *ok = read_(f.path, f.ext, *p, *err, [self] { return self->Cancelled(); }); } catch (const std::exception&) { *ok = false; }
                 if (*ok) Log(L"document: %zu paragraphs, %zu tables, %zu pictures in %.0f ms", p->paragraphs, p->tables.size(), p->pictures.size(), NowMs() - t0);
+                else if (*err != doc::kLocked && !self->Cancelled() && doc::Locked(f.path)) *err = doc::kLocked;
             },
             [=, this] {
-                if (!*ok || p->blocks.empty()) { host.Fail(err->empty() ? L"nothing to show" : *err); return; }
+                if (!*ok || p->blocks.empty()) { host.Fail(err->empty() ? L"nothing to show" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : PreviewIssue::None); return; }
                 page_ = p;
                 gallery_.Open(f.path, &page_->pictures);
                 flow_.tables = &page_->tables;

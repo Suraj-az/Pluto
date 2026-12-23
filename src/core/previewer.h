@@ -82,7 +82,7 @@ namespace ui { class Overlay; }   // ui/overlay.h
 
 // Services the host window gives previewers.
 // "UI thread" = the thread that owns the preview window; Render/OnKey/etc. are called there.
-enum class PreviewIssue { None, Password, Damaged, UnsupportedSecurity, EngineUnavailable, Unreadable };
+enum class PreviewIssue { None, Password, Encrypted, Damaged, UnsupportedSecurity, EngineUnavailable, Unreadable };
 
 inline bool OnlineOnly(const FileInfo& f) {
     return (f.attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
@@ -91,6 +91,7 @@ inline bool OnlineOnly(const FileInfo& f) {
 inline const wchar_t* PreviewIssueText(PreviewIssue issue) {
     switch (issue) {
     case PreviewIssue::Password: return L"Password required - open in a PDF reader";
+    case PreviewIssue::Encrypted: return L"Protected with a password";
     case PreviewIssue::Damaged: return L"Damaged PDF";
     case PreviewIssue::UnsupportedSecurity: return L"Unsupported PDF protection";
     case PreviewIssue::EngineUnavailable: return L"Preview engine unavailable";

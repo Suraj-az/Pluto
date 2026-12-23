@@ -165,6 +165,8 @@ bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
 bool ReadContacts(const std::wstring& path, const std::wstring& ext, Doc& d, std::wstring& err, const Stop& stop);
 
 // The whole file, up to cap bytes.
+inline constexpr const wchar_t* kLocked = L"password protected";
+bool Locked(const std::wstring& path);            // an Office or OpenDocument file that is encrypted as a whole
 bool ReadAll(const std::wstring& path, size_t cap, std::string& out, bool* more = nullptr);
 
 } // namespace glimpse::fil::doc
