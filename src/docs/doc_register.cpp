@@ -119,6 +119,21 @@ void RegisterDocPreviewers() {
                 L"Select all on page, Find, Go to page (G), Fit width / Fit page, Zoom. "
                 L"Password-protected PDFs fall back to the info card. Illustrator files (.ai) saved with PDF compatibility open the same way, to look at only.";
     AddPreviewer(pdf);
+    PreviewerDesc pal{L"docs.palette", kPrioDocument, [](const FileInfo& f) { return !f.isDir && (f.ext == L"aco" || f.ext == L"ase"); }, CreatePalettePreviewer};
+    pal.category = L"Design files";
+    pal.exts = L"aco ase";
+    pal.about = L"Colour palettes from Photoshop (aco) and Adobe Swatch Exchange (ase): every colour with its name, in its groups. Click one to "
+                L"select it: the title bar shows its values, Ctrl+C or a double-click copies the HEX code, the arrow keys move on and Esc lets go. "
+                L"The menu copies RGB, the values as they were saved, or the whole list. CMYK colours are shown without a print profile. Pantone "
+                L"and other library colours show their name only.";
+    AddPreviewer(pal);
+    PreviewerDesc lut{L"docs.lut", kPrioDocument, [](const FileInfo& f) { return !f.isDir && f.ext == L"cube"; }, CreateLutPreviewer};
+    lut.category = L"Design files";
+    lut.exts = L"cube";
+    lut.about = L"Colour look-up tables (LUTs), 1D, 3D or both in one file, tried on a test chart: the original on the left, the result on the "
+                L"right, and a divider to drag. The menu shows only one of the two. The info panel (I) lists the title, the size and the "
+                L"values it takes and gives. Files of another kind with this ending open as text.";
+    AddPreviewer(lut);
     // Markdown and CSV first: at the same priority the text view (registered after) is their fallback.
     PreviewerDesc md{L"docs.markdown", kPrioDocument, MatchMarkdown, CreateMarkdownPreviewer};
     md.category = L"Markdown & CSV";

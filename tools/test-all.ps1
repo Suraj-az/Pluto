@@ -66,6 +66,7 @@ $suites = @(
     @('svg',                 'py', @('tools\test-svg.py', $build, "$out\svg")),
     @('waveform',            'py', @('tools\test-waveform.py', $exe, "$out\waveform")),
     @('layers',              'py', @('tools\test-layers.py', $exe, "$out\layers")),
+    @('palettes',            'py', @('tools\test-palettes.py', $exe, "$out\palettes")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),
     @('live-refresh',        'py', @('tools\test-live-refresh.py', $exe, "$out\live")),
     @('thumbnails',          'py', @('src\thumbs\tools\thumb_matrix.py', $exe, "$out\thumbs", '--testdata', $TestData)),

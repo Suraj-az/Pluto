@@ -24,6 +24,8 @@ std::shared_ptr<Previewer> CreateTextPreviewer(IHost& h);
 std::shared_ptr<Previewer> CreateSniffPreviewer(IHost& h);
 std::shared_ptr<Previewer> CreateMarkdownPreviewer(IHost& h);
 std::shared_ptr<Previewer> CreateCsvPreviewer(IHost& h);
+std::shared_ptr<Previewer> CreatePalettePreviewer(IHost& h);
+std::shared_ptr<Previewer> CreateLutPreviewer(IHost& h);
 
 // ---------------------------------------------------------------- helpers
 std::wstring FormatCount(uint64_t n);               // "4 213" with the user's thousands separator
