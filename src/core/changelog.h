@@ -34,6 +34,22 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.3.0", L"23 December 2026", {
+            L"Excel files open as a real sheet. Click any cell to read its full value or formula, select and copy ranges, and switch sheets at the bottom. Colours, number formats, merged cells and column widths come from the file. Works for xlsx, xls, xlsb and ods",
+            L"Word, PowerPoint and OpenDocument files show their formatting, pictures, tables and slides, without Office. Select, search and copy the text. Turn Office on in Settings > File types if it is off",
+            L"Updates work again on connections where Pluto said to check the internet although it was fine. It now tries every address GitHub offers, continues broken downloads and only says you're offline when you are",
+            L"Every file with sound shows its waveform, videos too. Recordings without a stated length and unusual channel layouts no longer come out empty, and long tracks draw sooner. Turn it off for videos in Settings > Video & audio",
+            L"SVG drawings with text, style sheets, filters or masks look the way they do in a browser. SVGZ files open as well",
+            L"Affinity, InDesign, Clip Studio Paint and Paint.NET files show the picture saved in them, in the preview and in Explorer",
+            L"Colour palettes (ACO, ASE) show every colour with its name. Click one and press Ctrl+C to copy its HEX code",
+            L"Try a colour look: a CUBE LUT opens on a test chart, before and after, with a divider to drag",
+            L"E-mail files (EML) open as a clean reading view. Nothing in them is loaded from the internet",
+            L"Krita and OpenRaster files list their layers. Right-click > Show layer shows one of them alone",
+            L"Settings > General > Check a file explains why Explorer shows an icon instead of a picture",
+            L"SQLite tables open in the same sheet view as Excel files",
+            L"A document that needs a password says so. A damaged picture shows its details instead of an empty window",
+            L"Newer SolidWorks files, older CorelDRAW files and archives with names in any language open correctly",
+        }},
         {L"1.2.0", L"23 December 2026", {
             L"The open preview follows your work. Save, render or export the file again and Pluto shows the new version, with your zoom, page and playback position kept. Turn it off in Settings > General",
             L"Outlook messages, rich text and contact cards open as a clean reading view without Office",
