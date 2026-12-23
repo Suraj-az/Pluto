@@ -42,6 +42,8 @@ $cl = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:
         'user32.lib', 'gdi32.lib', 'shell32.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib', 'advapi32.lib', 'comctl32.lib',
         'd2d1.lib', 'd3d11.lib', 'dxgi.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib', 'propsys.lib', 'psapi.lib', 'shcore.lib',
         'dbghelp.lib', 'version.lib', 'uxtheme.lib', 'winmm.lib', 'avrt.lib')
+$rust = Join-Path $root 'build\rust\x86_64-pc-windows-msvc\release\pluto_formats.lib'     # the SVG renderer; a build with -NoRust doesn't refer to it
+if (Test-Path -LiteralPath $rust) { $cl += @($rust, 'ntdll.lib', 'userenv.lib', 'ws2_32.lib') }
 if ($ParserAsan) { $cl = @('/fsanitize=address') + $cl }
 & cl.exe @cl
 if ($LASTEXITCODE) { throw 'harness build failed' }
