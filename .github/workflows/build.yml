@@ -44,6 +44,15 @@ jobs:
             python $t
             if ($LASTEXITCODE) { throw "$t failed" }
           }
+      # Readers and thumbnails against files the suites make themselves. No desktop, sound, signing or private samples.
+      - name: Readers and thumbnails
+        shell: powershell
+        timeout-minutes: 30
+        run: |
+          python -m pip install --quiet --prefer-binary -r tools\requirements-test.txt
+          if ($LASTEXITCODE) { throw "Test packages failed to install" }
+          .\tools\test-all.ps1 -Python python -Ci -Lanes 3 -Timeout 300
+          if ($LASTEXITCODE) { throw "$LASTEXITCODE suites failed" }
       - uses: actions/upload-artifact@v6
         with:
           name: Pluto

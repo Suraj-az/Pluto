@@ -8,11 +8,13 @@
   -Python    interpreter with tools\requirements-test.txt installed (default: build\pyenv if present, else python)
   -Only      run only suites whose name contains one of these words
   -Timeout   seconds per suite (default 600)
+  -Lanes     suites at a time (default 1); the ones that build something or measure time run alone
+  -Ci        only the reader and thumbnail suites that make their own files and need no desktop, sound or test data
 
   Logs: build\test-all-<time>\<suite>.log. Exit code = number of failed suites. Never touches the installed Pluto,
   never runs resident mode, writes no registry keys. Windows PowerShell 5.1 compatible; keep this file ASCII-only.
 #>
-param([string]$Build = 'build\Release', [string]$TestData = '', [string]$Python = '', [string[]]$Only = @(), [int]$Timeout = 600)
+param([string]$Build = 'build\Release', [string]$TestData = '', [string]$Python = '', [string[]]$Only = @(), [int]$Timeout = 600, [int]$Lanes = 1, [switch]$Ci)
 # -File passes 'a,b' as one string: split it.
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
@@ -24,6 +26,7 @@ $binRel = (Resolve-Path -Relative $bin) -replace '^\.\\', ''
 $exe = Join-Path $bin 'Pluto.exe'
 if (-not (Test-Path $exe)) { throw "no Pluto.exe in $bin" }
 if (-not $TestData) { $TestData = Join-Path $root 'testdata' }
+if ($Ci) { $TestData = Join-Path $root 'build\no-testdata'; New-Item -ItemType Directory -Force $TestData | Out-Null }
 $TestData = (Resolve-Path $TestData).Path
 if (-not $Python) {
     $venv = Join-Path $root 'build\pyenv\Scripts\python.exe'
@@ -48,6 +51,7 @@ $suites = @(
     @('playback-a11y',       'ps', @('src\media\tools\test-playback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\playback")),
     @('save',                'ps', @('src\edit\tools\test-save.ps1', '-Exe', $exe, '-OutParent', $out)),
     @('editor-preservation', 'py', @('src\edit\tools\test-editor-preservation.py', $exe, $TestData, "$out\edit")),
+    @('damaged-walk',        'py', @('tools\test-damaged-walk.py', $exe, "$out\damaged-walk", $TestData)),
     @('every-editor',        'py', @('src\edit\tools\test-every-editor.py', $exe, $TestData, "$out\every-editor")),
     @('office-preservation', 'py', @('src\edit\tools\test-office-preservation.py', $exe, "$out\office", $vba)),
     @('trim-audition',       'py', @('src\edit\tools\test-trim-audition.py', $exe, "$out\trim")),
@@ -120,27 +124,64 @@ $suites += ,@('workbook-editor',     'py', @('src\edit\tools\test-sheet-editor.p
 $suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 
+# What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.
+$ciSuites = 'vendor-sources', 'format-inventory', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
+            'ebooks', 'books', 'comics', 'databases', 'documents', 'worksheets', 'json', 'logs', 'calendars', 'more-types', 'programs', 'thumbnails',
+            'harness-build', 'parser-limits', 'damaged-walk', 'pdf-redact', 'pdf-forms', 'large-edits', 'model-fidelity', 'font-axes'
+if ($Ci) {
+    $missing = @($ciSuites | Where-Object { $_ -notin @($suites | ForEach-Object { $_[0] }) })
+    if ($missing) { throw "unknown suites: $missing" }
+    $suites = @($suites | Where-Object { $_[0] -in $ciSuites })
+}
+
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
-$results = @()
-foreach ($s in $suites) {
+# Builds come first: other suites need them. Suites that time something get the PC to themselves at the end.
+$alone = 'harness-build', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
+$suites = @($suites | Where-Object { $n = $_[0]; -not $Only.Count -or ($Only | Where-Object { $n -like "*$_*" }) })
+if ($Lanes -gt 1) {
+    $suites = @($suites | Where-Object { $_[0] -like '*build*' }) + @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -notin $alone }) +
+              @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -in $alone })
+}
+$script:results = @()
+$running = @()
+
+function Start-Suite($s) {
     $name, $kind, $args_ = $s
-    if ($Only.Count -and -not ($Only | Where-Object { $name -like "*$_*" })) { continue }
     $log = Join-Path $out "$name.log"
     $file = if ($kind -eq 'py') { $Python } else { $ps }
     $argList = if ($kind -eq 'py') { $args_ } else { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $args_ }
     $line = ($argList | ForEach-Object { Quote $_ }) -join ' '
-    $sw = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $file -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     $null = $p.Handle   # keeps the process handle so ExitCode is available after the exit
     $limit = if ($name -eq 'video-editor') { [Math]::Max($Timeout, 2400) } else { $Timeout }   # 50 cases, about 15 minutes
-    $done = $p.WaitForExit($limit * 1000)
-    if (-not $done) { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null; $code = 'timeout' } else { $p.WaitForExit(); $code = $p.ExitCode }
-    $secs = [int]$sw.Elapsed.TotalSeconds
-    if ((Test-Path "$log.err") -and (Get-Item "$log.err").Length) { Get-Content "$log.err" | Add-Content $log }
-    Remove-Item "$log.err" -ErrorAction SilentlyContinue
-    $ok = $code -eq 0
-    $results += [pscustomobject]@{ Suite = $name; Result = if ($ok) { 'pass' } else { "FAIL ($code)" }; Seconds = $secs }
-    Write-Host ("{0,-22} {1,-14} {2,4}s" -f $name, $(if ($ok) { 'pass' } else { "FAIL ($code)" }), $secs)
+    [pscustomobject]@{ Name = $name; Process = $p; Log = $log; Limit = $limit; Watch = [Diagnostics.Stopwatch]::StartNew(); Alone = $name -in $alone }
+}
+function Complete-Suite($r, $code) {
+    $secs = [int]$r.Watch.Elapsed.TotalSeconds
+    if ((Test-Path "$($r.Log).err") -and (Get-Item "$($r.Log).err").Length) { Get-Content "$($r.Log).err" | Add-Content $r.Log }
+    Remove-Item "$($r.Log).err" -ErrorAction SilentlyContinue
+    $text = if ($code -eq 0) { 'pass' } else { "FAIL ($code)" }
+    $script:results += [pscustomobject]@{ Suite = $r.Name; Result = $text; Seconds = $secs }
+    Write-Host ("{0,-22} {1,-14} {2,4}s" -f $r.Name, $text, $secs)
+    if ($Ci -and $code -ne 0) { Get-Content $r.Log -Tail 25 | ForEach-Object { Write-Host "    $_" } }
+}
+
+$next = 0
+while ($next -lt $suites.Count -or $running.Count) {
+    while ($next -lt $suites.Count -and $running.Count -lt $Lanes) {
+        $solo = $suites[$next][0] -in $alone
+        if ($running.Count -and ($solo -or $running[0].Alone)) { break }
+        $running += Start-Suite $suites[$next]
+        ++$next
+    }
+    Start-Sleep -Milliseconds 100
+    $left = @()
+    foreach ($r in $running) {
+        if ($r.Process.HasExited) { $r.Process.WaitForExit(); Complete-Suite $r $r.Process.ExitCode }
+        elseif ($r.Watch.Elapsed.TotalSeconds -gt $r.Limit) { & cmd.exe /c "taskkill /T /F /PID $($r.Process.Id) >nul 2>&1"; $r.Process.WaitForExit(5000) | Out-Null; Complete-Suite $r 'timeout' }
+        else { $left += $r }
+    }
+    $running = $left
 }
 $failed = @($results | Where-Object { $_.Result -ne 'pass' }).Count
 Write-Host ""
