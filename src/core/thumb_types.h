@@ -70,7 +70,7 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_docs", Draw::Mogrt, L"mogrt"},
         {L"thumbs_docs", Draw::Pur, L"pur"},
         {L"thumbs_docs", Draw::Hip, L"hip hiplc hipnc"},
-        {L"thumbs_design", Draw::Saved, L"kra ora sketch xd fig xmind procreate pages numbers cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn"},
+        {L"thumbs_design", Draw::Saved, L"kra ora xcf sketch xd fig xmind procreate pages numbers cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn"},
         {nullptr, Draw::Saved, L"key doc xls ppt pps vsd"},   // .key is also a key file; Windows looks into old Office files itself
         {L"thumbs_unreal", Draw::Unreal, L"uasset umap"},
     };

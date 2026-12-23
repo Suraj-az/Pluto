@@ -69,6 +69,7 @@ $suites = @(
     @('documents',           'py', @('tools\test-documents.py', $exe, "$out\documents")),
     @('svg',                 'py', @('tools\test-svg.py', $build, "$out\svg")),
     @('waveform',            'py', @('tools\test-waveform.py', $exe, "$out\waveform")),
+    @('xcf',                 'py', @('tools\test-xcf.py', $exe, "$out\xcf")),
     @('layers',              'py', @('tools\test-layers.py', $exe, "$out\layers")),
     @('palettes',            'py', @('tools\test-palettes.py', $exe, "$out\palettes")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),

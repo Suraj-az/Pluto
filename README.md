@@ -80,6 +80,7 @@
 | **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
 | **E-books and comics** | EPUB, Kindle (MOBI, AZW3) and FB2 with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Every table and view, 20,000 rows at a time, read only | Preview only |
+| **GIMP** | Its layers put together, with folders, masks and blend modes; one layer alone | Preview only |
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
 | **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
@@ -135,8 +136,8 @@ PureRef: `pur`<br>
 Houdini: `hip`, `hiplc`, `hipnc`
 
 **Design files**<br>
-Pluto shows the picture these programs save inside the file, and the layers of `kra` and `ora`.<br>
-Painting & layout: `kra`, `ora`, `procreate`, `clip`, `pdn`, `cdr`, `afdesign`, `afphoto`, `afpub`, `af`, `indd`, `idml`<br>
+Pluto shows the picture these programs save inside the file, and the layers of `kra`, `ora` and `xcf` (GIMP).<br>
+Painting & layout: `kra`, `ora`, `xcf`, `procreate`, `clip`, `pdn`, `cdr`, `afdesign`, `afphoto`, `afpub`, `af`, `indd`, `idml`<br>
 Interface design: `sketch`, `xd`, `fig`<br>
 CAD & 3D: `dwg`, `skp`, `max`, `fcstd`, `sldprt`, `sldasm`, `slddrw`<br>
 Documents & maps: `pages`, `numbers`, `key`, `xmind`<br>

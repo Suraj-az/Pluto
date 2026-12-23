@@ -519,7 +519,7 @@ private:
         IWICImagingFactory* f = host.WIC();
         const std::wstring& ext = file_.ext;
 #ifdef GLIMPSE_WITH_FILES
-        if ((ext == L"kra" || ext == L"ora") && DecodeLayered(r)) return;
+        if ((ext == L"kra" || ext == L"ora" || ext == L"xcf") && DecodeLayered(r)) return;
         if (fil::IsSaved(ext) || fil::IsSavedOffice(ext)) {
             thumbs::Pixels p;
             if (fil::SavedPicture(f, file_.path, ext, 4096, [this] { return Cancelled(); }, p)) r.bmp = thumbs::ToBitmap(f, p);
@@ -1250,10 +1250,10 @@ void RegisterImagePreviewers() {
                   L"set it as the desktop background."});
 #ifdef GLIMPSE_WITH_FILES
     AddPreviewer({L"image.saved", kPrioMediaAlt, &img::MatchSaved, &img::CreateStillPreviewer, L"Design files",
-                  L"kra ora sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn",
+                  L"kra ora xcf sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn",
                   L"The preview picture that Krita, OpenRaster, Sketch, Adobe XD, Figma, XMind, Procreate, Apple iWork, CorelDRAW, FreeCAD, AutoCAD, "
                   L"SketchUp, 3ds Max, SolidWorks, Affinity, InDesign, Clip Studio Paint and Paint.NET save inside their files. It is as large as the program made it, marked “saved preview”, "
-                  L"and shows how the file looked when it was last saved. Krita and OpenRaster files also list their layers, and the menu shows one of them alone, without its masks and effects. Artboards and geometry aren't read. A file saved without a preview shows its details."});
+                  L"and shows how the file looked when it was last saved. Krita and OpenRaster files also list their layers, and the menu shows one of them alone, without its masks and effects. GIMP files keep no preview: Pluto puts their layers together, with folders, masks and blend modes. Artboards and geometry aren't read. A file saved without a preview shows its details."});
     AddPreviewer({L"image.saved_office", kPrioMediaAlt, &img::MatchSavedOffice, &img::CreateStillPreviewer, L"Office",
                   L"ods odp odg vsdx vsd ppt pps doc xls",
                   L"The first page as LibreOffice, Visio, PowerPoint, Word or Excel saved it inside the document. Old Office files have one only when it was asked for while saving."});

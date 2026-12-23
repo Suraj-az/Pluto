@@ -1,5 +1,6 @@
 // Pluto "files" module - the picture a design, CAD or office program saves inside its own file. Only that picture is read:
 // no layers, no geometry, no document text. A file without one keeps its icon and shows its details.
+#include "fil_layers.h"
 #include "fil_picture.h"
 #include "fil_zip.h"
 #include "core/registry.h"
@@ -19,6 +20,7 @@ struct Kind {
 };
 const Kind kDesign[] = {
     {L"kra", L"Krita", L"mergedimage.png|preview.png"},
+    {L"xcf", L"GIMP", L""},
     {L"ora", L"OpenRaster", L"mergedimage.png|Thumbnails/thumbnail.png"},
     {L"sketch", L"Sketch", L"previews/preview.png"},
     {L"xd", L"Adobe XD", L"preview.png|thumbnail.png"},
@@ -359,6 +361,17 @@ bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::
     const Kind* k = Find(ext);
     if (!k || !wic) return false;
     auto stop = [&] { return cancelled && cancelled(); };
+    if (ext == L"xcf") {      // nothing saved in it: drawn from its layers
+        img::PsdDoc doc;
+        ComPtr<IWICBitmap> b;
+        if (!ReadLayers(path, ext, doc, stop)) return false;
+        const double k = std::min(1.0, double(px) / std::max(doc.width, doc.height));
+        const UINT w = std::max(1u, UINT(doc.width * k + .5)), h = std::max(1u, UINT(doc.height * k + .5));
+        if (FAILED(DrawLayer(wic, path, doc, -1, w, h, stop, b))) return false;
+        out.w = int(w); out.h = int(h);
+        out.bgra.resize(size_t(w) * h * 4);
+        return SUCCEEDED(b->CopyPixels(nullptr, w * 4, UINT(out.bgra.size()), out.bgra.data()));
+    }
     Best best{wic, px, out};
     uint8_t h[8]{};
     {

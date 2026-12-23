@@ -4,6 +4,8 @@
 #include "fil_layers.h"
 #include "fil_opc.h"
 #include "fil_picture.h"
+#include "fil_shrink.h"
+#include "fil_xcf.h"
 #include "fil_zip.h"
 #include <cmath>
 #include <cstring>
@@ -30,36 +32,6 @@ bool Read(zip::Archive& z, const zip::Entry* e, size_t cap, const std::function<
     out.reserve(size_t(e->usize));
     return z.Stream(*e, [&](const char* p, size_t n) { if (n > cap - out.size()) return false; out.append(p, n); return true; }, stop);
 }
-
-// Rows of the document, premultiplied BGRA, averaged down to the size asked for.
-class Shrink {
-public:
-    Shrink(int w, int h, UINT ow, UINT oh) : w_(w), h_(h), ow_(ow), oh_(oh), col_(size_t(w)), n_(ow), acc_(size_t(ow) * 4), px(size_t(ow) * oh * 4) {
-        for (int x = 0; x < w; ++x) ++n_[col_[size_t(x)] = std::min(ow - 1, UINT(uint64_t(x) * ow / uint64_t(w)))];
-    }
-    void Row(int y, const uint8_t* p) {
-        const UINT o = std::min(oh_ - 1, UINT(uint64_t(y) * oh_ / uint64_t(h_)));
-        if (o != at_) Flush(o);
-        ++rows_;
-        if (!p) return;
-        for (int x = 0; x < w_; ++x, p += 4) { uint32_t* a = &acc_[size_t(col_[size_t(x)]) * 4]; a[0] += p[0]; a[1] += p[1]; a[2] += p[2]; a[3] += p[3]; }
-    }
-    void Flush(UINT next = 0) {
-        for (UINT x = 0; rows_ && x < ow_; ++x) if (const uint32_t n = n_[x] * rows_) for (int k = 0; k < 4; ++k) px[(size_t(at_) * ow_ + x) * 4 + size_t(k)] = uint8_t((acc_[size_t(x) * 4 + size_t(k)] + n / 2) / n);
-        std::fill(acc_.begin(), acc_.end(), 0);
-        rows_ = 0;
-        at_ = next;
-    }
-
-private:
-    int w_, h_;
-    UINT ow_, oh_, at_ = 0, rows_ = 0;
-    std::vector<UINT> col_, n_;
-    std::vector<uint32_t> acc_;
-
-public:
-    std::vector<uint8_t> px;
-};
 
 // LibLZF, as Krita packs its tiles.
 bool Lzf(const uint8_t* s, size_t n, uint8_t* d, size_t m) {
@@ -187,7 +159,8 @@ HRESULT Raster(IWICImagingFactory* f, zip::Archive& z, const PsdDoc& doc, const 
     return S_OK;
 }
 
-// Krita keeps the pixels in the layer's own colour space.
+} // namespace
+
 void ToSrgb(IWICImagingFactory* f, const std::string& icc, ComPtr<IWICBitmap>& b) {
     ComPtr<IWICColorContext> from, to;
     ComPtr<IWICColorTransform> t;
@@ -200,10 +173,9 @@ void ToSrgb(IWICImagingFactory* f, const std::string& icc, ComPtr<IWICBitmap>& b
     b = out;
 }
 
-} // namespace
-
 bool ReadLayers(const std::wstring& path, const std::wstring& ext, PsdDoc& doc, const std::function<bool()>& stop) {
     using namespace opc;
+    if (ext == L"xcf") return xcf::ReadLayers(path, doc, stop);
     zip::Archive z;
     std::string xml;
     const bool kra = ext == L"kra";
@@ -292,6 +264,7 @@ bool ReadLayers(const std::wstring& path, const std::wstring& ext, PsdDoc& doc, 
 HRESULT DrawLayer(IWICImagingFactory* f, const std::wstring& path, const PsdDoc& doc, int layer, UINT outW, UINT outH, const std::function<bool()>& cancelled, ComPtr<IWICBitmap>& out) {
     auto stop = [&] { return cancelled && cancelled(); };
     zip::Archive z;
+    if (doc.space == "xcf") return xcf::Draw(f, path, doc, layer, outW, outH, stop, out);
     if (!outW || !outH || outW > UINT(doc.width) || outH > UINT(doc.height)) return E_INVALIDARG;
     if (!z.Open(path, 50000, nullptr, 32u << 20)) return E_FAIL;
     std::string data;
