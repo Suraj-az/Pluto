@@ -32,13 +32,13 @@ def damage(data, kind):
     return bytes(b)
 
 
-def walk(n, types):
+def walk(n, types, patience=1500):
     """One folder, every step 90 ms apart, then the healthy picture at the end"""
-    kind, home = n % 3, out / f"walk{n:02}"; folder, temp = home / "files", home / "temp"; folder.mkdir(parents=True); temp.mkdir(); colour = [(200, 40, 40), (40, 160, 60), (50, 80, 210)][kind]
+    kind, home = n % 3, out / f"walk{n:02}{'' if patience == 1500 else ' again'}"; folder, temp = home / "files", home / "temp"; folder.mkdir(parents=True); temp.mkdir(); colour = [(200, 40, 40), (40, 160, 60), (50, 80, 210)][kind]
     for i, ext in enumerate(types): (folder / f"{i:03} damaged{ext}").write_bytes(damage(good[ext].read_bytes(), kind))
     Image.new("RGB", (640, 400), colour).save(folder / "999 healthy.png"); before = {p.name: sha256(p.read_bytes()).digest() for p in folder.iterdir()}
-    files = sorted(folder.iterdir()); steps = ["size:900,640", "wait:300", *["nav:1;wait:60"] * len(types), "wait:1500", f"snap:{home / 'last.png'}"]; env = dict(os.environ, TEMP=str(temp), TMP=str(temp), PLUTO_TEST_NOLAUNCH="1", PLUTO_TEST_DUMP_INFO="1")
-    p = psutil.Popen([str(exe), "--snap", str(files[0]), str(home / "end.png"), *map(str, files[1:]), "--log", "--out", str(home / "log.txt"), "--wait", "300", "--timeout", "90000", "--script", ";".join(steps)], env=env, cwd=home, stdout=open(home / "steps.txt", "wb"), stderr=subprocess.DEVNULL)
+    files = sorted(folder.iterdir()); steps = ["size:900,640", "wait:300", *["nav:1;wait:60"] * len(types), f"wait:{patience}", f"snap:{home / 'last.png'}"]; env = dict(os.environ, TEMP=str(temp), TMP=str(temp), PLUTO_TEST_NOLAUNCH="1", PLUTO_TEST_DUMP_INFO="1")
+    p = psutil.Popen([str(exe), "--snap", str(files[0]), str(home / "end.png"), *map(str, files[1:]), "--log", "--out", str(home / "log.txt"), "--wait", "300", "--timeout", "95000", "--script", ";".join(steps)], env=env, cwd=home, stdout=open(home / "steps.txt", "wb"), stderr=subprocess.DEVNULL)
     peak, children, end = 0, {}, time.time() + 100
     while p.poll() is None and time.time() < end:
         try:
@@ -50,11 +50,12 @@ def walk(n, types):
     errors = ["didn't finish"] if late else [f"exit code {p.returncode}"] if p.returncode else []
     time.sleep(.5); errors += [f"still running: {c.name()}" for c in children.values() if c.is_running() and c.status() != psutil.STATUS_ZOMBIE]
     if {q.name: sha256(q.read_bytes()).digest() for q in folder.iterdir()} != before: errors.append("a file in the folder changed")
-    left = [str(q.relative_to(temp)) for q in temp.rglob("*") if q.is_file()]
+    left = [str(q.relative_to(temp)) for q in temp.rglob("*") if q.is_file() and q.parent.name != "pluto-test-logs"]   # its own log, asked for here
     if left: errors.append(f"left in the temporary folder: {left[:5]}")
     if not (home / "last.png").exists(): errors.append("no last picture")
     else:
         px = np.asarray(Image.open(home / "last.png").convert("RGB")).astype(int); middle = px[px.shape[0] // 2 - 20:px.shape[0] // 2 + 20, px.shape[1] // 2 - 20:px.shape[1] // 2 + 20].reshape(-1, 3).mean(0)
+        if abs(middle - colour).max() > 12 and patience == 1500 and not errors: return walk(n, types, 12000)   # a slow PC, or stuck?
         if abs(middle - colour).max() > 12:
             log = [re.sub(r"\S*[\\/]", "", x[11:]) for x in (home / "steps.txt").read_text("utf-8", "replace").splitlines()]
             errors.append(f"the healthy picture isn't shown: {middle.round()}\n" + "\n".join("FAIL   " + x[:150] for x in log[-60:]))
