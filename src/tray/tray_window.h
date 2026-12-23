@@ -248,6 +248,7 @@ private:
     std::vector<ui::Anim> navHover_;
     int page_ = 0, navHot_ = -1, navPressed_ = -1;
     float navScroll_ = 0;
+    LONG NavBottomPx() const { RECT rc{}; GetClientRect(hwnd_, &rc); return rc.bottom; }
     ui::Anim navSel_;                    // indicator position (animated between items)
     ui::Anim pageAnim_;                  // page change: 0 -> 1 (fade + rise), DESIGN.md "Motion"
 

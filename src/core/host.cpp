@@ -1998,8 +1998,8 @@ void PreviewHost::PaintTitle() {
         HWND focused = GetFocus();
         for (int i = 1; i < kTitleButtons; ++i) if (titleControls_[i] && titleControls_[i] == focused) {
             const RECT& r = btnRect_[i];
-            dc->DrawRectangle(D2D1::RectF(r.left / scale_ + 2, r.top / scale_ + 2,
-                r.right / scale_ - 2, r.bottom / scale_ - 2), p.Brush(tt.text), 2.f);
+            p.FocusRing(D2D1::RectF(r.left / scale_ + ui::Tok::Focus, r.top / scale_ + ui::Tok::Focus, r.right / scale_ - ui::Tok::Focus, r.bottom / scale_ - ui::Tok::Focus),
+                        ui::Tok::RadiusSm - ui::Tok::Focus);
         }
     }
     dc->DrawLine(D2D1::Point2F(0, H - 0.5f), D2D1::Point2F(W, H - 0.5f), p.Brush(tt.border), 1.f / scale_);

@@ -1,4 +1,5 @@
 #include "edit/edit_save.h"
+#include "edit/edit_av.h"
 #include "edit/edit_shell.h"
 #include "files/fil_extract.h"
 #include <algorithm>
@@ -68,7 +69,84 @@ std::wstring LockName(const EditFileRevision& rev) {
     return name;
 }
 
+constexpr wchar_t kStage[] = L".pluto-save-";
+
+std::wstring Notes() { return av::EditsDir() + L"\\saves"; }
+void DropByHandle(HANDLE h) {
+    FILE_DISPOSITION_INFO gone{TRUE};
+    SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof gone);
+}
+// Closed only by this process or by its end: that is how others know whether the save still runs.
+HANDLE LeaveNote(const std::wstring& guid, const std::wstring& destination) {
+    const std::wstring dir = Notes();
+    CreateDirectoryW(dir.c_str(), nullptr);
+    HANDLE h = CreateFileW((dir + L"\\" + guid).c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return h;
+    DWORD got = 0;
+    if (!WriteFile(h, destination.data(), DWORD(destination.size() * sizeof(wchar_t)), &got, nullptr)) { DropByHandle(h); CloseHandle(h); return INVALID_HANDLE_VALUE; }
+    return h;
+}
+bool Exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// 1 = the file got its name back, 0 = nothing to do or tidied, -1 = can't tell now (a drive that isn't there): ask again next time
+int FinishSave(const std::wstring& guid, const std::wstring& destination) {
+    const std::wstring folder = DirOf(destination), dir = folder + L"\\" + kStage + guid;
+    if (!Exists(folder)) return -1;
+    const DWORD attrs = GetFileAttributesW(dir.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    const std::wstring edited = dir + L"\\edited" + (ExtOf(destination).empty() ? L"" : L"." + ExtOf(destination)), previous = dir + L"\\previous";
+    int result = 0;
+    if (Exists(previous)) {   // the exchange had begun, so the edited file is complete
+        if (ReadEditFileRevision(destination).Missing()) {
+            if (!MoveFileExW((Exists(edited) ? edited : previous).c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) return -1;
+            Log(L"edit: finished an interrupted save of %s", destination.c_str());
+            result = 1;
+        } else if (Exists(edited)) {   // something else has the name now: both versions stay, where they can be seen
+            SetFileAttributesW(dir.c_str(), FILE_ATTRIBUTE_NORMAL);
+            return 0;
+        }
+    }
+    // What is left is ours: a file that was still being written, or the version that was replaced.
+    WIN32_FIND_DATAW found{};
+    HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &found);
+    if (find != INVALID_HANDLE_VALUE) {
+        do if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + L"\\" + found.cFileName).c_str());
+        while (FindNextFileW(find, &found));
+        FindClose(find);
+    }
+    RemoveDirectoryW(dir.c_str());
+    return result;
+}
+
 } // namespace
+
+int FinishInterruptedSaves() {
+    int restored = 0;
+    WIN32_FIND_DATAW found{};
+    const std::wstring notes = Notes();
+    HANDLE find = FindFirstFileW((notes + L"\\{*}").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const std::wstring guid = found.cFileName;
+        if (guid.size() != 38 || guid.find_first_not_of(L"0123456789ABCDEFabcdef-", 1) != 37) continue;
+        Handle note(CreateFileW((notes + L"\\" + guid).c_str(), GENERIC_READ | DELETE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!note) continue;   // that save is still running
+        std::wstring to(32768, L'\0');
+        DWORD got = 0;
+        if (!ReadFile(note.Get(), to.data(), DWORD(to.size() * sizeof(wchar_t)), &got, nullptr)) continue;
+        to.resize(got / sizeof(wchar_t));
+        const bool path = to.size() > 3 && to.find(L'\0') == std::wstring::npos && (to[1] == L':' || to.rfind(L"\\\\", 0) == 0) && !NameOf(to).empty();
+        const int done = path ? FinishSave(guid, to) : 0;
+        FILETIME now{};
+        GetSystemTimeAsFileTime(&now);
+        auto ticks = [](const FILETIME& t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+        const bool old = ticks(now) > ticks(found.ftLastWriteTime) + 60ull * 24 * 3600 * 10000000;   // that drive isn't coming back
+        if (done >= 0 || old) DropByHandle(note.Get());
+        restored += done > 0;
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+    return restored;
+}
 
 bool EditFileRevision::SameFile(const EditFileRevision& other) const {
     return Valid() && other.Valid() && volume == other.volume && id == other.id;
@@ -87,7 +165,9 @@ DWORD EditSaveStage::Create(const std::wstring& destination) {
     GUID guid{};
     wchar_t name[40]{};
     if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, name, _countof(name))) return ERROR_GEN_FAILURE;
-    std::wstring dir = DirOf(destination) + L"\\.pluto-save-" + name;
+    std::wstring dir = DirOf(destination) + L"\\" + kStage + name;
+    if (note_ != INVALID_HANDLE_VALUE) { DropByHandle(note_); CloseHandle(note_); }
+    note_ = LeaveNote(name, destination);   // first, so no folder is without one. No note (a full disk): the save still goes on
     if (!CreateDirectoryW(dir.c_str(), nullptr)) return GetLastError();
     // Hidden: it lives beside the user's file for the length of a save (or as the recovery copy after a failure).
     // The edited file inside keeps normal attributes when it is moved out.
@@ -121,6 +201,7 @@ std::wstring Job::StageCompanion(const std::wstring& leaf, std::wstring& error) 
 
 EditSaveStage::~EditSaveStage() {
     if (job_) job_->stage_ = nullptr;
+    struct Done { HANDLE h; ~Done() { if (h != INVALID_HANDLE_VALUE) { DropByHandle(h); CloseHandle(h); } } } done{note_};   // last
     if (dir_.empty()) return;
     for (auto& part : companions_) {
         if (part.handle != INVALID_HANDLE_VALUE) CloseHandle(part.handle);
@@ -213,6 +294,10 @@ DWORD EditSaveStage::PublishMain(const std::wstring& destination, const EditFile
     if (!current.Matches(expected)) return ERROR_REVISION_MISMATCH;
     if (!job.BeginCommit()) { keep_ = false; return ERROR_CANCELLED; }
     job.Progress(1.f, L"Finishing save");
+    if (TestMode() && GetEnvironmentVariableW(L"PLUTO_TEST_DIE_IN_SAVE", nullptr, 0)) {   // the moment between ReplaceFile's two moves
+        MoveFileExW(destination.c_str(), backup_.c_str(), 0);
+        TerminateProcess(GetCurrentProcess(), 3);
+    }
     if (!ReplaceFileW(destination.c_str(), file_.c_str(), backup_.c_str(), 0, nullptr, nullptr)) {
         const DWORD error = GetLastError();
         // Win32 can move the previous file before reporting a failure. Only restore into a free name.

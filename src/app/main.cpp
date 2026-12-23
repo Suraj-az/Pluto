@@ -30,6 +30,7 @@
 #endif
 #ifdef GLIMPSE_WITH_EDIT
 #include "edit/edit_copy_review.h"
+#include "edit/edit_save.h"
 #endif
 #include "core/config.h"
 #include "core/version.h"
@@ -589,6 +590,7 @@ int RunEditProcess() {
     if (!several && !review) more.clear();
     Log(L"edit process for %s%s", path.c_str(), more.empty() ? L"" : Format(L" + %zu more", more.size()).c_str());
     OleInitialize(nullptr);
+    edit::FinishInterruptedSaves();
     RegisterAllPreviewers();   // registers the editors too
     FileInfo fi;
     fi.path = path;

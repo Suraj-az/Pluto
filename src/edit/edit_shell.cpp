@@ -532,8 +532,7 @@ bool Launch(std::unique_ptr<EditorWindow> ed, const EditorContext& ctx) {
 }
 
 void EditorWindow::LoadTheme() {
-    std::wstring t = g_themeOverride.empty() ? ToLower(CfgStr(L"theme", L"system")) : g_themeOverride;
-    bool dark = t == L"light" ? false : t == L"system" ? !SystemUsesLightTheme() : true;
+    const bool dark = g_themeOverride.empty() ? AppUsesDark() : g_themeOverride != L"light";
     Theme th = ui::MakeTheme(dark, g_dev.dw.Get(), true);   // chrome theme: may show the backdrop; the canvas stays opaque
     bool changed = th.dark != theme_.dark || th.backdrop != theme_.backdrop || !theme_.uiFont;
     theme_ = th;
@@ -3599,7 +3598,8 @@ public:
             if (arg == L"all") for (auto& line : lines) TLog(L"  item: " + line);
             for (auto& line : wrong) TLog(L"  FAIL description: " + line);
             fails += (int)wrong.size() + lines.empty();
-            TLog(Format(L"describe: %zu items, %zu wrong", lines.size(), wrong.size()));
+            RECT client{}; GetClientRect(w->hwnd_, &client);
+            TLog(Format(L"describe: %zu items, %zu wrong, client height %ld", lines.size(), wrong.size(), client.bottom));
             return 20;
         }
         if (cmd == L"walk") {   // Tab reaches every control, and looking at them changes nothing
@@ -3804,6 +3804,7 @@ void StartTestFromEnvironment() {
     const wchar_t* env = _wgetenv(L"PLUTO_EDIT_TEST");
     if (!env || !*env) return;
     g_testMode = true;
+    FinishInterruptedSaves();
     SetMenuTestMode(true);   // a right-click in a script must never show a real menu (menu: / menusnap: steps pick or draw it)
     std::wstring v = env;
     size_t a = v.find(L'|'), b = v.rfind(L'|');

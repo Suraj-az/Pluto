@@ -25,8 +25,23 @@ D2D1_COLOR_F Rgb(UINT32 rgb, float a = 1.f) { return D2D1::ColorF(rgb, a); }
 // Pluto's blue (the logo's): the default accent when the Windows accent is not followed.
 constexpr UINT32 kAccentLight = 0x1B5FDB, kAccentDark = 0x6FA8FF;
 
+// Tests only (PLUTO_TEST_CONTRAST=black | white): Pluto as with that contrast theme, Windows stays as it is.
+int TestContrast() {
+    static const int kind = [] { const wchar_t* e = _wgetenv(L"PLUTO_TEST_CONTRAST"); return !e ? 0 : !wcscmp(e, L"black") ? 1 : !wcscmp(e, L"white") ? 2 : 0; }();
+    return kind;
+}
+COLORREF ContrastColor(int idx) {
+    const bool black = TestContrast() == 1;
+    switch (idx) {
+    case COLOR_WINDOW: case COLOR_HIGHLIGHTTEXT: return black ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    case COLOR_HIGHLIGHT: return black ? RGB(0x1A, 0xEB, 0xFF) : RGB(0x37, 0, 0x6E);
+    case COLOR_HOTLIGHT: return black ? RGB(255, 255, 0) : RGB(0, 0, 0x9F);
+    case COLOR_GRAYTEXT: return black ? RGB(0x3F, 0xF2, 0x3F) : RGB(0x60, 0, 0);
+    default: return black ? RGB(255, 255, 255) : RGB(0, 0, 0);
+    }
+}
 D2D1_COLOR_F Sys(int idx) {
-    COLORREF c = GetSysColor(idx);
+    COLORREF c = TestContrast() ? ContrastColor(idx) : GetSysColor(idx);
     return D2D1::ColorF(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f);
 }
 bool FontFamilyExists(IDWriteFactory* dw, const wchar_t* family) {
@@ -88,6 +103,7 @@ DWORD OsBuild() {
     return build;
 }
 bool HighContrastOn() {
+    if (TestContrast()) return true;
     HIGHCONTRAST hc{sizeof hc};
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
 }
@@ -538,16 +554,15 @@ Theme MakeTheme(bool dark, IDWriteFactory* dw, bool backdrop) {
     CompleteTheme(t);
     t.panelHi = Mix(t.panel, t.text, dark ? 0.07f : 0.06f);
 
-    HIGHCONTRAST hc{sizeof hc};
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON)) {
+    if (HighContrastOn()) {
         // High contrast: the user's palette, full-strength strokes, no translucent tricks.
         t.highContrast = true;
         D2D1_COLOR_F win = Sys(COLOR_WINDOW), txt = Sys(COLOR_WINDOWTEXT), hi = Sys(COLOR_HIGHLIGHT), hit = Sys(COLOR_HIGHLIGHTTEXT);
         t.dark = (win.r * 0.3f + win.g * 0.59f + win.b * 0.11f) < 0.5f;
         t.bg = t.panel = t.layer = t.flyout = win;
-        t.text = txt; t.textDim = Sys(COLOR_GRAYTEXT); t.textDisabled = t.textDim;
+        t.text = t.textDim = txt; t.textDisabled = Sys(COLOR_GRAYTEXT);   // grey is for what can't be used
         t.accent = hi; t.accentHover = Sys(COLOR_HOTLIGHT); t.accentPressed = t.accentHover; t.textOnAccent = hit;
-        t.accentDisabled = t.textDim;
+        t.accentDisabled = t.textDisabled;
         t.border = t.divider = t.cardStroke = t.controlStroke = t.flyoutStroke = t.controlStrong = txt;
         t.card = t.control = WithAlpha(win, 0);
         t.controlHover = t.subtleHover = t.panelHi = Mix(win, txt, 0.25f);
@@ -877,7 +892,7 @@ void Painter::Panel(const D2D1_RECT_F& r, float radius, float opacity) {
             D2D1_RECT_F s{r.left - e * 0.5f, r.top - e * 0.25f, r.right + e * 0.5f, r.bottom + e};
             FillRound(s, radius + e * 0.5f, D2D1::ColorF(0, 0, 0, theme.dark ? 0.07f : 0.035f));
         }
-    FillRound(r, radius, WithAlpha(theme.flyout, opacity));
+    FillRound(r, radius, WithAlpha(theme.flyout, theme.highContrast ? 1.f : opacity));
     StrokeRound(r, radius, theme.flyoutStroke);
 }
 

@@ -394,6 +394,14 @@ void AppWindow::Select(int page, bool keepScroll) {
     float oldY = NavItemRect(page_).top;
     if (changed) OnPageLeave();
     page_ = page;
+    if (hwnd_) {   // a page chosen by a link or a key: its name is in the sidebar's view, with a neighbour
+        RECT rc; GetClientRect(hwnd_, &rc);
+        const D2D1_RECT_F at = NavItemRect(page_);
+        const float before = navScroll_, room = kNavItemH + kNavGap, high = rc.bottom / scale_, most = std::max(0.f, NavContentH() - high);
+        if (at.bottom + room > high) navScroll_ = std::min(navScroll_ + at.bottom + room - high, most);
+        if (at.top - room < kNavTop) navScroll_ = std::max(navScroll_ - (kNavTop - at.top + room), 0.f);
+        oldY += before - navScroll_;
+    }
     auto before = std::move(blocks_);
     blocks_.clear();
     reverts_.clear();
@@ -1446,6 +1454,7 @@ void AppWindow::Describe(std::vector<ui::Node>& out) {
         n.focused = focus_ < 0 && i == page_;
         if (nav_[i].dot) n.help = L"Something new";
         n.rect = ui::NodeRect(NavItemRect(i), scale_);
+        n.hidden = n.rect.bottom <= 0 || n.rect.top >= NavBottomPx();
         out.push_back(std::move(n));
     }
     const float dy = kHeaderH - scroll_, bottom = kHeaderH + ViewHeight();
@@ -2127,7 +2136,7 @@ LRESULT AppWindow::WndProc(UINT m, WPARAM w, LPARAM l) {
         Layout();
         {
             RECT rc; GetClientRect(h, &rc);
-            navScroll_ = std::clamp(navScroll_, 0.f, std::max(0.f, NavContentH() + navScroll_ - rc.bottom / scale_));
+            navScroll_ = std::clamp(navScroll_, 0.f, std::max(0.f, NavContentH() - rc.bottom / scale_));
         }
         InvalidateRect(h, nullptr, FALSE);
         return 0;

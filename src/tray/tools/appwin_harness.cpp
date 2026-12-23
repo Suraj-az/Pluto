@@ -211,6 +211,8 @@ static int Shoot(const std::wstring& dir) {
                 for (auto& line : wrong) wprintf(L"FAIL  %s: %s\n", base.c_str(), line.c_str());
                 Check(wrong.empty() && said.size() > 8, "page described");
                 std::ofstream list(base + L".txt", std::ios::binary);
+                RECT client{}; GetClientRect(w->Hwnd(), &client);
+                list << "client height " << client.bottom << "\n";
                 for (auto& line : said) list << WideToUtf8(line) << "\n";
                 if (w->ContentHeight() > w->ViewHeight() + 1) {
                     w->ScrollTo(1e6f, false);

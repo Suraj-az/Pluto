@@ -53,6 +53,7 @@ $suites = @(
     @('save',                'ps', @('src\edit\tools\test-save.ps1', '-Exe', $exe, '-OutParent', $out)),
     @('editor-preservation', 'py', @('src\edit\tools\test-editor-preservation.py', $exe, $TestData, "$out\edit")),
     @('damaged-walk',        'py', @('tools\test-damaged-walk.py', $exe, "$out\damaged-walk", $TestData)),
+    @('killed-save',         'py', @('src\edit\tools\test-killed-save.py', $exe, $TestData, "$out\killed-save")),
     @('every-editor',        'py', @('src\edit\tools\test-every-editor.py', $exe, $TestData, "$out\every-editor")),
     @('office-preservation', 'py', @('src\edit\tools\test-office-preservation.py', $exe, "$out\office", $vba)),
     @('trim-audition',       'py', @('src\edit\tools\test-trim-audition.py', $exe, "$out\trim")),
@@ -97,6 +98,7 @@ $suites = @(
     @('thumbnail-service',   'py', @('src\thumbs\tools\test_thumb_service.py', $bin, $TestData, "$out\thumb-service")),
     @('window-size',         'py', @('tools\test-window.py', $bin, $TestData, "$out\window")),
     @('image-view',          'py', @('tools\test-image-view.py', $bin, $TestData, "$out\image-view")),
+    @('idle',                'py', @('tools\test-idle.py', $exe, $TestData, "$out\idle")),
     @('storage',             'ps', @('src\core\tools\test-storage.ps1', '-Out', "$out\storage")),
     @('settings-inventory',  'py', @('src\core\tools\test_prefs.py')),
     @('changelog',           'py', @('tools\test-changelog.py')),
@@ -125,6 +127,7 @@ foreach ($check in 'sheet_check', 'calc_check') { $suites += ,@("build-$($check.
 $suites += ,@('workbook-editor',     'py', @('src\edit\tools\test-sheet-editor.py', $exe, "$out\workbooks", (Split-Path $harness)))
 $suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
 $suites += ,@('window-reader',       'py', @('src\tray\tools\test-window-reader.py', $harness, "$out\window-reader"))
+$suites += ,@('display',             'py', @('tools\test-display.py', $exe, $harness, $TestData, "$out\display"))
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 
 # What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.
@@ -139,7 +142,7 @@ if ($Ci) {
 
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 # Builds come first: other suites need them. Suites that time something get the PC to themselves at the end.
-$alone = 'harness-build', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
+$alone = 'harness-build', 'idle', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
 $suites = @($suites | Where-Object { $n = $_[0]; -not $Only.Count -or ($Only | Where-Object { $n -like "*$_*" }) })
 if ($Lanes -gt 1) {
     $suites = @($suites | Where-Object { $_[0] -like '*build*' }) + @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -notin $alone }) +

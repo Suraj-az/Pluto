@@ -228,7 +228,8 @@ void CfgSet(const wchar_t* key, const std::wstring& value) {
 void CfgSetInt(const wchar_t* key, int value) { CfgSet(key, std::to_wstring(value)); }
 
 bool AppUsesDark() {
-    std::wstring t = ToLower(CfgStr(L"theme", L"system"));
+    static const std::wstring forced = [] { const wchar_t* e = _wgetenv(L"PLUTO_TEST_THEME"); return std::wstring(e ? e : L""); }();   // tests
+    std::wstring t = forced.empty() ? ToLower(CfgStr(L"theme", L"system")) : forced;
     if (t == L"light") return false;
     if (t == L"dark") return true;
     DWORD v = 0, n = sizeof v;

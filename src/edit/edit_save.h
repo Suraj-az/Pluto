@@ -22,6 +22,11 @@ struct EditFileRevision {
 
 EditFileRevision ReadEditFileRevision(const std::wstring& path);
 
+// Windows moves the old file aside and then the new one into its place. If Pluto ends between the two, the name is empty for good.
+// Every save leaves a note while it runs (EditsDir()\saves, held open by its process), and this finishes or tidies what a dead
+// process left: at the start of an editor and of the preview process. Returns the number of files that got their name back.
+int FinishInterruptedSaves();
+
 class Job;
 class EditSaveStage {
 public:
@@ -61,6 +66,7 @@ private:
     DWORD PublishMain(const std::wstring& destination, const EditFileRevision& expected, Job& job,
                       EditFileRevision& published);
     std::wstring dir_, file_, backup_;
+    HANDLE note_ = INVALID_HANDLE_VALUE;
     bool keep_ = false;
 };
 

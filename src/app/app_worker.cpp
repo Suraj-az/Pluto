@@ -10,6 +10,10 @@
 #include "core/crash_context.h"
 #include "core/host.h"
 #include "ui/dialog.h"
+#ifdef GLIMPSE_WITH_EDIT
+#include "edit/edit_save.h"
+#endif
+#include <thread>
 #include "core/registry.h"
 #include "core/util.h"
 #ifdef GLIMPSE_WITH_SHELL
@@ -277,6 +281,9 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     OleInitialize(nullptr);   // UI thread is STA (preview handlers, drag/drop, shell)
     LogDebug(L"worker mem: OLE %.1f MB", PrivateMB());
     RegisterAllPreviewers();
+#ifdef GLIMPSE_WITH_EDIT
+    if (!test) std::thread([] { edit::FinishInterruptedSaves(); }).detach();
+#endif
     LogDebug(L"worker mem: registry %.1f MB", PrivateMB());
 
     WNDCLASSEXW wc{sizeof wc};
