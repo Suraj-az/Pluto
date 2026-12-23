@@ -1,5 +1,5 @@
 // Pluto "files" module - the reading view's document: headings, paragraphs and tables. Filled by the readers of Office files
-// (fil_office.cpp), RTF (fil_rtf.cpp), mail and contacts (fil_mail.cpp) and databases (fil_sqlite.cpp); drawn by fil_office.cpp.
+// (fil_office.cpp), RTF (fil_rtf.cpp), mail and contacts (fil_mail.cpp); drawn by fil_office.cpp. Workbooks and databases: fil_sheet.h.
 #pragma once
 #include "fil_common.h"
 #include <functional>
@@ -163,7 +163,6 @@ bool ReadRtf(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
 void ParseRtf(const std::string& rtf, Doc& d, const Stop& stop);
 bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop);
 bool ReadContacts(const std::wstring& path, const std::wstring& ext, Doc& d, std::wstring& err, const Stop& stop);
-bool ReadSqlite(const std::wstring& path, size_t sheet, Doc& d, std::wstring& err, const Stop& stop);
 
 // The whole file, up to cap bytes.
 bool ReadAll(const std::wstring& path, size_t cap, std::string& out, bool* more = nullptr);

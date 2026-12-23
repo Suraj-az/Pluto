@@ -1,18 +1,22 @@
-// Pluto "files" module - SQLite databases for the reading view, through the SQLite that is part of Windows (winsqlite3.dll).
+// Pluto "files" module - SQLite databases for the worksheet view, through the SQLite that is part of Windows (winsqlite3.dll).
 //
 // The file is opened "immutable": SQLite then reads it and nothing else. It takes no lock, plays nothing back and creates no -shm, -wal or
 // -journal beside it, also when another program is using the database. What waits in that program's -wal isn't seen, which the view says.
 #include "fil_doc.h"
+#include "fil_sheet.h"
 #include <cstring>
 
-namespace glimpse::fil::doc {
+namespace glimpse::fil::sheet {
 namespace {
+
+using doc::ReadAll;
 
 struct sqlite3;
 struct sqlite3_stmt;
 constexpr int kOk = 0, kRow = 100, kReadOnly = 1, kUri = 0x40, kNoMutex = 0x8000;
 constexpr int kInteger = 1, kFloat = 2, kBlob = 4, kNull = 5;
-constexpr size_t kRows = 200, kTables = 400, kCell = 500;
+constexpr size_t kRows = 20000, kTables = 1000, kCell = 4000;
+constexpr int kMaxCols = 500;
 
 struct Api {
     int (*open_v2)(const char*, sqlite3**, int, const char*);
@@ -101,7 +105,7 @@ std::string Name(const std::string& s) {   // "quoted" identifier
     return o + "\"";
 }
 
-std::wstring Cell(Statement& q, int c) {
+std::wstring Words(Statement& q, int c) {
     const Api& a = Sqlite();
     switch (a.type(q.s, c)) {
     case kNull: return L"NULL";
@@ -132,7 +136,7 @@ std::wstring Cell(Statement& q, int c) {
 
 } // namespace
 
-bool ReadSqlite(const std::wstring& path, size_t sheet, Doc& d, std::wstring& err, const Stop& stop) {
+bool ReadSqlite(const std::wstring& path, size_t which, Book& b, std::wstring& err, const Stop& stop) {
     std::string head;
     if (!ReadAll(path, 100, head) || head.size() < 100 || memcmp(head.data(), "SQLite format 3", 16)) { err = L"not a SQLite database (or an encrypted one)"; return false; }
     const Api& a = Sqlite();
@@ -164,67 +168,82 @@ bool ReadSqlite(const std::wstring& path, size_t sheet, Doc& d, std::wstring& er
         }
     }
     if (!readable) { err = Utf8ToWide(a.errmsg(db.h)); return false; }
-    d.chooser = L"Table";
-    d.textOnly = false;
-    for (auto& i : items) d.sheets.push_back(Utf8ToWide(i.name.c_str(), i.name.size()) + (i.view ? L"  (view)" : L""));
-    d.sheet = std::min(sheet, items.empty() ? 0 : items.size() - 1);
+    b.chooser = L"Table";
+    for (auto& i : items) b.names.push_back(Utf8ToWide(i.name.c_str(), i.name.size()) + (i.view ? L"  (view)" : L""));
+    if (items.empty()) b.names.push_back(L"No tables");
+    b.current = std::min(which, b.names.size() - 1);
+    b.tabs.assign(b.names.size(), kNone);
 
     WIN32_FILE_ATTRIBUTE_DATA wal{};
     const bool pending = GetFileAttributesExW((path + L"-wal").c_str(), GetFileExInfoStandard, &wal) && (wal.nFileSizeLow || wal.nFileSizeHigh);
-    std::wstring rows;
-    if (items.empty()) {
-        d.AddW(Block::Heading, L"Empty database");
-        d.AddW(Block::Para, L"There are no tables in it.");
-    } else {
-        const Item& it = items[d.sheet];
-        d.AddW(Block::Heading, d.sheets[d.sheet]);
-        const size_t label = d.blocks.size();
-        d.AddW(Block::Label, L"-");
-        if (pending) d.AddW(Block::Label, L"Another program has changes it hasn't written into this file yet. They aren't shown.");
-        if (items.size() > 1) d.AddW(Block::Label, Format(L"%zu tables. Right-click and choose Table for another one.", items.size() + more));
-        Table t;
-        t.sheet = true;
+    b.status = L"SQLite database  ·  " + b.names[b.current];
+    Sheet& s = b.sheet;
+    std::wstring rows, created;
+    if (!items.empty()) {
+        const Item& it = items[b.current];
+        Builder build;
         bool failed = false, cut = false;
+        int n = 0;
+        size_t text = 0;
+        std::vector<size_t> widest;
         {
             Statement q(db.h, "SELECT * FROM " + Name(it.name) + " LIMIT " + std::to_string(kRows + 1));
-            const int cols = q.s ? std::min(a.columns(q.s), kMaxCols) : 0;
+            const int all = q.s ? a.columns(q.s) : 0, cols = std::min(all, kMaxCols);
             failed = !q.s;
-            for (int c = 0; c < cols; ++c) { const char* n = a.name(q.s, c); t.heads.push_back(n ? Utf8ToWide(n) : L""); }
-            t.cols = size_t(cols);
-            for (int rc; q.s && (rc = a.step(q.s)) != 101;) {   // 101 = done
-                if (rc != kRow) { failed = true; break; }
-                if (t.rows.size() >= kRows) { cut = true; break; }
-                std::vector<std::wstring> r;
-                for (int c = 0; c < cols; ++c) r.push_back(Cell(q, c));
-                t.rows.push_back(std::move(r));
+            if (all > cols) b.cut = L"columns after " + std::to_wstring(cols);
+            for (int c = 0; c < cols; ++c) { const char* h = a.name(q.s, c); s.heads.push_back(h ? Utf8ToWide(h) : L""); widest.push_back(s.heads.back().size() + 2); }
+            Style dim;   // NULL and binary values: said, not stored
+            dim.italic = true;
+            dim.color = 0x888888;
+            b.styles.push_back(dim);
+            for (int rc; q.s && (rc = a.step(q.s)) != 101; ++n) {   // 101 = done
+                if (rc != kRow) { failed = n == 0; if (!failed) b.cut = L"rows after " + Group(uint64_t(n)); break; }
+                if (size_t(n) >= kRows || text > (96u << 20)) { cut = true; break; }
+                for (int c = 0; c < cols; ++c) {
+                    Cell x;
+                    x.col = uint16_t(c);
+                    const int type = a.type(q.s, c);
+                    if (type == kInteger || type == kFloat) {
+                        // Exactly as SQLite writes it: ids of 18 digits don't fit a double.
+                        const std::wstring w = Words(q, c);
+                        x.num = strtod(WideToUtf8(w).c_str(), nullptr);
+                        x.kind = Cell::Number;
+                        if (w.size() > 11 || type == kFloat) x.text = b.Add(w);
+                        widest[size_t(c)] = std::max(widest[size_t(c)], w.size());
+                    } else {
+                        std::wstring w = Words(q, c);
+                        widest[size_t(c)] = std::max(widest[size_t(c)], w.size());
+                        text += w.size() * 2;
+                        x.text = b.Add(std::move(w));
+                        x.kind = x.text ? Cell::Text : Cell::Empty;
+                        x.style = type == kNull || type == kBlob ? 1 : 0;
+                    }
+                    build.Add(n, x);
+                }
             }
         }
-        if (stop()) return true;
+        if (stop()) return false;
         const std::wstring why = failed ? Utf8ToWide(a.errmsg(db.h)) : std::wstring();
-        // Counting walks the whole table: a moment only, else the view says "first 200".
-        long long total = cut ? -1 : (long long)(t.rows.size());
+        // Counting walks the whole table: a moment only, else the view says how far it goes.
+        long long total = cut ? -1 : n;
         if (cut && !it.view) {
             budget.until = GetTickCount64() + 400;
             Statement q(db.h, "SELECT COUNT(*) FROM " + Name(it.name));
             if (q.Row()) total = a.int64(q.s, 0);
         }
-        rows = total < 0 ? Format(L"first %zu rows", t.rows.size()) : cut ? L"first " + Group(kRows) + L" of " + Group(uint64_t(total)) + L" rows"
-             : total == 1 ? L"1 row" : Group(uint64_t(total)) + L" rows";
-        d.blocks[label].text = rows + Format(L"  ·  %zu columns", t.cols);
-        if (failed) d.AddW(Block::Para, L"SQLite couldn't read this " + std::wstring(it.view ? L"view" : L"table") + (why.empty() ? L"." : L": " + why));
-        if (t.rows.empty() && !failed) {   // still worth knowing its columns
-            std::wstring c;
-            for (auto& h : t.heads) c += (c.empty() ? L"" : L", ") + h;
-            d.AddW(Block::Para, L"No rows. Columns: " + c);
-        }
-        d.AddTable(std::move(t));
-        if (!it.sql.empty()) {
-            d.AddW(Block::Label, L"CREATED WITH");
-            d.Add(Block::Para, it.sql);
-        }
+        build.Finish(s);
+        s.rows = n;
+        s.rowStart.resize(size_t(n) + 1, uint32_t(s.cells.size()));
+        s.cols = std::max(1, int(s.heads.size()));
+        s.rowH = 24;
+        for (size_t w : widest) s.colWidths.push_back(std::clamp(float(w) * 7.4f + 14, 56.f, 360.f));
+        rows = total < 0 ? L"first " + Group(uint64_t(n)) + L" rows" : cut ? L"first " + Group(uint64_t(n)) + L" of " + Group(uint64_t(total)) + L" rows" : L"";
+        if (cut) b.cut = total > 0 ? Group(uint64_t(total - n)) + L" more rows" : L"more rows";
+        if (failed) b.cut = std::wstring(it.view ? L"this view" : L"this table") + (why.empty() ? L"" : L" (" + why + L")");
+        if (pending) b.cut += (b.cut.empty() ? L"" : L", ") + std::wstring(L"changes another program hasn’t written yet");
+        created = Utf8ToWide(it.sql.c_str(), it.sql.size());
     }
     const size_t views = size_t(std::count_if(items.begin(), items.end(), [](const Item& i) { return i.view; }));
-    d.status = L"SQLite database" + (items.empty() ? std::wstring() : L"  ·  " + d.sheets[d.sheet] + L"  ·  " + rows);
     auto be = [&](size_t at, int n) { uint32_t v = 0; for (int i = 0; i < n; ++i) v = v << 8 | uint8_t(head[at + i]); return v; };
     InfoSection info{L"Database", {}};
     info.rows.push_back({L"Tables", Format(L"%zu", items.size() - views + more)});
@@ -242,9 +261,10 @@ bool ReadSqlite(const std::wstring& path, size_t sheet, Doc& d, std::wstring& er
     if (be(60, 4)) adv.rows.push_back({L"User version", Format(L"%u", be(60, 4))});
     if (be(68, 4)) adv.rows.push_back({L"Application ID", Format(L"0x%08X", be(68, 4))});
     if (v) adv.rows.push_back({L"Last written by SQLite", Format(L"%u.%u.%u", v / 1000000, v / 1000 % 1000, v % 1000)});
-    d.info.push_back(std::move(info));
-    d.info.push_back(std::move(adv));
+    b.info.push_back(std::move(info));
+    if (!created.empty()) adv.rows.push_back({L"Created with", created.substr(0, 4000), true});
+    b.info.push_back(std::move(adv));
     return true;
 }
 
-} // namespace glimpse::fil::doc
+} // namespace glimpse::fil::sheet

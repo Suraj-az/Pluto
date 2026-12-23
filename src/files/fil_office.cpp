@@ -1,6 +1,7 @@
-// Native Office reader: text-only reading view of docx / xlsx / pptx /
+// Native Office reader: text-only reading view of docx / pptx /
 // odt, extracted with the native zip reader and a tiny XML tag scanner.
 #include "fil_doc.h"
+#include "fil_sheet.h"
 #include "fil_zip.h"
 #include "core/menu.h"
 
@@ -113,133 +114,6 @@ void ParseDocx(zip::Archive& z, Doc& d) {
     }
 }
 
-// ---------------------------------------------------------------- xlsx
-int ColIndex(const std::string& ref, int& row) {
-    int col = 0;
-    size_t i = 0;
-    while (i < ref.size() && isalpha((unsigned char)ref[i])) {
-        col = col * 26 + (toupper((unsigned char)ref[i]) - 'A' + 1);
-        if (col > kMaxCols) return kMaxCols;
-        ++i;
-    }
-    row = atoi(ref.c_str() + i);
-    return col - 1;
-}
-
-std::wstring ColName(size_t c) {
-    std::wstring s;
-    ++c;
-    while (c) { s.insert(s.begin(), wchar_t(L'A' + (c - 1) % 26)); c = (c - 1) / 26; }
-    return s;
-}
-
-void ParseXlsx(zip::Archive& z, Doc& d, size_t selected) {
-    std::vector<std::string> shared;
-    std::string xml;
-    if (ReadPart(z, L"xl/sharedStrings.xml", xml)) {
-        Xml x(xml);
-        Tag t;
-        std::string_view text;
-        std::string cur;
-        bool inT = false;
-        int rph = 0, k;
-        while ((k = x.Next(t, text)) != 0) {
-            if (k == 1) {
-                if (t.qname == "si") { if (!t.close) cur.clear(); if (t.close || t.self) shared.push_back(cur); }
-                else if (t.qname == "rPh") { if (!t.self) rph += t.close ? -1 : 1; }   // phonetic hints
-                else if (t.qname == "t") inT = !t.close && !t.self;
-            } else if (inT && rph == 0) {
-                if (k == 2) AppendText(cur, text); else cur.append(text);
-            }
-        }
-    }
-    // Sheets in workbook order.
-    std::vector<std::pair<std::string, std::wstring>> sheets;   // name, part
-    auto rels = ReadRels(z, L"xl/_rels/workbook.xml.rels", L"xl/");
-    if (ReadPart(z, L"xl/workbook.xml", xml)) {
-        Xml x(xml);
-        Tag t;
-        std::string_view text;
-        int k;
-        while ((k = x.Next(t, text)) != 0)
-            if (k == 1 && !t.close && t.qname == "sheet") {
-                auto state = Attr(t.attrs, "state");
-                if (state == "hidden" || state == "veryHidden") continue;
-                auto part = Lookup(rels, Attr(t.attrs, "r:id"));
-                if (part.empty() || !part.starts_with(L"xl/worksheets/")) continue;
-                if (sheets.size() == 128) { d.truncated = true; break; }
-                sheets.push_back({Attr(t.attrs, "name"), std::move(part)});
-            }
-    } else sheets.emplace_back("Sheet1", L"xl/worksheets/sheet1.xml");
-    if (selected >= sheets.size() || !ReadPart(z, sheets[selected].second, xml)) return;
-    // Decompress only the chosen worksheet. Large workbooks stay bounded.
-    d.sheet = selected;
-    for (const auto& sheet : sheets) {
-        auto name = Utf8ToWide(sheet.first.c_str(), std::min<size_t>(sheet.first.size(), 256));
-        d.sheets.push_back(name.empty() ? Format(L"Sheet %zu", d.sheets.size() + 1) : std::move(name));
-    }
-
-    Table tb;
-    tb.sheet = true;
-    std::vector<std::vector<std::wstring>> grid;
-    {
-        Xml x(xml);
-        Tag t;
-        std::string_view text;
-        std::string val, type, ref;
-        bool inV = false;
-        int row = 0, col = 0, nextCol = 0, k;
-        while ((k = x.Next(t, text)) != 0) {
-            if (k == 1) {
-                if (t.qname == "row" && !t.close) {
-                    std::string r = Attr(t.attrs, "r");
-                    row = r.empty() ? row + 1 : atoi(r.c_str());
-                    nextCol = 0;
-                    if (row > kMaxRows) { d.truncated = true; break; }
-                } else if (t.qname == "c" && !t.close) {
-                    ref = Attr(t.attrs, "r");
-                    type = Attr(t.attrs, "t");
-                    int rr = row;
-                    col = ref.empty() ? nextCol : ColIndex(ref, rr);
-                    nextCol = col + 1;
-                    val.clear();
-                    if (t.self) continue;
-                } else if (t.qname == "v" || t.qname == "t") {
-                    inV = !t.close && !t.self;
-                    continue;
-                }
-                if (t.qname == "c" && (t.close)) {
-                    std::string shown = val;
-                    if (type == "s") {
-                        size_t i = size_t(atoi(val.c_str()));
-                        shown = i < shared.size() ? shared[i] : std::string();
-                    } else if (type == "b") {
-                        shown = val == "1" ? "TRUE" : "FALSE";
-                    }
-                    if (!shown.empty() && row >= 1 && row <= kMaxRows && col >= 0 && col < kMaxCols) {
-                        if (grid.size() < size_t(row)) grid.resize(size_t(row));
-                        auto& r = grid[size_t(row) - 1];
-                        if (r.size() <= size_t(col)) r.resize(size_t(col) + 1);
-                        r[size_t(col)] = Utf8ToWide(shown.c_str(), shown.size());
-                    }
-                }
-            } else if (inV) {
-                if (k == 2) AppendText(val, text); else val.append(text);
-            }
-        }
-    }
-    for (auto& r : grid) tb.cols = std::max(tb.cols, r.size());
-    const auto& name = d.sheets[selected];
-    d.Add(Block::Heading, sheets[selected].first.empty() ? "Sheet " + std::to_string(selected + 1)
-                                                        : sheets[selected].first.substr(0, 256));
-    if (sheets.size() > 1) d.Add(Block::Label, "Right-click and choose Worksheet to switch sheets.");
-    size_t nrows = grid.size();
-    tb.rows = std::move(grid);
-    if (tb.rows.empty()) d.Add(Block::Para, "This sheet is empty.");
-    else d.AddTable(std::move(tb));
-    d.status = L"Excel workbook  ·  " + name + Format(L"  ·  %zu × %zu", nrows, d.tables.empty() ? 0 : d.tables[0].cols);
-}
-
 // ---------------------------------------------------------------- pptx
 void ParseSlide(const std::string& xml, Doc& d) {
     Xml x(xml);
@@ -347,9 +221,7 @@ bool IsNumber(const std::wstring& s) {
     return iswdigit(s[0]) || s[0] == L'-' || s[0] == L'.';
 }
 
-const wchar_t kDatabases[] = L"sqlite sqlite3 sqlitedb db db3 s3db sl3";
-bool IsDatabase(const std::wstring& e) { return ExtIn(e, {L"sqlite", L"sqlite3", L"sqlitedb", L"db", L"db3", L"s3db", L"sl3"}); }
-bool IsPackage(const std::wstring& e) { return !IsDatabase(e) && !ExtIn(e, {L"rtf", L"msg", L"vcf", L"contact"}); }
+bool IsPackage(const std::wstring& e) { return !ExtIn(e, {L"rtf", L"msg", L"vcf", L"contact"}); }
 
 class OfficePreviewer final : public Previewer {
 public:
@@ -357,7 +229,7 @@ public:
 
     void Open(const FileInfo& f) override {
         float s = host.Scale();
-        bool wide = ExtIn(f.ext, {L"xlsx", L"xlsm", L"pptx", L"pptm", L"ppsx"}) || IsDatabase(f.ext), card = ExtIn(f.ext, {L"vcf", L"contact"});
+        bool wide = ExtIn(f.ext, {L"pptx", L"pptm", L"ppsx"}), card = ExtIn(f.ext, {L"vcf", L"contact"});
         host.SetContentSize(int((wide ? 1040 : card ? 640 : 900) * s), int((wide || card ? 760 : 1000) * s));
         file_ = f;
         LoadSheet(0, true);
@@ -374,8 +246,7 @@ public:
                 const std::wstring& e = fi.ext;
                 if (!IsPackage(e)) {
                     try {
-                        ok = e == L"rtf" ? ReadRtf(fi.path, *doc, *err, stop) : e == L"msg" ? ReadMsg(fi.path, *doc, *err, stop)
-                           : IsDatabase(e) ? ReadSqlite(fi.path, sheet, *doc, *err, stop) : ReadContacts(fi.path, e, *doc, *err, stop);
+                        ok = e == L"rtf" ? ReadRtf(fi.path, *doc, *err, stop) : e == L"msg" ? ReadMsg(fi.path, *doc, *err, stop) : ReadContacts(fi.path, e, *doc, *err, stop);
                     } catch (const std::exception&) { ok = false; }
                     if (!ok) { *doc = Doc{}; if (err->empty()) *err = L"not readable"; }
                     else if (doc->blocks.empty()) *err = L"nothing to show";
@@ -386,8 +257,6 @@ public:
                 if (ExtIn(e, {L"docx", L"docm", L"dotx", L"dotm"})) {
                     ParseDocx(z, *doc);
                     doc->status = L"Word document";
-                } else if (ExtIn(e, {L"xlsx", L"xlsm", L"xltx"})) {
-                    ParseXlsx(z, *doc, sheet);
                 } else if (ExtIn(e, {L"pptx", L"pptm", L"ppsx", L"potx"})) {
                     ParsePptx(z, *doc);
                 } else {
@@ -762,7 +631,7 @@ private:
                 if (x0 > right) break;
                 D2D1_RECT_F cr = D2D1::RectF(x0 + 6, y, std::min(x1, right) - 6, y + rh);
                 if (isHead) {
-                    fil::DrawStr(dc, c < t.heads.size() ? t.heads[c] : ColName(c), fHead_.Get(), D2D1::RectF(x0, y, std::min(x1, right), y + rh), ui_.br.Get(), th.textDim);
+                    fil::DrawStr(dc, c < t.heads.size() ? t.heads[c] : std::wstring(), fHead_.Get(), D2D1::RectF(x0, y, std::min(x1, right), y + rh), ui_.br.Get(), th.textDim);
                     continue;
                 }
                 const auto& row = t.rows[r - hdr];
@@ -941,14 +810,13 @@ std::vector<InfoSection> fil::ReadOfficeInfo(const std::wstring& path) {
 void RegisterOfficePreviewer() {
     PreviewerDesc d{L"files.office", kPrioHandler - 5,
                     [](const FileInfo& f) {
-                        return !f.isDir && ExtIn(f.ext, {L"docx", L"docm", L"dotx", L"dotm", L"xlsx", L"xlsm", L"xltx",
-                                                         L"pptx", L"pptm", L"ppsx", L"potx", L"odt"});
+                        return !f.isDir && ExtIn(f.ext, {L"docx", L"docm", L"dotx", L"dotm", L"pptx", L"pptm", L"ppsx", L"potx", L"odt"});
                     },
                     [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<OfficePreviewer>(h); }};
     d.category = L"Office";
-    d.exts = L"docx docm dotx dotm xlsx xlsm xltx pptx pptm ppsx potx odt";
-    d.about = L"Pluto reads modern Word, Excel, PowerPoint and OpenDocument text files directly. "
-              L"See headings, paragraphs, tables, worksheets as grids and each "
+    d.exts = L"docx docm dotx dotm pptx pptm ppsx potx odt";
+    d.about = L"Pluto reads modern Word, PowerPoint and OpenDocument text files directly. "
+              L"See headings, paragraphs, tables and each "
               L"slide's text, extracted natively from the file - nothing is launched. Drag to select text, double-click "
               L"a word, Ctrl+C or right-click to copy.";
     AddPreviewer(d);
@@ -961,11 +829,24 @@ void RegisterOfficePreviewer() {
               L"names and sizes of its attachments. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
               L"text and tables, contact cards every name, number and address in the file.";
     AddPreviewer(m);
-    PreviewerDesc q{L"files.sqlite", kPrioDocument, [](const FileInfo& f) { return !f.isDir && IsDatabase(f.ext); }, make};
+    PreviewerDesc x{L"files.sheet", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"xlsx", L"xlsm", L"xltx"}); },
+                    [](IHost& h) { return fil::sheet::CreateView(h, fil::sheet::ReadXlsx); }};
+    x.category = L"Office";
+    x.exts = L"xlsx xlsm xltx";
+    x.about = L"Excel workbooks as a real grid: click a cell to see everything in it at the top, with its formula, link and note. Drag or "
+              L"Shift+click for a range, click a letter or number for a whole column or row, Ctrl+C pastes into Excel as cells. The sheets "
+              L"are at the bottom (Ctrl+PgUp / Ctrl+PgDn), next to the count, average and sum of the selection. Colours, number formats, "
+              L"merged cells, column widths and frozen rows come from the file. Arrow keys move the cell after a click, Esc gives them "
+              L"back. Ctrl+F finds, Ctrl+wheel zooms, drag a column's edge to widen it. Formulas show their saved result and are never "
+              L"calculated; charts and pictures in a sheet are named but not drawn.";
+    AddPreviewer(x);
+    PreviewerDesc q{L"files.sqlite", kPrioDocument, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"sqlite", L"sqlite3", L"sqlitedb", L"db", L"db3", L"s3db", L"sl3"}); },
+                    [](IHost& h) { return fil::sheet::CreateView(h, fil::sheet::ReadSqlite); }};
     q.category = L"Text & code";
-    q.exts = kDatabases;
-    q.about = L"SQLite databases, read with the SQLite that comes with Windows: the first 200 rows of a table, its columns and how it was "
-              L"created. Right-click > Table for another one. The file is opened for reading only and nothing is written beside it.";
+    q.exts = L"sqlite sqlite3 sqlitedb db db3 s3db sl3";
+    q.about = L"SQLite databases, read with the SQLite that comes with Windows: up to 20,000 rows of a table in the same grid as a workbook, "
+              L"its other tables at the bottom, and how it was created in the info panel. The file is opened for reading only and nothing "
+              L"is written beside it.";
     AddPreviewer(q);
 }
 
