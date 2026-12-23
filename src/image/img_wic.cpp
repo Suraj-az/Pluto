@@ -523,7 +523,7 @@ private:
         if (fil::IsSaved(ext) || fil::IsSavedOffice(ext)) {
             thumbs::Pixels p;
             if (fil::SavedPicture(f, file_.path, ext, 4096, [this] { return Cancelled(); }, p)) r.bmp = thumbs::ToBitmap(f, p);
-            r.saved = L"The preview saved in the file";
+            r.saved = L"The picture its program saved in the file, not the work itself. It can be older than the last change";
             r.hr = r.bmp ? S_OK : Cancelled() ? E_ABORT : E_FAIL;
             if (!r.bmp) r.err = L"no saved preview in this file";
             return;

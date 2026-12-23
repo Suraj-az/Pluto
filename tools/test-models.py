@@ -13,7 +13,7 @@ def check(name, ok, *more):
         print("ok  " if ok else "FAIL", name, *([] if ok else [str(m)[:900] for m in more]), flush=True)
         if not ok: failed.append(name)
 
-env = {**os.environ, "PLUTO_TEST_DUMP_INFO": "1", "PLUTO_TEST_NOLAUNCH": "1"}
+env = {**os.environ, "PLUTO_TEST_DUMP_INFO": "1", "PLUTO_TEST_NOLAUNCH": "1", "PLUTO_TEST_LINKS": str(work / "links.txt"), "PLUTO_TEST_PICK_FOLDER": str(work / "pics/a/b/c")}
 class Shown:
     """what the preview said about a file, and its picture"""
     def __init__(self, path, script=""):
@@ -137,6 +137,12 @@ def files():
     was = {f: f.read_bytes() for f in d.rglob("*") if f.is_file()}; s = Shown(p); now = {f: f.read_bytes() for f in d.rglob("*") if f.is_file() and f.name != "room.obj.png"}
     check("files a model uses", s.row("Textures", 0) and "2 files" in s.rows["Textures"] and s.row("Found elsewhere", 0) == "1, not where the model says" and s.rows.get("Missing") == ["gone.png"] and s.row("Expected at").endswith(r"nowhere\gone.png"), {k: s.rows.get(k) for k in ("Textures", "Found elsewhere", "Missing", "Expected at")}, s.out[-900:])
     check("nothing is written next to it", now == was, sorted(map(str, set(now) ^ set(was))))
+    # one picture connected by hand: found again the next time, the model and everything else as before
+    pic(work / "pics/a/b/c/lost.png", (0, 0, 200)); save("lost/one.mtl", "newmtl a\nKd 1 1 1\nmap_Kd C:\\pluto test nowhere\\lost.png\n")
+    q = save("lost/one.obj", "mtllib one.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl a\nf 1/1 2/2 3/3 4/4\n"); same = q.read_bytes()
+    a, b, c = Shown(q), Shown(q, "action:info.toggle;size:900,700;wait:400;key:L;wait:400;click:120,487;wait:1200;action:info.toggle;info"), Shown(q)
+    check("a missing picture is connected only when asked, and remembered", a.rows.get("Missing") == ["lost.png"] and "Found elsewhere" in b.rows and "Missing" not in c.rows and "Found elsewhere" in c.rows and q.read_bytes() == same and len(list(q.parent.glob("*"))) == 3,
+          a.rows.get("Missing"), b.out[-700:], c.rows.get("Missing"), [f.name for f in q.parent.glob("*")])
 
 BOXES = [("Base", (0, 0, 0), (100, 40, 20)), ("Left post", (0, 40, 0), (20, 60, 20)), ("Right post", (80, 40, 0), (20, 60, 20))]
 def obj(word="o"):

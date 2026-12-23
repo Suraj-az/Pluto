@@ -16,6 +16,7 @@ bool g_loaded = false;
 std::unordered_map<std::wstring, std::wstring> g_hints;   // "dir|name" (lower case) -> file
 
 std::wstring HintFile() {
+    if (const wchar_t* t = _wgetenv(L"PLUTO_TEST_LINKS")) return t;   // tests keep their own
     std::wstring logs = LogDir();   // ...\Pluto\logs
     return logs.substr(0, logs.find_last_of(L'\\')) + L"\\model-links.txt";
 }
