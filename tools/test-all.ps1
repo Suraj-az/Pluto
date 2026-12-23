@@ -126,6 +126,7 @@ foreach ($kind in 'pdf', 'csv', 'text', 'office', 'large', 'model', 'font') {
 foreach ($check in 'sheet_check', 'calc_check') { $suites += ,@("build-$($check.Replace('_', '-'))", 'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel, '-Source', "src\edit\tools\$check.cpp")) }
 $suites += ,@('workbook-editor',     'py', @('src\edit\tools\test-sheet-editor.py', $exe, "$out\workbooks", (Split-Path $harness)))
 $suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
+$suites += ,@('guide-search',        'ps', @('src\tray\tools\run-harness.ps1', '-Harness', $harness, '-Out', "$out\guide-search", '-Mode', 'guide-search'))
 $suites += ,@('window-reader',       'py', @('src\tray\tools\test-window-reader.py', $harness, "$out\window-reader"))
 $suites += ,@('display',             'py', @('tools\test-display.py', $exe, $harness, $TestData, "$out\display"))
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))

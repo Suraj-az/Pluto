@@ -16,7 +16,7 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Plays at once, with no codec packs to install</li><li>Step through frames, or use J, K and L like in an editing app</li><li>Switch audio tracks and subtitles</li><li>Copy the current frame as a picture</li><li>Info on codec, frame rate, colour and timecode</li></ul></td><td valign="top"><ul><li>Trim, split and join clips on a timeline with several tracks</li><li>Titles, subtitles, layers, transitions, zoom and pan</li><li>Colour, speed, reverse, freeze frame, crop and rotate</li><li>Voice-over, music that dips under speech, volume and fades</li><li>Save a draft, or export MP4, MOV (ProRes), MKV, WebM or GIF</li><li>Simple cuts can keep the original quality</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Plays at once, with no codec packs to install</li><li>Step through frames, or use J, K and L like in an editing app</li><li>Switch audio tracks and subtitles</li><li>Copy the current frame as a picture</li><li>Info on codec, frame rate, colour and timecode</li></ul></td><td valign="top"><ul><li>Trim, split and join clips on a timeline with several tracks, smooth with large clips too</li><li>Titles, subtitles, layers, transitions, zoom and pan</li><li>Colour, speed, reverse, freeze frame, crop and rotate</li><li>Voice-over, music that dips under speech, volume and fades</li><li>Save a draft, or export MP4, MOV (ProRes), MKV, WebM or GIF</li><li>Simple cuts can keep the original quality</li></ul></td></tr>
 </table>
 </details>
 
@@ -81,7 +81,8 @@
 | **E-books and comics** | EPUB, Kindle (MOBI, AZW3) and FB2 with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Every table and view, 20,000 rows at a time, read only | Preview only |
 | **GIMP** | Its layers put together, with folders, masks and blend modes; one layer alone | Preview only |
-| **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
+| **CAD drawings** | `dxf` with its layers, layouts and colours, sharp at any zoom; `dwg` shows the picture saved in it | Preview only |
+| **Krita, Sketch, XD, Figma, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
 | **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
 | **Fonts** | Your own sample text, every style | Check languages and symbols, try the axes of a variable font, edit font names, convert TTF, OTF and WOFF |
@@ -198,7 +199,7 @@ Linux programs: `so`, `ko`, `elf`, `appimage`<br>
 Certificates and keys: `cer`, `crt`, `der`, `pem`, `p7b`, `p7c`, `crl`, `csr`, `pfx`, `p12`, `ppk`, `key`
 
 **Office**<br>
-Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads e-mail files, Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc` and `ppt` files show the picture saved in them, if there is one. For their full layout, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
+Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads e-mail files, Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc` and `ppt` files open as well. To see any of them drawn by Office itself, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
 Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`, `ott`<br>
 Excel & spreadsheets: `xlsx`, `xlsm`, `xltx`, `xltm`, `xlsb`, `xls`, `xlt`, `ods`, `ots`<br>
 PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `ppsm`, `potx`, `potm`, `ppt`, `pps`, `odp`, `otp`, `odg`, `otg`<br>

@@ -1345,6 +1345,42 @@ static int MenuTest() {
     return g_fail ? 1 : 0;
 }
 
+// "guide-search [outdir]": what people look for in the Guide, and that a result opens its page at that card.
+static int GuideSearch(const std::wstring& dir) {
+    OpenGuide();
+    AppWindow* w = detail::GuideWindow();
+    if (!w) return 1;
+    auto results = [&](const std::wstring& q) {
+        w->Select(0); Pump(30);
+        w->TestChar(L'x'); w->TestKey(VK_ESCAPE); Pump(20);   // typing goes to the box, Esc empties it
+        for (wchar_t c : q) w->TestChar(c);
+        Pump(60);
+        std::vector<std::wstring> wrong, links;
+        for (auto& line : ui::DescriptionLines(w->Hwnd(), wrong)) if (line.rfind(L"Link | ", 0) == 0 || (line.rfind(L"Button | ", 0) == 0)) links.push_back(line.substr(line.find(L'|') + 2));
+        Check(wrong.empty(), L"described: " + q);
+        return links;
+    };
+    const std::pair<const wchar_t*, const wchar_t*> asked[] = {   // the words, and what one of the first five results names
+        {L"sequence", L"Play numbered frames"}, {L"worksheet", L"sheet"}, {L"missing textures", L"Find missing textures"}, {L"ocr", L"text"}, {L"restore", L"Recover"},
+        {L"convert", L"xport"}, {L"rebinding", L"hortcut"}, {L".dxf", L"CAD drawings"}, {L"redact", L"Cover"}, {L"how do I cut a video", L"plit"}, {L"noise", L"steady noise"},
+        {L"narrator", L"part of the window"}, {L"Ctrl+Shift+P", L"quick action"}, {L"thumbnails", L"rovider"}, {L"variable font", L"variable font"}, {L"formula", L"grid"}, {L"password", L"Protected"}};
+    for (auto& [q, want] : asked) {
+        const auto r = results(q);
+        bool found = false;
+        for (size_t i = 0; i < r.size() && i < 5; ++i) found |= ToLower(r[i]).find(ToLower(want)) != std::wstring::npos;
+        Check(found, std::wstring(L"search: ") + q);
+        if (!found) for (size_t i = 0; i < r.size() && i < 5; ++i) wprintf(L"      %s\n", r[i].substr(0, 150).c_str());
+    }
+    Check(results(L"zzqx").empty(), "search: nothing found says so");
+    results(L"variable font");
+    if (!dir.empty()) { CreateDirectoryW(dir.c_str(), nullptr); w->SavePng(dir + L"\\search.png"); }
+    w->TestClick(L"Try a variable font"); Pump(500);
+    Check(w->NavItems()[w->CurrentPage()].text == L"Fonts", "search: a result opens its page");
+    if (!dir.empty()) w->SavePng(dir + L"\\result.png");
+    CloseAll();
+    return g_fail ? 1 : 0;
+}
+
 // "said <dialog|menu|settings|guide>": the real window, left open for a screen reader client in another process (test-window-reader.py).
 static int Said(const std::wstring& what) {
     WNDCLASSW wc{};
@@ -2133,6 +2169,7 @@ int wmain(int argc, wchar_t** argv) {
     int r = 2;
     if (cmd == L"shoot" && argc >= 3) r = Shoot(argv[2]);
     else if (cmd == L"said" && argc >= 3) r = Said(argv[2]);
+    else if (cmd == L"guide-search") r = GuideSearch(argc > 2 ? argv[2] : L"");
     else if (cmd == L"guide" && argc >= 3) r = GuideTasks(argv[2]);
     else if (cmd == L"switches" && argc >= 3) {
         CreateDirectoryW(argv[2], nullptr);

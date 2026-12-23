@@ -34,6 +34,21 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.6.0", L"24 December 2026", {
+            L"CAD drawings (DXF) open with their layers, layouts and colours, and get thumbnails in Explorer. Zoom in as far as you like, hide layers and choose a dark or light background",
+            L"What you cover in a PDF can be removed for good. The new copy holds only pictures of the pages, so nothing hidden is left in it. Pluto checks the copy before saving it",
+            L"Large video clips scrub smoothly while you edit. Pluto makes a small temporary copy when a clip is slow, and exports always use the original",
+            L"Less hiss, fan noise and hum in the audio editor: choose Light, Medium or Strong and listen to before and after",
+            L"Search the Guide. Type what you want to do or a file type, and go straight to it",
+            L"Everything works from the keyboard, and screen readers can read every window. F6 goes to the next part of a window, Tab to the next control",
+            L"Windows contrast themes are followed in every window, with solid backgrounds and readable text",
+            L"Try the styles and axes of a variable font, such as weight and width, next to its default",
+            L"Clean rows in a table works with a filter on, for the rows shown or for all rows",
+            L"If Pluto or Windows stops in the middle of a save, the next start finishes it or brings the earlier version back",
+            L"Answers in a filled PDF form show in every reader, and web links on those pages stay",
+            L"GLB copies keep the position and repeat of their textures. The export review lists what a format can't hold",
+            L"The video preview while scrubbing shows the same frame as the export. Exports no longer drop the last frame of a slowed layer",
+        }},
         {L"1.5.0", L"24 December 2026", {
             L"Old Word and PowerPoint files (DOC, PPT, PPS) open without Office. Documents show their headings, lists, tables, pictures and notes, presentations their slides. Select, search and copy the text",
             L"Vector animations play: Lottie, dotLottie and Telegram stickers. A JSON file that holds an animation plays too, and right-click brings back its text",

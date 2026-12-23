@@ -123,6 +123,7 @@ public:
     // Blocks changed in place (text, progress): lay out and paint again without rebuilding (keeps a pressed button pressed).
     void Relayout();
     void SetNavDot(int page, bool on);
+    void ShowBlock(const std::wstring& title);   // scrolls to the first block with this title (a search result)
     void ReTheme();                       // theme setting changed: colours, caption, re-layout
     static void ReThemeAll();             // every open AppWindow
     // Colours only (a slider being dragged): new theme values and a repaint, no re-layout, no new target. Cheap per step.

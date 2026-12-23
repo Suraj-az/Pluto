@@ -1433,6 +1433,14 @@ void AppWindow::EnsureFocusVisible() {
     else if (r.bottom + 12 > scrollTarget_ + vh) ScrollTo(r.bottom + 12 - vh, true);
 }
 
+void AppWindow::ShowBlock(const std::wstring& title) {
+    for (auto& b : blocks_) {
+        if (b->title == title && b->kind != Block::Title) { ScrollTo(b->y - 12, true); return; }
+        for (size_t i = 0; i < b->keys.size(); ++i)   // a row in a table of keys
+            if (b->keys[i].second == title) { ScrollTo(b->y + b->h * float(i) / float(b->keys.size()) - 60, true); return; }
+    }
+}
+
 void AppWindow::ScrollTo(float y, bool animate) {
     scrollTarget_ = std::clamp(y, 0.f, MaxScroll());
     if (!animate) scroll_ = scrollTarget_;

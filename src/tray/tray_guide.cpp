@@ -199,7 +199,7 @@ const std::vector<Category>& Table() {
           {L"PowerPoint & presentations", L"pptx pptm ppsx ppsm potx potm ppt pps odp otp odg otg"},
           {L"Outlook & more", L"msg eml vcf contact pub vsd vsdx"}},
          {}, {{0xE946, L"Without Office", L"Workbooks open as a real grid: click a cell for its value and formula, and pick the sheet at the bottom. Documents keep their headings, tables and pictures, and slides look as they were laid out. Ctrl+F searches all of it. "
-                                                  L"Older documents show the picture saved in them, if there is one. For their full layout, enable installed Office preview handlers in File types."}}},
+                                                  L"Older DOC and PPT files open as well. To see any of them drawn by Office itself, enable installed Office preview handlers in File types."}}},
         {L"Everything else", 0xE9CE, L"Any other file",
          L"",
          {}, {},
@@ -333,8 +333,99 @@ private:
         b.Link(0xE713, name, hint, [target] { detail::OpenSettingsPage(target); });
     }
 
+    // ---- search: every page is built once without being shown, and its cards are the entries
+    struct Entry { int page; std::wstring title, about, text, low; };
+    std::wstring query_;
+    std::vector<Entry> index_;
+
+    void BuildIndex() {
+        index_.clear();
+        const std::wstring query = std::move(query_);
+        query_.clear();   // or the first page would build its results again
+        const auto nav = BuildNav();
+        for (int page = 0; page < (int)nav.size(); ++page) {
+            std::vector<std::unique_ptr<Block>> blocks;
+            PageBuilder b(blocks);
+            BuildPage(page, b);
+            std::wstring section;
+            for (auto& x : blocks) {
+                if (x->kind == Block::Section) section = x->title;
+                if (x->kind == Block::Keys) {
+                    for (auto& [caps, what] : x->keys) {
+                        std::wstring keys;
+                        for (auto& c : caps) keys += c == L"or" ? L" or " : c;
+                        index_.push_back({page, what, nav[page].text + (section.empty() ? L"" : L" \u00b7 " + section), keys, L""});
+                    }
+                    continue;
+                }
+                if (x->title.empty() || x->kind == Block::Title || x->kind == Block::Section || x->kind == Block::Search || x->ctl == Block::Link) continue;
+                std::wstring text = x->text;
+                for (auto& c : x->chips) text += (text.empty() ? L"" : L", ") + c;
+                index_.push_back({page, x->title, nav[page].text + (section.empty() || section == x->title ? L"" : L" \u00b7 " + section), text, L""});
+            }
+        }
+        for (auto& e : index_) e.low = ToLower(L" " + e.title + L" " + e.about + L" " + e.text);
+        query_ = query;
+    }
+
+    // What people call things, next to the words of the Guide.
+    static std::vector<std::wstring> Same(const std::wstring& word) {
+        static const std::vector<std::vector<std::wstring>> t = {
+            {L"ocr", L"text recognition", L"select text in image"}, {L"excel", L"spreadsheet", L"workbook"}, {L"worksheet", L"sheet"}, {L"photo", L"picture", L"image"}, {L"movie", L"video"},
+            {L"convert", L"export", L"format"}, {L"restore", L"recover"}, {L"undo", L"recover"}, {L"rebind", L"rebinding", L"shortcuts", L"bindings"}, {L"hotkey", L"shortcut"}, {L"sequence", L"numbered frames"},
+            {L"artwork", L"textures", L"media"}, {L"missing", L"find missing"}, {L"redact", L"cover box", L"covered parts", L"hide details"}, {L"dwg", L"cad"}, {L"cad", L"dxf"}, {L"slides", L"powerpoint"}, {L"music", L"audio", L"sound"},
+            {L"noise", L"hiss"}, {L"cut", L"trim", L"split"}, {L"dark", L"appearance", L"theme"}, {L"install", L"setup"}, {L"password", L"protected"}, {L"slow", L"speed"}, {L"narrator", L"without a mouse"}};
+        std::vector<std::wstring> v{word};
+        for (auto& row : t) if (row[0] == word || (row[0].size() > 4 && word.rfind(row[0], 0) == 0)) v.insert(v.end(), row.begin() + 1, row.end());
+        return v;
+    }
+
+    void Results(PageBuilder& b) {
+        if (index_.empty()) BuildIndex();
+        static const std::set<std::wstring> filler = {L"a", L"an", L"the", L"to", L"do", L"i", L"how", L"can", L"my", L"in", L"of", L"for", L"with", L"is", L"file", L"files"};
+        std::vector<std::wstring> words;
+        for (auto& w : Split(ToLower(query_), L' ')) if (!filler.count(w)) words.push_back(w[0] == L'.' && w.size() > 1 ? w.substr(1) : w);
+        std::vector<std::pair<int, const Entry*>> hits;
+        for (auto& e : index_) {
+            const std::wstring title = ToLower(L" " + e.title);
+            int score = 0;
+            for (auto& w : words) {
+                int best = 0, at = 0;
+                for (auto& s : Same(w)) {   // the start of a word counts more than its middle, the word itself more than another name for it
+                    auto starts = [&](const std::wstring& in) { return in.find(L" " + s) != std::wstring::npos || in.find(L"." + s) != std::wstring::npos; };
+                    const int here = starts(title) ? 12 : title.find(s) != std::wstring::npos ? 8 : starts(e.low) ? 5 : s.size() > 3 && e.low.find(s) != std::wstring::npos ? 2 : 0;
+                    best = std::max(best, here - (at++ && here ? 1 : 0));
+                }
+                if (!best) { score = 0; break; }
+                score += best;
+            }
+            if (score) hits.push_back({score, &e});
+        }
+        std::stable_sort(hits.begin(), hits.end(), [](auto& x, auto& y) { return x.first > y.first; });
+        if (hits.empty()) {
+            b.Para(L"Nothing found. Try one word, such as crop, subtitles or a file type like .dxf.");
+            return;
+        }
+        if (hits.size() > 14) hits.resize(14);
+        b.Section(L"Results");
+        const auto nav = BuildNav();
+        for (auto& [score, e] : hits) {
+            std::wstring text = e->text;
+            if (text.size() > 130) { size_t cut = text.rfind(L' ', 130); text = text.substr(0, cut == std::wstring::npos ? 130 : cut) + L"\u2026"; }
+            const int page = e->page;
+            const std::wstring title = e->title;
+            b.Link(nav[page].icon, title, e->about + (text.empty() ? L"" : L"\n" + text), [this, page, title] { Select(page); ShowBlock(title); });
+        }
+    }
+
     void StartPage(PageBuilder& b) {
         b.Title(L"Quick start");
+        b.Search(L"Search the Guide", query_, [this](const std::wstring& t) {
+            if (query_.empty()) index_.clear();   // shortcuts may have changed since
+            query_ = t;
+            PostRebuild();
+        });
+        if (query_.find_first_not_of(L' ') != std::wstring::npos) return Results(b);
         b.Para(L"Try this with a picture in File Explorer. Keep the folder open so you can move between files.");
         b.Step(1, L"Select a file and press " + TriggerKey(), L"Click the file once. Move the pointer over the preview to see its controls.");
         b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the Explorer selection enabled, click another file to switch previews. "
@@ -387,6 +478,13 @@ private:
             b.Section(area);
             b.Keys(rows);
         }
+        b.Section(L"Without a mouse");
+        std::vector<std::wstring> parts = Caps(keys::Get(L"view.focus_controls"));
+        if (parts.empty()) parts = {L"(not set)"};
+        b.Keys({{parts, L"Go to the next part of the window: title bar, page controls, playback bar, details. In an editor: commands, tools, content, properties. With Shift, go back"},
+                {{L"Tab"}, L"Next control in that part. Arrow keys also move, or change a slider"},
+                {{L"Space", L"or", L"Enter"}, L"Press the control"},
+                {{L"Esc"}, L"Back to the file"}});
         b.Section(L"Mouse");
         b.Keys({{{L"Click"}, L"Video: play / pause. Archives: expand a folder"},
                 {{L"Double-click"}, L"Video: full screen. Images: fit / 100 %. Folders and archives: look inside"},
@@ -756,10 +854,12 @@ private:
         Setting(b, detail::kSetTypes, L"File types", L"Check that the category is enabled.");
         Jump(b, DepsPage(), 0xEA86, L"Check components or report a problem", L"Repair a missing part or collect a local diagnostic report.");
         b.Section(L"Recover an edit");
-        b.TextCard(0xE74E, L"Video and images", L"Reopen the source in Edit and check any recovery offer. For a saved project or draft, keep the original media available. "
+        b.TextCard(0xE74E, L"Recover a video or an image", L"Reopen the source in Edit and check any recovery offer. For a saved project or draft, keep the original media available. "
                    L"Check missing items before you export. A project can still contain details hidden in the exported picture.");
         b.TextCard(0xE943, L"Protect unsaved text", L"Turn this on in the Text panel for a local .txt file up to 1 MiB. It applies to this session. "
                    L"After a crash, reopen the same path with the same Windows account. Inspect draft, then Recover as copy. Check the recovered UTF-8 text and line endings.");
+        b.TextCard(0xE74E, L"Pluto or Windows stopped during a save", L"Start Pluto again. It finishes that save or leaves the earlier version, and removes the temporary folder beside the file. "
+                   L"A drive that was unplugged is checked when it is back.");
         b.TextCard(0xE90F, L"Save stopped", L"Keep the editor open. Check free space and close other apps holding the destination. If the original changed, "
                    L"save under a different name. Check completed parts before retrying a batch.");
         Jump(b, PerfPage(), 0xEC4A, L"Check speed and disk use", L"Find protected data and reusable caches.");
@@ -785,7 +885,7 @@ private:
                    L"or choose Always use Pluto for one group. Off disables Pluto for that group. Windows policy and other apps can limit coverage. "
                    L"If a new picture does not appear, press F5 in the folder. Windows keeps older pictures and icons in its own cache.");
         b.TextCard(0xE790, L"Appearance", L"Use Transparency effects for subtle window backgrounds. Choose Animations to adjust transitions and switches. "
-                   L"Windows accessibility preferences can limit effects. Pictures and pages keep their own colours.");
+                   L"With a Windows contrast theme Pluto uses its colours and solid backgrounds. Pictures and pages keep their own colours.");
         b.Keys({{Caps(keys::Get(L"fun.confetti")), L"Confetti. Press again to add a burst. A Ctrl+Alt+Shift binding works outside Pluto."}});
         Setting(b, detail::kSetNew, L"Changelog", L"See changes by version. The installed label identifies the copy you are running.");
     }
