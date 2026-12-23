@@ -1,7 +1,7 @@
 // Pluto "files" module - thumbnails from pictures stored inside other files: the cover in music files and the preview that
 // Word, Excel, PowerPoint and LibreOffice save with a document. Both are read in this process (no ffmpeg start per song) and
 // nothing but that picture is looked at: no document text, no links, no macros, no Office.
-#include "fil_picture.h"
+#include "fil_comic.h"
 #include "fil_zip.h"
 #include "core/registry.h"
 #include "core/thumbs.h"
@@ -378,10 +378,10 @@ bool PosterThumb(IWICImagingFactory* wic, const std::wstring& path, int px, cons
 }
 
 bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    if (comic::IsComic(ext)) return comic::Cover(wic, path, px, cancelled, out);
     constexpr size_t kMost = 5000;
     zip::Archive z;
     if (!z.Open(path, kMost, nullptr, 16u << 20) || z.TotalEntries() >= kMost) return false;
-    const bool comic = ext == L"cbz";
     std::vector<const zip::Entry*> pics;
     for (auto& e : z.Entries()) {
         const size_t slash = e.name.find_last_of(L'/'), dot = e.name.find_last_of(L'.');
@@ -389,12 +389,12 @@ bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::ws
         if (e.isDir || name.empty() || name[0] == L'.' || e.name.rfind(L"__MACOSX/", 0) == 0 || name == L"thumbs.db" || name == L"desktop.ini") continue;
         if (dot != std::wstring::npos && ExtIn(ToLower(e.name.substr(dot + 1)), {L"jpg", L"jpeg", L"png", L"webp", L"gif", L"bmp", L"tif", L"tiff", L"avif", L"heic"})) {
             if (!(e.flags & 1) && !e.isLink) pics.push_back(&e);
-        } else if (!comic) {
+        } else {
             return false;   // something other than pictures: the icon stays, and nothing inside is shown
         }
     }
-    if (pics.empty() || (!comic && pics.size() < 2)) return false;
-    const size_t want = comic || pics.size() < 4 ? 1 : 4;
+    if (pics.size() < 2) return false;
+    const size_t want = pics.size() < 4 ? 1 : 4;
     std::partial_sort(pics.begin(), pics.begin() + std::min(want + 2, pics.size()), pics.end(),
                       [](auto* a, auto* b) { return StrCmpLogicalW(a->name.c_str(), b->name.c_str()) < 0; });
     std::vector<thumbs::Pixels> got;

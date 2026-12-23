@@ -19,7 +19,7 @@ enum Priority : int {
 bool ExtIn(const std::wstring& ext, std::initializer_list<const wchar_t*> list);
 
 // Config key that enables/disables a PreviewerDesc::category ("Text & code" -> "type_text_code").
-// Categories used: "Video", "Audio", "Images", "PDF", "Text & code", "Markdown & CSV", "Archives",
+// Categories used: "Video", "Audio", "Images", "PDF", "Text & code", "Markdown & CSV", "Books", "Archives",
 // "Fonts", "Folders & shortcuts", "Office".
 std::wstring CategoryKey(const wchar_t* category);
 inline bool CategoryDefault(const wchar_t*) { return true; }

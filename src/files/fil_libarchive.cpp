@@ -109,20 +109,51 @@ struct Reader {
 
 } // namespace
 
-bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err) {
-    Reader r;
-    if (!r.Open(path, err)) return false;
-    int step = 0;
-    while (out.size() < max && !cancelled() && (step = r.Next()) > 0) {
-        Item i;
-        i.path = r.Name();
-        if (i.path.empty() || i.path == L".") continue;
-        i.dir = r.IsDir();
-        i.size = i.dir ? 0 : uint64_t(std::max<int64_t>(0, r.api.size(r.e)));
-        i.mtime = r.api.mtime(r.e);
-        out.push_back(std::move(i));
+struct Walk::Impl { Reader r; };
+Walk::Walk() = default;
+Walk::~Walk() = default;
+bool Walk::Open(const std::wstring& path, std::wstring& err) { p_ = std::make_unique<Impl>(); return p_->r.Open(path, err); }
+std::wstring Walk::Error() const { return p_->r.Error(); }
+int Walk::Next(Item& i) {
+    Reader& r = p_->r;
+    const int step = r.Next();
+    if (step <= 0) return step;
+    i = {};
+    i.path = r.Name();
+    i.dir = r.IsDir();
+    i.file = r.IsFile();
+    i.size = i.dir ? 0 : uint64_t(std::max<int64_t>(0, r.api.size(r.e)));
+    i.mtime = r.api.mtime(r.e);
+    return 1;
+}
+bool Walk::Read(std::string& out, size_t max, const std::function<bool()>& cancelled, bool* cut) {
+    Reader& r = p_->r;
+    const void* data = nullptr;
+    size_t n = 0;
+    int64_t off = 0;
+    out.clear();
+    if (cut) *cut = false;
+    for (int b; (b = r.api.block(r.a, &data, &n, &off)) != kEof;) {
+        if (b < kWarn || cancelled() || off < 0 || uint64_t(off) < out.size()) return false;
+        if (uint64_t(off) >= max || n > max - size_t(off)) {
+            if (!cut) return false;
+            *cut = true;
+            if (uint64_t(off) < max) { out.resize(size_t(off)); out.append(static_cast<const char*>(data), max - size_t(off)); }
+            return true;
+        }
+        out.resize(size_t(off));   // blocks may leave holes
+        out.append(static_cast<const char*>(data), n);
     }
-    if (out.empty()) err = step < 0 ? r.Error() : L"nothing in it";
+    return true;
+}
+
+bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err) {
+    Walk w;
+    if (!w.Open(path, err)) return false;
+    int step = 0;
+    for (Item i; out.size() < max && !cancelled() && (step = w.Next(i)) > 0;)
+        if (!i.path.empty() && i.path != L".") out.push_back(i);
+    if (out.empty()) { err = L"nothing in it"; if (step < 0) err = w.Error(); }
     return !out.empty();
 }
 

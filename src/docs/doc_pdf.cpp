@@ -1297,6 +1297,8 @@ private:
     }
 
 public:
+    int Place() override { return pages_.empty() || tops_.size() != pages_.size() ? -1 : CurrentPage(); }
+    void GoToPlace(int p) override { GoToPage(p); }
     std::vector<double> SaveView() override {
         if (pages_.empty() || tops_.size() != pages_.size()) return {};
         const int p = PageAt(scrollY_);

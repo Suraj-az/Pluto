@@ -15,6 +15,7 @@ namespace glimpse {
 void RegisterHandlerPreviewer();
 void RegisterOfficePreviewer();
 void RegisterArchivePreviewer();
+void RegisterComicPreviewer();
 void RegisterFontPreviewer();
 void RegisterFolderPreviewer();
 void RegisterShortcutPreviewer();

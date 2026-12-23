@@ -48,7 +48,12 @@ made = {}
 def sample(ext):
     p = os.path.join(good, "s." + ext)
     if os.path.exists(p) and os.path.getsize(p) > 0: return p
-    if ext in ("cbz", "zip"): pages(p, [PIC, Image.new("RGB", (320, 200))]); return p
+    if ext in ("cbz", "zip", "cbr"): pages(p, [PIC, Image.new("RGB", (320, 200))]); return p   # a .cbr is often a ZIP
+    if ext in ("cb7", "cbt"):   # by Windows' own tar.exe; the cover isn't the first entry
+        d = os.path.join(good, "src-" + ext); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "2.jpg"), "wb").write(jpeg(Image.new("RGB", (320, 200)))); open(os.path.join(d, "10.jpg"), "wb").write(jpeg(Image.new("RGB", (320, 200)))); open(os.path.join(d, "1.jpg"), "wb").write(jpeg())
+        r = subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "tar.exe"), *(["--format=7zip"] if ext == "cb7" else []), "-cf", p, "-C", d, "10.jpg", "2.jpg", "1.jpg"], timeout=60)
+        return p if not r.returncode else ""
     if ext in ("tta", "wv"): return p if ff(*TONE, p) else ""
     pil = {"jpg": "JPEG", "jpeg": "JPEG", "jpe": "JPEG", "jfif": "JPEG", "jfi": "JPEG", "jif": "JPEG", "pjp": "JPEG", "pjpeg": "JPEG", "insp": "JPEG", "png": "PNG", "apng": "PNG", "bmp": "BMP", "dib": "BMP", "gif": "GIF",
            "tif": "TIFF", "tiff": "TIFF", "webp": "WEBP", "avif": "AVIF", "jp2": "JPEG2000", "j2k": "JPEG2000", "j2c": "JPEG2000", "jpc": "JPEG2000",

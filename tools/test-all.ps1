@@ -61,6 +61,7 @@ $suites = @(
     @('features',            'py', @('tools\test-features.py', $exe, $TestData, "$out\features")),
     @('quick-jobs',          'ps', @('src\menu\tools\test-jobs.ps1', '-Build', $binRel, '-TestData', $TestData, '-Out', "$out\jobs-quick")),
     @('reading-views',       'py', @('tools\test-reading-views.py', $exe, "$out\reading")),
+    @('comics',              'py', @('src\files\tools\test-comics.py', $exe, "$out\comics")),
     @('worksheets',          'py', @('tools\test-worksheets.py', $exe, "$out\worksheets")),
     @('documents',           'py', @('tools\test-documents.py', $exe, "$out\documents")),
     @('svg',                 'py', @('tools\test-svg.py', $build, "$out\svg")),

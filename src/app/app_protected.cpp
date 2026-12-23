@@ -8,6 +8,7 @@
 #include "app/app_edit_gesture.h"
 #include "core/isolated_edit.h"
 #include "core/keymap.h"
+#include "core/places.h"
 #include "core/quick_actions.h"
 #include "core/host.h"
 #include "core/sequence.h"
@@ -294,6 +295,7 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     if (shortcut.empty()) shortcut = L"none";
     if (shortcut.size() >= 2048) { shortcut = L"none"; bindings.clear(); }
     env += L"PLUTO_EDIT_KEYS=" + shortcut + L'\0';
+    env += Format(L"PLUTO_BOOK=%d %d", int(places::On()), places::Get(r->path)) + L'\0';
     UINT32 accent = 0;
     if (ui::AccentTitleBars(&accent)) env += Format(L"PLUTO_CAPTION_RGB=%06X", accent) + L'\0';
     if (r->cancelled) return ERROR_CANCELLED;
@@ -305,6 +307,7 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     if (r->receiver) PostMessageW(r->receiver, kOpened, r->generation, pi.dwProcessId);
     auto start = GetTickCount64();
     EditGesture gesture;
+    ULONGLONG asked = 0;
     for (;;) {
         bool active = r->receiver && !r->sequence && ObserveEdit(pi.dwProcessId, bindings, gesture);
         DWORD status = WaitForSingleObject(process.h, active ? 12 : 50);
@@ -314,6 +317,18 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
             r->verifiedEdit = exit == kEdit && gesture.Recent(GetTickCount64());
             return exit == STILL_ACTIVE ? ERROR_PROCESS_ABORTED : exit;
         }
+        // Asked to go away while a page is to be remembered: let it close by itself, so that it can say where it was.
+        if (status == WAIT_TIMEOUT && r->cancelled && !asked && places::On()) {
+            asked = GetTickCount64();
+            EnumWindows([](HWND w, LPARAM pid) {
+                DWORD owner{};
+                wchar_t cls[32]{};
+                if (GetWindowThreadProcessId(w, &owner) && owner == DWORD(pid) && GetClassNameW(w, cls, _countof(cls)) && !wcscmp(cls, L"PlutoHost")) PostMessageW(w, WM_CLOSE, 0, 0);
+                return TRUE;
+            }, LPARAM(pi.dwProcessId));
+            continue;
+        }
+        if (asked && status == WAIT_TIMEOUT && GetTickCount64() - asked < 250) continue;
         if (status != WAIT_TIMEOUT || r->cancelled || (r->test && GetTickCount64() - start > 45000)) {
             TerminateJobObject(job.h, ERROR_CANCELLED);
             WaitForSingleObject(process.h, 3000);
@@ -429,7 +444,20 @@ DWORD Run(const Active& r) {
         if (err) return err;
     }
     const auto exe = ExeDir() + L"\\Pluto.exe";
-    const DWORD result = Launch(stage, r, exe);
+    DWORD result = Launch(stage, r, exe);
+    // A book's page and its check box: numbers only, and only about this file. A hostile document could at worst
+    // choose its own page or flip the check box.
+    places::End end{};
+    bool on = false;
+    int place = 0;
+    if (places::Unpack(result, end, on, place)) {
+        if (r->test) Out(L"book page = %d, remembered = %d", place + 1, int(on));
+        else {
+            if (on != places::On()) places::Turn(on);
+            places::Put(path, place);
+        }
+        result = end == places::End::Next ? kNext : end == places::End::Previous ? kPrevious : ERROR_SUCCESS;
+    }
     if (result == kEdit && !r->cancelled) {
         // The original handle is still open, but another program can rename
         // it and put something else at the same path during the preview.
@@ -474,11 +502,18 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     RegisterAllPreviewers();
     static PreviewHost host;
     host.readOnlyPreview = true;
+    wchar_t book[32]{};
+    int on = 0;
+    if (GetEnvironmentVariableW(L"PLUTO_BOOK", book, _countof(book)) && swscanf_s(book, L"%d %d", &on, &host.book.at) == 2) host.book.on = on == 1;
+    static const auto leave = [](places::End end, DWORD plain) {
+        const int at = host.book.seen ? host.book.at : host.CurrentPlace();
+        PostQuitMessage(int(at < 0 ? plain : places::Pack(end, host.book.on, at)));
+    };
     using Intent = PreviewHost::Intent;
     host.onIntent = [](Intent request) {
         switch (request) {
-        case Intent::Previous: PostQuitMessage(kPrevious); break;
-        case Intent::Next: PostQuitMessage(kNext); break;
+        case Intent::Previous: leave(places::End::Previous, kPrevious); break;
+        case Intent::Next: leave(places::End::Next, kNext); break;
         case Intent::Edit: {
             // Let the coordinator finish observing a release before this
             // top-level window vanishes. Do not block dispatch or teardown.
@@ -496,10 +531,11 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         }
     };
     if (!host.Create(inst, test)) return 45;
-    host.onVisibility = [](bool shown) { if (!shown) PostQuitMessage(0); };
+    host.onVisibility = [](bool shown) { if (!shown) leave(places::End::Closed, 0); };
     if (test) host.onReady = [] {
         const auto& name = host.CurrentPreviewerName();
-        PostQuitMessage(name.empty() || name == L"core.info" || name == L"files.info" ? 46 : 0);
+        if (name.empty() || name == L"core.info" || name == L"files.info") PostQuitMessage(46);
+        else leave(places::End::Closed, 0);
     };
     host.Show({input}, 0, nullptr, !passive && !test);
     int code = RunLoop();

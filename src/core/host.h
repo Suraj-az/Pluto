@@ -61,6 +61,7 @@ public:
     std::function<void()> onFirstDraw;
     double ReadyMs() const { return readyMs_; }      // ms from open to SetReady, -1 if not yet
     const std::wstring& CurrentPreviewerName() const { return curName_; }
+    int CurrentPlace() const { return cur_ && cur_->IsReady() ? cur_->Place() : -1; }
     bool CaptureToPng(const std::wstring& file);
     // what the preview shows (the content area, no title bar, info panel or playback bar) as an image on the clipboard.
     bool CopyViewAsImage();
@@ -81,6 +82,8 @@ public:
     // Installed once before the worker accepts any selections. The first callback
     // only inspects file origin on the metadata thread. The second runs on the UI.
     std::function<bool(const std::wstring&)> needsIsolation;
+    // More > Remember page. The protected viewer gets both when it starts and reports them when it ends (core/places.h).
+    struct { bool on = false, seen = false; int at = -1; } book;
     std::function<void(const std::wstring&, bool passive, bool sequence)> onIsolate;
     // The isolated window owns no original paths. Only the coordinator can
     // change selection or authorize opening the original in an editor.

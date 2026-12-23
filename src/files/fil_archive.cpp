@@ -1,6 +1,7 @@
 // Archives: zip-family listed natively from the central directory (no inflation); everything else
 // (7z, rar, tar.*, cab, iso...) listed by the bsdtar that ships with Windows (System32\tar.exe).
 #include "fil_common.h"
+#include "fil_comic.h"
 #include "fil_zip.h"
 #include "fil_extract.h"
 #include "fil_libarchive.h"
@@ -484,7 +485,7 @@ struct Tree {
 };
 
 // ---------------------------------------------------------------- previewer
-enum MenuId : UINT { kMiActivate = 1, kMiCopyName, kMiExpandAll, kMiCollapseAll, kMiExtractTo };
+enum MenuId : UINT { kMiActivate = 1, kMiCopyName, kMiExpandAll, kMiCollapseAll, kMiExtractTo, kMiPages };
 
 class ArchivePreviewer final : public Previewer {
 public:
@@ -492,6 +493,11 @@ public:
 
     void Open(const FileInfo& f) override {
         file_ = f;
+        if (f.path == fil::comic::g_listed && fil::comic::g_listedIn != host.Session()) {   // asked for the last time it was open
+            fil::comic::g_listed.clear();
+            host.Post([h = &host, weak = weak_from_this()] { if (const auto p = weak.lock(); p && !p->Cancelled()) h->HostAction(L"reload"); });
+            return;
+        }
         zipFamily_ = IsZipFamily(f.ext);
         float s = host.Scale();
         host.SetContentSize(int(860 * s), int(680 * s));
@@ -826,6 +832,7 @@ public:
         bool anyDir = tree_ && tree_->folders > 0;
         m.Add(kMiExpandAll, L"Expand all", nullptr, anyDir);
         m.Add(kMiCollapseAll, L"Collapse all", nullptr, anyDir);
+        if (fil::comic::IsComic(file_.ext) && file_.path == fil::comic::g_listed) { m.Separator(); m.Add(kMiPages, L"Read as pages"); }
         if (zipFamily_) {
             m.Separator();
             m.Add(kMiExtractTo, L"Extract to…", nullptr, busy_.empty());
@@ -841,6 +848,7 @@ public:
         case kMiExpandAll: if (tree_) { tree_->SetAll(true); Rebuild(); } break;
         case kMiCollapseAll: if (tree_) { tree_->SetAll(false); Rebuild(); } break;
         case kMiExtractTo: ExtractAll(); break;
+        case kMiPages: fil::comic::g_listed.clear(); host.HostAction(L"reload"); return;
         }
         host.Invalidate();
     }

@@ -254,6 +254,9 @@ public:
     // UI thread. Save: before Close, only when ready. Restore: on the new object, right after SetReady; the content may differ now.
     virtual std::vector<double> SaveView() { return {}; }
     virtual void RestoreView(const std::vector<double>& v) { (void)v; }
+    // Books: the page (or another number that stays valid) to come back to, for More > Remember page. -1 = this isn't a book.
+    virtual int Place() { return -1; }
+    virtual void GoToPlace(int place) { (void)place; }
     virtual void Close() {}          // stop playback, release everything heavy
 
     bool Cancelled() const { return cancelled_->load(std::memory_order_relaxed); }

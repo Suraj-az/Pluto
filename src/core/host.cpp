@@ -11,6 +11,7 @@
 #include "ready.h"
 #include "keymap.h"
 #include "menu.h"
+#include "places.h"
 #include "registry.h"
 #include "thumb_reg.h"
 #include "ui/overlay.h"
@@ -37,7 +38,7 @@ constexpr UINT_PTR TIMER_GPU_DROP = 21, TIMER_SHOW = 1, TIMER_PREV = 2, TIMER_LO
 enum HostMenu : UINT {
     kHmOpen = kMenuHostBase, kHmOpenWith, kHmShowInFolder, kHmCopy, kHmCopyPath, kHmProperties, kHmFullscreen, kHmClose,
     kHmOnTop, kHmInfo, kHmInfoCopyValue, kHmInfoCopyRow, kHmInfoCopyAll, kHmCenter, kHmInfoAdvanced, kHmEdit, kHmSequence, kHmMinimize,
-    kHmCopyView, kHmKeepSize,
+    kHmCopyView, kHmKeepSize, kHmPlace,
 };
 constexpr UINT kInfoDebounceMs = 120;   // metadata often arrives in bursts (ffprobe, EXIF, ...)
 constexpr int kIdleTrimMs = 15000;   // default; Settings > Performance "trim_delay" (seconds)
@@ -806,6 +807,14 @@ void PreviewHost::CloseCurrent() {
     ++seqGen_;
     KillTimer(hwnd_, TIMER_PREV);
     HideOverlays();
+    if (cur_ && cur_->IsReady() && !live_.mine) {
+        int at = -1;
+        try { at = cur_->Place(); } catch (...) {}
+        if (at >= 0) {
+            if (readOnlyPreview) { book.seen = true; book.at = at; }
+            else if (places::On()) places::Put(file_.path, at);
+        }
+    }
     if (cur_) {
         auto p = std::move(cur_);
         p->Cancel();
@@ -1206,6 +1215,10 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     RebuildInfo();
     if (pendingShow_) ShowNow();
     RunPendingAction();   // a quick action waiting for this previewer (Load full scene)
+    if (!live_.reloading) {
+        const int at = readOnlyPreview ? std::exchange(book.at, -1) : p->Place() >= 0 ? places::Get(file_.path) : -1;
+        if (at > 0) { try { p->GoToPlace(at); } catch (...) {} }
+    }
     ReloadDone();
     if (onReady) onReady();
     // Do not enumerate shell handlers or load all their icons for files
@@ -1307,6 +1320,7 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     m.Add(kHmOnTop, L"Keep on top", keys::First(L"view.on_top"), true, onTop_);
     m.Add(kHmCenter, L"Centre the window", keys::First(L"view.center"), visible_ && !fullscreen_);
     m.Add(kHmKeepSize, L"Remember window size", keys::First(L"view.keep_size"), true, keepSize_);
+    if (cur_ && cur_->IsReady() && cur_->Place() >= 0) m.Add(kHmPlace, L"Remember page", nullptr, true, readOnlyPreview ? book.on : places::On());
     m.Add(kHmClose, L"Close", keys::First(L"close"));
     UINT id = m.Show(hwnd_, pt);
     if (!id) return;
@@ -1347,6 +1361,12 @@ void PreviewHost::RunHostMenuCommand(UINT id) {
     case kHmOnTop: ToggleOnTop(); break;
     case kHmCenter: CenterNow(); break;
     case kHmKeepSize: ToggleKeepSize(); break;
+    case kHmPlace: {
+        const bool on = readOnlyPreview ? (book.on = !book.on) : !places::On();
+        if (!readOnlyPreview) places::Turn(on);
+        SetStatusNote(on ? L"Books open at the page you left" : L"Remembered pages deleted");
+        break;
+    }
     case kHmInfo: ToggleInfo(); break;
     case kHmInfoAdvanced: ToggleInfoAdvanced(); break;
     case kHmClose: Hide(); break;

@@ -62,7 +62,7 @@ const std::vector<Pref>& Prefs() {
 
             {L"cache.limit_mb", P::Number, L"2048", L"256 100000", store},
         });
-        for (auto* c : {L"Video", L"Audio", L"Images", L"Design files", L"3D models", L"Projects", L"PDF", L"Text & code", L"Markdown & CSV", L"Archives",
+        for (auto* c : {L"Video", L"Audio", L"Images", L"Design files", L"3D models", L"Projects", L"PDF", L"Books", L"Text & code", L"Markdown & CSV", L"Archives",
                         L"Fonts", L"Folders & shortcuts", L"Office"})
             v.push_back({CategoryKey(c), P::Bool, CategoryDefault(c) ? L"1" : L"0", L"", types});
         v.insert(v.end(), {
