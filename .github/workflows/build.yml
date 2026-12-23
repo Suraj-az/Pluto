@@ -53,6 +53,13 @@ jobs:
           if ($LASTEXITCODE) { throw "Test packages failed to install" }
           .\tools\test-all.ps1 -Python python -Ci -Lanes 3 -Timeout 300
           if ($LASTEXITCODE) { throw "$LASTEXITCODE suites failed" }
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Test logs
+          path: build/test-all-*/*.log
+          retention-days: 7
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
         with:
           name: Pluto

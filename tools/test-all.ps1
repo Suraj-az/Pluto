@@ -170,7 +170,11 @@ function Complete-Suite($r, $code) {
     $text = if ($code -eq 0) { 'pass' } else { "FAIL ($code)" }
     $script:results += [pscustomobject]@{ Suite = $r.Name; Result = $text; Seconds = $secs }
     Write-Host ("{0,-22} {1,-14} {2,4}s" -f $r.Name, $text, $secs)
-    if ($Ci -and $code -ne 0) { Get-Content $r.Log -Tail 25 | ForEach-Object { Write-Host "    $_" } }
+    if ($Ci -and $code -ne 0) {   # what failed, then how it ended
+        $lines = @(Get-Content $r.Log -Encoding UTF8)
+        $wrong = @($lines | Where-Object { $_ -match '^\s*FAIL|WRONG' } | Select-Object -First 30)
+        $wrong + @($lines | Select-Object -Last $(if ($wrong.Count) { 3 } else { 25 })) | ForEach-Object { Write-Host "    $($_.Substring(0, [Math]::Min(600, $_.Length)))" }
+    }
 }
 
 $next = 0

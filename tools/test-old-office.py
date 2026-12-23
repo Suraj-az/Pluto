@@ -130,7 +130,8 @@ def main():
     def view(name, data=None, script="wait:400", limit=60):
         p = d / name
         if data is not None: p.write_bytes(data)
-        r = subprocess.run([str(exe), "--snap", str(p), str(d / (name + ".png")), "--log", "--script", script], env={**os.environ, "PLUTO_TEST_DUMP_INFO": "1", "PLUTO_TEST_NOLAUNCH": "1"}, timeout=limit, capture_output=True)
+        try: r = subprocess.run([str(exe), "--snap", str(p), str(d / (name + ".png")), "--log", "--script", script], env={**os.environ, "PLUTO_TEST_DUMP_INFO": "1", "PLUTO_TEST_NOLAUNCH": "1"}, timeout=limit, capture_output=True)
+        except subprocess.TimeoutExpired as late: return "still working after %d s\n" % limit + (late.stdout or b"").decode("utf-8", "replace")[-1500:], "timeout"
         return re.sub(r"\r?\ndoc more = ", "", r.stdout.decode("utf-8", "replace")).replace("\r", ""), r.returncode
 
     # ---- Word
@@ -196,7 +197,7 @@ def main():
     t, rc = view("lost.ppt", bytes(lost)); check("without the list of parts the slides are still found", "slides = 3 of" in t and "https" not in t, t)
 
     big = words(1, "word " * 200000); many = b"".join(shape(1, 10, 10, 100, 100, text=refs(0)) for _ in range(6000))
-    t, rc = view("crowd.ppt", deck([slide(many, flags=0)], master, outline=[big]), "wait:300", 40); check("thousands of shapes with one huge text", rc == 0 and "previewer=files.slides" in t, t[:600])
+    t, rc = view("crowd.ppt", deck([slide(many, flags=0)], master, outline=[big]), "wait:300", 40); check("thousands of shapes with one huge text", rc == 0 and "previewer=files.slides" in t, t[-1500:])
 
     # ---- damaged on purpose: nothing may crash or hang
     rng = random.Random(11); jobs = []
