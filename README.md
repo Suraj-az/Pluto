@@ -84,7 +84,7 @@
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
 | **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
-| **Fonts** | Your own sample text, every style | Check languages and symbols, edit font names, convert TTF, OTF and WOFF |
+| **Fonts** | Your own sample text, every style | Check languages and symbols, try the axes of a variable font, edit font names, convert TTF, OTF and WOFF |
 | **Shortcuts** | Target and start folder | Repair the target, change the icon |
 | **Premiere, After Effects, Unreal, Houdini, PureRef** | Sequences, compositions, missing media, saved artwork | Preview only |
 </details>

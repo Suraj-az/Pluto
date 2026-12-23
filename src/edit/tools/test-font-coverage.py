@@ -91,8 +91,20 @@ run("woff", (root/"ttf"/"converted.woff").read_bytes(), arial)
 otf = os.environ.get("PLUTO_TEST_OTF")
 if not otf:
     otf = next((p for p in sorted(fonts.glob("*.otf")) if p.read_bytes()[:4] == b"OTTO"), None)
-if not otf:
-    raise RuntimeError("Provide a local CFF OpenType fixture through PLUTO_TEST_OTF")
+if not otf:   # no CFF font on this PC: a small made one with plain boxes for ASCII
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    names = [".notdef", "space"] + [f"g{i:02x}" for i in range(33, 127)]
+    def box(name):
+        pen = T2CharStringPen(600, None)
+        if name != "space":
+            pen.moveTo((50, 0)); pen.lineTo((50, 700)); pen.lineTo((500, 700)); pen.lineTo((500, 0)); pen.closePath()
+        return pen.getCharString()
+    fb = FontBuilder(1000, isTTF=False); fb.setupGlyphOrder(names); fb.setupCharacterMap({32: "space"} | {i: f"g{i:02x}" for i in range(33, 127)})
+    fb.setupCFF("PlutoCff", {"FullName": "Pluto Cff"}, {n: box(n) for n in names}, {}); fb.setupHorizontalMetrics({n: (600, 50) for n in names})
+    fb.setupHorizontalHeader(ascent=800, descent=-200); fb.setupNameTable({"familyName": "Pluto Cff", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=800, usWinAscent=900, usWinDescent=200); fb.setupPost()
+    otf = root/"made.otf"; fb.save(otf)
 data = Path(otf).read_bytes()
 run("otf", data, data)
 print("PASS TTF, WOFF and OTF sample coverage, scalar counts, fallback, metadata and Undo")

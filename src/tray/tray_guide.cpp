@@ -523,7 +523,9 @@ private:
         } else if (cat == L"Fonts") {
             b.Step(1, L"Try a phrase", L"Open Edit on a supported font. Type sample text, try Languages or Symbols and check for missing characters. "
                    L"Coverage checks individual characters. Test shaping and spacing in your design app.");
-            b.Step(2, L"Keep the original", L"Review family and style before exporting a copy. Metadata edits leave glyph outlines alone. "
+            b.Step(2, L"Try a variable font", L"Choose a style or move the sliders for weight, width and the font's other axes. "
+                   L"Compare with the default shows both. The setting is for the sample only: a saved font keeps all its axes.");
+            b.Step(3, L"Keep the original", L"Review family and style before exporting a copy. Metadata edits leave glyph outlines alone. "
                    L"Collections and WOFF2 are for preview only.");
         } else if (cat == L"Design files") {
             b.Para(L"See what is in a drawing or project without opening its program. Pluto shows the picture the program saved in the file, so it can be small "
@@ -608,7 +610,7 @@ private:
         } else if (cat == L"3D models") {
             b.Step(1, WithKey(L"model.find_links", L"Find missing textures"), L"Keep the model, materials and images together. Orbit and inspect the result before exporting.");
             b.Step(2, L"Set the real size", L"In Edit choose File units before entering dimensions. Check the three axes. A model without units needs your choice.");
-            b.Step(3, L"Review export", L"Check which materials and animations the target keeps. Move companion files together. "
+            b.Step(3, L"Review export", L"The review lists what this model loses in the chosen format. GLB keeps the most. Move companion files together. "
                    L"Use a snapshot for a single view or export a range for motion.");
             Setting(b, detail::kSetPerf, L"3D preview quality", L"Balance edge smoothing and movement for the next model.");
         } else if (cat == L"PDF") {

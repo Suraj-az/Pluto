@@ -343,13 +343,58 @@ private:
     Coverage& result_;
 };
 
+// The sliders of a variable font, read from its fvar table.
+struct FontAxis { uint32_t tag = 0; float low = 0, start = 0, high = 0; bool hidden = false; std::wstring name; };
+struct FontStyle { std::wstring name; std::vector<float> at; };
+struct Variations {
+    std::vector<FontAxis> axes;
+    std::vector<FontStyle> styles;
+    std::vector<float> Start() const { std::vector<float> v; for (auto& a : axes) v.push_back(a.start); return v; }
+};
+std::wstring AxisName(uint32_t tag, const std::wstring& given) {
+    if (!given.empty()) return given.substr(0, 60);
+    const std::pair<uint32_t, const wchar_t*> known[] = {{Tag("wght"), L"Weight"}, {Tag("wdth"), L"Width"}, {Tag("slnt"), L"Slant"},
+                                                         {Tag("ital"), L"Italic"}, {Tag("opsz"), L"Optical size"}};
+    for (auto& [t, name] : known) if (t == tag) return name;
+    std::wstring s;
+    for (int k = 24; k >= 0; k -= 8) if (wchar_t c = wchar_t((tag >> k) & 0xFF); c > 32 && c < 127) s += c;
+    return s;
+}
+Variations ReadVariations(const std::string& t, const std::vector<NameRec>& names) {
+    Variations out;
+    auto d = reinterpret_cast<const uint8_t*>(t.data());
+    if (t.size() < 16 || BE16(d) != 1) return out;
+    const size_t at = BE16(d + 4), count = BE16(d + 8), size = BE16(d + 10), styles = BE16(d + 12), styleSize = BE16(d + 14);
+    if (!count || count > 64 || size < 20 || at < 16 || at + count * size > t.size()) return out;
+    auto fixed = [&](const uint8_t* p) { return float(int32_t(BE32(p))) / 65536.f; };
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t* a = d + at + i * size;
+        FontAxis x;
+        x.tag = BE32(a); x.low = fixed(a + 4); x.start = fixed(a + 8); x.high = fixed(a + 12);
+        x.hidden = BE16(a + 16) & 1;
+        x.name = AxisName(x.tag, GetName(names, BE16(a + 18)));
+        if (!(x.low <= x.start && x.start <= x.high)) return {};
+        out.axes.push_back(std::move(x));
+    }
+    const size_t from = at + count * size;
+    if (styleSize < 4 + count * 4 || from + styles * styleSize > t.size()) return out;
+    for (size_t i = 0; i < std::min<size_t>(styles, 200); ++i) {
+        const uint8_t* s = d + from + i * styleSize;
+        FontStyle style{GetName(names, BE16(s)), {}};
+        for (size_t k = 0; k < count; ++k) style.at.push_back(std::clamp(fixed(s + 4 + k * 4), out.axes[k].low, out.axes[k].high));
+        if (style.name.empty()) style.name = Format(L"Style %zu", i + 1);
+        out.styles.push_back(std::move(style));
+    }
+    return out;
+}
+
 class SampleFont {
 public:
     ~SampleFont() { Reset(); }
     void Reset() {
         collection_.Reset();
         if (loader_ && factory_) factory_->UnregisterFontFileLoader(loader_.Get());
-        loader_.Reset(); factory_.Reset();
+        loader_.Reset(); factory_.Reset(); file_.Reset();
         family_.clear();
     }
     bool Load(IDWriteFactory* dw, std::string sfnt) {
@@ -357,7 +402,7 @@ public:
         if (FAILED(dw->QueryInterface(IID_PPV_ARGS(&factory_)))) return false;
         if (FAILED(factory_->CreateInMemoryFontFileLoader(&loader_)) || FAILED(factory_->RegisterFontFileLoader(loader_.Get()))) return false;
         bytes_ = std::move(sfnt);
-        ComPtr<IDWriteFontFile> file;
+        ComPtr<IDWriteFontFile>& file = file_;
         ComPtr<IDWriteFontSetBuilder1> b;
         ComPtr<IDWriteFontSet> set;
         if (FAILED(loader_->CreateInMemoryFontFileReference(factory_.Get(), bytes_.data(), UINT32(bytes_.size()), nullptr, &file)) ||
@@ -372,6 +417,29 @@ public:
         family_.assign(len + 1, L'\0');
         if (FAILED(names->GetString(0, family_.data(), len + 1))) return false;
         family_.resize(len);
+        return true;
+    }
+    // The same private font at other axis values, as a collection of its own: nothing is installed.
+    bool At(const std::vector<FontAxis>& axes, const std::vector<float>& at, ComPtr<IDWriteFontCollection1>& out, std::wstring& family) const {
+        ComPtr<IDWriteFactory6> f;
+        ComPtr<IDWriteFontFaceReference1> face;
+        ComPtr<IDWriteFontSetBuilder1> b;
+        ComPtr<IDWriteFontSet> set;
+        ComPtr<IDWriteFontFamily> fam;
+        ComPtr<IDWriteLocalizedStrings> names;
+        std::vector<DWRITE_FONT_AXIS_VALUE> v;
+        for (size_t i = 0; i < axes.size() && i < at.size(); ++i)
+            v.push_back({DWRITE_FONT_AXIS_TAG(_byteswap_ulong(axes[i].tag)), at[i]});
+        UINT32 len = 0;
+        if (!file_ || !factory_ || FAILED(factory_.As(&f)) ||
+            FAILED(f->CreateFontFaceReference(file_.Get(), 0, DWRITE_FONT_SIMULATIONS_NONE, v.data(), UINT32(v.size()), &face)) ||
+            FAILED(factory_->CreateFontSetBuilder(&b)) || FAILED(b->AddFontFaceReference(face.Get())) || FAILED(b->CreateFontSet(&set)) ||
+            FAILED(factory_->CreateFontCollectionFromFontSet(set.Get(), &out)) || !out->GetFontFamilyCount() ||
+            FAILED(out->GetFontFamily(0, &fam)) || FAILED(fam->GetFamilyNames(&names)) || FAILED(names->GetStringLength(0, &len)) || !len || len > 4096)
+            return false;
+        family.assign(len + 1, L'\0');
+        if (FAILED(names->GetString(0, family.data(), len + 1))) return false;
+        family.resize(len);
         return true;
     }
     void Analyze(const std::wstring& text, Coverage& result) const {
@@ -420,6 +488,7 @@ public:
 private:
     ComPtr<IDWriteFactory5> factory_;
     ComPtr<IDWriteInMemoryFontFileLoader> loader_;
+    ComPtr<IDWriteFontFile> file_;
     ComPtr<IDWriteFontCollection1> collection_;
     std::string bytes_;
     std::wstring family_;
@@ -468,6 +537,8 @@ protected:
                         fields_[i].Set(vals_[i]);
                     }
                     coverage_ = std::move(*coverage);
+                    if (auto v = font_.tables.find(Tag("fvar")); v != font_.tables.end()) vary_ = ReadVariations(v->second, names_);
+                    at_ = vary_.Start();
                 }
                 loaded_ = true;
                 RebuildPanel();
@@ -527,6 +598,46 @@ protected:
         Invalidate();
     }
 
+    static constexpr size_t kMaxSliders = 12;
+    void VariationPanel(Panel& p) {
+        if (vary_.axes.empty() || !sample_->Collection()) return;
+        p.Section(L"Variable font");
+        if (!vary_.styles.empty()) {
+            std::vector<std::wstring> names;
+            int chosen = -1;
+            for (size_t i = 0; i < vary_.styles.size(); ++i) {
+                names.push_back(vary_.styles[i].name);
+                if (chosen < 0 && vary_.styles[i].at == at_) chosen = int(i);
+            }
+            if (chosen < 0) { names.push_back(L"Custom"); chosen = int(names.size()) - 1; }
+            p.Dropdown(L"Style", names, chosen, [this](int i) { if (size_t(i) < vary_.styles.size()) SetAxes(vary_.styles[i].at); });
+        }
+        size_t shown = 0, hidden = 0;
+        for (size_t i = 0; i < vary_.axes.size(); ++i) {
+            const FontAxis& a = vary_.axes[i];
+            if (a.hidden || a.low == a.high || shown == kMaxSliders) { ++hidden; continue; }
+            ++shown;
+            const bool fine = a.high - a.low <= 10;
+            p.Slider(a.name, a.low, a.high, at_[i], [fine](float v) { return Format(fine ? L"%.2f" : L"%.0f", v); },
+                     [this, i](float v, bool done) { auto next = at_; next[i] = v; SetAxes(next, done); }, fine ? .01f : 1.f, a.start);
+        }
+        p.Toggle(L"Compare with the default", compare_, [this](bool on) { compare_ = on; layouts_.clear(); Invalidate(); });
+        p.Buttons({{ui::Icon::Undo, L"Reset axes", [this] { SetAxes(vary_.Start()); }, false, at_ != vary_.Start()}});
+        if (!varied_ && at_ != vary_.Start()) p.Label(L"Windows couldn't draw this setting. The sample shows the default.", false);
+        if (hidden) p.Label(Format(L"%zu more ax%s the font hides or fixes.", hidden, hidden == 1 ? L"is" : L"es"));
+        p.Label(L"For the sample only. A saved font keeps all its axes and its default.");
+    }
+    void SetAxes(const std::vector<float>& at, bool rebuild = true) {
+        if (at.size() == vary_.axes.size() && at != at_) {
+            at_ = at;
+            varied_.Reset();
+            if (at_ != vary_.Start() && !sample_->At(vary_.axes, at_, varied_, variedFamily_)) varied_.Reset();
+            layouts_.clear();
+            Invalidate();
+        }
+        if (rebuild) RebuildPanel();
+    }
+
     std::wstring PanelTitle() override { return L"Font"; }
     void BuildPanel(Panel& p) override {
         if (!loaded_ || failed_) return;
@@ -547,6 +658,7 @@ protected:
         p.Label(L"Sample text stays in this window. Counts use the font’s character map before shaping.");
         p.Slider(L"Size", 12, 120, sampleSize_, [](float v) { return Format(L"%.0f px", v); },
                  [this](float v, bool) { sampleSize_ = v; layouts_.clear(); Invalidate(); }, 1, 40);
+        VariationPanel(p);
         p.Section(L"File");
         p.Label(Format(L"%s outlines · %zu tables · %s", font_.flavor == Tag("OTTO") ? L"CFF (OpenType)" : L"TrueType", font_.tables.size(),
                        IsWoff() ? L"WOFF" : L"uncompressed"));
@@ -606,13 +718,16 @@ protected:
         }
     }
     void BuildLayouts(float width) {
-        const wchar_t* lines[] = {phrase_.c_str(), L"ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz",
+        const bool pair = compare_ && varied_;
+        const wchar_t* lines[] = {phrase_.c_str(), phrase_.c_str(), L"ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz",
                                          L"0123456789 !?&@#%(){}[] àéîõü ß ÆØÅ"};
-        float sizes[] = {sampleSize_, sampleSize_ * 0.6f, sampleSize_ * 0.45f};
-        for (int i = 0; i < 3; ++i) {
+        float sizes[] = {sampleSize_, sampleSize_, sampleSize_ * 0.6f, sampleSize_ * 0.45f};
+        for (int i = 0; i < 4; ++i) {
+            if (i == 1 && !pair) continue;
+            const bool set = varied_ && i != 1;   // the second line shows the default
             ComPtr<IDWriteTextFormat> f;
-            if (FAILED(DWrite()->CreateTextFormat(sample_->Family().c_str(), sample_->Collection(), DWRITE_FONT_WEIGHT_NORMAL,
-                                                  DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, std::max(6.f, sizes[i]), L"en-us", &f)))
+            if (FAILED(DWrite()->CreateTextFormat(set ? variedFamily_.c_str() : sample_->Family().c_str(), set ? varied_.Get() : sample_->Collection(),
+                                                  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, std::max(6.f, sizes[i]), L"en-us", &f)))
                 continue;
             ComPtr<IDWriteTextLayout> l;
             if (SUCCEEDED(DWrite()->CreateTextLayout(lines[i], UINT32(wcslen(lines[i])), f.Get(), std::max(50.f, width), 100000.f, &l))) layouts_.push_back(l);
@@ -677,7 +792,7 @@ protected:
         if (it != font_.tables.end()) names_ = ParseName(it->second);
         for (int i = 0; i < kNum; ++i) orig_[i] = vals_[i];
     }
-    void OnClose() override { layouts_.clear(); sample_.reset(); font_ = Font{}; History().Clear(); }
+    void OnClose() override { layouts_.clear(); varied_.Reset(); sample_.reset(); font_ = Font{}; History().Clear(); }
 
     std::wstring TestCommand(const std::wstring& cmd) override {
         size_t eq = cmd.find(L'=');
@@ -689,6 +804,18 @@ protected:
             int(coverage_.available && !checking_), coverage_.total, coverage_.missing,
             int(coverage_.fallback), int(coverage_.tofu), coverage_.examples.c_str());
         if (cmd == L"info") return Info();
+        if (cmd == L"axes") {   // what is offered, what is set, and how wide the sample line is at 100 px
+            std::wstring s;
+            for (size_t i = 0; i < vary_.axes.size(); ++i)
+                s += Format(L"%s%s %g..%g=%g; ", vary_.axes[i].name.c_str(), vary_.axes[i].hidden ? L" (hidden)" : L"", vary_.axes[i].low, vary_.axes[i].high, at_[i]);
+            ComPtr<IDWriteTextFormat> f;
+            ComPtr<IDWriteTextLayout> l;
+            DWRITE_TEXT_METRICS m{};
+            if (SUCCEEDED(DWrite()->CreateTextFormat(varied_ ? variedFamily_.c_str() : sample_->Family().c_str(), varied_ ? varied_.Get() : sample_->Collection(),
+                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 100.f, L"en-us", &f)) &&
+                SUCCEEDED(DWrite()->CreateTextLayout(phrase_.c_str(), UINT32(phrase_.size()), f.Get(), 1e6f, 1e4f, &l))) l->GetMetrics(&m);
+            return s + Format(L"styles %zu width %.2f lines %zu", vary_.styles.size(), m.width, layouts_.size());
+        }
         return L"unknown command " + cmd;
     }
     std::wstring Info() {
@@ -705,7 +832,11 @@ private:
     std::wstring phrase_ = kDefault;
     std::shared_ptr<SampleFont> sample_ = std::make_shared<SampleFont>();
     Coverage coverage_;
-    bool checking_ = false;
+    Variations vary_;
+    std::vector<float> at_;                    // the sample's axis values
+    ComPtr<IDWriteFontCollection1> varied_;    // the font at at_, null at its default
+    std::wstring variedFamily_;
+    bool compare_ = false, checking_ = false;
     uint64_t revision_ = 0;
     std::vector<ComPtr<IDWriteTextLayout>> layouts_;
     float sampleSize_ = 40.f, viewW_ = 900, sampleScroll_ = 0, maxScroll_ = 0;
