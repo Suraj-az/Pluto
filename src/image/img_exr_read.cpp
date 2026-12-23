@@ -305,16 +305,12 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
     pic.bgra.resize(size_t(w)*h*4);
     if (crypto && !q.pick) out.ids.resize(size_t(w)*h);
     bool depth=q.channel<0 && l.depth;
-    std::vector<float> values(depth?size_t(w)*h:0);
+    const bool light=!crypto && !depth && !l.vector && q.channel<0, one=!crypto && q.channel>=0;
+    std::vector<float> values(crypto || (l.vector && !one)?0:size_t(w)*h*(light?3:1));
     float lo=FLT_MAX,hi=0;
     auto rgba=l.rgba;
     if (q.channel>=0) rgba={q.channel,q.channel,q.channel,-1};
     pic.alpha=!crypto && rgba[3]>=0;
-    float gain=std::exp2(float(q.ev));
-    const auto srgb=[](float x) {
-        if (!(x>0)) return 0.f;
-        return x>=1.f?1.f:x<.0031308f?12.92f*x:1.055f*std::pow(x,1.f/2.4f)-.055f;
-    };
     auto val=[](float x) { return uint8_t(!(x>0)?0:x>=1.f?255:x*255+.5f); };
     std::string raw,tmp;
     std::vector<uint8_t> data;
@@ -391,16 +387,55 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
                     float z=read(rgba[0]);
                     values[i]=z;
                     if (z>0 && z<1e25f) { lo=std::min(lo,z); hi=std::max(hi,z); }
+                } else if (one) {
+                    values[i]=read(rgba[0]);
                 } else {
                     float alpha=pic.alpha ? std::clamp(read(rgba[3]),0.f,1.f):1.f;
                     dst[3]=val(alpha);
                     for (int j=0;j<3;++j) {
                         float v=read(rgba[j]);
-                        if (q.channel<0) v=l.vector?std::clamp(v*.5f+.5f,0.f,1.f)*alpha:alpha>0?srgb(gain*v/alpha)*alpha:0;
-                        dst[2-j]=val(v);
+                        if (light) values[i*3+j]=alpha>0?v/alpha:0;
+                        else dst[2-j]=val(std::clamp(v*.5f+.5f,0.f,1.f)*alpha);
                     }
                 }
             }
+        }
+    }
+    if (!values.empty()) {
+        auto& s=out.levels;
+        s.min=FLT_MAX; s.max=-FLT_MAX;
+        double total=0,glow=0;
+        uint64_t lit=0;
+        for (size_t i=0;i<values.size();++i) {
+            const float v=values[i];
+            if (!std::isfinite(v) || std::abs(v)>=1e25f) { ++s.none; continue; }   // renderers write 1e30 where there is nothing
+            s.min=std::min<double>(s.min,v); s.max=std::max<double>(s.max,v); total+=v; ++s.count;
+            if (light && i%3==0) {
+                const float y=.2126f*v+.7152f*values[i+1]+.0722f*values[i+2];
+                if (y>0 && y<1e25f) { glow+=std::log(double(y)); ++lit; }
+            }
+        }
+        if (s.count) s.mean=total/double(s.count); else s.min=s.max=0;
+        s.glow=lit?float(std::exp(glow/double(lit))):0;
+    }
+    if (light) {
+        out.ev=q.autoEv?range::AutoExposure(out.levels):q.ev;
+        const float gain=std::exp2(float(out.ev));
+        for (size_t i=0;i<size_t(w)*h;++i) {
+            auto dst=pic.bgra.data()+i*4;
+            for (int j=0;j<3;++j) dst[2-j]=val(range::Light(values[i*3+j],gain,q.soft)*(dst[3]/255.f));
+        }
+    }
+    if (one) {
+        auto drawn=values;
+        for (auto& v:drawn) if (!(std::abs(v)<1e25f)) v=std::numeric_limits<float>::quiet_NaN();
+        range::Percentiles(drawn,out.levels);
+        const bool plain=out.levels.min>=0 && out.levels.max<=1;
+        out.how=q.chosen?q.how:plain?range::Stretch::Stored:range::Stretch::Middle;
+        out.curve=range::MakeCurve(out.levels,out.how,0,1);
+        for (size_t i=0;i<values.size();++i) {
+            auto dst=pic.bgra.data()+i*4;
+            dst[0]=dst[1]=dst[2]=drawn[i]==drawn[i]?val(out.curve(drawn[i])):0;
         }
     }
     if (depth) for (size_t i=0;i<values.size();++i) {

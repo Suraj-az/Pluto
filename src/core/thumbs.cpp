@@ -2,6 +2,7 @@
 #include "thumbs.h"
 #if defined(GLIMPSE_WITH_IMAGE) && defined(GLIMPSE_WITH_PROJECT)
 #include "image/img_exr.h"
+#include "image/img_range.h"
 #endif
 #include "config.h"
 #include "deps.h"
@@ -201,6 +202,7 @@ bool Make(IWICImagingFactory* wic, const std::wstring& path, const std::wstring&
         case Draw::Svg: return img::SvgThumb(wic, path, px, out);
 #ifdef GLIMPSE_WITH_PROJECT
         case Draw::Exr: return img::ExrThumb(path, px, cancelled, out) || ffmpeg();
+        case Draw::Range: return img::RangeThumb(path, px, cancelled, out) || ffmpeg();
 #endif
 #endif
 #ifdef GLIMPSE_WITH_FILES

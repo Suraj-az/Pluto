@@ -47,7 +47,8 @@ class ExrView final : public ZoomView {
         if (q.pick) {
             auto it=l.names.find(q.pick);
             caption_=it==l.names.end()?Format(L"ID %08X",q.pick):it->second;
-        } else if (q.ev) caption_+=Format(L"  %+d EV",q.ev);
+        } else if (frame_->ev) caption_+=Format(L"  %+d EV",frame_->ev);
+        else if (q.channel>=0 && frame_->how!=range::Stretch::Stored) caption_+=Format(L"  \u00B7  %.4g to %.4g",frame_->curve.lo,frame_->curve.hi);
         SetStatusBase(Format(L"%d × %d · EXR · ",p.w,p.h)+caption_);
         if (first) SetReady();
         else PixelsChanged();
@@ -80,9 +81,15 @@ class ExrView final : public ZoomView {
             auto& p=doc_->parts[l.part];
             auto& sub=m.Sub(L"Channels");
             for (int i:l.channels) sub.Radio(1000+i,Utf8ToWide(p.channels[i].name.c_str()),shown_.channel==i);
-            if (shown_.channel<0 && !l.vector && !l.depth) {
+            if (shown_.channel>=0) {
+                auto& how=m.Sub(L"Stretch");
+                for (int i=0;i<6;++i) how.Radio(2100+i,range::kStretchNames[i],int(frame_->how)==i);
+            } else if (!l.vector && !l.depth) {
                 auto& ev=m.Sub(L"Exposure");
-                for (int i=-4;i<=4;++i) ev.Radio(2004+i,Format(L"%+d EV",i),shown_.ev==i);
+                ev.Add(2020,L"Automatic",nullptr,true,shown_.autoEv);
+                ev.Separator();
+                for (int i=8;i>=-8;--i) ev.Radio(2008+i,i?Format(L"%+d EV",i):std::wstring(L"As saved"),!shown_.autoEv && shown_.ev==i);
+                m.Add(2021,L"Soft highlights",nullptr,true,shown_.soft);
             }
         } else if (shown_.pick) m.Add(2500,L"Show all IDs");
     }
@@ -90,7 +97,14 @@ class ExrView final : public ZoomView {
     void OnSubMenu(UINT id) override {
         if (id>=100 && id<100+doc_->layers.size()) Load({int(id-100)});
         else if (id>=1000 && id<1512) Load({shown_.layer,int(id-1000)});
-        else if (id>=2000 && id<=2008) Load({shown_.layer,-1,0,int(id)-2004});
+        else if (id>=2000 && id<=2021) {
+            exr::Choice q{shown_.layer,-1,0,shown_.ev,shown_.autoEv,shown_.soft};
+            if (id==2020) q.autoEv=true;
+            else if (id==2021) q.soft=!q.soft;
+            else if (id<=2016) { q.ev=int(id)-2008; q.autoEv=false; }
+            Load(q);
+        }
+        else if (id>=2100 && id<2106) { auto q=shown_; q.how=range::Stretch(id-2100); q.chosen=true; Load(q); }
         else if (id==2500) Load({shown_.layer});
     }
     void DrawContent(ID2D1DeviceContext* dc,const D2D1_MATRIX_3X2_F& m) override {
@@ -192,6 +206,13 @@ public:
         if (!frame_) return;
         InfoSection info{L"OpenEXR"};
         info.rows.push_back({L"Showing",caption_});
+        if (const auto& s=frame_->levels; s.count) {
+            info.rows.push_back({L"Lowest",Format(L"%.6g",s.min)});
+            info.rows.push_back({L"Highest",Format(L"%.6g",s.max)});
+            if (double(frame_->pixels.w)<NaturalW()) info.rows.push_back({L"Counted",Format(L"In the %d \u00D7 %d pixels drawn",frame_->pixels.w,frame_->pixels.h)});
+        }
+        if (shown_.channel>=0) info.rows.push_back({L"Stretch",range::kStretchNames[int(frame_->how)]});
+        else if (shown_.soft) info.rows.push_back({L"Highlights",L"Softened. EXR viewers usually cut them off at white"});
         for (auto& l:doc_->layers) {
             if (!l.ranks.empty()) {
                 info.rows.push_back({l.label,Format(L"Cryptomatte · %zu ranks · %zu names",l.ranks.size()*2,l.names.size())});
@@ -221,7 +242,7 @@ bool ExrThumb(const std::wstring& path,int px,const std::function<bool()>& stop,
 void RegisterExr() {
     AddPreviewer({L"image.exr",kPrioSpecific,[](const FileInfo& f){return !f.isDir && f.ext==L"exr";},
         [](IHost& host)->std::shared_ptr<Previewer>{return std::make_shared<ExrView>(host);},L"Images",L"exr",
-        L"OpenEXR passes, channels, exposure and Cryptomatte. Pick an ID to see its matte. Ctrl-drag to pan on an ID map."});
+        L"OpenEXR passes, channels, exposure, stretches for channels with large numbers, and Cryptomatte. Pick an ID to see its matte. Ctrl-drag to pan on an ID map."});
 }
 } // namespace glimpse::img
 #endif

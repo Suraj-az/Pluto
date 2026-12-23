@@ -1,6 +1,7 @@
 #pragma once
 #include "core/previewer.h"
 #include "core/thumbs.h"
+#include "img_range.h"
 #include <array>
 #include <unordered_map>
 
@@ -39,10 +40,17 @@ struct Choice {
     int layer=0, channel=-1;
     uint32_t pick=0;
     int ev=0;
+    bool autoEv=false, soft=false;
+    range::Stretch how=range::Stretch::Auto;   // of one channel; until one is chosen, numbers from 0 to 1 stay as they are
+    bool chosen=false;
 };
 struct Frame {
     thumbs::Pixels pixels;
     std::vector<uint32_t> ids;
+    range::Levels levels;     // of the numbers drawn, not for ID maps
+    range::Curve curve;       // of one channel
+    int ev=0;
+    range::Stretch how=range::Stretch::Auto;
 };
 bool Read(const std::wstring&,Doc&,const Stop&);
 bool Render(const Doc&,Choice,int,const Stop&,Frame&);

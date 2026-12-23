@@ -10,6 +10,7 @@
 #include "image/img_compare.h"
 #include "image/img_psd.h"
 #include "img_exr.h"
+#include "img_range.h"
 #include "img_raw.h"
 #ifdef GLIMPSE_WITH_FILES
 #include "files/fil_layers.h"
@@ -1236,6 +1237,7 @@ namespace glimpse {
 void RegisterImagePreviewers() {
 #ifdef GLIMPSE_WITH_PROJECT
     img::RegisterExr();
+    img::RegisterRange();
 #endif
     // exts must list exactly what MatchStill / MatchSvg accept (the RAW part is kRawExts).
     AddPreviewer({L"image.wic", kPrioSpecific, &img::MatchStill, &img::CreateStillPreviewer, L"Images",

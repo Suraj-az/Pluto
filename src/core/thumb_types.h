@@ -11,7 +11,7 @@
 
 namespace glimpse::thumbs {
 
-enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages };
+enum class Draw : uint8_t { None, Image, Raw, Psd, Still, Exr, Range, Svg, Video, Cover, Pdf, Office, Font, Model, Mogrt, Pur, Hip, Unreal, Saved, Pages };
 
 struct Group {
     const wchar_t* key;      // pluto.ini
@@ -60,10 +60,12 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_video", Draw::Video, L"mov qt mxf flv f4v ogv dv vob flc fli mk3d m1v y4m ivf hevc h264 264 265 mjpeg mjpg mj2"},
         {L"thumbs_images", Draw::Image, L"jxl"},     // Windows' codec when installed, else FFmpeg
         {L"thumbs_images", Draw::Exr, L"exr"},
+        {L"thumbs_images", Draw::Range, L"hdr fits pfm"},
+        {nullptr, Draw::Range, L"fit fts pic"},
         {L"thumbs_images", Draw::Psd, L"psd psb"},
         {L"thumbs_images", Draw::Svg, L"svg svgz"},
-        {L"thumbs_images", Draw::Still, L"hdr dpx cin tga jp2 j2k jpx j2c jpc jpf jph fits qoi sgi pcx ppm pgm pbm pnm pam pfm iff lbm ilbm"},
-        {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm fit fts pcd wbmp pic"},
+        {L"thumbs_images", Draw::Still, L"dpx cin tga jp2 j2k jpx j2c jpc jpf jph qoi sgi pcx ppm pgm pbm pnm pam iff lbm ilbm"},
+        {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm pcd wbmp"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},
         {L"thumbs_docs", Draw::Pages, L"cbz cbr cb7 cbt epub fb2 fbz mobi azw azw3 prc"},
         {nullptr, Draw::Pages, L"zip"},       // an archive of nothing but pictures; Windows shows .zip as a folder
@@ -115,6 +117,7 @@ inline const wchar_t* DrawLabel(Draw d) {
     case Draw::Psd: return L"the merged image";
     case Draw::Still: return L"the picture (FFmpeg)";
     case Draw::Exr: return L"the default layer";
+    case Draw::Range: return L"the first picture, stretched to be visible";
     case Draw::Svg: return L"the drawing";
     case Draw::Video: return L"a frame";
     case Draw::Cover: return L"the stored cover, else the shape of the sound";

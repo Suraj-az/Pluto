@@ -69,7 +69,7 @@ const std::vector<Category>& Table() {
                       L"AC-3|E-AC-3|DTS / DTS-HD|Dolby TrueHD|MLP|Monkey's Audio|WavPack|TTA|DSD (DSF / DFF)|AMR|Musepack|Speex|MP2|RealAudio"}},
          {{0xE767, L"Volume", L"Turn the wheel over the player to adjust volume. Choose how Pluto remembers volume in Settings > Video & audio."}}},
         {L"Images", 0xE8B9, L"JPEG, PNG, HEIC, AVIF, WebP, RAW, PSD, EXR, DPX, SVG and more",
-         L"Crop, mark up and share a picture. Inspect EXR passes.",
+         L"Crop, mark up and share a picture. Inspect EXR passes, FITS and HDR pictures.",
          {{L"Everyday", L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng gif bmp dib webp tif tiff ico cur"},
           {L"Modern", L"heic heif hif avif jxl jxr wdp hdp qoi"},
           {L"Vector", L"svg svgz"},
@@ -79,6 +79,8 @@ const std::vector<Category>& Table() {
           {L"Classic & scientific", L"pcx ras sun im1 im8 im24 im32 xwd pbm pgm ppm pnm pam pcd wbmp xbm xpm fits fit fts iff lbm ilbm"}},
          {},
          {{0xE8A3, L"Zoom", L"Turn the wheel to zoom at the pointer. Drag to pan. Double-click to switch between fit and actual size."},
+          {0xE706, L"FITS, HDR and EXR", L"These hold more range than a screen can show. The button at the top left changes the stretch or the exposure, the plane (N) or the pass. "
+                                        L"For FITS, HDR and PFM the number under the pointer is the one in the file. Only the view changes, never the file."},
           {0xE946, L"HEIC, AVIF, JPEG XL and RAW", L"Windows codecs can add support for these formats. Some files need a matching codec. "
                                            L"Pluto uses embedded camera previews where available and can fall back to FFmpeg for supported formats."}}},
         {L"3D models", 0xF158, L"Blender, glTF, GLB, FBX, OBJ, STL, PLY, 3MF, COLLADA, 3DS",

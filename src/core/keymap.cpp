@@ -73,6 +73,8 @@ const std::vector<Action> kActions = {
     {L"image.text",         L"Images", L"Select text in the image",  L"T"},
     {L"image.pick",         L"Images", L"Pick a colour (click copies it)", L"C"},
     {L"image.background",   L"Images", L"Background of transparent images", L"B"},
+    {L"image.next_plane",   L"Images", L"Next plane (FITS)",         L"N"},
+    {L"image.prev_plane",   L"Images", L"Previous plane (FITS)",     L"Shift+N"},
     // ---- Documents (PDF, text, code, CSV, markdown)
     {L"doc.find",        L"Documents", L"Find",                      L"Ctrl+F"},
     {L"doc.find_next",   L"Documents", L"Find next",                 L"F3"},
