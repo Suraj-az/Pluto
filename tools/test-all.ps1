@@ -62,6 +62,7 @@ $suites = @(
     @('quick-jobs',          'ps', @('src\menu\tools\test-jobs.ps1', '-Build', $binRel, '-TestData', $TestData, '-Out', "$out\jobs-quick")),
     @('reading-views',       'py', @('tools\test-reading-views.py', $exe, "$out\reading")),
     @('comics',              'py', @('src\files\tools\test-comics.py', $exe, "$out\comics")),
+    @('books',               'py', @('tools\test-books.py', $exe, "$out\books")),
     @('ebooks',              'py', @('src\files\tools\test-epub.py', $exe, "$out\ebooks")),
     @('databases',           'py', @('src\files\tools\test-sqlite.py', $exe, "$out\databases")),
     @('worksheets',          'py', @('tools\test-worksheets.py', $exe, "$out\worksheets")),

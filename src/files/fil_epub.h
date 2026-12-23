@@ -27,6 +27,17 @@ std::wstring CoverPart(opc::Package& z, const Book& b);
 
 inline constexpr const wchar_t* kShop = L"protected by the shop it came from";
 bool Cover(IWICImagingFactory* wic, const std::wstring& path, int px, const page::Stop& stop, thumbs::Pixels& out);
+// A book of another kind, already turned into pages: its parts by name, and pictures that lie in the file as they are.
+struct Loose {
+    std::map<std::wstring, std::shared_ptr<std::string>> parts;
+    std::function<std::pair<uint64_t, uint32_t>(const std::wstring& part)> place;    // where in the file, how long; 0 = not there
+    std::wstring path;
+    bool damaged = false, cut = false;
+};
+bool Compose(Book& b, const Loose& parts, page::Page& p, std::wstring& err, const page::Stop& stop);
+void ToUtf8(std::string& xml);      // by its byte order mark or what its first line says
+bool OtherCover(IWICImagingFactory* wic, const std::wstring& path, int px, const page::Stop& stop, thumbs::Pixels& out);
+bool ReadOther(const std::wstring& path, const std::wstring& ext, page::Page& p, std::wstring& err, const page::Stop& stop);   // .fb2, .mobi, .azw3
 bool ReadEpub(const std::wstring& path, const std::wstring& ext, page::Page& p, std::wstring& err, const page::Stop& stop);
 
 } // namespace glimpse::fil::epub

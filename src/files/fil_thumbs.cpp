@@ -380,6 +380,7 @@ bool PosterThumb(IWICImagingFactory* wic, const std::wstring& path, int px, cons
 
 bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wstring& ext, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
     if (ext == L"epub") return epub::Cover(wic, path, px, cancelled, out);
+    if (ext == L"fb2" || ext == L"fbz" || ext == L"mobi" || ext == L"azw" || ext == L"azw3" || ext == L"prc") return epub::OtherCover(wic, path, px, cancelled, out);
     if (comic::IsComic(ext)) return comic::Cover(wic, path, px, cancelled, out);
     constexpr size_t kMost = 5000;
     zip::Archive z;

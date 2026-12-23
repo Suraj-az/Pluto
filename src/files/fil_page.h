@@ -57,6 +57,8 @@ struct Picture {
     std::wstring part;                          // inside the package
     float crop[4] = {};                         // left, top, right, bottom as a share
     std::shared_ptr<std::string> data;          // instead of part: the picture itself
+    uint64_t at = 0;                            // or where it lies in the file
+    uint32_t size = 0;
 };
 
 struct Chapter { std::wstring title; size_t leaf = 0; int depth = 0; };   // leaf: how many paragraphs come before it

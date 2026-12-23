@@ -1,5 +1,6 @@
 // Pluto "files" module - paragraphs, lists, tables and pictures as DirectWrite layouts.
 #include "fil_flow.h"
+#include "fil_package.h"
 #include "docs/doc_common.h"
 #include "ui/ui.h"
 #include <cmath>
@@ -70,18 +71,19 @@ void Gallery::Open(const std::wstring& path, const std::vector<Picture>* picture
 }
 void Gallery::Kick() {
     if (busy_ || queue_.empty() || !all_) return;
-    struct Job { int i, px; std::wstring part; std::shared_ptr<std::string> data; thumbs::Pixels out; bool ok = false; };
+    struct Job { int i, px; Picture pic; thumbs::Pixels out; bool ok = false; };
     auto jobs = std::make_shared<std::vector<Job>>();
-    for (size_t k = 0; k < queue_.size() && k < 4; ++k) jobs->push_back({queue_[k], items_[queue_[k]].size, (*all_)[size_t(queue_[k])].part, (*all_)[size_t(queue_[k])].data, {}});
+    for (size_t k = 0; k < queue_.size() && k < 4; ++k) jobs->push_back({queue_[k], items_[queue_[k]].size, (*all_)[size_t(queue_[k])], {}});
     queue_.erase(queue_.begin(), queue_.begin() + ptrdiff_t(jobs->size()));
     busy_ = true;
     async_([jobs, z = zip_, path = path_, wic = host_.WIC()] {
-            const bool inside = std::any_of(jobs->begin(), jobs->end(), [](const Job& j) { return !j.data; });   // of the package
+            const bool inside = std::any_of(jobs->begin(), jobs->end(), [](const Job& j) { return !j.pic.data && !j.pic.size; });   // of the package
             if (inside && z->Entries().empty() && !z->Open(path, 100000)) return;
             for (auto& j : *jobs) {
-                if (j.data) { try { j.ok = DecodeAny(wic, *j.data, j.px, j.out); } catch (const std::exception&) {} continue; }
+                if (j.pic.data) { try { j.ok = DecodeAny(wic, *j.pic.data, j.px, j.out); } catch (const std::exception&) {} continue; }
+                if (j.pic.size) { try { j.ok = j.pic.size <= kMaxPicture && DecodeAny(wic, package::File(path).At(j.pic.at, j.pic.size), j.px, j.out); } catch (const std::exception&) {} continue; }
                 std::string raw;
-                const zip::Entry* e = z->Find(j.part.c_str());
+                const zip::Entry* e = z->Find(j.pic.part.c_str());
                 try { j.ok = e && e->usize <= kMaxPicture && z->Extract(*e, raw, kMaxPicture) && DecodeAny(wic, raw, j.px, j.out); } catch (const std::exception&) { j.ok = false; }
             }
         },
@@ -92,8 +94,8 @@ void Gallery::Kick() {
                     Item& it = items_[j.i];
                     it.asked = false;
                     it.failed = !j.ok;
-                    if (TestDump()) Out(L"doc picture = %s %d x %d", j.part.c_str(), j.out.w, j.out.h);
-                    if (!j.ok) { Log(L"document picture %s can't be shown", j.part.c_str()); continue; }
+                    if (TestDump()) Out(L"doc picture = %s %d x %d", j.pic.part.c_str(), j.out.w, j.out.h);
+                    if (!j.ok) { Log(L"document picture %s can't be shown", j.pic.part.c_str()); continue; }
                     it.alpha = j.out.alpha;
                     it.px = std::move(j.out);
                     it.bmp.Reset();

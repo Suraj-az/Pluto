@@ -65,7 +65,7 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_images", Draw::Still, L"hdr dpx cin tga jp2 j2k jpx j2c jpc jpf jph fits qoi sgi pcx ppm pgm pbm pnm pam pfm iff lbm ilbm"},
         {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm fit fts pcd wbmp pic"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},
-        {L"thumbs_docs", Draw::Pages, L"cbz cbr cb7 cbt epub"},
+        {L"thumbs_docs", Draw::Pages, L"cbz cbr cb7 cbt epub fb2 fbz mobi azw azw3 prc"},
         {nullptr, Draw::Pages, L"zip"},       // an archive of nothing but pictures; Windows shows .zip as a folder
         {L"thumbs_docs", Draw::Mogrt, L"mogrt"},
         {L"thumbs_docs", Draw::Pur, L"pur"},

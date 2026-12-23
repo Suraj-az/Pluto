@@ -1,6 +1,7 @@
 #include "fil_epub.h"
 #include "fil_comic.h"
 #include "fil_flow.h"
+#include "fil_package.h"
 #include "core/util.h"
 #include <algorithm>
 #include <array>
@@ -98,6 +99,10 @@ std::wstring Text(std::string_view t, bool raw) {
     return Utf8ToWide(o.c_str(), o.size());
 }
 // XHTML may come in UTF-16 or in an old code page that its first line names.
+bool Has(const std::wstring& list, const wchar_t* word) { return (L" " + list + L" ").find(std::wstring(L" ") + word + L" ") != std::wstring::npos; }
+
+} // namespace
+
 void ToUtf8(std::string& s) {
     UINT cp = 0;
     std::wstring w;
@@ -113,6 +118,8 @@ void ToUtf8(std::string& s) {
         if (n == "iso-8859-1" || n == "latin1" || n == "us-ascii") cp = 1252;
         else if (n.starts_with("iso-8859-")) cp = 28590 + UINT(atoi(n.c_str() + 9));
         else if (n.starts_with("windows-")) cp = UINT(atoi(n.c_str() + 8));
+        else if (n == "koi8-r") cp = 20866;
+        else if (n == "koi8-u") cp = 21866;
         else if (n == "shift_jis") cp = 932;
         else if (n == "gb2312" || n == "gbk") cp = 936;
         else if (n == "big5") cp = 950;
@@ -123,9 +130,6 @@ void ToUtf8(std::string& s) {
     }
     s = WideToUtf8(w);
 }
-bool Has(const std::wstring& list, const wchar_t* word) { return (L" " + list + L" ").find(std::wstring(L" ") + word + L" ") != std::wstring::npos; }
-
-} // namespace
 
 // ---------------------------------------------------------------- the package
 bool Open(opc::Package& z, Book& b, std::wstring& err, bool toc) {
@@ -432,7 +436,7 @@ constexpr float kBase = 12;    // points
 
 class Writer {
 public:
-    Writer(opc::Package& z, const Book& b, Page& p) : z_(z), b_(b), p_(p) { base_.look.size = kBase; base_.look.font = L"Georgia"; }
+    Writer(opc::Package& z, const Book& b, Page& p, const Loose* loose = nullptr) : z_(z), b_(b), p_(p), loose_(loose) { base_.look.size = kBase; base_.look.font = L"Georgia"; }
 
     bool Full() const { return p_.chars > kBookChars || p_.paragraphs > kBlocks || bytes_ > kBookBytes; }
     void Part(const Item& i) {
@@ -440,7 +444,7 @@ public:
         place_.push_back({i.part, p_.paragraphs});
         gap_ = p_.blocks.empty() ? 0.f : 64.f;
         if (IsPicture(i.type)) { Picture_(i.part, nullptr, 0, 0); End(); return; }
-        if (!z_.Read(i.part, xml_, kPartBytes, nullptr)) { missing_ = true; return; }
+        if (!Get(i.part, xml_, kPartBytes)) { missing_ = true; return; }
         bytes_ += xml_.size();
         ToUtf8(xml_);
         part_ = i.part;
@@ -477,6 +481,12 @@ public:
     }
 
 private:
+    bool Get(const std::wstring& part, std::string& out, size_t cap) {
+        if (!loose_) return z_.Read(part, out, cap);
+        const auto i = loose_->parts.find(part);
+        out = i == loose_->parts.end() ? std::string() : *i->second;
+        return i != loose_->parts.end();
+    }
     struct Grid { Table t; std::vector<int> held; int col = 0; Style was; bool cell = false; };
     struct List { bool numbered = false; int n = 0; char kind = 0; };
 
@@ -594,6 +604,7 @@ private:
         }
     }
     void Letter(wchar_t c) {
+        if (c == 0xAD) return;   // where a word may be divided: it would be, without a hyphen
         if (cur_.text.empty()) Begin();
         Look l = now_.look;
         l.size = std::min(l.size, lead_ * 1.5f);   // drop caps
@@ -638,7 +649,14 @@ private:
         // Its own size, from its first bytes.
         float ow = 0, oh = 0;
         std::string head;
-        if (inside) head = inside->substr(0, 4096);
+        std::pair<uint64_t, uint32_t> place{0, 0};
+        if (!inside && loose_) {
+            if (const auto i = loose_->parts.find(part); i != loose_->parts.end()) inside = i->second;
+            else if (loose_->place) place = loose_->place(part);
+            if (!inside && !place.second) { missing_ = true; return; }
+        }
+        if (inside) head = inside->substr(0, 64 << 10);
+        else if (place.second) head = package::File(loose_->path).At(place.first, std::min(place.second, 64u << 10));
         else if (const zip::Entry* e = z_.z.Find(part.c_str()); !e || e->isDir) { missing_ = true; return; }
         else { bool cut = false; z_.z.Extract(*e, head, 64 << 10, &cut); }
         UINT pw = 0, ph = 0;
@@ -663,6 +681,8 @@ private:
         page::Picture q;
         q.part = part;
         q.data = std::move(inside);
+        q.at = place.first;
+        q.size = place.second;
         p_.pictures.push_back(std::move(q));
         Letter(0xFFFC);
         cur_.pictures.push_back({uint32_t(cur_.text.size() - 1), n, std::max(1.f, w * k), std::max(1.f, h * k)});
@@ -709,7 +729,7 @@ private:
     void Load(const std::wstring& part) {
         if (part.empty()) return;
         auto& s = loaded_[part];
-        if (!s) { s = std::make_shared<Sheet>(); std::string css; if (z_.Read(part, css, 4u << 20)) Parse(std::move(css), *s); }
+        if (!s) { s = std::make_shared<Sheet>(); std::string css; if (Get(part, css, 4u << 20)) Parse(std::move(css), *s); }
         sheets_.push_back(s);
     }
     // From the tag that opens it to the one that closes it, for elements handed on or read in one go.
@@ -758,6 +778,7 @@ private:
     }
 
     void Enter(const std::string& n, const doc::Tag& t) {
+        if (loose_ && !open_.empty() && ((open_.back().tag == "p" && IsBlock(n)) || (n == "li" && open_.back().tag == "li"))) Close(open_.back().tag);   // older HTML leaves these open
         if (open_.size() > 400) return;
         Open_ e;
         e.tag = n;
@@ -819,7 +840,7 @@ private:
                 ++li.n;
                 label_ = li.kind == 'n' ? L"" : !li.numbered ? (lists_.size() % 2 ? L"•" : L"–") : Number(li.n, li.kind) + L".";
             }
-        } else if (n == "br") { if (!cur_.text.empty()) Letter(L'\n'); }
+        } else if (n == "br") { if (cur_.text.size() > 3000) Flush(); else if (!cur_.text.empty()) Letter(L'\n'); }
         else if (n == "hr") { Block r; r.kind = Block::Rule; r.before = gap_; Sink().push_back(std::move(r)); }
         else if (n == "img" || n == "image") {
             auto ref = doc::Attr(t.attrs, n == "img" ? "src" : "xlink:href");
@@ -908,6 +929,7 @@ private:
     opc::Package& z_;
     const Book& b_;
     Page& p_;
+    const Loose* loose_ = nullptr;
     Style base_, now_;
     Block cur_;
     Block::Kind kind_ = Block::Para;
@@ -950,6 +972,21 @@ bool ReadEpub(const std::wstring& path, const std::wstring&, Page& p, std::wstri
     Writer w(z, b, p);
     for (auto* list : {&b.spine, &b.aside}) for (auto& id : *list) { if (stop()) return false; w.Part(b.items[id]); }
     w.Finish(b.toc);
+    p.info = std::move(b.info);
+    if (p.blocks.empty()) { err = L"the book has no text that can be shown"; return false; }
+    return true;
+}
+
+bool Compose(Book& b, const Loose& parts, Page& p, std::wstring& err, const Stop& stop) {
+    opc::Package none(stop);
+    p.width = 620;
+    p.book = true;
+    p.status = L"E-book";
+    Writer w(none, b, p, &parts);
+    for (auto& id : b.spine) { if (stop()) return false; w.Part(b.items[id]); }
+    w.Finish(b.toc);
+    if (p.chapters.size() == 1 && b.toc.empty()) p.chapters.clear();
+    if (parts.cut) p.cut = L"the end of a very long book"; else if (parts.damaged) p.cut = L"pages that are damaged in the file";
     p.info = std::move(b.info);
     if (p.blocks.empty()) { err = L"the book has no text that can be shown"; return false; }
     return true;

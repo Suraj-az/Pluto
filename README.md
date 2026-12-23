@@ -78,7 +78,7 @@
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
 | **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
-| **E-books and comics** | EPUB with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
+| **E-books and comics** | EPUB, Kindle (MOBI, AZW3) and FB2 with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Every table and view, 20,000 rows at a time, read only | Preview only |
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
 | **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
@@ -147,7 +147,7 @@ Documents: `pdf`<br>
 Adobe Illustrator (saved with PDF compatibility, the default): `ai`
 
 **Books**<br>
-E-books: `epub`<br>
+E-books: `epub`, `fb2`, `fbz`, `mobi`, `azw`, `azw3`, `prc`<br>
 Comic books: `cbz`, `cbr`, `cb7`, `cbt`
 
 **Text & code**<br>
