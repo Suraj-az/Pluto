@@ -5,6 +5,7 @@
 #include "fil_zip.h"
 #include "fil_extract.h"
 #include "fil_libarchive.h"
+#include "fil_package.h"
 #include "core/file_drag.h"
 #include "core/menu.h"
 #include <shlwapi.h>
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <set>
 #include <unordered_map>
 
@@ -33,7 +35,7 @@ struct RawEntry {
 };
 
 bool IsZipFamily(const std::wstring& ext) {
-    return ExtIn(ext, {L"zip", L"jar", L"apk", L"xpi", L"nupkg", L"whl", L"aab", L"vsix", L"appx", L"msix", L"cbz"});
+    return ExtIn(ext, {L"zip", L"jar", L"apk", L"xpi", L"nupkg", L"whl", L"aab", L"vsix", L"appx", L"msix", L"appxbundle", L"msixbundle", L"cbz"});
 }
 
 std::wstring KindName(const FileInfo& f) {
@@ -47,6 +49,9 @@ std::wstring KindName(const FileInfo& f) {
     if (e == L"whl") return L"Python wheel";
     if (e == L"vsix") return L"VSIX package";
     if (e == L"appx" || e == L"msix") return L"App package";
+    if (e == L"appxbundle" || e == L"msixbundle") return L"App bundle";
+    if (e == L"deb") return L"Debian package";
+    if (e == L"rpm") return L"RPM package";
     if (e == L"cbz" || e == L"cbr" || e == L"cb7" || e == L"cbt") return L"Comic book";
     if (e == L"7z") return L"7-Zip archive";
     if (e == L"rar") return L"RAR archive";
@@ -356,6 +361,13 @@ bool ExtractForTransfer(zip::Archive* zip, const std::wstring& archive, const st
     const auto dir = extract::StageName(dest.substr(0, dest.rfind(L'\\')));
     if (dir.empty() || !CreateDirectoryW(dir.c_str(), nullptr)) { err = L"cannot create a staging folder"; return false; }
     struct Cleanup { const std::wstring& dir; ~Cleanup() { extract::RemoveStage(dir); } } cleanup{dir};
+    if (const libarc::Range part = ext == L"deb" ? fil::package::DebFiles(archive) : libarc::Range{}; part.len) {
+        if (!libarc::Extract(archive, dir, &raw, cancelled, err, part)) return false;
+        const auto p = std::accumulate(parts.begin(), parts.end(), dir, [](const std::wstring& a, const std::wstring& b) { return extract::Join(a, b); });
+        if (MoveFileExW(p.c_str(), dest.c_str(), 0)) return true;
+        err = L"cannot copy the extracted file";
+        return false;
+    }
     DWORD code = 1;
     std::wstring why;
     std::wstring args = L"-xf \"" + archive + L"\" -C \"" + dir + L"\"";
@@ -379,6 +391,12 @@ bool ExtractForTransfer(zip::Archive* zip, const std::wstring& archive, const st
         err = L"cannot copy the extracted file"; return false;
     }
     return true;
+}
+
+RawEntry Raw(const libarc::Item& i) {
+    ULARGE_INTEGER t;
+    t.QuadPart = i.mtime > 0 ? uint64_t(i.mtime) * 10000000ull + 116444736000000000ull : 0;
+    return RawEntry{i.path, i.size, i.mtime > 0 ? fil::ShortDate(FILETIME{t.LowPart, t.HighPart}) : std::wstring(), i.dir};
 }
 
 // ---------------------------------------------------------------- tree
@@ -510,6 +528,7 @@ public:
             uint64_t encrypted = 0, stored = 0, deflated = 0, otherMethod = 0;
             std::map<int, uint64_t> methods;   // 2.2 advanced: zip method -> files
             std::vector<InfoRow> adv;
+            fil::package::Identity id;
         };
         auto res = std::make_shared<Result>();
         FileInfo fi = f;
@@ -522,6 +541,15 @@ public:
                 std::vector<RawEntry> raw;
                 std::wstring err;
                 bool done = false;
+                if (ExtIn(fi.ext, {L"appx", L"msix", L"appxbundle", L"msixbundle", L"apk", L"nupkg", L"vsix", L"whl", L"jar", L"deb", L"rpm"}) && !fil::package::Read(fi.path, fi.ext, res->id, [this] { return Cancelled(); })) res->id = {};
+                if (const libarc::Range part = fi.ext == L"deb" ? fil::package::DebFiles(fi.path) : libarc::Range{}; part.len) {
+                    std::vector<libarc::Item> items;
+                    std::wstring lib;
+                    done = libarc::List(fi.path, kMaxEntries, [this] { return Cancelled(); }, items, lib, part);
+                    for (auto& i : items) raw.push_back(Raw(i));
+                    res->truncated = items.size() >= kMaxEntries;
+                    res->declared = raw.size();
+                }
                 if (IsZipFamily(fi.ext)) {
                     zip::Archive za;
                     if (za.Open(fi.path, kMaxEntries, &err)) {
@@ -563,11 +591,7 @@ public:
                         std::wstring lib;
                         if (libarc::List(fi.path, kMaxEntries, [this] { return Cancelled(); }, items, lib) && items.size() > raw.size()) {
                             raw.clear();
-                            for (auto& i : items) {
-                                ULARGE_INTEGER t;
-                                t.QuadPart = i.mtime > 0 ? uint64_t(i.mtime) * 10000000ull + 116444736000000000ull : 0;
-                                raw.push_back(RawEntry{i.path, i.size, i.mtime > 0 ? fil::ShortDate(FILETIME{t.LowPart, t.HighPart}) : std::wstring(), i.dir});
-                            }
+                            for (auto& i : items) raw.push_back(Raw(i));
                             res->truncated = items.size() >= kMaxEntries;
                             Log(L"archive: %zu entries with Windows' archive library", items.size());
                         }
@@ -639,6 +663,9 @@ public:
             [this, res] {
                 if (!res->error.empty()) { host.Fail(res->error); return; }
                 tree_ = std::move(res->tree);
+                id_ = std::move(res->id);
+                about_ = id_.kind.empty() ? kind_ : id_.kind;
+                for (const std::wstring* s : {&id_.name, &id_.version, &id_.arch}) if (!s->empty()) about_ += (s == &id_.version && !id_.name.empty() ? L" " : L"  ·  ") + s->substr(0, 120);
                 single_ = res->single;
                 nativeZip_ = res->nativeZip;
                 // Facts for the info panel (BuildInfo).
@@ -677,6 +704,12 @@ public:
     void BuildInfo(std::vector<InfoSection>& out) override {
         if (!tree_) return;
         InfoSection s;
+        if (id_.Any() || !id_.rows.empty()) {
+            InfoSection p{L"Package", {}};
+            for (auto& [k, v] : {std::pair{L"Name", &id_.name}, {L"Version", &id_.version}, {L"Made for", &id_.arch}, {L"Publisher", &id_.maker}}) if (!v->empty()) p.rows.push_back({k, *v + (k[0] == L'P' ? L"  (as written in it, not checked)" : L"")});
+            for (auto& r : id_.rows) p.rows.push_back(r);
+            out.push_back(std::move(p));
+        }
         s.title = L"Archive";
         s.rows.push_back({L"Format", kind_});
         uint64_t files = tree_->files, folders = tree_->folders, total = tree_->total;
@@ -715,7 +748,7 @@ public:
         if (iconWic_ && !icon_) dc->CreateBitmapFromWicBitmap(iconWic_.Get(), nullptr, &icon_);
         // Same header as the other document views: tile, name, kind (or the running action), summary chips.
         y = fil::DrawPageHeader(dc, ui_, th, host, m, rc.right - m, y, icon_.Get(), 0xE7B8, file_.name,
-                                busy_.empty() ? kind_ : busy_, chips_);
+                                busy_.empty() ? about_ : busy_, chips_);
         cols_ = fil::ListCols::For(m, rc.right - m);
         if (y + fil::kRowH > rc.top) fil::DrawListHeader(dc, ui_, th, cols_, y);
         y += fil::kRowH + ui::Tok::S1;
@@ -1012,9 +1045,11 @@ private:
                 if (Cancelled()) return;
                 DWORD code = 1;
                 std::wstring why;
+                const libarc::Range part = ext == L"deb" ? fil::package::DebFiles(archive) : libarc::Range{};
                 std::wstring args = single ? L"-xf \"" + archive + L"\" -C \"" + dir + L"\""
                                            : L"-xf \"" + archive + L"\" -C \"" + dir + L"\" \"" + raw + L"\"";
-                if (!RunTar(args, nullptr, 0, 60000, code, [this] { return Cancelled(); }, why) || code != 0) {
+                if (part.len ? !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, *err, part) : false) return;
+                if (!part.len && (!RunTar(args, nullptr, 0, 60000, code, [this] { return Cancelled(); }, why) || code != 0)) {
                     std::wstring lib;
                     if (Cancelled() || single || !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, lib)) {
                         *err = !lib.empty() ? lib : why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
@@ -1128,6 +1163,8 @@ private:
     bool zipFamily_ = false, single_ = false, nativeZip_ = false;
     std::wstring kind_, summary_, status_, busy_;
     std::vector<fil::Chip> chips_;
+    fil::package::Identity id_;       // what a package says about itself
+    std::wstring about_;
     ComPtr<IWICBitmap> iconWic_;   // the file's own icon, like folders show theirs
     ComPtr<ID2D1Bitmap> icon_;
     std::shared_ptr<Tree> tree_;
@@ -1147,16 +1184,18 @@ void RegisterArchivePreviewer() {
                     [](const FileInfo& f) {
                         return !f.isDir && (IsZipFamily(f.ext) ||
                                             ExtIn(f.ext, {L"7z", L"rar", L"tar", L"gz", L"tgz", L"bz2", L"tbz2", L"tbz",
-                                                          L"xz", L"txz", L"zst", L"tzst", L"lz4", L"cab", L"iso", L"cbr", L"cb7", L"cbt"}));
+                                                          L"xz", L"txz", L"zst", L"tzst", L"lz4", L"cab", L"iso", L"cbr", L"cb7", L"cbt", L"deb", L"rpm"}));
                     },
                     [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<ArchivePreviewer>(h); }};
     d.category = L"Archives";
-    d.exts = L"zip jar apk xpi nupkg whl aab vsix appx msix 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4 cab iso cbz cbr cb7 cbt";
+    d.exts = L"zip jar apk xpi nupkg whl aab vsix appx msix appxbundle msixbundle deb rpm 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4 cab iso cbz cbr cb7 cbt";
     d.about = L"Contents as a folder tree without unpacking anything: ZIP-family files (zip, jar, apk, nupkg, whl, vsix, "
               L"appx/msix...) are read straight from the central directory, everything else (7z, rar, tar and its "
               L"gzip/bzip2/xz/zstd/lz4 variants, cab, iso) is listed by the tar.exe that ships with Windows. Click a "
               L"folder to expand it, double-click a file to preview it inside Pluto (only that entry is extracted "
-              L"to a temp folder; Backspace goes back). ZIP archives can also be extracted from the right-click menu.";
+              L"to a temp folder; Backspace goes back). ZIP archives can also be extracted from the right-click menu. "
+              L"App packages (msix, appx, apk, deb, rpm, nupkg, vsix, whl, jar) also show their name, version and processor, and more in "
+              L"the details. They are never installed or run, and who made one is not checked.";
     AddPreviewer(d);
 }
 

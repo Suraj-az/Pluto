@@ -15,18 +15,19 @@ struct Item {
     int64_t mtime = 0;   // Unix time, 0 = none
     bool dir = false, file = false;   // neither: a link
 };
+struct Range { uint64_t off = 0, len = 0; };   // only this part of the file is the archive; len 0: all of it
 // The first max entries. false: nothing readable, err says why.
-bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err);
+bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err, Range part = {});
 // Everything, or the one entry stored as `only`, below the existing folder dir. Files and folders only: links are left
 // out, a name that Windows or the folder doesn't allow stops it. `only` replaces what an earlier try left behind.
-bool Extract(const std::wstring& path, const std::wstring& dir, const std::wstring* only, const std::function<bool()>& cancelled, std::wstring& err);
+bool Extract(const std::wstring& path, const std::wstring& dir, const std::wstring* only, const std::function<bool()>& cancelled, std::wstring& err, Range part = {});
 
 // One entry after the other, from the first one on: for reading pages without unpacking the whole archive.
 class Walk {
 public:
     Walk();
     ~Walk();
-    bool Open(const std::wstring& path, std::wstring& err);
+    bool Open(const std::wstring& path, std::wstring& err, Range part = {});
     std::wstring Error() const;
     int Next(Item& i);   // 1 = an entry, 0 = the end, -1 = broken from here on
     // The entry's bytes, at most max (less when it is longer: cut = true). Once per entry. false: damaged or encrypted.

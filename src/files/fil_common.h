@@ -17,6 +17,8 @@ void RegisterOfficePreviewer();
 void RegisterArchivePreviewer();
 void RegisterComicPreviewer();
 void RegisterNotebookPreviewer();
+void RegisterProgramPreviewer();
+void RegisterCertPreviewer();
 void RegisterFontPreviewer();
 void RegisterFolderPreviewer();
 void RegisterShortcutPreviewer();

@@ -63,7 +63,7 @@ const std::vector<Pref>& Prefs() {
             {L"cache.limit_mb", P::Number, L"2048", L"256 100000", store},
         });
         for (auto* c : {L"Video", L"Audio", L"Images", L"Design files", L"3D models", L"Projects", L"PDF", L"Books", L"Text & code", L"Markdown & CSV", L"Archives",
-                        L"Fonts", L"Folders & shortcuts", L"Office"})
+                        L"Fonts", L"Folders & shortcuts", L"Programs & certificates", L"Office"})
             v.push_back({CategoryKey(c), P::Bool, CategoryDefault(c) ? L"1" : L"0", L"", types});
         v.insert(v.end(), {
             {L"office.handlers", P::Bool, L"0", L"", types},
@@ -153,8 +153,8 @@ std::wstring PrefValue(const Pref& p) {
 std::wstring PrefsText() {
     SYSTEMTIME t{};
     GetLocalTime(&t);
-    std::wstring s = Format(L"# Pluto settings, exported %04u-%02u-%02u from Pluto %d.%d.%d\r\n", t.wYear, t.wMonth, t.wDay,
-                            GLIMPSE_VERSION_MAJOR, GLIMPSE_VERSION_MINOR, GLIMPSE_VERSION_PATCH);
+    std::wstring s = Format(L"# Pluto settings, exported %04u-%02u-%02u from Pluto %s\r\n", t.wYear, t.wMonth, t.wDay,
+                            GLIMPSE_VERSION_WSTR);
     s += L"# Shortcuts are exported separately: Settings > Shortcuts > Export.\r\n\r\n[Pluto settings]\r\n";
     s += Format(L"format=%d\r\n", kPrefsFormat);
     const wchar_t* page = L"";

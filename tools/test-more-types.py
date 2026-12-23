@@ -65,7 +65,7 @@ def main():
     ts.seven(d / "names.cb7", {n: b"hello " + bytes([65 + i]) for i, n in enumerate(("漫画/一.png", "漫画/二.png", "Книга.txt", "plain.txt"))})
     cases.append(("names.cb7", "files.archive", ("4 files",)))
     (d / "go.mod").write_text("module example.com/x\n\ngo 1.22\n"); cases.append(("go.mod", "docs.sniff", ()))
-    (d / "id.key").write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"); cases.append(("id.key", "docs.sniff", ()))
+    (d / "id.key").write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"); cases.append(("id.key", "files.key", ()))
     (d / "mail.eml").write_text("From: a@example.com\nSubject: Hi\n\nBody\n"); cases.append(("mail.eml", "files.message", ()))
     with zipfile.ZipFile(d / "nothing.kra", "w") as z: z.writestr("mimetype", "x")
     cases.append(("nothing.kra", "info", ()))

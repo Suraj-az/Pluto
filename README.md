@@ -81,7 +81,7 @@
 | **E-books and comics** | EPUB with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Every table and view, 20,000 rows at a time, read only | Preview only |
 | **Krita, Sketch, XD, Figma, AutoCAD, SketchUp and more** | The picture saved in the file | Preview only |
-| **Archives** | Browse, preview and copy out single files | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
+| **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
 | **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
 | **Fonts** | Your own sample text, every style | Check languages and symbols, edit font names, convert TTF, OTF and WOFF |
 | **Shortcuts** | Target and start folder | Repair the target, change the icon |
@@ -172,7 +172,8 @@ Markdown: `md`, `markdown`, `mdown`, `mkd`, `mdx`<br>
 Tables: `csv`, `tsv`, `tab`
 
 **Archives**<br>
-ZIP family: `zip`, `jar`, `apk`, `aab`, `xpi`, `nupkg`, `whl`, `vsix`, `appx`, `msix`<br>
+ZIP family: `zip`, `jar`, `apk`, `aab`, `xpi`, `nupkg`, `whl`, `vsix`, `appx`, `msix`, `appxbundle`, `msixbundle`<br>
+Linux packages: `deb`, `rpm`<br>
 Other archives: `7z`, `rar`, `tar`, `gz`, `tgz`, `bz2`, `tbz2`, `tbz`, `xz`, `txz`, `zst`, `tzst`, `lz4`<br>
 Disc & installer images: `iso`, `cab`
 
@@ -182,6 +183,13 @@ Web fonts: `woff`, `woff2`
 
 **Folders & shortcuts**<br>
 Shortcuts: `lnk`, `url`
+
+**Programs & certificates**<br>
+Pluto shows what a program or certificate says about itself. It never runs, installs or checks it, and never shows a private key.<br>
+Windows programs: `exe`, `dll`, `sys`, `ocx`, `cpl`, `scr`, `drv`, `efi`<br>
+Installers: `msi`, `msp`<br>
+Linux programs: `so`, `ko`, `elf`, `appimage`<br>
+Certificates and keys: `cer`, `crt`, `der`, `pem`, `p7b`, `p7c`, `crl`, `csr`, `pfx`, `p12`, `ppk`, `key`
 
 **Office**<br>
 Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads e-mail files, Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc` and `ppt` files show the picture saved in them, if there is one. For their full layout, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>

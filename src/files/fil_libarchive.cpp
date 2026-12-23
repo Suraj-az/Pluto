@@ -18,6 +18,7 @@ struct Api {
     int (*filters)(archive*) = nullptr;
     int (*formats)(archive*) = nullptr;
     int (*open)(archive*, const wchar_t*, size_t) = nullptr;
+    int (*openPart)(archive*, void*, int (*)(archive*, void*), ptrdiff_t (*)(archive*, void*, const void**), int64_t (*)(archive*, void*, int64_t), int (*)(archive*, void*)) = nullptr;
     int (*next)(archive*, archive_entry**) = nullptr;
     int (*block)(archive*, const void**, size_t*, int64_t*) = nullptr;
     const char* (*error)(archive*) = nullptr;
@@ -46,6 +47,7 @@ const Api& Get() {
         load(a.filters, "archive_read_support_filter_all");
         load(a.formats, "archive_read_support_format_all");
         load(a.open, "archive_read_open_filename_w");
+        load(a.openPart, "archive_read_open2");
         load(a.next, "archive_read_next_header");
         load(a.block, "archive_read_data_block");
         load(a.error, "archive_error_string");
@@ -70,18 +72,44 @@ std::wstring Wide(const char* s, UINT cp, DWORD flags) {
     return w;
 }
 
+struct Source {   // a part of a file, read from its beginning
+    HANDLE h = INVALID_HANDLE_VALUE;
+    uint64_t left = 0;
+    std::vector<char> buf;
+    ~Source() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+};
+
 struct Reader {
+    Source src;   // outlives a
     const Api& api = Get();
     archive* a = nullptr;
     archive_entry* e = nullptr;
     ~Reader() { if (a) api.free(a); }
 
-    bool Open(const std::wstring& path, std::wstring& err) {
+    bool Open(const std::wstring& path, std::wstring& err, Range part = {}) {
         if (!api.ok) { err = L"Windows' archive library is missing"; return false; }
         a = api.readNew();
         if (!a) { err = L"out of memory"; return false; }
         api.filters(a);
         api.formats(a);
+        if (part.len) {
+            src.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            LARGE_INTEGER at;
+            at.QuadPart = LONGLONG(part.off);
+            if (src.h == INVALID_HANDLE_VALUE || !SetFilePointerEx(src.h, at, nullptr, FILE_BEGIN)) { err = L"the file can't be read"; return false; }
+            src.left = part.len;
+            src.buf.resize(64 << 10);
+            auto read = [](archive*, void* p, const void** out) -> ptrdiff_t {
+                Source& s = *static_cast<Source*>(p);
+                DWORD got = 0;
+                if (!s.left || !ReadFile(s.h, s.buf.data(), DWORD(std::min<uint64_t>(s.left, s.buf.size())), &got, nullptr)) return 0;
+                s.left -= got;
+                *out = s.buf.data();
+                return ptrdiff_t(got);
+            };
+            if (api.openPart(a, &src, nullptr, read, nullptr, nullptr) < kWarn) { err = Error(); return false; }
+            return true;
+        }
         if (api.open(a, path.c_str(), 64 << 10) < kWarn) { err = Error(); return false; }
         return true;
     }
@@ -112,7 +140,7 @@ struct Reader {
 struct Walk::Impl { Reader r; };
 Walk::Walk() = default;
 Walk::~Walk() = default;
-bool Walk::Open(const std::wstring& path, std::wstring& err) { p_ = std::make_unique<Impl>(); return p_->r.Open(path, err); }
+bool Walk::Open(const std::wstring& path, std::wstring& err, Range part) { p_ = std::make_unique<Impl>(); return p_->r.Open(path, err, part); }
 std::wstring Walk::Error() const { return p_->r.Error(); }
 int Walk::Next(Item& i) {
     Reader& r = p_->r;
@@ -147,9 +175,9 @@ bool Walk::Read(std::string& out, size_t max, const std::function<bool()>& cance
     return true;
 }
 
-bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err) {
+bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err, Range part) {
     Walk w;
-    if (!w.Open(path, err)) return false;
+    if (!w.Open(path, err, part)) return false;
     int step = 0;
     for (Item i; out.size() < max && !cancelled() && (step = w.Next(i)) > 0;)
         if (!i.path.empty() && i.path != L".") out.push_back(i);
@@ -157,9 +185,9 @@ bool List(const std::wstring& path, size_t max, const std::function<bool()>& can
     return !out.empty();
 }
 
-bool Extract(const std::wstring& path, const std::wstring& dir, const std::wstring* only, const std::function<bool()>& cancelled, std::wstring& err) {
+bool Extract(const std::wstring& path, const std::wstring& dir, const std::wstring* only, const std::function<bool()>& cancelled, std::wstring& err, Range part) {
     Reader r;
-    if (!r.Open(path, err)) return false;
+    if (!r.Open(path, err, part)) return false;
     std::wstring want;
     if (only) {
         want = *only;
