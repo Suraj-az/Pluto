@@ -72,7 +72,7 @@ const std::vector<Category>& Table() {
          L"Crop, mark up and share a picture. Inspect EXR passes.",
          {{L"Everyday", L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng gif bmp dib webp tif tiff ico cur"},
           {L"Modern", L"heic heif hif avif jxl jxr wdp hdp qoi"},
-          {L"Vector", L"svg"},
+          {L"Vector", L"svg svgz"},
           {L"Pro / VFX", L"exr dpx cin hdr pic tga icb vda vst psd psb dds sgi rgb rgba bw pfm phm"},
           {L"Camera RAW", L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq"},
           {L"JPEG 2000", L"jp2 j2k j2c jpc jpx jpf jph"},

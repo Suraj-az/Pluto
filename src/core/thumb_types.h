@@ -61,7 +61,7 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_images", Draw::Image, L"jxl"},     // needs the JPEG XL extension from the Microsoft Store
         {L"thumbs_images", Draw::Exr, L"exr"},
         {L"thumbs_images", Draw::Psd, L"psd psb"},
-        {L"thumbs_images", Draw::Svg, L"svg"},
+        {L"thumbs_images", Draw::Svg, L"svg svgz"},
         {L"thumbs_images", Draw::Still, L"hdr dpx cin tga jp2 j2k jpx j2c jpc jpf jph fits qoi sgi pcx ppm pgm pbm pnm pam pfm iff lbm ilbm"},
         {nullptr, Draw::Still, L"rgb rgba bw sun ras xbm xpm icb vda vst im1 im8 im24 im32 xwd phm fit fts pcd wbmp pic"},
         {L"thumbs_docs", Draw::Pdf, L"pdf ai"},

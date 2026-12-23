@@ -1,0 +1,3 @@
+# The same runtime and hardening as the C++ side: static CRT, Control Flow Guard.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard=yes"]

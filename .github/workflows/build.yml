@@ -16,8 +16,17 @@ jobs:
         with:
           path: third_party/_dl
           key: deps-${{ hashFiles('tools/fetch-deps.ps1', 'third_party/media/build.json') }}
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            build/rust
+          key: rust-${{ hashFiles('rust/**') }}
       - name: Check vendored sources
-        run: python tools/check-vendors.py
+        run: |
+          python tools/check-vendors.py
+          if ($LASTEXITCODE) { throw "Vendored sources differ" }
+          python tools/rust-notices.py --check
       - name: Third-party binaries
         shell: powershell
         run: .\tools\fetch-deps.ps1

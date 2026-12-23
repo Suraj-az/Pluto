@@ -1,7 +1,7 @@
 Third-party software in Pluto
 ===============================
 
-Pluto.exe contains a few small libraries that read 3D models (listed at the end). It loads
+Pluto.exe contains a few small libraries that read 3D models and draw SVG files (listed at the end). It loads
 the libraries below, which are shipped as separate files next to it, only when a preview or an
 editor needs them.
 
@@ -61,3 +61,12 @@ Compiled into Pluto.exe - 3D model loaders (MIT License)
 
 Draco 1.5.7 (decoder only)  -  https://github.com/google/draco  -  Apache License 2.0
   Reads Draco-compressed glTF models. Compiled into Pluto.exe. The license text is in licenses\Draco-Apache-2.0.txt.
+
+
+Compiled into Pluto.exe - resvg (SVG drawings)
+----------------------------------------------
+    resvg 0.51.0   https://github.com/linebender/resvg   Copyright (c) the Resvg Authors   MIT or Apache License 2.0
+
+  Draws SVG files with text, style sheets, filters and other parts Windows' own SVG renderer leaves out. It and the Rust packages it
+  uses are under permissive licenses. All of them, with versions, licenses and where to get their source, are in
+  licenses\Rust-Notices.txt.

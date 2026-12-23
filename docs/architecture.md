@@ -33,6 +33,7 @@ src/shell       keyboard hook and Explorer's selection, Open and Save windows, o
 src/shellhook   the small DLLs that work inside other programs' Open and Save windows
 src/media       video and audio (libmpv), waveform, music analysis
 src/image       pictures, zoom, Photoshop, EXR, text in pictures
+rust            the renderer for complex SVG drawings (resvg), linked into Pluto.exe
 src/docs        PDF (PDFium), text, code, Markdown, tables
 src/files       archives, fonts, folders, shortcuts, Office, Windows' own preview handlers, the details card
 src/model       3D models: loaders, Blender files, renderer
@@ -48,6 +49,10 @@ tools           test suites and test data
 ```
 
 `build.ps1` compiles every `.cpp` in a module's folder and defines `GLIMPSE_WITH_<MODULE>`. There is no project file to keep in step.
+
+## SVG drawings
+
+`src/image/img_svg.cpp` draws simple files with Direct2D on the GPU. Direct2D leaves out text, style sheets, filters, masks and more without an error, so `img_svg_full.cpp` looks through the file first and gives everything with such parts to resvg, for the preview, the thumbnail and Copy alike. `rust/pluto_formats` is that renderer behind five C functions (`src/image/pluto_formats.h`): bytes in, pixels out. It has no access to files or the network, asks C++ for fonts, and turns a panic into an error code.
 
 ## Previewers
 

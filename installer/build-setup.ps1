@@ -63,6 +63,7 @@ New-Item -ItemType Directory -Force $licF | Out-Null
 Copy-Item (Join-Path $root 'third_party\ffmpeg\LICENSE') $licF
 Copy-Item -LiteralPath (Join-Path $root 'third_party\media\NOTICES.txt') -Destination (Join-Path $stage 'licenses\Media-Notices.txt')
 Copy-Item -LiteralPath (Join-Path $root 'third_party\draco\LICENSE') -Destination (Join-Path $stage 'licenses\Draco-Apache-2.0.txt')
+Copy-Item -LiteralPath (Join-Path $root 'rust\pluto_formats\NOTICES.txt') -Destination (Join-Path $stage 'licenses\Rust-Notices.txt')
 
 & (Join-Path $PSScriptRoot 'verify-stage.ps1') -Stage $stage -ExpectedSignerThumbprint $ExpectedSignerThumbprint -Inventory (Join-Path $Out 'payload-inventory.json')
 

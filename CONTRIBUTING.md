@@ -8,7 +8,7 @@ Thanks for helping. Bug reports, ideas, file types that don't work and pull requ
 
 ## Build Pluto
 
-You need 64-bit Windows 10 or 11 and the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**. No CMake, no package manager. The dependency script uses Windows tar.exe to extract the verified ZIP and tar.gz files.
+You need 64-bit Windows 10 or 11 and the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**. No CMake, no package manager. [Rust](https://rustup.rs) draws complex SVG files: with rustup installed the build fetches the right version by itself. Without Rust, build with `-NoRust`, and those drawings miss their text and effects. The dependency script uses Windows tar.exe to extract the verified ZIP and tar.gz files.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1     # libmpv, PDFium and FFmpeg, checked by SHA-256
@@ -54,7 +54,7 @@ The first cycle and warm cycles are separate. Provider ready, window visible and
 
 The rules that matter most:
 
-- **Native C++20 and Win32 only.** No .NET, no browser engine, no new heavy libraries.
+- **Native C++20 and Win32.** No .NET, no browser engine, no new heavy libraries. The one exception is `rust/pluto_formats`, a small Rust library that draws complex SVG files. It gets bytes and returns pixels, and never opens files or the network.
 - **Never block the UI thread.** Reading, decoding and calls into other processes run on a worker.
 - **Never lose a file.** Editors save a copy or go through the staged save in `src/edit/edit_save.h`.
 - **Nothing leaves the PC.** The only request Pluto makes is the check for a new version.

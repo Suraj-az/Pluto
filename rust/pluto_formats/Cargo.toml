@@ -1,0 +1,21 @@
+# The only Rust in Pluto: drawings that Windows' own SVG renderer leaves incomplete (src/image/img_svg.cpp). Linked statically,
+# optional (build.ps1 -NoRust), no access to files or the network. See docs/architecture.md.
+[package]
+name = "pluto_formats"
+version = "1.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+resvg = { version = "=0.51.0", default-features = false, features = ["text", "raster-images"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "unwind"      # a panic ends at the boundary, it never crosses into C++

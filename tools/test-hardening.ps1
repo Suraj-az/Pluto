@@ -17,6 +17,8 @@ foreach ($file in $files) {
         }
     }
     if ($headers -notmatch '(?mi)^\s*0*[1-9a-f][0-9a-f]*\s+Guard CF function count\s*$') { throw "$file missing CFG targets" }
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($image.FullName))
+    if ($text -match '[A-Za-z]:\\Users\\') { throw "$file names a folder of the PC it was built on" }
     Write-Host "PASS $($image.Name) ASLR, DEP, CFG instrumentation and targets, CET compatibility"
 }
 if (Test-Path -LiteralPath (Join-Path $Build 'msvc-env.txt')) {

@@ -112,7 +112,7 @@ Other: `mp2`, `mpa`, `amr`, `mpc`, `spx`, `au`, `snd`, `ra`
 **Images**<br>
 Everyday: `jpg`, `jpeg`, `jpe`, `jfif`, `jfi`, `jif`, `pjp`, `pjpeg`, `insp`, `png`, `apng`, `gif`, `bmp`, `dib`, `webp`, `tif`, `tiff`, `ico`, `cur`<br>
 Modern: `heic`, `heif`, `hif`, `avif`, `jxl`, `jxr`, `wdp`, `hdp`, `qoi`<br>
-Vector: `svg`<br>
+Vector: `svg` `svgz`<br>
 Pro / VFX: `exr`, `dpx`, `cin`, `hdr`, `pic`, `tga`, `icb`, `vda`, `vst`, `psd`, `psb`, `dds`, `sgi`, `rgb`, `rgba`, `bw`, `pfm`, `phm`<br>
 Camera RAW: `cr2`, `cr3`, `crw`, `nef`, `nrw`, `arw`, `srf`, `sr2`, `dng`, `orf`, `rw2`, `raf`, `pef`, `srw`, `x3f`, `3fr`, `erf`, `kdc`, `mos`, `mrw`, `raw`, `rwl`, `iiq`<br>
 JPEG 2000: `jp2`, `j2k`, `j2c`, `jpc`, `jpx`, `jpf`, `jph`<br>

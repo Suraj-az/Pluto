@@ -63,6 +63,7 @@ $suites = @(
     @('reading-views',       'py', @('tools\test-reading-views.py', $exe, "$out\reading")),
     @('worksheets',          'py', @('tools\test-worksheets.py', $exe, "$out\worksheets")),
     @('documents',           'py', @('tools\test-documents.py', $exe, "$out\documents")),
+    @('svg',                 'py', @('tools\test-svg.py', $build, "$out\svg")),
     @('waveform',            'py', @('tools\test-waveform.py', $exe, "$out\waveform")),
     @('more-types',          'py', @('tools\test-more-types.py', $exe, "$out\more-types")),
     @('live-refresh',        'py', @('tools\test-live-refresh.py', $exe, "$out\live")),

@@ -9,6 +9,10 @@
 | cgltf | [v1.15](https://github.com/jkuhlmann/cgltf/tree/360db1a95480fe102ae9c69b27c5d101167ff5ba) | model/cgltf with a local parser adjustment. Preserve the local diff when updating |
 | tinyobjloader | [v2.0.0rc13](https://github.com/tinyobjloader/tinyobjloader/tree/2945a967c5303b2c8c14174117c45f3302591150) | model/tinyobj |
 
+## Rust packages
+
+[resvg](https://github.com/linebender/resvg) 0.51.0 and what it uses, in `rust/pluto_formats`. Cargo.lock pins every version and its checksum, rust-toolchain.toml the compiler. They come from crates.io, nothing is carried here. After a change run **python tools/rust-notices.py** and review the new licences.
+
 ## Packaged dependencies
 
 The download script [pins upstream archives](../tools/fetch-deps.ps1) and [the release inventory](../installer/release-inputs.json) pins the shipped bytes. Review both together.

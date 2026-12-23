@@ -6,6 +6,7 @@
     .\build.ps1 -Modules image          # core + only the image module (others compiled out)
     .\build.ps1 -Modules media,docs -Out build\media
     .\build.ps1 -Clean
+    .\build.ps1 -NoRust               # without rust\pluto_formats (complex SVG drawings are then incomplete)
     .\build.ps1 -UpdateTest -Out build\update-test   # looks for updates where PLUTO_UPDATE_BASE says; never release it
 
   Modules: shell, media, image, docs, files, project, tray, model, edit, unreal. Each module is the folder src\<name>; every .cpp/.c/.rc
@@ -18,6 +19,7 @@ param(
     [string]$Out = '',
     [ValidateRange(1, 64)] [int]$Parallel = 6,
     [switch]$UpdateTest,
+    [switch]$NoRust,
     [switch]$Clean
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +43,31 @@ $defs = @('/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DW
 foreach ($m in $Modules) { $defs += "/DGLIMPSE_WITH_$($m.ToUpper())" }
 if ($UpdateTest) { $defs += '/DPLUTO_UPDATE_TEST' }
 $incs = @("/I`"$src`"", "/I`"$root\third_party\mpv\include`"", "/I`"$root\third_party\pdfium\include`"", "/I`"$root\third_party\model`"", "/I`"$root\third_party\draco\src`"")
+# The full SVG renderer, the only Rust in Pluto. PLUTO_RUST names a folder that holds rustup and cargo, else Rust comes from the PATH.
+$rustLib = $null
+if (-not $NoRust -and $Modules -contains 'image') {
+    $crate = Join-Path $root 'rust\pluto_formats'
+    $cargo = $null
+    if ($env:PLUTO_RUST) {
+        $env:RUSTUP_HOME = Join-Path $env:PLUTO_RUST 'rustup'; $env:CARGO_HOME = Join-Path $env:PLUTO_RUST 'cargo'
+        $cargo = Join-Path $env:CARGO_HOME 'bin\cargo.exe'
+    } elseif ($c = Get-Command cargo.exe -ErrorAction SilentlyContinue) { $cargo = $c.Source }
+    if (-not $cargo -or -not (Test-Path $cargo)) { throw 'Rust is missing: see CONTRIBUTING.md, or build with -NoRust' }
+    $target = 'x86_64-pc-windows-msvc'
+    Push-Location $crate      # .cargo\config.toml and rust-toolchain.toml apply there
+    # Error texts name source files: without the folders of this PC.
+    $sysroot = & (Join-Path (Split-Path $cargo) 'rustc.exe') --print sysroot
+    $home2 = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $flags = @("$home2=cargo", "$sysroot=rust", "$root=pluto") | ForEach-Object { "'--remap-path-prefix=$_'" }
+    $remap = "target.$target.rustflags=[$($flags -join ',')]"
+    # cargo reports its progress on stderr, which PowerShell 5.1 would take for a failure
+    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $cargo build --release --locked --target $target --target-dir (Join-Path $root 'build\rust') --config $remap 2>&1 | ForEach-Object { "$_" } }
+    finally { $ErrorActionPreference = $ea; Pop-Location }
+    if ($LASTEXITCODE) { throw 'the Rust library failed' }
+    $rustLib = Join-Path $root "build\rust\$target\release\pluto_formats.lib"
+    $defs += '/DPLUTO_WITH_RUST'
+}
 $common = @('/nologo', '/c', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/permissive-', '/Zc:__cplusplus', "/MP$Parallel", '/Zi', '/FS', '/GS', '/guard:cf', '/Qspectre', '/sdl')
 if ($Config -eq 'Release') { $common += @('/O2', '/Oi', '/Gy', '/Gw', '/MT', '/DNDEBUG') }
 else { $common += @('/Od', '/MTd', '/RTC1', '/D_DEBUG') }
@@ -87,6 +114,7 @@ $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uui
 $linkArgs = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\Pluto.pdb", '/PDBALTPATH:Pluto.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT')
 if ($Config -eq 'Release') { $linkArgs += @('/OPT:REF', '/OPT:ICF') }
 $linkArgs += $objs + $resList + ($libs -split ' ')
+if ($rustLib) { $linkArgs += @($rustLib, 'ntdll.lib', 'userenv.lib', 'ws2_32.lib') }
 & link.exe @linkArgs
 if ($LASTEXITCODE) { throw 'link failed' }
 

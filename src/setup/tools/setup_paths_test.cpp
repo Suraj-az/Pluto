@@ -11,6 +11,7 @@ int wmain() {
     check(InstallPayloadName(glimpse::menureg::kDll));
     check(InstallPayloadName(L"licenses\\Media-Notices.txt"));
     check(InstallPayloadName(L"licenses\\Draco-Apache-2.0.txt"));
+    check(InstallPayloadName(L"licenses\\Rust-Notices.txt"));
     check(!InstallPayloadName(L"licenses\\notes.txt"));
     check(!InstallPayloadName(L"licenses\\..\\Media-Notices.txt"));
     check(!InstallPayloadName(L"licenses\\Media-Notices.txt:stream"));

@@ -1218,9 +1218,10 @@ void RegisterImagePreviewers() {
                   L"ods odp odg vsdx vsd ppt pps doc xls",
                   L"The first page as LibreOffice, Visio, PowerPoint, Word or Excel saved it inside the document. Old Office files have one only when it was asked for while saving."});
 #endif
-    AddPreviewer({L"image.svg", kPrioSpecific, &img::MatchSvg, &img::CreateSvgPreviewer, L"Images", L"svg",
-                  L"SVG drawings rendered as vectors by Direct2D, so they stay sharp at every zoom level. Direct2D's SVG "
-                  L"support covers shapes, paths, gradients, clipping and transforms, but not <text>, CSS style sheets, "
-                  L"filters or foreignObject. Right-click to copy the drawing as an image or copy its SVG source."});
+    AddPreviewer({L"image.svg", kPrioSpecific, &img::MatchSvg, &img::CreateSvgPreviewer, L"Images", L"svg svgz",
+                  L"SVG drawings, sharp at every zoom level. Simple ones are drawn by Direct2D, those with text, style sheets, filters, masks or "
+                  L"patterns by resvg, with this PC's fonts. Nothing is loaded from the internet or from other files, scripts and animations don't "
+                  L"run, and labels written as HTML inside a drawing (foreignObject) are left out, which the title bar says. Right-click to copy the "
+                  L"drawing as an image or copy its SVG source."});
 }
 } // namespace glimpse

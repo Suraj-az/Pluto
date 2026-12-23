@@ -1,0 +1,5 @@
+# rustup installs this version by itself on the first build.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["x86_64-pc-windows-msvc"]
