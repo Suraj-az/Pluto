@@ -44,7 +44,7 @@ bool CategoryOn(const wchar_t* category) {
 // File length alone also matches perfectly ordinary source files. Read at most
 // one small block of the selected file, never adjacent files or cloud placeholders.
 void ProbeAmbiguousType(FileInfo& f) {
-    if (f.isDir || !ExtIn(f.ext, {L"ts", L"mts", L"tsv", L"mod"}) || !f.attrs || OnlineOnly(f)) return;
+    if (f.isDir || !ExtIn(f.ext, {L"ts", L"mts", L"tsv", L"mod", L"iff"}) || !f.attrs || OnlineOnly(f)) return;
     HANDLE h = CreateFileW(f.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_NO_RECALL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -73,6 +73,13 @@ void ProbeAmbiguousType(FileInfo& f) {
         if (!memcmp(t, "M.K.", 4) || !memcmp(t, "M!K!", 4) || !memcmp(t, "M&K!", 4) || !memcmp(t, "FLT", 3) || !memcmp(t, "OCTA", 4) || !memcmp(t, "CD81", 4) ||
             (isdigit(BYTE(t[0])) && (!memcmp(t + 1, "CHN", 3) || (isdigit(BYTE(t[1])) && (!memcmp(t + 2, "CH", 2) || !memcmp(t + 2, "CN", 2))))))
             f.content = FileInfo::Content::Tracker;
+        return;
+    }
+    // An Amiga IFF file is a picture or a sound.
+    if (f.ext == L"iff") {
+        if (n >= 12 && ((!memcmp(b, "FORM", 4) && (!memcmp(b + 8, "8SVX", 4) || !memcmp(b + 8, "16SV", 4) || !memcmp(b + 8, "AIF", 3))) ||
+                        (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4))))
+            f.content = FileInfo::Content::Sound;
         return;
     }
     // Check three packet headers, including the adaptation-field control.
@@ -105,13 +112,13 @@ std::vector<const PreviewerDesc*> FindPreviewers(const FileInfo& f, bool metadat
     std::vector<const PreviewerDesc*> out;
     const bool off = SwitchedOff(f) != nullptr;
     const bool nativeOnly = OfficeFile(f) && !CfgBool(L"office.handlers", false);
-    const bool mailText = f.ext == L"eml";   // an .eml is text, and no reader of ours takes it yet
     for (auto& d : All()) {
         if (metadataOnly && wcscmp(d.name, L"core.info") && wcscmp(d.name, L"files.info")) continue;
         // Settings > File types can switch a category off: it then falls through to the info card.
         if (d.category && !CategoryOn(d.category)) continue;
         if (isolated && d.priority == kPrioHandler) continue;
-        if ((off || nativeOnly) && (d.priority == kPrioHandler || (d.priority == kPrioSniff && (off || !mailText)))) continue;
+        if ((off || nativeOnly) && d.priority == kPrioHandler) continue;
+        if (off && d.priority == kPrioSniff) continue;
         if (d.match && d.match(f)) out.push_back(&d);
     }
     std::stable_sort(out.begin(), out.end(),

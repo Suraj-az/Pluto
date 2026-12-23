@@ -6,7 +6,7 @@ Samples come from type_samples.py and the ffmpeg.exe beside Pluto. For every typ
 the same name ends in the details card (never an error or a hang), and no source file changes. The good files, and older pictures that need
 the media engine, also open in the protected viewer for downloads (--isolation-test: 0 = shown, 46 = details card only).
 """
-import argparse, concurrent.futures, hashlib, os, re, subprocess, sys, zipfile
+import argparse, concurrent.futures, hashlib, os, re, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -48,6 +48,22 @@ def main():
     (d / "nopdf.ai").write_bytes(ts.ai_without_pdf(PIC)); cases.append(("nopdf.ai", "image.saved", ("saved preview",)))
     # the name alone doesn't decide
     (d / "old.ai").write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n%%Creator: Adobe Illustrator\n" * 40); cases.append(("old.ai", "info", ()))
+    # SolidWorks since 2015: chunks with swapped names, a stand-in with a wrong size first
+    def chunk(name, data, wrong=0):
+        z = zlib.compressobj(9, zlib.DEFLATED, -15); z = z.compress(data) + z.flush(); n = bytes((b >> 4 | b << 4) & 255 for b in name)
+        return b"\x14\0\x06\0\x08\0" + struct.pack("<IIIII", 0, zlib.crc32(data), len(z), len(data) + wrong, len(n)) + n + z
+    for e, name, data in (("sldprt", b"PreviewPNG", ts.png(PIC)), ("slddrw", b"Preview", struct.pack("<I", len(ts.dib(PIC))) + ts.dib(PIC))):
+        (d / ("new." + e)).write_bytes(b"\x17\x3a\xdc\x0b" + bytes(60) + chunk(b"Contents/Config", b"x" * 900) + chunk(name, data, 7) + chunk(name, data) + bytes(40)); cases.append(("new." + e, "image.saved", ("saved preview",)))
+    b = ts.dib(PIC); (d / "riff.cdr").write_bytes(b"RIFF" + struct.pack("<I", len(b) + 26) + b"CDR9vrsn\2\0\0\0\x84\3DISP" + struct.pack("<II", len(b) + 4, 8) + b); cases.append(("riff.cdr", "image.saved", ("saved preview",)))
+    # other files with these names: text goes to the text viewer, sound to the player
+    for n, t in (("list.db", "one,two\n"), ("genes.vcf", "##fileformat=VCFv4.2\n#CHROM\tPOS\n1\t100\n"), ("log.msg", "a plain note\n"), ("flow.max", "p max 9 14\nn 1 s\n"),
+                 ("drawing.fig", "#FIG 3.2\nLandscape\n"), ("names.contact", "Ann, Ben\n"), ("rules.xd", "rule one\n"), ("notes.sqlite", "select 1;\n")):
+        (d / n).write_text(t * 20); cases.append((n, "docs.sniff", ()))
+    pcm = bytes((i * 5) & 127 for i in range(8000)); body = b"8SVXVHDR" + struct.pack(">IIIIHBBI", 20, 8000, 0, 32, 8000, 1, 0, 65536) + b"BODY" + struct.pack(">I", 8000) + pcm
+    (d / "sound.iff").write_bytes(b"FORM" + struct.pack(">I", len(body)) + body); cases.append(("sound.iff", "media.audio", ()))
+    # names outside this PC's code page: tar.exe leaves them out, all of them must be listed
+    ts.seven(d / "names.cb7", {n: b"hello " + bytes([65 + i]) for i, n in enumerate(("漫画/一.png", "漫画/二.png", "Книга.txt", "plain.txt"))})
+    cases.append(("names.cb7", "files.archive", ("4 files",)))
     (d / "go.mod").write_text("module example.com/x\n\ngo 1.22\n"); cases.append(("go.mod", "docs.sniff", ()))
     (d / "id.key").write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"); cases.append(("id.key", "docs.sniff", ()))
     (d / "mail.eml").write_text("From: a@example.com\nSubject: Hi\n\nBody\n"); cases.append(("mail.eml", "docs.sniff", ()))
@@ -60,13 +76,14 @@ def main():
 
     def run(c):
         name, viewer, words = c; rep = out / (name + ".txt")
-        try: p = subprocess.run([str(exe), "--snap", str(d / name), str(out / (name + ".png")), "--out", str(rep), "--script", "wait:50"], timeout=60, capture_output=True)
+        try: p = subprocess.run([str(exe), "--snap", str(d / name), str(out / (name + ".png")), "--out", str(rep), "--log", "--script", "wait:50"], timeout=60, capture_output=True)
         except subprocess.TimeoutExpired: return c, ["hang"], ""
         text = p.stdout.decode("utf-8", "replace") + (rep.read_text("utf-8-sig") if rep.exists() else "")
         m = re.search(r"previewer=(\S+)", text); seen = m[1] if m else "none"
         bad = [] if (seen.endswith(".info") if viewer == "info" else seen == viewer) else ["viewer " + seen]
         if p.returncode: bad.append("exit %d" % p.returncode)
         if words and (out / (name + ".png")).exists() is False: bad.append("no picture")
+        if name == "names.cb7" and "entries with Windows' archive library" not in text: bad.append("names left out")
         return c, bad, text
     failed = 0
     todo = [c for c in cases if not o.only or c[0].rsplit(".")[-1] in o.only.split(",")]

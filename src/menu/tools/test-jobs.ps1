@@ -25,6 +25,8 @@ New-Item -ItemType Directory -Force $in | Out-Null
 foreach ($f in 'video\h264.mp4', 'video\vp9.webm', 'video\h264_portrait.mp4', 'audio\tone.mp3', 'audio\tone.wav', 'misc\font.ttf',
                'misc\archive.zip', 'misc\archive.tar.gz', 'model\textured.glb',
                'docs\sample.pdf', 'docs\landscape.pdf', 'image\photo.jpg', 'image\image.png', 'image\alpha.png') { Copy-Item (Join-Path $TestData $f) $in }
+# Two stored files, one of them in a folder, with a Japanese and a Russian name: tar.exe can't unpack those.
+[IO.File]::WriteAllBytes((Join-Path $in 'names.7z'), [Convert]::FromBase64String('N3q8ryccAARDgQUsBgAAAAAAAABQAAAAAAAAAJkuXdpvbmV0d28BBAYAAQkGAAcLAQABAQAMBgAIDQIJAwoB8YZsemaKyhEAAAUCEScAK287dS8AAE4uAHQAeAB0AAAAGgQ9BDgEMwQwBC4AdAB4AHQAAAAAAA=='))
 $shell = New-Object -ComObject WScript.Shell
 foreach ($l in @('notepad.lnk', "$env:SystemRoot\System32\notepad.exe"), @('missing-target.lnk', (Join-Path $in 'not here.exe'))) {
     $s = $shell.CreateShortcut((Join-Path $in $l[0])); $s.TargetPath = $l[1]; $s.Save()
@@ -125,6 +127,8 @@ Run-Job 'font.install' @('font.ttf') -snap 'snap-font.png'
 Run-Job 'archive.folder' @('archive.zip')
 Run-Job 'archive.here' @('archive.tar.gz')
 Run-Job 'archive.here' @('archive.zip')
+Run-Job 'archive.folder' @('names.7z')
+Check (@($script:outs | Where-Object { Test-Path $_ -PathType Container } | Get-ChildItem -Recurse -File | Where-Object { ($_.Name -replace '[ -~]') -and $_.Length -eq 3 }).Count -eq 2) 'names outside the code page unpack'
 Run-Job 'shortcut.target' @('notepad.lnk')
 Run-Job 'shortcut.target' @('missing-target.lnk')
 Run-Job 'audio.mp3' @('photo.jpg') -snap 'snap-error.png'

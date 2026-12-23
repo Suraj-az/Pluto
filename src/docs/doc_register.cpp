@@ -52,7 +52,8 @@ bool TextName(const std::wstring& n) {
     return n.rfind(L"dockerfile.", 0) == 0 || n.rfind(L".env.", 0) == 0;
 }
 
-// Never worth sniffing (known binary formats).
+// Never worth sniffing (known binary formats). Extensions that text files use as well stay out of it: a public key (.pub),
+// a gene table (.vcf), Fortran (.max), Xfig (.fig), a list somebody called .db.
 const ExtSet& BinaryExts() {
     static const ExtSet s = {
         L"exe", L"dll", L"sys", L"ocx", L"drv", L"cpl", L"scr", L"msi", L"msp", L"msu", L"cab", L"zip", L"7z", L"rar",
@@ -61,13 +62,13 @@ const ExtSet& BinaryExts() {
         L"jxl", L"ico", L"cur", L"psd", L"psb", L"ai", L"eps", L"raw", L"cr2", L"cr3", L"nef", L"arw", L"dng", L"orf",
         L"rw2", L"raf", L"exr", L"dpx", L"tga", L"hdr", L"mp3", L"mp4", L"m4a", L"m4v", L"mov", L"mkv", L"avi", L"wmv",
         L"webm", L"flv", L"wav", L"flac", L"ogg", L"opus", L"aac", L"aiff", L"aif", L"mxf", L"mts", L"m2ts", L"mpg",
-        L"mpeg", L"vob", L"3gp", L"pdf", L"doc", L"docx", L"xls", L"xlsx", L"ppt", L"pptx", L"odt", L"ods", L"odp",
-        L"pub", L"vsd", L"vsdx", L"one", L"msg", L"pst", L"ost", L"ttf", L"otf", L"woff", L"woff2", L"ttc", L"fon",
+        L"mpeg", L"vob", L"3gp", L"pdf", L"docx", L"xls", L"xlsx", L"ppt", L"pptx", L"odt", L"ods", L"odp",
+        L"vsd", L"vsdx", L"one", L"pst", L"ost", L"ttf", L"otf", L"woff", L"woff2", L"ttc", L"fon",
         L"class", L"jar", L"pyc", L"pyd", L"obj", L"o", L"lib", L"a", L"so", L"dylib", L"pdb", L"ilk", L"exp", L"idb",
-        L"ipch", L"pch", L"db", L"sqlite", L"sqlite3", L"mdb", L"accdb", L"dat", L"bin", L"blend", L"fbx", L"max",
-        L"ma", L"mb", L"c4d", L"aep", L"prproj", L"drp", L"veg", L"indd", L"sketch", L"fig", L"xd", L"lnk", L"apk",
+        L"ipch", L"pch", L"mdb", L"accdb", L"bin", L"blend", L"fbx", 
+        L"mb", L"c4d", L"aep", L"prproj", L"drp", L"veg", L"indd", L"sketch", L"lnk", L"apk",
         L"appx", L"msix", L"nupkg", L"swf", L"dds", L"ktx", L"svg", L"svgz", L"mid", L"midi", L"wma", L"ac3", L"dts",
-        L"m3u8", L"crdownload", L"part", L"tmp", L"etl", L"evtx", L"dmp", L"hiberfil", L"pagefile", L"sav",
+        L"crdownload", L"part", L"tmp", L"etl", L"evtx", L"dmp", L"hiberfil", L"pagefile", L"sav",
     };
     return s;
 }

@@ -13,6 +13,7 @@
 #include "edit/edit_av.h"
 #include "edit/edit_quick.h"
 #include "files/fil_extract.h"
+#include "files/fil_libarchive.h"
 #ifdef GLIMPSE_WITH_MEDIA
 #include "media/media_analysis.h"
 #endif
@@ -251,8 +252,7 @@ bool Untar(const std::wstring& file, const std::wstring& dest, Handle& job, std:
     ULONGLONG nextCheck = 0;
     bool spaceLimit = false;
     // The system tar rejects traversal through links by default. Keep existing stage entries and don't restore security metadata.
-    av::ProcResult pr = av::RunProcess(tar, {L"-x", L"-k", L"--no-same-owner", L"--no-same-permissions",
-                                          L"--no-acls", L"--no-xattrs", L"--no-fflags", L"-f", file, L"-C", dest}, nullptr, [&] {
+    const auto stop = [&] {
         if (job.Cancelled()) return true;
         const auto now = GetTickCount64();
         if (now < nextCheck) return false;
@@ -262,10 +262,21 @@ bool Untar(const std::wstring& file, const std::wstring& dest, Handle& job, std:
                      free.QuadPart < reserve ||
                      (free.QuadPart < start.QuadPart && start.QuadPart - free.QuadPart > extract::kTotalBytes);
         return spaceLimit;
-    });
-    if (spaceLimit) { err = L"Extraction stopped at the free-space or 128 GB limit"; return false; }
+    };
+    av::ProcResult pr = av::RunProcess(tar, {L"-x", L"-k", L"--no-same-owner", L"--no-same-permissions",
+                                          L"--no-acls", L"--no-xattrs", L"--no-fflags", L"-f", file, L"-C", dest}, nullptr, stop);
+    const wchar_t* full = L"Extraction stopped at the free-space or 128 GB limit";
+    if (spaceLimit) { err = full; return false; }
     if (pr.cancelled || job.Cancelled()) return false;
     if (!pr.Ok()) {
+        // tar.exe skips names that this PC's code page doesn't have: once more with Windows' library.
+        std::wstring lib;
+        if (extract::RemoveStage(dest) && CreateDirectoryW(dest.c_str(), nullptr)) {
+            SetFileAttributesW(dest.c_str(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+            if (libarc::Extract(file, dest, nullptr, stop, lib)) return true;
+            if (spaceLimit) { err = full; return false; }
+            if (job.Cancelled()) return false;
+        }
         std::wstring why = av::ReadableError(pr.errTail);
         err = why.empty() ? std::wstring(L"tar.exe couldn't open this archive") : why;
         return false;

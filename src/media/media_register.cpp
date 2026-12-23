@@ -27,7 +27,7 @@ bool MatchVideo(const FileInfo& f) {
 
 bool MatchAudio(const FileInfo& f) {
     if (f.isDir || f.ext.empty()) return false;
-    if (f.content == FileInfo::Content::Tracker) return true;
+    if (f.content == FileInfo::Content::Tracker || f.content == FileInfo::Content::Sound) return true;
     return ExtIn(f.ext, {
         L"mp3", L"wav", L"wave", L"flac", L"aac", L"m4a", L"m4b", L"m4r", L"ogg", L"oga", L"opus", L"wma", L"aif",
         L"aiff", L"aifc", L"alac", L"ape", L"wv", L"mka", L"ac3", L"eac3", L"dts", L"caf", L"au", L"snd", L"tta",

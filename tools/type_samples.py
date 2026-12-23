@@ -4,7 +4,7 @@ files from those programs, and a report has to say so.
 
     make(ext, path, picture) -> bool      picture: an RGB Pillow image
 """
-import ctypes as C, io, struct, zipfile
+import ctypes as C, io, struct, zipfile, zlib
 from ctypes import wintypes as W
 
 
@@ -119,6 +119,15 @@ def skp(path, im):
 
 
 # ---------------------------------------------------------------- old pictures and animations
+def seven(path, files):   # a 7z archive, stored, small enough for one-byte numbers
+    data = b"".join(files.values()); names = "".join(n + "\0" for n in files).encode("utf-16-le"); u32 = lambda v: struct.pack("<I", v & 0xFFFFFFFF)
+    assert len(data) < 128 and len(names) < 127
+    head = bytes((1, 4, 6, 0, 1, 9, len(data), 0, 7, 11, 1, 0, 1, 1, 0, 12, len(data), 0, 8, 13, len(files), 9, *[len(v) for v in list(files.values())[:-1]], 10, 1))
+    head += b"".join(u32(zlib.crc32(v)) for v in files.values()) + bytes((0, 0, 5, len(files), 17, len(names) + 1, 0)) + names + b"\0\0"
+    start = struct.pack("<QQI", len(data), len(head), zlib.crc32(head))
+    path.write_bytes(b"7z\xbc\xaf\x27\x1c\0\4" + u32(zlib.crc32(start)) + start + data + head)
+
+
 def palette(im): q = im.quantize(256); p = (q.getpalette() or []) + [0] * 768; return q.tobytes(), bytes(p[:768])
 
 

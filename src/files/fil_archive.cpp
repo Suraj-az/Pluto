@@ -3,6 +3,7 @@
 #include "fil_common.h"
 #include "fil_zip.h"
 #include "fil_extract.h"
+#include "fil_libarchive.h"
 #include "core/file_drag.h"
 #include "core/menu.h"
 #include <shlwapi.h>
@@ -359,8 +360,12 @@ bool ExtractForTransfer(zip::Archive* zip, const std::wstring& archive, const st
     std::wstring args = L"-xf \"" + archive + L"\" -C \"" + dir + L"\"";
     if (!single) args += L" -- \"" + raw + L"\"";
     if (!RunTar(args, nullptr, 0, 120000, code, cancelled, why) || code != 0) {
-        err = why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
-        return false;
+        // Most likely a name that tar.exe can't handle.
+        std::wstring lib;
+        if (cancelled() || single || !libarc::Extract(archive, dir, &raw, cancelled, lib)) {
+            err = !lib.empty() ? lib : why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
+            return false;
+        }
     }
     uint64_t remaining = extract::kTotalBytes;
     size_t count = 0;
@@ -545,6 +550,21 @@ public:
                             p = q + 1;
                         }
                         if (out.size() && raw.size() >= kMaxEntries) res->truncated = true;
+                    }
+                    if (code != 0 && !res->truncated && !Cancelled()) {
+                        // tar.exe leaves out names that this PC's code page doesn't have. Windows' library has them all.
+                        std::vector<libarc::Item> items;
+                        std::wstring lib;
+                        if (libarc::List(fi.path, kMaxEntries, [this] { return Cancelled(); }, items, lib) && items.size() > raw.size()) {
+                            raw.clear();
+                            for (auto& i : items) {
+                                ULARGE_INTEGER t;
+                                t.QuadPart = i.mtime > 0 ? uint64_t(i.mtime) * 10000000ull + 116444736000000000ull : 0;
+                                raw.push_back(RawEntry{i.path, i.size, i.mtime > 0 ? fil::ShortDate(FILETIME{t.LowPart, t.HighPart}) : std::wstring(), i.dir});
+                            }
+                            res->truncated = items.size() >= kMaxEntries;
+                            Log(L"archive: %zu entries with Windows' archive library", items.size());
+                        }
                     }
                     if (raw.empty()) {
                         // A plain compressed file (not a tarball): show its single member.
@@ -987,8 +1007,11 @@ private:
                 std::wstring args = single ? L"-xf \"" + archive + L"\" -C \"" + dir + L"\""
                                            : L"-xf \"" + archive + L"\" -C \"" + dir + L"\" \"" + raw + L"\"";
                 if (!RunTar(args, nullptr, 0, 60000, code, [this] { return Cancelled(); }, why) || code != 0) {
-                    *err = why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
-                    return;
+                    std::wstring lib;
+                    if (Cancelled() || single || !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, lib)) {
+                        *err = !lib.empty() ? lib : why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
+                        return;
+                    }
                 }
                 std::wstring rel = raw;
                 for (auto& c : rel) if (c == L'/') c = L'\\';

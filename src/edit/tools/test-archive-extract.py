@@ -2,11 +2,13 @@
 import ctypes
 import os
 import subprocess
+import sys
 from io import BytesIO
 import tarfile
 import threading
 import time
 import zipfile
+from pathlib import Path
 from text_checks import root, session, save
 
 
@@ -126,6 +128,12 @@ log = session("tar", buf.getvalue(), ["snap:format.png", *review(out), *confirm,
 assert "published items=1 files=1" in log and (out/"docs/what.txt").read_bytes() == b"note", log[-1300:]
 with zipfile.ZipFile(root/"tar/converted.zip") as z:
     assert z.read("docs/what.txt") == b"note"
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]/"tools"))
+import type_samples
+type_samples.seven(root/"names.7z", {"漫画/一.txt": b"one", "Книга.txt": b"two"})   # tar.exe leaves out names outside the code page
+out = root/"names-out"
+log = session("names", (root/"names.7z").read_bytes(), [*review(out), *confirm], "7z")
+assert (out/"漫画/一.txt").read_bytes() == b"one" and (out/"Книга.txt").read_bytes() == b"two", log[-1100:]
 cab = root/"example.cab"
 (root/"label.txt").write_bytes(b"cab source")
 subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "makecab.exe"), "label.txt", cab.name],

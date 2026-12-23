@@ -74,10 +74,28 @@ struct Best {
     }
     bool TryMeta(const uint8_t* d, size_t n, bool emf) {
         if (n < 40 || n > kMaxPicture) return false;
+        if (!emf && TryWrapped(d, n)) return int(side) >= px;
         thumbs::Pixels p;
         if (!DrawMetafile(std::string(reinterpret_cast<const char*>(d), n), emf, std::min(px, 1600), p)) return false;
         const UINT w = UINT(p.w), h = UINT(p.h);
         return Take(std::move(p), w, h);
+    }
+    // A metafile that is only a wrapper around one bitmap (3ds Max): the bitmap as it is, not drawn to some bigger size.
+    bool TryWrapped(const uint8_t* d, size_t n) {
+        if (Le16(d) != 1 || Le16(d + 2) != 9) return false;
+        const uint8_t* dib = nullptr;
+        size_t len = 0;
+        for (size_t at = 18; at + 6 <= n;) {
+            const uint64_t size = uint64_t(Le32(d + at)) * 2;
+            const uint32_t what = Le16(d + at + 4);
+            if (size < 6 || size > n - at || !what) break;
+            if (what == 0x0F43 && size > 28 + 44 && !dib) { dib = d + at + 28; len = size_t(size) - 28; }   // StretchDIBits
+            else if (what & 0x0400 || what >= 0x0800 || what == 0x0F43) return false;                       // something else is drawn as well
+            at += size_t(size);
+        }
+        const UINT before = side;
+        if (dib) TryDib(dib, len);
+        return side > before;
     }
     // A bitmap as Windows keeps it on the clipboard: without the 14 byte file header in front.
     bool TryDib(const uint8_t* d, size_t n) {
@@ -151,6 +169,22 @@ void Dwg(const File& f, Best& best) {
     }
 }
 
+// CorelDRAW up to X3 is a RIFF file with a small bitmap in its DISP chunk, right at the start.
+void Riff(const File& f, Best& best) {
+    uint64_t at = 12;
+    for (int i = 0; i < 4 && at + 12 < f.size; ++i) {
+        uint8_t h[12];
+        if (!f.Read(at, h, 12)) return;
+        const uint32_t n = Le32(h + 4);
+        if (!memcmp(h, "DISP", 4)) {
+            Bytes b;
+            if (Le32(h + 8) == CF_DIB && n > 44 && n <= kMaxPicture && f.Read(at + 12, n - 4, b)) best.TryDib(b.data(), b.size());
+            return;
+        }
+        at += 8 + uint64_t(n) + (n & 1);
+    }
+}
+
 // SketchUp keeps PNG pictures near the start of the file.
 void Pngs(const File& f, const std::function<bool()>& stop, Best& best) {
     Bytes b;
@@ -176,19 +210,50 @@ void Pngs(const File& f, const std::function<bool()>& stop, Best& best) {
     }
 }
 
+// SolidWorks since 2015: chunks like those of a ZIP without its signatures, their names with the halves of every byte
+// swapped, stand-ins in between. The bytes of the swapped "Preview" find the pictures: a PNG and a bitmap.
+void SolidWorks(const File& f, const std::function<bool()>& stop, Best& best) {
+    static const uint8_t name[10] = {0x05, 0x27, 0x56, 0x67, 0x96, 0x56, 0x77, 0x05, 0xE4, 0x74};   // PreviewPNG
+    constexpr size_t kStep = 4u << 20, kHead = 26, kOver = kHead + sizeof name;
+    Bytes b;
+    std::string data;
+    for (uint64_t at = 0; at + kOver < f.size && at < (512ull << 20) && !stop(); at += kStep) {
+        const size_t n = size_t(std::min<uint64_t>(f.size - at, kStep + kOver));
+        if (!f.Read(at, n, b)) return;
+        for (size_t p = kHead; p + sizeof name <= n;) {
+            auto* q = static_cast<const uint8_t*>(memchr(&b[p], name[0], n - sizeof name + 1 - p));
+            if (!q) break;
+            p = size_t(q - b.data());
+            const uint8_t* h = q - kHead;   // version, flags, method; time, CRC, packed, unpacked, length of the name
+            const uint32_t packed = Le32(h + 14), full = Le32(h + 18), len = Le32(h + 22);
+            const bool png = len == 10 && !memcmp(q, name, 10);
+            if (!memcmp(h, "\x14\0\x06\0\x08\0", 6) && (png || (len == 7 && !memcmp(q, name, 7))) && packed && packed <= kMaxPicture && full <= kMaxPicture) {
+                Bytes c;
+                data.clear();
+                if (f.Read(at + p + len, packed, c) && zip::Inflate(c.data(), c.size(), data, kMaxPicture) && data.size() == full && full > 44) {
+                    auto* d = reinterpret_cast<const uint8_t*>(data.data());
+                    if (png ? best.Try(d, full) : best.TryDib(d + 4, full - 4)) return;
+                }
+            }
+            ++p;
+        }
+    }
+}
+
 // Compound files (3ds Max, SolidWorks, old Office and Visio): the thumbnail among the document properties, SolidWorks' own streams.
 void Compound(const std::wstring& path, const std::function<bool()>& stop, Best& best) {
     ComPtr<IStorage> root;
     if (FAILED(StgOpenStorage(path.c_str(), nullptr, STGM_READ | STGM_TRANSACTED | STGM_SHARE_DENY_NONE, nullptr, 0, &root))) return;
-    ComPtr<IStream> st;
-    if (SUCCEEDED(root->OpenStream(L"PreviewPNG", nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st))) {
+    for (const wchar_t* name : {L"PreviewPNG", L"Preview"}) {   // SolidWorks: a picture, in older files only a bitmap after its size
+        ComPtr<IStream> st;
         STATSTG info{};
         ULONG got = 0;
         Bytes b;
-        if (SUCCEEDED(st->Stat(&info, STATFLAG_NONAME)) && info.cbSize.QuadPart <= kMaxPicture) {
-            b.resize(size_t(info.cbSize.QuadPart));
-            if (!b.empty() && SUCCEEDED(st->Read(b.data(), ULONG(b.size()), &got)) && got == b.size() && best.Try(b.data(), b.size())) return;
-        }
+        if (FAILED(root->OpenStream(name, nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st)) || FAILED(st->Stat(&info, STATFLAG_NONAME)) ||
+            info.cbSize.QuadPart < 44 || info.cbSize.QuadPart > kMaxPicture) continue;
+        b.resize(size_t(info.cbSize.QuadPart));
+        if (FAILED(st->Read(b.data(), ULONG(b.size()), &got)) || got != b.size()) continue;
+        if (name[7] ? best.Try(b.data(), b.size()) : best.TryDib(b.data() + 4, b.size() - 4)) return;
     }
     if (stop()) return;
     ComPtr<IPropertySetStorage> sets;
@@ -242,6 +307,8 @@ bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::
         if (ext == L"dwg") Dwg(f, best);
         else if (ext == L"skp") Pngs(f, stop, best);
         else if (ext == L"ai") Xmp(f, best);
+        else if (ext == L"cdr" && !memcmp(h, "RIFF", 4)) Riff(f, best);
+        else if (ExtIn(ext, {L"sldprt", L"sldasm", L"slddrw"}) && memcmp(h, "\xD0\xCF\x11\xE0", 4)) SolidWorks(f, stop, best);
     }
     if (*k->members) { if (h[0] == 'P' && h[1] == 'K') Package(path, k->members, stop, best); }
     else if (!best.side && !memcmp(h, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8)) Compound(path, stop, best);

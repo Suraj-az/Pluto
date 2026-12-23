@@ -15,6 +15,7 @@
 #include "core/file_drag.h"
 #include "core/menu.h"
 #include "files/fil_extract.h"
+#include "files/fil_libarchive.h"
 #include "edit/edit_zip.h"
 #include <map>
 #include <shlobj.h>
@@ -550,7 +551,16 @@ protected:
                 if (!Exists(TarExe())) { e = L"Windows tar.exe is required for this format."; return false; }
                 j.Progress(0.f, L"Unpacking with tar.exe");
                 av::ProcResult r = av::RunProcess(TarExe(), {L"-xf", arc, L"-C", dest}, nullptr, [&j] { return j.Cancelled(); });
-                if (!r.Ok()) { e = r.cancelled ? L"cancelled" : L"tar: " + Trim(Utf8(r.errTail)); return false; }
+                if (r.cancelled) { e = L"cancelled"; return false; }
+                if (!r.Ok()) {
+                    // tar.exe skips names that this PC's code page doesn't have: once more with Windows' library.
+                    std::wstring lib;
+                    DeleteTree(dest);
+                    if (!CreateDirectoryW(dest.c_str(), nullptr) || !libarc::Extract(arc, dest, nullptr, [&j] { return j.Cancelled(); }, lib)) {
+                        e = L"tar: " + Trim(Utf8(r.errTail));
+                        return false;
+                    }
+                }
                 uint64_t remaining = extract::kTotalBytes;
                 size_t entries = 0;
                 if (!extract::InspectStage(dest, remaining, entries, 0)) { e = L"unsupported archive contents"; return false; }
