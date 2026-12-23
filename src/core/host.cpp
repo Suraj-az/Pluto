@@ -1468,6 +1468,10 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
         if (!gridMode_ && !grid_.empty()) { EnterGrid(index_); return true; }   // single view opened from the grid
         return false;
     }
+    if (readOnlyPreview && onIntent && curName_ == L"files.program" && (a == L"open_default" || a == L"open_with" || a == L"show_in_folder")) {
+        onIntent(a == L"open_default" ? Intent::Open : a == L"open_with" ? Intent::OpenWith : Intent::Reveal);
+        return true;
+    }
     if (readOnlyPreview && (a == L"quick.search" || a == L"copy_path" || a == L"copy_file" ||
         a == L"open_default" || a == L"open_with" || a == L"open_with_list" ||
         a == L"show_in_folder" || a == L"properties")) {

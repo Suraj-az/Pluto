@@ -36,6 +36,7 @@ void RestrictPreviewCategories(bool officeEnabled) {
     isolated = true;
     isolatedOffice = officeEnabled;
 }
+bool PreviewIsolated() { return isolated; }
 bool CategoryOn(const wchar_t* category) {
     if (isolated && !wcscmp(category, L"Office")) return isolatedOffice;
     return CfgBool(CategoryKey(category).c_str(), CategoryDefault(category));
@@ -142,6 +143,14 @@ bool MakeFileInfo(const std::wstring& path, FileInfo& out) {
     out.size = (uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
     out.created = a.ftCreationTime;
     out.modified = a.ftLastWriteTime;
+    if (isolated) {   // the copy has its own dates; Pluto passes on the original's
+        wchar_t t[80]{};
+        unsigned long long made = 0, saved = 0;
+        if (GetEnvironmentVariableW(L"PLUTO_FILE_TIMES", t, 80) && swscanf_s(t, L"%llu %llu", &made, &saved) == 2) {
+            out.created = {DWORD(made), DWORD(made >> 32)};
+            out.modified = {DWORD(saved), DWORD(saved >> 32)};
+        }
+    }
     out.attrs = a.dwFileAttributes;
     return true;
 }

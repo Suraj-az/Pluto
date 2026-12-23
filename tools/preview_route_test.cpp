@@ -238,9 +238,46 @@ void Exercise(const std::wstring& dir) {
     Check(error.find(L"original file changed") != std::wstring::npos, "wrong change warning");
     error.clear();
     puts("PASS identical bytes under a replacement file identity blocked");
+    // The details card of a downloaded program. This test itself is the program: started, it only leaves a file (wmain).
+    const auto program = dir + L"\\card.exe", mark = dir + L"\\card.started";
+    auto press = [](HWND view, const wchar_t* label) {
+        HWND button{};
+        Await([&] { return (button = FindWindowExW(FindWindowExW(view, nullptr, L"PlutoCanvas", nullptr), nullptr, L"BUTTON", label)) != nullptr; }, "card button");
+        PostMessageW(GetParent(button), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(button), BN_CLICKED), (LPARAM)button);
+    };
+    auto started = [&] { return GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    Show({program}, 0);
+    doc = Isolated();
+    HWND dialog{};
+    for (int approve = 0; approve < 2; ++approve) {
+        press(doc, L"Open");
+        Await([&] { return (dialog = Visible(L"PlutoDialog", false)) != nullptr; }, "question before opening");
+        Delay(300);
+        Check(!started(), "program started without a yes");
+        if (!approve) {
+            Key(dialog, VK_ESCAPE);
+            doc = Isolated();
+            Check(!started(), "cancel started the program");
+        } else {
+            Key(dialog, VK_LEFT);
+            Key(dialog, VK_RETURN);
+        }
+    }
+    // Windows may still ask about a downloaded program in a window of its own. That counts, and is answered with no.
+    HWND windows{};
+    Await([&] { return started() || (windows = Visible(L"#32770", false)) != nullptr; }, "program opened");
+    if (windows) PostMessageW(windows, WM_COMMAND, IDCANCEL, 0);
+    Check(!Visible(L"PlutoHost", true), "preview stayed open");
+    puts(windows ? "PASS opening a downloaded program: asked, cancelled, handed to Windows" : "PASS opening a downloaded program: asked, cancelled, started");
 }
 }
 int wmain(int argc, wchar_t** argv) {
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (std::wstring me = self; me.ends_with(L"\\card.exe")) {
+        CloseHandle(CreateFileW((me.substr(0, me.size() - 3) + L"started").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
+        return 0;
+    }
     if (argc < 3 || argc > 5) return 2;
     WNDCLASSW wc{};
     wc.lpfnWndProc = Receive;

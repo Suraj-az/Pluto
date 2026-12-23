@@ -1,8 +1,8 @@
 // Pluto "files" module - what a program or library is: Windows programs (.exe, .dll, drivers), installers (.msi) and Linux programs (ELF). Read from
 // the file's own headers with bounds on everything: it is never loaded, run or installed, and what it says about itself isn't checked.
+#include "fil_card.h"
 #include "fil_doc.h"
 #include "fil_package.h"
-#include "fil_page.h"
 #include <algorithm>
 #include <map>
 #include <wincrypt.h>
@@ -10,7 +10,6 @@
 
 namespace glimpse::fil::program {
 
-using doc::Doc;
 using doc::Table;
 using doc::Stop;
 using package::File;
@@ -150,7 +149,7 @@ private:
         uint64_t score = 0;
         for (size_t i = 0, n = std::min<size_t>(U16(g, 4), 200); i < n && 6 + (i + 1) * 14 <= g.size(); ++i) {
             const size_t e = 6 + i * 14;
-            const uint64_t w = uint8_t(g[e]) ? uint8_t(g[e]) : 256, k = (w >= 48 ? 1000 - w : w) * 1000 + U16(g, e + 6);   // the smallest that is large enough
+            const uint64_t w = uint8_t(g[e]) ? uint8_t(g[e]) : 256, k = w * 1000 + U16(g, e + 6);   // the largest, with the most colours
             if (k > score) { score = k; best = e; }
         }
         if (!best) return;
@@ -340,7 +339,7 @@ bool Msi(const std::wstring& path, Facts& o, std::wstring& err, const Stop& stop
     return true;
 }
 
-bool ReadProgram(const std::wstring& path, const std::wstring& ext, page::Page& out, std::wstring& err, const Stop& stop) {
+bool ReadProgram(const std::wstring& path, const std::wstring& ext, card::Facts& out, std::wstring& err, const Stop& stop) {
     Facts o;
     bool ok = false;
     if (ext == L"msi" || ext == L"msp") ok = Msi(path, o, err, stop);
@@ -351,30 +350,22 @@ bool ReadProgram(const std::wstring& path, const std::wstring& ext, page::Page& 
         ok = head.compare(0, 2, "MZ") == 0 ? Pe(f).Read(o, err) : Elf(f, o, err);
     }
     if (!ok) return false;
-    Doc d;
-    d.AddW(doc::Block::Heading, o.title.empty() ? BaseName(path) : o.title);
-    o.t.cols = 2;
-    d.status = o.kind + (o.arch.empty() ? L"" : L"  ·  " + o.arch);
-    d.textOnly = false;
-    for (auto& r : o.t.rows) if (r[0] != L"Needs") o.more.rows.insert(o.more.rows.begin() + (&r - o.t.rows.data()), {r[0], r[1]});
-    o.more.title = L"Program";
-    d.info.push_back(o.more);
-    d.AddTable(std::move(o.t));
-    out = page::FromPlain(std::move(d));
-    if (!o.icon.empty()) {
-        page::Picture q;
-        q.data = std::make_shared<std::string>(std::move(o.icon));
-        out.pictures.push_back(std::move(q));
-        page::Block b;
-        b.text = L"\xFFFC";
-        page::Look l;
-        l.size = 10;
-        b.runs.push_back({0, 1, l});
-        b.pictures.push_back({0, int(out.pictures.size()) - 1, 48, 48});
-        b.after = 0;
-        ++out.paragraphs;
-        out.blocks.insert(out.blocks.begin(), std::move(b));
+    out.about = o.title;
+    out.status = o.kind + (o.arch.empty() ? L"" : L"  ·  " + o.arch);
+    InfoSection all{L"Program", {}};
+    for (auto& r : o.t.rows) {
+        all.rows.push_back({r[0], r[1]});
+        std::wstring v = r[1];
+        if (r[0] == L"Needs") {   // the card names a few, the info panel all of them
+            size_t lines = 1, cut = std::wstring::npos;
+            for (size_t i = 0; i < v.size(); ++i) if (v[i] == L'\n' && ++lines == 5) cut = i;
+            if (lines > 5) v = v.substr(0, cut) + Format(L"\n… %zu more in Info", lines - 4);
+        }
+        out.rows.push_back({r[0], v});
     }
+    for (auto& r : o.more.rows) all.rows.push_back(r);
+    out.info.push_back(std::move(all));
+    out.icon = std::move(o.icon);
     return true;
 }
 
@@ -386,7 +377,7 @@ namespace glimpse {
 void RegisterProgramPreviewer() {
     static constexpr const wchar_t* kExts = L"exe dll sys ocx cpl scr drv efi msi msp so ko elf appimage";
     PreviewerDesc d{L"files.program", kPrioDocument, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"exe", L"dll", L"sys", L"ocx", L"cpl", L"scr", L"drv", L"efi", L"msi", L"msp", L"so", L"ko", L"elf", L"appimage"}); },
-                    [](IHost& h) { return fil::page::CreateView(h, fil::program::ReadProgram, 760, 620); }};
+                    [](IHost& h) { return fil::card::Create(h, fil::program::ReadProgram); }};
     d.category = L"Programs & certificates";
     d.exts = kExts;
     d.about = L"What a program, library, driver or installer is: its name, version, processor and maker, and the name in its signature. Read from the "

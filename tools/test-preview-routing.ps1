@@ -31,6 +31,9 @@ if ($Extended) {
 }
 $pdf = Join-Path $dir 'sample.pdf'
 $hash = (Get-FileHash -LiteralPath $pdf).Hash
+$card = Join-Path $dir 'card.exe'
+Copy-Item -LiteralPath $test -Destination $card
+Set-Content -LiteralPath $card -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
 Set-Content -LiteralPath $pdf -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $dir 'pluto.ini') -Value '[Pluto]','log=0','on_top=0','onboarded=1' -Encoding Ascii
 $p = Start-Process $test -ArgumentList ('"' + $dir + '\Pluto.exe" "' + $dir + '"' + $suffix) -NoNewWindow -PassThru

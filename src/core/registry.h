@@ -24,6 +24,7 @@ bool ExtIn(const std::wstring& ext, std::initializer_list<const wchar_t*> list);
 std::wstring CategoryKey(const wchar_t* category);
 inline bool CategoryDefault(const wchar_t*) { return true; }
 void RestrictPreviewCategories(bool officeEnabled); // isolated process, before worker threads
+bool PreviewIsolated();   // this is the protected viewer: the file is a private copy
 void ProbeAmbiguousType(FileInfo& file); // blocking, selection worker or CLI only
 bool CategoryOn(const wchar_t* category);
 // The switched-off category this file belongs to, or nullptr. Windows' preview handlers and the text check don't belong to

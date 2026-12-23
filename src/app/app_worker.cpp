@@ -128,6 +128,24 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 g_host->onNotice(L"Couldn't start Quick Edit", L"Try opening the file again.");
             return 0;
         }
+        if (current && !request->sequence && (result == kOpen || result == kOpenWith || result == kReveal)) {
+            // Only ever the file that was chosen. An exit code is no consent: opening always asks. "Open with" is a question itself.
+            if (result == kOpen) {
+                ui::DialogOptions d;
+                d.title = L"Open this file?";
+                d.fileName = request->path.substr(request->path.find_last_of(L'\\') + 1);
+                d.body = L"It comes from the internet or another PC. Open it only if you trust its source.";
+                d.buttons = {L"Open", L"Cancel"};
+                d.primary = d.cancel = 1;
+                const bool allow = ui::ShowDialog(d) == 0;
+                if (g_isolated != request || request->cancelled) return 0;
+                if (!allow) { g_isolated.reset(); g_host->ResumeSelection(0); return 0; }
+            }
+            g_isolated.reset();
+            ProtectedVisibility(false);
+            g_host->HostAction(result == kOpen ? L"open_default" : result == kOpenWith ? L"open_with" : L"show_in_folder");
+            return 0;
+        }
         g_isolated.reset();
         if (result) {
             LogError(L"Isolated preview unavailable (%lu)", result);

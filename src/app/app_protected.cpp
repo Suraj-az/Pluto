@@ -295,6 +295,9 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
     if (shortcut.empty()) shortcut = L"none";
     if (shortcut.size() >= 2048) { shortcut = L"none"; bindings.clear(); }
     env += L"PLUTO_EDIT_KEYS=" + shortcut + L'\0';
+    if (WIN32_FILE_ATTRIBUTE_DATA t{}; GetFileAttributesExW(r->path.c_str(), GetFileExInfoStandard, &t))
+        env += Format(L"PLUTO_FILE_TIMES=%llu %llu", (unsigned long long)t.ftCreationTime.dwHighDateTime << 32 | t.ftCreationTime.dwLowDateTime,
+                      (unsigned long long)t.ftLastWriteTime.dwHighDateTime << 32 | t.ftLastWriteTime.dwLowDateTime) + L'\0';
     env += Format(L"PLUTO_BOOK=%d %d", int(places::On()), places::Get(r->path)) + L'\0';
     UINT32 accent = 0;
     if (ui::AccentTitleBars(&accent)) env += Format(L"PLUTO_CAPTION_RGB=%06X", accent) + L'\0';
@@ -458,7 +461,7 @@ DWORD Run(const Active& r) {
         }
         result = end == places::End::Next ? kNext : end == places::End::Previous ? kPrevious : ERROR_SUCCESS;
     }
-    if (result == kEdit && !r->cancelled) {
+    if ((result == kEdit || result == kOpen || result == kOpenWith) && !r->cancelled) {
         // The original handle is still open, but another program can rename
         // it and put something else at the same path during the preview.
         Handle current(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
@@ -528,6 +531,9 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
             break;
         }
         case Intent::Sequence: PostQuitMessage(kSequence); break;
+        case Intent::Open: PostQuitMessage(kOpen); break;
+        case Intent::OpenWith: PostQuitMessage(kOpenWith); break;
+        case Intent::Reveal: PostQuitMessage(kReveal); break;
         }
     };
     if (!host.Create(inst, test)) return 45;
