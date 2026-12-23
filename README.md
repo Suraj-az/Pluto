@@ -28,7 +28,7 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Zoom to the pixel and pan</li><li>Select and copy text inside a picture</li><li>Pick a colour and copy its hex value</li><li>Show one Photoshop layer at a time</li><li>Look through EXR passes, channels and Cryptomatte masks</li><li>Compare two pictures side by side</li></ul></td><td valign="top"><ul><li>Crop, straighten, fix perspective, resize</li><li>Light and colour, with a histogram</li><li>Arrows, callouts, numbered steps and text</li><li>Find and cover private details</li><li>Backgrounds, margins and round corners</li><li>Save as JPEG, PNG, WebP, AVIF or TIFF, or fit a file size</li><li>Make smaller copies of many pictures without location data</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Zoom to the pixel and pan</li><li>Select and copy text inside a picture</li><li>Pick a colour and copy its hex value</li><li>Show one Photoshop layer at a time</li><li>Look through EXR passes, channels and Cryptomatte masks</li><li>See into the dark and bright parts of FITS, HDR and EXR pictures</li><li>Play Lottie animations and Aseprite sprites, frame by frame if you like</li><li>Compare two pictures side by side</li></ul></td><td valign="top"><ul><li>Crop, straighten, fix perspective, resize</li><li>Light and colour, with a histogram</li><li>Arrows, callouts, numbered steps and text</li><li>Find and cover private details</li><li>Backgrounds, margins and round corners</li><li>Save as JPEG, PNG, WebP, AVIF or TIFF, or fit a file size</li><li>Make smaller copies of many pictures without location data</li></ul></td></tr>
 </table>
 </details>
 
@@ -54,7 +54,7 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Turn, pan and zoom, with wireframe and grid</li><li>Play animations and show the skeleton</li><li>Find missing textures and connect them</li><li>See Blender scenes without having Blender</li></ul></td><td valign="top"><ul><li>Rotate, mirror, centre and set the real size in units</li><li>Convert to GLB, glTF, OBJ, STL or PLY</li><li>Export an animation as MP4, GIF, PNG frames or GLB</li><li>Save a picture or the current pose</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Turn, pan and zoom, with wireframe and grid</li><li>Play animations and show the skeleton</li><li>Measure between two points, look at single parts</li><li>Go through G-code layer by layer</li><li>Find missing textures and connect them</li><li>See Blender scenes without having Blender</li></ul></td><td valign="top"><ul><li>Rotate, mirror, centre and set the real size in units</li><li>Convert to GLB, glTF, OBJ, STL or PLY</li><li>Export an animation as MP4, GIF, PNG frames or GLB</li><li>Save a picture or the current pose</li></ul></td></tr>
 </table>
 </details>
 
@@ -77,7 +77,7 @@
 | **Text and code** | Syntax colours, find, line numbers; long logs open at their end and follow new lines; JSON as a tree with the path of each value; Jupyter notebooks with their saved results; invitations in their time zone and yours | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
 | **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
-| **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
+| **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts, also the old `doc`, `xls` and `ppt` files. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
 | **E-books and comics** | EPUB, Kindle (MOBI, AZW3) and FB2 with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Every table and view, 20,000 rows at a time, read only | Preview only |
 | **GIMP** | Its layers put together, with folders, masks and blend modes; one layer alone | Preview only |

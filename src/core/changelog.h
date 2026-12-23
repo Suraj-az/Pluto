@@ -34,6 +34,18 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.5.0", L"24 December 2026", {
+            L"Old Word and PowerPoint files (DOC, PPT, PPS) open without Office. Documents show their headings, lists, tables, pictures and notes, presentations their slides. Select, search and copy the text",
+            L"Vector animations play: Lottie, dotLottie and Telegram stickers. A JSON file that holds an animation plays too, and right-click brings back its text",
+            L"COLLADA (DAE), 3DS and OFF models open, with thumbnails in Explorer. You can measure any 3D model between two points and look at single parts of it",
+            L"G-code shows what the machine will do: 3D prints layer by layer, milling programs line by line. Drag the slider to go through it",
+            L"Aseprite sprites play with their layers, timing and tags. Pause any animation with K and step through its frames with , and .",
+            L"Programs and installers are back on the simple details card, with everything the newer page showed",
+            L"FITS, HDR and EXR pictures that looked black or washed out are easy to see. Choose a stretch or exposure at the top left. For FITS and HDR, point at a pixel to read its value",
+            L"More picture types open: Sigma, Olympus and Kodak camera files, Mac icons, animated cursors and Windows metafiles (EMF, WMF)",
+            L"The Info panel of a 3D model lists the files it uses and what is missing. Motion Graphics templates name the fonts this PC doesn't have",
+            L"Text in capital letters shows accents correctly in Word, PowerPoint, OpenDocument files and books",
+        }},
         {L"1.4.0", L"23 December 2026", {
             L"The Excel editor is new. You edit in the same sheet the preview shows: type values and formulas and see the results at once, copy, fill, format and merge cells, insert and delete rows and columns, find and replace. Charts, pivot tables and macros stay in the file as they are",
             L"Books open to read, not only as a cover: EPUB, Kindle (MOBI, AZW, AZW3) and FictionBook, with chapters, notes and pictures. Books locked by a shop show their details",
