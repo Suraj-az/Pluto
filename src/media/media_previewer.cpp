@@ -283,7 +283,7 @@ void MediaPreviewer::OnRestart() {
         // replies requested earlier have been handled, so the window shows up at the right
         // size with the status already filled in.
         readyMarkSent_ = true;
-        Engine::Get().GetProp(kTagReadyMark, "dwidth", MPV_FORMAT_INT64);
+        Engine::Get().GetProp(kTagReadyMark, "video-params/w", MPV_FORMAT_INT64);   // only there once a frame was decoded
     }
 }
 
@@ -359,6 +359,8 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
         if (ok && p->format == MPV_FORMAT_STRING && **(char**)p->data) vprofile_ = *(char**)p->data;
         break;
     case kTagReadyMark:
+        // mpv "plays" a damaged picture to its end without one frame, and shows nothing.
+        if (!ok && !IsReady() && acodec_.empty() && (hasVideo_ || kind_ == Kind::Still)) { OnLoadError(L"no frame could be decoded"); return; }
         TryReady();
         return;
     default:
@@ -373,6 +375,7 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
             Engine::Get().SetString("loop-file", "inf");
             loopAuto_ = true;
         }
+        if (!hasVideo_ && acodec_.empty() && !IsReady()) { OnLoadError(L"nothing in it could be decoded"); return; }
         if (!hasVideo_) {
             // Audio without cover art: a compact window; the card is drawn in our video window
             // (mpv's own, empty window is hidden on top of it) and the bar stays visible.

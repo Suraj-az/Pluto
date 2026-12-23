@@ -20,7 +20,7 @@ bool MatchVideo(const FileInfo& f) {
         L"mp4", L"m4v", L"mov", L"qt", L"mkv", L"mk3d", L"webm", L"avi", L"wmv", L"asf", L"flv", L"f4v", L"mpg",
         L"mpeg", L"mpe", L"m1v", L"m2v", L"m2ts", L"m2t", L"mts", L"tsv", L"vob", L"3gp", L"3g2", L"mxf", L"ogv",
         L"ogm", L"dv", L"divx", L"xvid", L"rm", L"rmvb", L"y4m", L"nut", L"ivf", L"hevc", L"h264", L"264", L"265",
-        L"vc1", L"mod", L"tod", L"mjpeg", L"mjpg", L"av1", L"obu", L"bik", L"3gpp", L"3gp2", L"mp4v", L"wm", L"lrv", L"insv",
+        L"vc1", L"mod", L"tod", L"mjpeg", L"mjpg", L"mj2", L"av1", L"obu", L"bik", L"3gpp", L"3gp2", L"mp4v", L"wm", L"lrv", L"insv",
         L"flc", L"fli",
     });
 }
@@ -58,7 +58,7 @@ std::shared_ptr<Previewer> CreateStill(IHost& h) { return std::make_shared<media
 void RegisterMediaPreviewers() {
     AddPreviewer({L"media.video", kPrioMedia, MatchVideo, CreateAv, L"Video",
                   L"mp4 m4v mov qt mkv mk3d webm avi wmv asf flv f4v mpg mpeg mpe m1v m2v m2ts m2t mts tsv vob 3gp 3g2 "
-                  L"mxf ogv ogm dv divx xvid rm rmvb y4m nut ivf hevc h264 264 265 vc1 mod tod mjpeg mjpg av1 obu bik 3gpp 3gp2 mp4v wm lrv insv flc fli ts",
+                  L"mxf ogv ogm dv divx xvid rm rmvb y4m nut ivf hevc h264 264 265 vc1 mod tod mjpeg mjpg mj2 av1 obu bik 3gpp 3gp2 mp4v wm lrv insv flc fli ts",
                   L"Plays video with libmpv (FFmpeg decoders, hardware decoding with D3D11 when available): H.264, HEVC "
                   L"(incl. iPhone 10-bit HDR), AV1, VP8/VP9, ProRes 422/4444 (with alpha), DNxHD/DNxHR, CineForm, MPEG-1/2/4, "
                   L"VC-1/WMV, Motion JPEG, QuickTime Animation, DV, HAP, FFV1 and more. Native control bar: play/pause, "

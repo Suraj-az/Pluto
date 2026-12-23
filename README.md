@@ -99,7 +99,7 @@ Matroska / WebM: `mkv`, `mk3d`, `webm`<br>
 Professional & camera: `mxf`, `dv`, `mts`, `m2ts`, `m2t`, `mod`, `tod`, `lrv`, `insv`<br>
 MPEG & broadcast: `mpg`, `mpeg`, `mpe`, `m1v`, `m2v`, `vob`, `ts`, `tsv`<br>
 Windows & legacy: `avi`, `wmv`, `wm`, `asf`, `divx`, `xvid`, `flv`, `rm`, `rmvb`, `bik`, `ogv`, `ogm`, `flc`, `fli`<br>
-Raw streams: `h264`, `264`, `hevc`, `265`, `av1`, `obu`, `ivf`, `vc1`, `y4m`, `nut`, `mjpeg`, `mjpg`
+Raw streams: `h264`, `264`, `hevc`, `265`, `av1`, `obu`, `ivf`, `vc1`, `y4m`, `nut`, `mjpeg`, `mjpg`, `mj2`
 
 **Audio**<br>
 Everyday: `mp3`, `m4a`, `aac`, `wav`, `wave`, `flac`, `ogg`, `oga`, `opus`, `wma`, `weba`<br>
@@ -187,7 +187,7 @@ Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
 **Dotfiles**<br>
 `.babelrc` `.bash_profile` `.bashrc` `.clang-format` `.clang-tidy` `.dockerignore` `.editorconfig` `.eslintrc` `.gitattributes` `.gitconfig` `.gitignore` `.gitmodules` `.npmignore` `.npmrc` `.prettierrc` `.profile` `.zshrc`
 
-Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a viewer. Other readable text can open even without a known extension. Some images require Windows codecs, including JPEG XL. Camera RAW can use embedded previews. PSD and PSB show the composite and supported layers. Saved artwork, extracted text and an interactive viewer offer different levels of detail.
+Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a viewer. Other readable text can open even without a known extension. HEIC, AVIF and JPEG XL work with or without the codecs from the Microsoft Store. Camera RAW can use embedded previews. PSD and PSB show the composite and supported layers. Saved artwork, extracted text and an interactive viewer offer different levels of detail.
 </details>
 
 <p align="center"><img src="docs/images/keys.svg" width="100%" alt="Space opens and closes the preview. Left and right arrows go to the next file. E edits, I shows file info, F is full screen, Tab shows a grid."></p>

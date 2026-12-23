@@ -71,6 +71,9 @@ def main():
     cases.append(("nothing.kra", "info", ()))
     with zipfile.ZipFile(d / "bomb.kra", "w", zipfile.ZIP_DEFLATED) as z: z.writestr("mergedimage.png", bytes(200 << 20))
     cases.append(("bomb.kra", "info", ()))
+    # nothing in them can be decoded: the details, not an empty window
+    noise = b"".join(hashlib.sha256(bytes([i])).digest() for i in range(100))
+    for e in ("tga", "png", "jxl", "exr", "mj2", "mp4", "heic"): (d / ("noise." + e)).write_bytes(noise); cases.append(("noise." + e, "info", ()))
     state = lambda: {f.name: (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) for f in d.iterdir()}
     before = state()
 

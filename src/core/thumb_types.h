@@ -57,8 +57,8 @@ inline const std::vector<Type>& Types() {
         {L"thumbs_office", Draw::Office, L"docx docm dotx dotm xlsx xlsm xltx pptx pptm ppsx potx odt ods odp odg vsdx"},
         {L"thumbs_fonts", Draw::Font, L"ttf otf ttc otc woff woff2"},
         {L"thumbs_models", Draw::Model, L"gltf glb fbx obj stl ply 3mf blend blend1 blend2"},
-        {L"thumbs_video", Draw::Video, L"mov qt mxf flv f4v ogv dv vob flc fli mk3d m1v y4m ivf hevc h264 264 265 mjpeg mjpg"},
-        {L"thumbs_images", Draw::Image, L"jxl"},     // needs the JPEG XL extension from the Microsoft Store
+        {L"thumbs_video", Draw::Video, L"mov qt mxf flv f4v ogv dv vob flc fli mk3d m1v y4m ivf hevc h264 264 265 mjpeg mjpg mj2"},
+        {L"thumbs_images", Draw::Image, L"jxl"},     // Windows' codec when installed, else FFmpeg
         {L"thumbs_images", Draw::Exr, L"exr"},
         {L"thumbs_images", Draw::Psd, L"psd psb"},
         {L"thumbs_images", Draw::Svg, L"svg svgz"},

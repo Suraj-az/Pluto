@@ -1243,8 +1243,8 @@ void RegisterImagePreviewers() {
                   L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq",
                   L"Still images through Windows Imaging Component, decoded at display size (JPEG uses DCT scaling) and "
                   L"again at full resolution when you zoom in. EXIF orientation and embedded ICC profiles (Display P3, "
-                  L"Adobe RGB, CMYK) are honoured; HEIC/HEIF, AVIF, WebP and JPEG XL need the matching Microsoft Store "
-                  L"extensions. Camera RAW shows the embedded full-size preview when there is one, PSD / PSB "
+                  L"Adobe RGB, CMYK) are honoured; HEIC/HEIF, AVIF, WebP and JPEG XL use the Microsoft Store extensions when "
+                  L"they are installed, and FFmpeg otherwise. Camera RAW shows the embedded full-size preview when there is one, PSD / PSB "
                   L"the composite, read directly, with the layer list in Info and Show layer in the menu. Animated GIF, APNG and animated WebP play with pause and a frame counter. "
                   L"Wheel zooms, drag pans, double-click toggles fit / 100%; right-click to copy the image, rotate it or "
                   L"set it as the desktop background."});

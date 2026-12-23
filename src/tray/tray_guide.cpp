@@ -44,7 +44,7 @@ const std::vector<Category>& Table() {
           {L"Professional & camera", L"mxf dv mts m2ts m2t mod tod lrv insv"},
           {L"MPEG & broadcast", L"mpg mpeg mpe m1v m2v vob ts tsv"},
           {L"Windows & legacy", L"avi wmv wm asf divx xvid flv rm rmvb bik ogv ogm flc fli"},
-          {L"Raw streams", L"h264 264 hevc 265 av1 obu ivf vc1 y4m nut mjpeg mjpg"}},
+          {L"Raw streams", L"h264 264 hevc 265 av1 obu ivf vc1 y4m nut mjpeg mjpg mj2"}},
          {{L"Professional / intermediate",
            L"Apple ProRes 422|ProRes 422 HQ|ProRes 422 LT|ProRes Proxy|ProRes 4444|ProRes 4444 XQ|Avid DNxHD|DNxHR LB / SQ / HQ / HQX / 444|"
            L"GoPro CineForm|HAP / HAP Alpha / HAP Q|QuickTime Animation (RLE)|Uncompressed 8 / 10-bit (v210, r210)|DV / DVCPRO|"
