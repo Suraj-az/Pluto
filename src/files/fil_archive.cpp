@@ -7,7 +7,9 @@
 #include "fil_libarchive.h"
 #include "fil_package.h"
 #include "core/file_drag.h"
+#include "core/keymap.h"
 #include "core/menu.h"
+#include "ui/ui_tree.h"
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <algorithm>
@@ -811,6 +813,7 @@ public:
             return false;
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN: {
+            keys_ = false;
             if (r < 0) {
                 if (!(wp & (MK_CONTROL | MK_SHIFT)) && (sel_ != -1 || !multi_.empty())) {
                     sel_ = anchor_ = -1;
@@ -870,9 +873,39 @@ public:
     }
     void CopySelectedFiles() override { TransferSelection({}); }
 
-    bool OnKey(UINT vk, bool ctrl, bool) override {
+    // F6 goes to the list; from there the arrows move and open folders, Enter opens and Esc goes back.
+    bool WantsKey(UINT vk) override {
+        if (rows_.empty()) return false;
+        if (keys_) return vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_RETURN || vk == VK_ESCAPE;
+        return keys::Is(L"view.focus_controls", vk, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0);
+    }
+    bool OnKey(UINT vk, bool ctrl, bool shift) override {
+        if (!ctrl && !shift && WantsKey(vk)) { ListKey(vk); return true; }
         if (scroll_.Key(vk, ctrl)) { host.Invalidate(); return true; }
         return false;
+    }
+    void ListKey(UINT vk) {
+        if (vk == VK_ESCAPE) { keys_ = false; sel_ = anchor_ = -1; multi_.clear(); host.Invalidate(); return; }
+        const int last = int(rows_.size()) - 1;
+        int r = -1;
+        for (int i = 0; i <= last; ++i) if (rows_[size_t(i)].node == sel_) r = i;
+        if (keys_ && r >= 0) {
+            const fil::ListRow& row = rows_[size_t(r)];
+            if (vk == VK_RETURN && !row.dir) { Activate(row.node); return; }
+            if (row.expandable && (vk == VK_RETURN || (vk == VK_RIGHT && !row.expanded) || (vk == VK_LEFT && row.expanded))) Toggle(row.node);
+            else if (vk == VK_LEFT) { const int depth = row.depth; while (r > 0 && rows_[size_t(r)].depth >= depth) --r; }   // its folder
+            else if (vk != VK_RETURN) r = std::clamp(r + (vk == VK_UP ? -1 : 1), 0, last);
+        }
+        keys_ = true;
+        r = std::max(r, 0);
+        const fil::ListRow& row = rows_[size_t(r)];
+        sel_ = anchor_ = row.node;
+        multi_ = {sel_};
+        const float top = rowsTop_ + r * fil::kRowH;
+        scroll_.y = std::clamp(scroll_.y, std::max(0.f, top + fil::kRowH - scroll_.view), std::max(0.f, top));
+        scroll_.Clamp();
+        ui::Announce(host.Window(), row.name + (row.expandable ? row.expanded ? L", folder, expanded" : L", folder, collapsed" : row.dir ? L", folder" : L""));
+        host.Invalidate();
     }
 
     void BuildMenu(Menu& m) override {
@@ -1188,6 +1221,7 @@ private:
     ComPtr<ID2D1Bitmap> icon_;
     std::shared_ptr<Tree> tree_;
     std::vector<fil::ListRow> rows_;
+    bool keys_ = false;                                               // the keyboard is in the list
     int hover_ = -1, sel_ = -1, anchor_ = -1, pendingSingle_ = -1;   // sel_ = lead node, anchor_ = shift-range start
     std::set<int> multi_;                                             // selected nodes (always contains sel_ when set)
     fil::ListCols cols_{};

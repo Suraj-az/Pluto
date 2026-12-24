@@ -7,6 +7,7 @@
 #include "core/thumbs.h"
 #include "core/keymap.h"
 #include "core/file_drag.h"
+#include "ui/ui_tree.h"
 #include <set>
 #include <shlwapi.h>
 #include <shobjidl.h>
@@ -303,6 +304,7 @@ public:
             return false;
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN: {
+            keys_ = false;
             bool ctrl = (wp & MK_CONTROL) != 0, shift = (wp & MK_SHIFT) != 0;
             if (r < 0) {
                 if (msg == WM_LBUTTONDOWN && !ctrl && !shift && (sel_ != -1 || !multi_.empty())) { sel_ = -1; multi_.clear(); SelectPane(); }
@@ -344,13 +346,21 @@ public:
         }
         return false;
     }
+    // F6 goes to the list; from there Enter opens an item and Esc goes back. The arrows move once one is selected.
     bool WantsKey(UINT vk) override {
+        if (keys_ && (vk==VK_RETURN || vk==VK_ESCAPE || vk==VK_UP || vk==VK_DOWN)) return true;
+        if (!keys_ && !rows_.empty() && keys::Is(L"view.focus_controls",vk,GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0)) return true;
         return sideRow_>=0 && (vk==VK_UP || vk==VK_DOWN) &&
             (keys::Is(L"prev",vk,false,false) || keys::Is(L"next",vk,false,false));
     }
     bool OnKey(UINT vk, bool ctrl, bool shift) override {
         if (!ctrl && !shift && WantsKey(vk)) {
-            int row=std::clamp(sideRow_+(keys::Is(L"next",vk,ctrl,shift)?1:-1),0,int(rows_.size())-1);
+            if (vk==VK_ESCAPE) { keys_=false; sel_=anchor_=-1; multi_.clear(); SelectPane(); host.Invalidate(); return true; }
+            if (vk==VK_RETURN) { PreviewRow(sel_); return true; }
+            const bool move=vk==VK_UP || vk==VK_DOWN;
+            if (!move) keys_=true;
+            int row=std::clamp(move?sel_+(vk==VK_DOWN?1:-1):sel_,0,int(rows_.size())-1);
+            if (keys_) ui::Announce(host.Window(),rows_[size_t(row)].name+(rows_[size_t(row)].dir?L", folder":L""));
             if (row!=sideRow_) {
                 sel_=anchor_=row; multi_={row};
                 float top=rowsTop_+row*fil::kRowH;
@@ -493,6 +503,7 @@ private:
     fil::Scroller scroll_;
     fil::ListCols cols_{};
     float rowsTop_ = 0;
+    bool keys_ = false;   // the keyboard is in the list
     int hover_ = -1, sel_ = -1, anchor_ = -1, pendingSingle_ = -1;
     std::set<int> multi_;   // selected row indexes
 };
