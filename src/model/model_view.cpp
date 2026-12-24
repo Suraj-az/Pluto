@@ -1295,7 +1295,7 @@ bool ModelPreviewer::RenderLinkPanel(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     rt->PopAxisAlignedClip();
     if (total > list.bottom - list.top) {
         float h = list.bottom - list.top, kh = std::max(20.f, h * h / total), ky = list.top + (h - kh) * linkScroll_ / std::max(1.f, total - h);
-        p.FillRound(D2D1::RectF(r.right - 6, ky, r.right - 3, ky + kh), 1.5f, th.border);
+        p.ScrollThumb(D2D1::RectF(r.right - 12, ky, r.right, ky + kh), false);
     }
     if (searching) bar();
     return searching;
@@ -2702,24 +2702,27 @@ bool ModelPreviewer::RenderTimeline(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     std::wstring clipName = clip.name;
     if (clipName.size() > 22) clipName = clipName.substr(0, 21) + L"…";
     float cw = std::min(200.f, std::ceil(p.MeasureText(clipName, ui::Tok::Text)) + 2 * ui::Tok::S4 + ui::Tok::Icon);
+    // The slider takes what is left between the transport group and the readouts. In a narrow window it keeps a usable
+    // length: the frame number, the step buttons, Loop, the clip and the time go in that order. The menu and the keys keep them.
     ui::Row row(inner);
-    int play = row.Left(ui::Tok::Btn), prev = row.Left(ui::Tok::Btn), next = row.Left(ui::Tok::Btn);
-    row.SepLeft();
-    int frameS = row.Right(fw), timeS = row.Right(tw);
-    row.SepRight();
-    int clipS = multi ? row.Right(cw) : -1;
-    int loopS = row.Right(ui::Tok::Btn);
-    row.Layout();
-    bPlay_.rect = row.Rect(play);
-    bPrev_.rect = row.Rect(prev);
-    bNext_.rect = row.Rect(next);
-    frameRc_ = row.Rect(frameS);
-    timeRc_ = row.Rect(timeS);
-    bClip_.rect = clipS >= 0 ? row.Rect(clipS) : D2D1_RECT_F{-100, -100, -100, -100};
-    bClip_.enabled = clipS >= 0;
-    bLoop_.rect = row.Rect(loopS);
-    // The slider takes what is left between the transport group and the readouts.
-    float sl = bNext_.rect.right + ui::Tok::GroupGap, sr = frameRc_.left - ui::Tok::GroupGap;
+    float sl = 0, sr = 0;
+    for (int stage = 0; stage < 6; ++stage) {
+        row = ui::Row(inner);
+        const int play = row.Left(ui::Tok::Btn), prev = stage < 2 ? row.Left(ui::Tok::Btn) : -1, next = stage < 2 ? row.Left(ui::Tok::Btn) : -1;
+        row.SepLeft();
+        const int frameS = stage < 1 ? row.Right(fw) : -1, timeS = stage < 5 ? row.Right(tw) : -1;
+        const bool clipOn = multi && stage < 4, loopOn = stage < 3;
+        if (timeS >= 0 && (clipOn || loopOn)) row.SepRight();
+        const int clipS = clipOn ? row.Right(cw) : -1, loopS = loopOn ? row.Right(ui::Tok::Btn) : -1;
+        row.Layout();
+        auto put = [&](ui::Button& b, int slot) { b.enabled = slot >= 0; b.rect = b.enabled ? row.Rect(slot) : D2D1_RECT_F{-100, -100, -100, -100}; };
+        put(bPlay_, play); put(bPrev_, prev); put(bNext_, next); put(bClip_, clipS); put(bLoop_, loopS);
+        frameRc_ = row.Rect(frameS);
+        timeRc_ = row.Rect(timeS);
+        sl = (next >= 0 ? bNext_ : bPlay_).rect.right + ui::Tok::GroupGap;
+        sr = (frameS >= 0 ? frameRc_.left : timeS >= 0 ? timeRc_.left : inner.right) - ui::Tok::GroupGap;
+        if (sr - sl >= 90) break;
+    }
     float cy = (inner.top + inner.bottom) / 2;
     seek_.rect = D2D1::RectF(sl, cy - ui::Tok::Btn / 2, std::max(sl + 20, sr), cy + ui::Tok::Btn / 2);
     float len = clip.end - clip.start;
@@ -2733,11 +2736,11 @@ bool ModelPreviewer::RenderTimeline(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     bPlay_.toggled = false;
     bLoop_.toggled = g_loop;
     p.IconButton(bPlay_, playing_ ? ui::Icon::Pause : ui::Icon::Play, ui::Tok::Icon);
-    p.IconButton(bPrev_, ui::Icon::Left, ui::Tok::Icon);
-    p.IconButton(bNext_, ui::Icon::Right, ui::Tok::Icon);
+    if (bPrev_.enabled) p.IconButton(bPrev_, ui::Icon::Left, ui::Tok::Icon);
+    if (bNext_.enabled) p.IconButton(bNext_, ui::Icon::Right, ui::Tok::Icon);
     p.Slider(seek_);
-    p.Text(frameTxt, frameRc_, ui::Tok::Caption, th.text, 2);
-    p.Text(timeTxt, timeRc_, ui::Tok::Caption, th.textDim, 2);
+    if (frameRc_.right > frameRc_.left) p.Text(frameTxt, frameRc_, ui::Tok::Caption, th.text, 2);
+    if (timeRc_.right > timeRc_.left) p.Text(timeTxt, timeRc_, ui::Tok::Caption, th.textDim, 2);
     if (bClip_.enabled) {
         // Flat dropdown: name + chevron, hover fill like the icon buttons.
         float h = bClip_.hoverAnim.Value();
@@ -2750,7 +2753,7 @@ bool ModelPreviewer::RenderTimeline(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
                                      bClip_.rect.bottom);
         p.Glyph(ui::Icon::ChevronDown, gr, 12.f, th.textDim);
     }
-    p.IconButton(bLoop_, g_loop ? ui::Icon::Repeat : ui::Icon::RepeatOff, ui::Tok::Icon);
+    if (bLoop_.enabled) p.IconButton(bLoop_, g_loop ? ui::Icon::Repeat : ui::Icon::RepeatOff, ui::Tok::Icon);
 
     bool animating = seek_.hoverAnim.Running();
     ui::Button* all[] = {&bPlay_, &bPrev_, &bNext_, &bClip_, &bLoop_};
