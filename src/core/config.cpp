@@ -225,6 +225,11 @@ void CfgSet(const wchar_t* key, const std::wstring& value) {
     ScheduleLocked();
 }
 
+void CfgGiven(const std::wstring& key, const std::wstring& value) {
+    std::lock_guard lock(g_mx);
+    g_vals[ToLower(key)] = value;
+}
+
 void CfgSetInt(const wchar_t* key, int value) { CfgSet(key, std::to_wstring(value)); }
 
 bool AppUsesDark() {

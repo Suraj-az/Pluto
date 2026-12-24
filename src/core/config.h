@@ -43,6 +43,7 @@ int CfgInt(const wchar_t* key, int def);
 bool CfgBool(const wchar_t* key, bool def);
 void CfgSet(const wchar_t* key, const std::wstring& value);
 void CfgSetInt(const wchar_t* key, int value);
+void CfgGiven(const std::wstring& key, const std::wstring& value);   // a value handed over by the process that started this one: never written to disk
 bool AppUsesDark();      // the "theme" setting, resolved against Windows
 
 } // namespace glimpse

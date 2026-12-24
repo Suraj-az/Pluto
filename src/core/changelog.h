@@ -36,6 +36,7 @@ inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
         {L"1.7.0", L"24 December 2026", {
             L"The arrow keys move from file to file without a blink. Downloaded files no longer reload the whole preview, the picture stays until the next one is ready, and the next picture is read ahead",
+            L"Previews of downloaded files follow your settings: theme, accent colour, volume, autoplay and changed shortcuts",
             L"Unsaved edits are safer. Windows waits when you sign out or restart, and text you are still typing counts when you save or close",
             L"Files opened from inside an archive stay available: edit one and choose where to save it, copy it or open it in another app",
             L"WebP and AVIF pictures and photos from many cameras save again in the picture editor, with the right colours",

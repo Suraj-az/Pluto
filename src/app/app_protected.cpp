@@ -369,6 +369,30 @@ void Fill(View& v, const Active& r) {
     v.told = GetTickCount64();
 }
 
+// How the user wants previews to look, play and answer to keys. The viewer can't read pluto.ini, and gets nothing else from it.
+constexpr const wchar_t* kGiven[] = {L"theme", L"style", L"accent.windows", L"accent", L"animations", L"on_top", L"window.pos", L"window.x", L"window.y",
+    L"window.w", L"window.h", L"keep_size", L"fullscreen_video", L"title_details", L"info_panel", L"info.advanced", L"autoplay", L"volume",
+    L"volume.last", L"remember_volume", L"mute", L"loop_short", L"waveform.audio", L"waveform.video", L"spectrogram", L"hwdec", L"software_render",
+    L"model.quality", L"json.tree"};
+
+std::wstring GivenSettings() {
+    std::wstring all;
+    const auto add = [&](const std::wstring& key) {
+        const std::wstring v = CfgStr(key.c_str(), L"");
+        if (!v.empty() && v.size() < 200 && all.size() < 16000) all += key + L"=" + v + L"\n";
+    };
+    for (auto* k : kGiven) add(k);
+    for (const auto& a : keys::Actions()) if (wcscmp(a.id, L"quick_edit")) add(std::wstring(L"key.") + a.id);   // that one goes by PLUTO_EDIT_KEYS
+    return all;
+}
+
+void TakeSettings() {
+    std::wstring all(32767, L'\0');
+    all.resize(GetEnvironmentVariableW(L"PLUTO_SETTINGS", all.data(), DWORD(all.size())));
+    for (size_t at = 0, end; (end = all.find(L'\n', at)) != std::wstring::npos; at = end + 1)
+        if (const size_t is = all.find(L'=', at); is < end) CfgGiven(all.substr(at, is - at), all.substr(is + 1, end - is - 1));
+}
+
 DWORD Launch(View& v, const Active& r) {
     const Staging& stage = v.stage;
     const auto exe = ExeDir() + L"\\Pluto.exe";
@@ -424,6 +448,7 @@ DWORD Launch(View& v, const Active& r) {
     if (shortcut.size() >= 2048) { shortcut = L"none"; v.bindings.clear(); }
     env += L"PLUTO_EDIT_KEYS=" + shortcut + L'\0';
     env += Format(L"PLUTO_LINK=%llx %llx %llx %llx", ULONG64(list[0]), ULONG64(list[1]), ULONG64(list[2]), ULONG64(list[3])) + L'\0';
+    env += L"PLUTO_SETTINGS=" + GivenSettings() + L'\0';
     // The isolated registry view cannot reliably read HKCU\\...\\DWM.
     // Supply just the current caption colour, never the parent environment.
     UINT32 accent = 0;
@@ -841,6 +866,7 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     DWORD count = GetEnvironmentVariableW(L"PLUTO_EDIT_KEYS", binding, _countof(binding));
     if (count && count < _countof(binding)) keys::SetIsolatedEditKeys(binding);
     RestrictPreviewCategories(!GetEnvironmentVariableW(L"PLUTO_OFFICE_OFF", nullptr, 0));
+    TakeSettings();
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
     static PreviewHost host;

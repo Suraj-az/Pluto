@@ -222,4 +222,20 @@ if 'all' in only or not only:   # a viewer for every file, for those who chose t
     t, watch = walk(w, web, [RIGHT] * 4); report('one viewer per file', t, watch)
     check(len(watch.pids) == 5, 'one viewer per file: five files, five processes')
     w.hide(); w.quit()
+def title(h):   # the colour of the title bar, asked from the window itself
+    r = W.RECT(); u.GetWindowRect(h, C.byref(r)); n, m = r.right - r.left, r.bottom - r.top
+    g = C.WinDLL('gdi32'); g.CreateCompatibleDC.restype = g.CreateCompatibleBitmap.restype = g.SelectObject.restype = u.GetDC.restype = C.c_void_p
+    g.SelectObject.argtypes = [C.c_void_p] * 2; g.CreateCompatibleDC.argtypes = [C.c_void_p]; g.CreateCompatibleBitmap.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    g.GetPixel.argtypes = [C.c_void_p, C.c_int, C.c_int]; g.GetPixel.restype = W.DWORD; u.PrintWindow.argtypes = [W.HWND, C.c_void_p, W.UINT]
+    s = u.GetDC(None); d = g.CreateCompatibleDC(s); g.SelectObject(d, g.CreateCompatibleBitmap(s, n, m)); u.PrintWindow(h, d, 2)
+    c = g.GetPixel(d, n // 2, 6); return (c & 255) + (c >> 8 & 255) + (c >> 16 & 255)
+if 'settings' in only or not only:   # the viewer of downloaded files looks and answers as the user chose
+    for theme in 'light', 'dark':
+        w = Worker(f'theme={theme}\nkey.next=J\ninfo_panel=1\n')
+        check(w.show(web, 0) is not None, f'settings, {theme}: the first one opens'); pump(.4)
+        c = title(previews()[0][0]); check(c > 600 if theme == 'light' else c < 200, f'settings, {theme}: the window has the chosen theme ({c // 3})')
+        check(w.key(ord('J'), web[1]) is not None, f'settings, {theme}: a changed shortcut goes to the next file')
+        check(w.show(own, 0) is not None, f'settings, {theme}: an ordinary file'); pump(.4)
+        o = title(previews()[0][0]); check(abs(o - c) < 12, f'settings, {theme}: both windows look the same ({c // 3}, {o // 3})')
+        w.hide(); w.quit()
 print('FAILED (%d)' % fails if fails else 'ALL PASSED'); sys.exit(fails != 0)
