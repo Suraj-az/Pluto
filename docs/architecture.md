@@ -32,10 +32,11 @@ src/ui          drawing kit: theme, buttons, sliders, menus, dialogs, flyouts
 src/shell       keyboard hook and Explorer's selection, Open and Save windows, other file managers
 src/shellhook   the small DLLs that work inside other programs' Open and Save windows
 src/media       video and audio (libmpv), waveform, music analysis
-src/image       pictures, zoom, Photoshop, EXR, text in pictures
+src/image       pictures, zoom, Photoshop, EXR, text in pictures, CAD drawings, Lottie, FITS, Aseprite
 rust            the renderer for complex SVG drawings (resvg), linked into Pluto.exe
 src/docs        PDF (PDFium), text, code, Markdown, tables
-src/files       archives, fonts, folders, shortcuts, Office, Windows' own preview handlers, the details card
+src/files       archives, fonts, folders, shortcuts, Office, books, mail, calendars, SQLite, programs, Windows' own preview
+                handlers, the details card
 src/model       3D models: loaders, Blender files, renderer
 src/project     Premiere Pro, After Effects, templates, PureRef, Houdini
 src/unreal      Unreal Engine assets

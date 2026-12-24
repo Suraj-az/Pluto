@@ -591,6 +591,13 @@ Theme MakeTheme(bool dark, IDWriteFactory* dw, WindowRole role) {
 }
 
 // ---------------------------------------------------------------- animation setting
+float TextScale() {
+    DWORD v = 100, n = sizeof v;
+    if (const wchar_t* t = _wgetenv(L"PLUTO_TEST_TEXT_SCALE")) v = DWORD(_wtoi(t));
+    else if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", RRF_RT_REG_DWORD, nullptr, &v, &n) != ERROR_SUCCESS) v = 100;
+    return std::clamp(v / 100.f, 1.f, 2.25f);
+}
+
 bool AnimationsEnabled() {
     int a = Look().animations;
     if (a == 1) return true;

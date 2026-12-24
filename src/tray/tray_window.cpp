@@ -286,6 +286,16 @@ void AppWindow::ReThemeAll() {
     for (auto* w : g_windows) w->ReTheme();
 }
 
+// The scale of a page: the monitor's, times Windows' text size as far as the smallest window still fits the screen.
+constexpr SIZE kMinDip{780, 520};
+static float PageScale(HMONITOR mon, UINT dpi) {
+    const float s = dpi / 96.f;
+    MONITORINFO mi{sizeof mi};
+    if (!GetMonitorInfoW(mon, &mi)) return s;
+    const float room = std::min((mi.rcWork.right - mi.rcWork.left) / (kMinDip.cx * s), (mi.rcWork.bottom - mi.rcWork.top) / (kMinDip.cy * s));
+    return s * std::clamp(room, 1.f, ui::TextScale());
+}
+
 bool AppWindow::Create() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{sizeof wc};
@@ -315,7 +325,7 @@ bool AppWindow::Create() {
     if (HMODULE sh = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
         if (auto f = (GetDpiForMonitorFn)GetProcAddress(sh, "GetDpiForMonitor")) f(mon, 0, &mdx, &mdy);
     if (TestScale() > 0) mdx = UINT(TestScale() * 96);
-    float s = mdx / 96.f;
+    float s = PageScale(mon, mdx);
     SIZE sz = DefaultSizeDip();
     RECT wa = mi.rcWork;
     int w = std::min(int(sz.cx * s), int(wa.right - wa.left) - 40);
@@ -325,6 +335,7 @@ bool AppWindow::Create() {
     hwnd_ = CreateWindowExW(0, ClassName(), WindowTitle(), WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
     dpi_ = TestScale() > 0 ? UINT(TestScale() * 96) : GetDpiForWindow(hwnd_);
+    dpi_ = UINT(std::lround(PageScale(mon, dpi_) * 96));   // the drawing surface uses it too
     scale_ = dpi_ / 96.f;
     ApplyCaptionColors();
     ui::DescribeWindow(hwnd_, {WindowTitle(), ui::TreeKind::Window, [this](std::vector<ui::Node>& out) { Describe(out); },
@@ -2121,6 +2132,7 @@ LRESULT AppWindow::WndProc(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_DPICHANGED: {
         dpi_ = HIWORD(w);
+        dpi_ = UINT(std::lround(PageScale(MonitorFromRect(reinterpret_cast<const RECT*>(l), MONITOR_DEFAULTTONEAREST), dpi_) * 96));   // the drawing surface uses it too
         scale_ = dpi_ / 96.f;
         rt_.Reset(); appIcon_.Reset(); coffee_.Reset(); brush_.Reset();
         const RECT* r = reinterpret_cast<const RECT*>(l);
@@ -2131,8 +2143,8 @@ LRESULT AppWindow::WndProc(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_GETMINMAXINFO: {
         auto* mm = reinterpret_cast<MINMAXINFO*>(l);
-        float s = (hwnd_ ? GetDpiForWindow(h) : 96) / 96.f;
-        mm->ptMinTrackSize = {LONG(780 * s), LONG(520 * s)};
+        float s = hwnd_ ? PageScale(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), GetDpiForWindow(h)) : 1.f;
+        mm->ptMinTrackSize = {LONG(kMinDip.cx * s), LONG(kMinDip.cy * s)};
         return 0;
     }
     case WM_MOUSEMOVE:

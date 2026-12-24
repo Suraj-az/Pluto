@@ -285,6 +285,8 @@ ComPtr<ID2D1Bitmap> LogoBitmap(ID2D1RenderTarget* rt, int px);
 // Animations: the "animations" setting (default: Windows' "Animation effects", SPI_GETCLIENTAREAANIMATION, re-read every 2 s).
 // The single switch for every transition; off = everything jumps.
 bool AnimationsEnabled();
+// Windows' "Text size" (Settings > Accessibility): 1 to 2.25. Windows that are read, not looked at, grow by it.
+float TextScale();
 // Frame timer: like SetTimer(hwnd, id, ...), but WM_TIMER(id) arrives once per display refresh, in step with the screen
 // (the compositor clock / vertical blank), instead of on the 15.6 ms system tick - which delivered frames 16 or 31 ms apart and
 // made every transition judder. One shared clock thread, alive only while some window wants frames; a window never gets a
