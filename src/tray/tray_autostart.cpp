@@ -1,5 +1,6 @@
 // Pluto - autostart (Startup-folder shortcut, no registry) and the commented settings file.
 #include "tray/tray_internal.h"
+#include "tray/tray_window.h"
 #include "core/util.h"
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -76,7 +77,8 @@ SyncResult SyncShortcut(const std::wstring& lnk, const std::wstring& exe, bool e
 
 SyncResult SyncAutostart(bool enabled) {
     std::wstring exe = ExePath();
-    if (IsDevBuild(exe)) {
+    const std::wstring name = exe.substr(exe.find_last_of(L'\\') + 1);
+    if (IsDevBuild(exe) || AppWindowTestMode() || _wcsicmp(name.c_str(), L"Pluto.exe")) {
         // Only installed copies auto-start; a dev build must neither create nor remove the
         // installed copy's shortcut.
         Log(L"tray: autostart=%d ignored for dev build %s", enabled ? 1 : 0, exe.c_str());
