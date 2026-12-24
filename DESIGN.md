@@ -142,7 +142,7 @@ so its speed doesn't depend on the frame rate. A D2D layer for opacity exists on
 | Button with an icon | `TextButton(..., kind, icon)`, width from `TextButtonWidth` |
 | Link | `Link` (accent text, underline on hover) |
 | On / off setting | `Toggle` (labelled On / Off to its left) |
-| Choice list | `ComboBox` + `Flyout` / `Menu::ShowDropDown` |
+| Choice list | `ComboBox` + `Menu::ShowDropDown`: opens over the control as in Windows Settings, the current choice exactly on it (36 DIP rows, filled row, 3 x 16 accent bar, fade only). A button that shows no choice opens a `Flyout` or `ShowDropDown(.., false)` beside it, with check marks |
 | Several choices | `Checkbox` |
 | Value in a range | `Slider` |
 | Text entry | `TextField` frame (bottom accent line when focused) |

@@ -332,7 +332,7 @@ private:
         if (page_->chapters.size() > 1) pill_.pick = [this](const RECT& r) {
             ::glimpse::Menu m;
             Chapters(m, ChapterNow());
-            const UINT id = m.ShowDropDown(host.Window(), r);
+            const UINT id = m.ShowDropDown(host.Window(), r, false);
             if (page_ && id >= kChapter) OnMenu(id);
         };
         pill_.wheel = [this](WPARAM w) { OnMouse(WM_MOUSEWHEEL, D2D1::Point2F(W_ / 2, scroll_.view / 2), w); };

@@ -34,12 +34,13 @@ public:
     // Shows the menu at a screen point and returns the chosen id (0 = dismissed).
     // In script/test mode (SetMenuTestChoice) it doesn't show anything and returns the matching id.
     UINT Show(HWND owner, POINT screenPt);
-    // Drop-down of a control: opens under (or above) its screen rectangle, at least as wide.
-    UINT ShowDropDown(HWND owner, const RECT& control);
+    // Drop-down of a control (its screen rectangle), at least as wide.
+    // over: the control shows the current choice, and the list opens over it (combo boxes). false: under or above a button.
+    UINT ShowDropDown(HWND owner, const RECT& control, bool over = true);
     HMENU Handle() const { return h_; }
 
 private:
-    UINT Run(HWND owner, POINT pt, const RECT* dropFrom);
+    UINT Run(HWND owner, POINT pt, const RECT* dropFrom, bool over = false);
     HMENU h_;
     std::vector<std::unique_ptr<Menu>> subs_;
     bool lastWasSeparator_ = true;

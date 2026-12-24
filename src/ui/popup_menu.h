@@ -14,6 +14,7 @@ struct PopupOptions {
     bool dark = true;
     const RECT* dropFrom = nullptr;   // drop-down: the control's screen rectangle (list opens under it, or above)
     int minWidthPx = 0;               // drop-down: at least as wide as the control
+    bool overControl = false;         // a list of choices opens over its control, the current choice exactly on it (as in Windows Settings)
     bool preferAbove = false;         // tray: open upwards from the point
 };
 
@@ -21,6 +22,6 @@ struct PopupOptions {
 UINT TrackMenu(HMENU menu, HWND owner, POINT screenPt, const PopupOptions& opt);
 
 // Tests: draws the menu (and its first submenu) into a PNG; nothing is shown.
-bool SnapshotMenu(HMENU menu, bool dark, float scale, const std::wstring& png);
+bool SnapshotMenu(HMENU menu, bool dark, float scale, const std::wstring& png, bool choice = false, float minWidth = 0);
 
 } // namespace glimpse::ui

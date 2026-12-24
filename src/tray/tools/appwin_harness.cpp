@@ -1341,6 +1341,50 @@ static int MenuTest() {
     Check(run({'F'}) == 4, "mnemonic letter chooses");
     Check(run({VK_UP, VK_RETURN}) == 4, "Up from nothing = last row");
     DestroyMenu(m);
+    // The list of a combo box: the current choice opens exactly over the control, inside the screen, and long lists scroll to it.
+    auto choice = [&](int count, int sel, RECT control, std::vector<UINT> keys, RECT& box) {
+        HMENU l = CreatePopupMenu();
+        for (int i = 0; i < count; ++i) AppendMenuW(l, MF_STRING | (i == sel ? MF_CHECKED : 0), UINT(i + 1), (L"Choice " + std::to_wstring(i + 1)).c_str());
+        box = {};
+        std::thread t([&box, keys, tid] {
+            Sleep(250);
+            EnumThreadWindows(tid, [](HWND h, LPARAM p) -> BOOL {
+                wchar_t c[40]{};
+                GetClassNameW(h, c, 40);
+                if (wcsncmp(c, L"PlutoMenu", 9) || !IsWindowVisible(h)) return TRUE;
+                RECT& r = *reinterpret_cast<RECT*>(p);
+                GetWindowRect(h, &r);
+                if (!wcscmp(c, L"PlutoMenu")) { const int sh = int(12 * GetDpiForWindow(h) / 96.f); InflateRect(&r, -sh, -sh); }   // the layered one has its shadow inside
+                return FALSE;
+            }, reinterpret_cast<LPARAM>(&box));
+            for (UINT k : keys) { PostThreadMessageW(tid, WM_KEYDOWN, k, 0); Sleep(25); }
+        });
+        ui::PopupOptions o;
+        o.dropFrom = &control;
+        o.minWidthPx = control.right - control.left;
+        o.overControl = true;
+        UINT id = ui::TrackMenu(l, owner, POINT{}, o);
+        t.join();
+        MSG q;
+        while (PeekMessageW(&q, nullptr, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE)) {}
+        DestroyMenu(l);
+        return id;
+    };
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromPoint({}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    const float k = GetDpiForSystem() / 96.f;
+    const RECT control{300, 400, 300 + LONG(220 * k), 400 + LONG(32 * k)};
+    const int mid = (control.top + control.bottom) / 2;
+    RECT box{};
+    Check(choice(3, 1, control, {VK_RETURN}, box) == 2, "choice list: Enter keeps the current choice");
+    Check(std::abs(box.top + int((3 + 36 * 1.5f) * k) - mid) <= 2, "choice list: the current choice lies over the control");
+    Check(std::abs(box.left + int(5 * k) - control.left) <= 1 && std::abs(box.right - int(5 * k) - control.right) <= 2, "choice list: as wide as the control and its frame");
+    Check(choice(3, 1, control, {VK_DOWN, VK_RETURN}, box) == 3, "choice list: Down goes to the next choice");
+    Check(choice(3, 2, control, {VK_ESCAPE}, box) == 0 && std::abs(box.top + int((3 + 36 * 2.5f) * k) - mid) <= 2, "choice list: opens upwards for the last choice; Esc closes it");
+    Check(choice(3, -1, control, {VK_ESCAPE}, box) == 0 && std::abs(box.top + int((3 + 18) * k) - mid) <= 2, "choice list: no choice yet");
+    Check(choice(60, 30, control, {VK_RETURN}, box) == 31 && box.bottom - box.top <= int(505 * k) && box.top < control.top && box.bottom > control.bottom, "choice list: a long one scrolls to the choice");
+    const RECT low{300, mi.rcWork.bottom - LONG(40 * k), 300 + LONG(220 * k), mi.rcWork.bottom - LONG(8 * k)};
+    Check(choice(6, 0, low, {VK_ESCAPE}, box) == 0 && box.bottom <= mi.rcWork.bottom, "choice list: stays on the screen");
     DestroyWindow(owner);
     printf(g_fail ? "FAILED (%d failures)\n" : "ALL PASSED\n", g_fail);
     return g_fail ? 1 : 0;
@@ -2184,6 +2228,24 @@ int wmain(int argc, wchar_t** argv) {
         OpenSettings(); Pump(300);
         ThumbnailSettingsTests(detail::SettingsWindow(), argv[2]);
         r = g_fail;
+    }
+    else if (cmd == L"choices" && argc >= 3) {   // a page of Settings and the open list of one of its controls, as pictures
+        CreateDirectoryW(argv[2], nullptr);
+        r = 0;
+        for (const wchar_t* theme : {L"dark", L"light"}) {
+            CfgSet(L"theme", theme);
+            OpenSettings(); Pump(300);
+            AppWindow* w = detail::SettingsWindow();
+            for (int page = 0; w && page < (int)w->NavItems().size(); ++page) {
+                w->Select(page); Pump(200);
+                SetMenuTestSnapshot(std::wstring(argv[2]) + L"\\list-" + theme + L".png");
+                if (!w->TestClick(L"Open the preview")) { SetMenuTestSnapshot(L""); continue; }
+                Pump(200);
+                if (!w->SavePng(std::wstring(argv[2]) + L"\\page-" + theme + L".png")) r = 1;
+                break;
+            }
+            CloseAll(); Pump(100);
+        }
     }
     else if (cmd == L"selftest") r = SelfTest();
     else if ((cmd==L"storage" || cmd==L"performance") && argc>=3) {

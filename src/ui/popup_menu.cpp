@@ -6,6 +6,7 @@
 #include <wincodec.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <cfloat>
 #include <memory>
 #include <vector>
 
@@ -15,6 +16,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr float kPadV = 4, kInset = 4, kSepH = 9, kMinW = 168, kMaxW = 440, kShadow = 12;
+// A list of choices (combo box): Windows' own measures. Its text sits exactly over the text of the control.
+constexpr float kChoiceH = 36, kChoicePad = 3, kChoiceInset = 5, kChoiceMaxH = 504;
 constexpr UINT_PTR kTimer = 1, kAnimTimer = 2;
 
 // Created for a menu, dropped with it: the resident process has no Direct2D of its own.
@@ -147,6 +150,7 @@ public:
     float scale = 1, w = 0, contentH = 0, viewH = 0, scroll = 0;
     bool checkCol = false, subCol = false, iconCol = false;
     bool shared = false;   // check mark and icon use one column (menus with icons by command)
+    bool choice = false;   // the list of a combo box: the current choice has a filled row and an accent bar instead of a check mark
     int pxW = 0, pxH = 0;
     // on Desktop Acrylic the window has the size of the menu (Windows draws the material, corners, border and shadow); the
     // solid fallback is drawn with per-pixel alpha and has our own shadow margin around the panel.
@@ -164,37 +168,40 @@ public:
         if (dc_) DeleteDC(dc_);
         if (hwnd) DestroyWindow(hwnd);
     }
-    static float H(const Item& it) { return it.sep ? kSepH : Tok::RowH; }
+    float H(const Item& it) const { return it.sep ? kSepH : choice ? kChoiceH : Tok::RowH; }
+    float PadV() const { return choice ? kChoicePad : kPadV; }
+    float Inset() const { return choice ? kChoiceInset : kInset; }
     bool Selectable(int i) const { return i >= 0 && i < (int)items.size() && !items[i].sep && items[i].enabled; }
 
     void Measure(Res& r, float minW) {
         Painter p(nullptr, r.theme, r.dw.Get());
         float tw = 0, aw = 0;
-        contentH = 2 * kPadV;
+        contentH = 2 * PadV();
         for (auto& it : items) {
             contentH += H(it);
             if (it.sep) continue;
-            tw = std::max(tw, p.MeasureText(it.text, Tok::Text, it.title ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL));
+            tw = std::max(tw, p.MeasureText(it.text, choice ? Tok::Body : Tok::Text, it.title ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL));
             if (!it.accel.empty()) aw = std::max(aw, p.MeasureText(it.accel, Tok::TextSm));
             checkCol |= it.checked;
             subCol |= it.sub != nullptr;
             iconCol |= it.icon != 0;
         }
         if (shared) { checkCol = false; iconCol = true; }
+        if (choice) checkCol = false;
         float lead = (checkCol ? Tok::S2 + 16 + Tok::S2 : Tok::S3) + (iconCol ? 16 + Tok::S2 : 0);
-        w = std::clamp(2 * kInset + lead + std::ceil(tw) + (aw > 0 ? Tok::S5 + std::ceil(aw) : 0) + (subCol ? 28.f : Tok::S3), std::max(kMinW, minW), std::max(kMaxW, minW));
+        w = std::clamp(2 * Inset() + lead + std::ceil(tw) + (aw > 0 ? Tok::S5 + std::ceil(aw) : 0) + (subCol ? 28.f : Tok::S3), choice ? minW : std::max(kMinW, minW), std::max(kMaxW, minW));
     }
     void SetView(float maxH) {
         viewH = std::min(contentH, maxH);
         pxW = int((w + 2 * pad) * scale + 0.5f);
         pxH = int((viewH + 2 * pad) * scale + 0.5f);
     }
-    float TopOf(int i) const { float y = kPadV; for (int k = 0; k < i; ++k) y += H(items[k]); return y; }
+    float TopOf(int i) const { float y = PadV(); for (int k = 0; k < i; ++k) y += H(items[k]); return y; }
     int Hit(POINT screen) const {
         float x = (screen.x - baseX) / scale - pad, y = (screen.y - baseY) / scale - pad;   // where it ends up, also while it slides in
         if (x < 0 || x >= w || y < 0 || y >= viewH) return -2;   // not on this level
         y += scroll;
-        float t = kPadV;
+        float t = PadV();
         for (int i = 0; i < (int)items.size(); ++i) {
             float h = H(items[i]);
             if (y >= t && y < t + h) return items[i].sep ? -1 : i;
@@ -205,8 +212,8 @@ public:
     void EnsureVisible(int i) {
         if (i < 0) return;
         float t = TopOf(i), b = t + H(items[i]);
-        if (t - scroll < kPadV) scroll = t - kPadV;
-        if (b - scroll > viewH - kPadV) scroll = b - viewH + kPadV;
+        if (t - scroll < PadV()) scroll = t - PadV();
+        if (b - scroll > viewH - PadV()) scroll = b - viewH + PadV();
         scroll = std::clamp(scroll, 0.f, contentH - viewH);
     }
 
@@ -216,7 +223,7 @@ public:
         D2D1_RECT_F panel = D2D1::RectF(ox, oy, ox + w, oy + viewH);
         if (!acrylic) p.Panel(panel, Tok::Radius, 1.f);   // on Acrylic, Windows supplies corners, border and shadow
         rt->PushAxisAlignedClip(D2D1::RectF(panel.left, panel.top + 1, panel.right, panel.bottom - 1), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        float y = panel.top + kPadV - scroll;
+        float y = panel.top + PadV() - scroll;
         for (int i = 0; i < (int)items.size(); ++i) {
             const Item& it = items[i];
             float h = H(it);
@@ -225,8 +232,11 @@ public:
                 y += h;
                 continue;
             }
-            D2D1_RECT_F row = D2D1::RectF(panel.left + kInset, y + 1, panel.right - kInset, y + h - 1);
+            const float air = choice ? (kChoiceH - 32) / 2 : 1;
+            D2D1_RECT_F row = D2D1::RectF(panel.left + Inset(), y + air, panel.right - Inset(), y + h - air);
             if ((i == hot && it.enabled) || i == openSub) p.FillRound(row, Tok::RadiusSm, th.subtleHover);
+            else if (choice && it.checked) p.FillRound(row, Tok::RadiusSm, th.subtlePressed);
+            if (choice && it.checked) p.FillRound(D2D1::RectF(row.left, y + h / 2 - 8, row.left + 3, y + h / 2 + 8), 1.5f, th.accent);
             D2D1_COLOR_F fg = it.title ? th.text : !it.enabled ? th.textDisabled : Destructive(it.text) ? th.critical : th.text;
             float x = row.left + (checkCol ? Tok::S2 : Tok::S3);
             if (checkCol) {
@@ -243,7 +253,7 @@ public:
             }
             float right = row.right - (subCol ? 24.f : Tok::S3);
             float aw = it.accel.empty() ? 0 : p.MeasureText(it.accel, Tok::TextSm);
-            p.Text(it.text, D2D1::RectF(x, y, right - (aw > 0 ? aw + Tok::S3 : 0), y + h), Tok::Text, fg, 0,
+            p.Text(it.text, D2D1::RectF(x, y, right - (aw > 0 ? aw + Tok::S3 : 0), y + h), choice ? Tok::Body : Tok::Text, fg, 0,
                    it.title ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
             if (it.accel == L"●") {   // "something waits here" (tray: updates found): an accent dot instead of a shortcut
                 float cy = y + h / 2;
@@ -346,7 +356,7 @@ public:
         scale_ = ScaleAt(opt_.dropFrom ? POINT{opt_.dropFrom->left, opt_.dropFrom->bottom} : pt);
         if (!Open(menu, pt, opt_.dropFrom, false)) return 0;
         Level& root = *levels_[0];
-        if (opt_.dropFrom)
+        if (opt_.dropFrom && !root.choice)
             for (int i = 0; i < (int)root.items.size(); ++i) if (root.items[i].checked) { root.hot = i; root.EnsureVisible(i); break; }
         root.Render(res_);
         SetCapture(root.hwnd);
@@ -418,19 +428,27 @@ private:
         if (l->items.empty()) return false;
         if (!opt_.dropFrom) l->shared = AddIcons(l->items);
         l->scale = scale_;
+        l->choice = !sub && opt_.dropFrom && opt_.overControl;
+        if (l->choice) for (int i = 0; i < (int)l->items.size(); ++i) if (l->items[i].checked) { l->hot = i; break; }
         l->acrylic = res_.acrylic;
         l->pad = l->acrylic ? 0.f : kShadow;
         HMONITOR mon = from ? MonitorFromRect(from, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi{sizeof mi};
         GetMonitorInfoW(mon, &mi);
         RECT wa = mi.rcWork;
-        l->Measure(res_, sub ? 0 : opt_.minWidthPx / scale_);
-        l->SetView((wa.bottom - wa.top) / scale_ - 16);
+        l->Measure(res_, sub ? 0 : opt_.minWidthPx / scale_ + (l->choice ? 2 * kChoiceInset : 0));
+        l->SetView(std::min((wa.bottom - wa.top) / scale_ - 16, l->choice ? kChoiceMaxH : FLT_MAX));
         int sh = int(l->pad * scale_), pw = l->pxW - 2 * sh, ph = l->pxH - 2 * sh, x, y;
         if (sub) {   // beside the parent row
             x = from->right - int(4 * scale_);
             if (x + pw > wa.right) x = from->left - pw + int(4 * scale_);
             y = from->top - int(kPadV * scale_);
+        } else if (l->choice) {   // the current choice (the first one if there is none) exactly over the control
+            const int at = std::max(l->hot, 0);
+            const float mid = l->TopOf(at) + l->H(l->items[at]) / 2;
+            l->scroll = std::clamp(mid - l->viewH / 2, 0.f, l->contentH - l->viewH);
+            x = from->left - int(kChoiceInset * scale_ + 0.5f);
+            y = (from->top + from->bottom) / 2 - int((mid - l->scroll) * scale_ + 0.5f);
         } else if (from) {
             int gap = int(2 * scale_), below = wa.bottom - from->bottom - gap, above = from->top - wa.top - gap;
             x = from->left;
@@ -466,7 +484,7 @@ private:
                                       l->pxW, l->pxH, owner_, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!l->hwnd) return false;
         l->baseX = x - sh; l->baseY = y - sh;
-        l->dir = (from && !sub && y < from->top) || (!from && y < pt.y) ? -1 : 1;
+        l->dir = l->choice ? 0 : (from && !sub && y < from->top) || (!from && y < pt.y) ? -1 : 1;
         // Shown invisible, then drawn, then the clock starts: the first visible frame is already the finished menu.
         l->shownAt = NowMs() + 1000;
         if (l->acrylic) PlacePopup(l->hwnd, l->baseX, l->baseY, l->dir, l->scale, 0);
@@ -631,7 +649,7 @@ UINT TrackMenu(HMENU menu, HWND owner, POINT pt, const PopupOptions& opt) {
     return t.Run(menu, pt);
 }
 
-bool SnapshotMenu(HMENU menu, bool dark, float scale, const std::wstring& png) {
+bool SnapshotMenu(HMENU menu, bool dark, float scale, const std::wstring& png, bool choice, float minWidth) {
     Res r;
     ComPtr<IWICImagingFactory> wic;
     if (!r.Init(dark, false) || FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return false;
@@ -639,12 +657,13 @@ bool SnapshotMenu(HMENU menu, bool dark, float scale, const std::wstring& png) {
     a.items = ReadMenu(menu);
     a.scale = b.scale = scale;
     for (int i = 0; i < (int)a.items.size(); ++i) if (a.items[i].sub && b.items.empty()) { b.items = ReadMenu(a.items[i].sub); a.openSub = i; }
-    a.shared = AddIcons(a.items);
+    a.choice = choice;
+    a.shared = !choice && AddIcons(a.items);
     b.shared = AddIcons(b.items);
-    a.Measure(r, 0);
+    a.Measure(r, choice ? minWidth + 2 * kChoiceInset : 0);
     a.SetView(2000);
     if (!b.items.empty()) { b.Measure(r, 0); b.SetView(2000); }
-    for (int i = 0; i < (int)a.items.size(); ++i) if (a.Selectable(i)) { a.hot = i; break; }
+    for (int i = 0; i < (int)a.items.size(); ++i) if (a.Selectable(i) && (!choice || a.items[i].checked)) { a.hot = i; break; }
     float W = a.w + (b.items.empty() ? 0 : b.w) + 2 * kShadow, H = std::max(a.viewH, b.items.empty() ? 0 : a.TopOf(a.openSub) + b.viewH) + 2 * kShadow;
     ComPtr<IWICBitmap> bmp;
     ComPtr<ID2D1RenderTarget> rt;

@@ -96,9 +96,9 @@ Menu& Menu::Sub(const std::wstring& text, bool enabled) {
 bool Menu::Empty() const { return GetMenuItemCount(h_) == 0; }
 
 UINT Menu::Show(HWND owner, POINT pt) { return Run(owner, pt, nullptr); }
-UINT Menu::ShowDropDown(HWND owner, const RECT& control) { return Run(owner, POINT{control.left, control.bottom}, &control); }
+UINT Menu::ShowDropDown(HWND owner, const RECT& control, bool over) { return Run(owner, POINT{control.left, control.bottom}, &control, over); }
 
-UINT Menu::Run(HWND owner, POINT pt, const RECT* dropFrom) {
+UINT Menu::Run(HWND owner, POINT pt, const RECT* dropFrom, bool over) {
     // Drop a trailing separator.
     int n = GetMenuItemCount(h_);
     if (n > 0) {
@@ -109,7 +109,8 @@ UINT Menu::Run(HWND owner, POINT pt, const RECT* dropFrom) {
     g_lastItems.clear();
     Collect(h_, g_lastItems, L"");
     if (!g_snapPng.empty()) {
-        bool ok = ui::SnapshotMenu(h_, g_dark, TestScale() > 0 ? TestScale() : 1.25f, g_snapPng);
+        const float sc = TestScale() > 0 ? TestScale() : 1.25f;
+        bool ok = ui::SnapshotMenu(h_, g_dark, sc, g_snapPng, over, dropFrom ? (dropFrom->right - dropFrom->left) / sc : 0);
         Log(L"menu snapshot %s: %s", ok ? L"ok" : L"FAILED", g_snapPng.c_str());
         g_snapPng.clear();
         return 0;
@@ -128,6 +129,7 @@ UINT Menu::Run(HWND owner, POINT pt, const RECT* dropFrom) {
     ui::PopupOptions o;
     o.dark = g_dark;
     o.dropFrom = dropFrom;
+    o.overControl = over;
     if (dropFrom) o.minWidthPx = dropFrom->right - dropFrom->left;
     UINT id = ui::TrackMenu(h_, owner, pt, o);
     PostMessageW(owner, WM_NULL, 0, 0);
