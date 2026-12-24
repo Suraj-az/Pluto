@@ -23,7 +23,8 @@ def edit(name, source, steps, replace=False):
     env = dict(os.environ, PLUTO_EDIT_TEST=f"{source}|@{folder / 'steps.txt'}|{folder}", PLUTO_EDITS_DIR=str(folder / "recovery"),
                PLUTO_TEST_CLIPBOARD="1", TEMP=str(folder), TMP=str(folder))
     before = source.read_bytes()
-    p = subprocess.run([exe, "--snap", source, folder / "host.png", "--wait", "50000", "--timeout", "50000"], cwd=folder, env=env, timeout=60)
+    # (it ends as soon as the steps are done; FFmpeg runs at low priority, so a busy PC can take long)
+    p = subprocess.run([exe, "--snap", source, folder / "host.png", "--wait", "170000", "--timeout", "170000"], cwd=folder, env=env, timeout=180)
     log = (folder / "edit-test.txt").read_text(encoding="utf-8-sig")
     check(name, p.returncode == 0 and "done: 0 failure(s)" in log and "unknown command" not in log and (replace or before == source.read_bytes()), log[-1500:])
     return log
@@ -132,7 +133,7 @@ with Image.open(root / "one.tif") as im: check("the copy is the first page", im.
 frames = [Image.new("RGB", (200, 100), (i * 30, 80, 200)) for i in range(8)]
 frames[0].save(root / "moving.gif", save_all=True, append_images=frames[1:], duration=100)
 code, outs, text = job("image.half", root / "moving.gif")
-check("animation: first picture only, and said", code == 0 and len(outs) == 1 and "first of 8" in text, text)
+check("animation: first picture only, and said", code == 0 and len(outs) == 1 and "It has 8 pictures. Only the first one was used." in text, text)
 noise.save(root / "low.jpg", quality=20)
 code, outs, text = job("image.compress", root / "low.jpg")
 check("already small", code == 0 and not outs and "Already small" in text and not list(root.glob("low (*")), text)

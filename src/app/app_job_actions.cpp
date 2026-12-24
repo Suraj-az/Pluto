@@ -413,7 +413,7 @@ bool RunImagePdf(const std::wstring& action, const std::vector<std::wstring>& fi
         if (!edit::QuickImage(f, o, out, job, err)) return false;
         if (s.quality && !KeepIfSmaller(f, out, r)) return true;
         if (const unsigned n = edit::QuickImageFrames(f); n > 1)
-            r.info.push_back(NameOf(f) + Format(L"\tOnly the first of %u pictures in it", n));
+            r.info.push_back(NameOf(f) + Format(L"\tIt has %u pictures. Only the first one was used.", n));
         r.outputs.push_back(out);
         return true;
     }
