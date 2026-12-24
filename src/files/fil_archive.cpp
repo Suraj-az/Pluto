@@ -170,15 +170,25 @@ std::wstring BytesToWide(const char* s, size_t n) {
 
 // bsdtar -tv lines look like ls -l:
 //   "-rw-rw-r--  0 owner  group   28247650 Nov 20 19:48 dir/big.log"
+// Owner and group may have spaces ("Domain Users"), so the columns are found by the date: a size, a month, a day and
+// a time or year.
 bool ParseTarLine(const std::string& line, RawEntry& e) {
-    size_t p = 0, n = line.size();
-    std::string tok[8];
-    for (int i = 0; i < 8; ++i) {
+    std::string_view tok[24];
+    size_t p = 0, n = line.size(), at = 0, count = 0;
+    auto digits = [](std::string_view t, size_t most) { return !t.empty() && t.size() <= most && t.find_first_not_of("0123456789") == t.npos; };
+    for (size_t i = 0; i < std::size(tok) && !at; ++i, ++count) {
         while (p < n && line[p] == ' ') ++p;
         size_t s = p;
         while (p < n && line[p] != ' ') ++p;
-        if (s == p) return false;
-        tok[i] = line.substr(s, p - s);
+        if (s == p) break;
+        tok[i] = std::string_view(line).substr(s, p - s);
+        const bool when = digits(tok[i], 4) ? tok[i].size() == 4 : tok[i].size() == 5 && tok[i][2] == ':';
+        if (i >= 5 && when && digits(tok[i - 1], 2) && digits(tok[i - 3], 20)) at = i;
+    }
+    if (count < 8 && !at) return false;
+    if (!at) {   // a device (its numbers stand where the size is) or an unusual date: the plain columns
+        at = 7;
+        p = size_t(tok[at].data() - line.data()) + tok[at].size();
     }
     if (p < n && line[p] == ' ') ++p;
     if (p >= n || tok[0].size() < 10) return false;
@@ -191,8 +201,9 @@ bool ParseTarLine(const std::string& line, RawEntry& e) {
         if (link != std::string::npos) name.resize(link);
     }
     e.dir = tok[0][0] == 'd';
-    e.size = _strtoui64(tok[4].c_str(), nullptr, 10);
-    std::string date = tok[5] + " " + tok[6] + " " + tok[7];
+    e.size = _strtoui64(std::string(tok[at - 3]).c_str(), nullptr, 10);
+    std::string date(tok[at - 2]);
+    for (size_t i = at - 1; i <= at; ++i) (date += ' ') += tok[i];
     e.date = BytesToWide(date.data(), date.size());
     e.path = BytesToWide(name.data(), name.size());
     return true;
@@ -322,6 +333,10 @@ std::wstring FindBelow(const std::wstring& dir, const std::wstring& name, int de
 
 constexpr size_t kMaxExtract = 512u << 20;   // in-memory inflate cap for one previewed entry
 
+// tar.exe reads an entry's name as a pattern. One that means something else there goes to Windows' library, which
+// takes names as they are and refuses what isn't a file name.
+bool PlainForTar(const std::wstring& raw) { return raw.find_first_of(L"\"*?[\\") == std::wstring::npos; }
+
 // Drag and Copy share the same worker-side extraction and ZIP identity checks.
 bool ExtractForTransfer(zip::Archive* zip, const std::wstring& archive, const std::wstring& ext, bool single,
                         const filedrag::DragEntry& entry, const std::wstring& dest, std::wstring& err,
@@ -372,7 +387,7 @@ bool ExtractForTransfer(zip::Archive* zip, const std::wstring& archive, const st
     std::wstring why;
     std::wstring args = L"-xf \"" + archive + L"\" -C \"" + dir + L"\"";
     if (!single) args += L" -- \"" + raw + L"\"";
-    if (!RunTar(args, nullptr, 0, 120000, code, cancelled, why) || code != 0) {
+    if ((!single && !PlainForTar(raw)) || !RunTar(args, nullptr, 0, 120000, code, cancelled, why) || code != 0) {
         // Most likely a name that tar.exe can't handle.
         std::wstring lib;
         if (cancelled() || single || !libarc::Extract(archive, dir, &raw, cancelled, lib)) {
@@ -523,7 +538,7 @@ public:
         struct Result {
             std::shared_ptr<Tree> tree;
             uint64_t declared = 0;
-            bool truncated = false, sizesKnown = true, single = false, nativeZip = false;
+            bool truncated = false, damaged = false, sizesKnown = true, single = false, nativeZip = false;
             std::wstring error, comment;
             uint64_t encrypted = 0, stored = 0, deflated = 0, otherMethod = 0;
             std::map<int, uint64_t> methods;   // 2.2 advanced: zip method -> files
@@ -586,10 +601,11 @@ public:
                         if (out.size() && raw.size() >= kMaxEntries) res->truncated = true;
                     }
                     if (code != 0 && !res->truncated && !Cancelled()) {
-                        // tar.exe leaves out names that this PC's code page doesn't have. Windows' library has them all.
+                        // tar.exe leaves out names that this PC's code page doesn't have. Windows' library has them all,
+                        // and knows whether the archive stops before its end.
                         std::vector<libarc::Item> items;
                         std::wstring lib;
-                        if (libarc::List(fi.path, kMaxEntries, [this] { return Cancelled(); }, items, lib) && items.size() > raw.size()) {
+                        if (libarc::List(fi.path, kMaxEntries, [this] { return Cancelled(); }, items, lib, {}, &res->damaged) && items.size() > raw.size()) {
                             raw.clear();
                             for (auto& i : items) raw.push_back(Raw(i));
                             res->truncated = items.size() >= kMaxEntries;
@@ -672,6 +688,7 @@ public:
                 // Only the zip central directory declares a reliable count (tar lists "./" and the like as entries).
                 info_.declared = zipFamily_ ? res->declared : 0;
                 info_.truncated = res->truncated;
+                info_.damaged = res->damaged;
                 info_.sizesKnown = res->sizesKnown;
                 info_.comment = res->comment;
                 info_.encrypted = res->encrypted;
@@ -691,6 +708,7 @@ public:
                 if (res->sizesKnown && total > file_.size && total > 0)
                     packed += Format(L" (%.0f%% smaller)", 100.0 * (1.0 - double(file_.size) / double(total)));
                 chips_.push_back({packed});
+                if (res->damaged) chips_.push_back({L"Damaged, files may be missing", true});
                 if (res->encrypted) chips_.push_back({fil::Group(res->encrypted) + L" encrypted", true});
                 status_ = kind_ + L"  ·  " + fil::Group(files + folders) + (files + folders == 1 ? L" item" : L" items");
                 if (res->sizesKnown) status_ += L"  ·  " + FormatSize(total);
@@ -716,6 +734,7 @@ public:
         std::wstring entries = fil::Group(info_.declared ? info_.declared : files + folders);
         if (info_.truncated) entries += L" (first " + fil::Group(files + folders) + L" listed)";
         s.rows.push_back({L"Entries", entries});
+        if (info_.damaged) s.rows.push_back({L"Condition", L"Damaged or incomplete. Files may be missing."});
         s.rows.push_back({L"Files", fil::Group(files)});
         s.rows.push_back({L"Folders", fil::Group(folders)});
         s.rows.push_back({L"Packed size", FormatSize(file_.size)});
@@ -1047,9 +1066,9 @@ private:
                 std::wstring why;
                 const libarc::Range part = ext == L"deb" ? fil::package::DebFiles(archive) : libarc::Range{};
                 std::wstring args = single ? L"-xf \"" + archive + L"\" -C \"" + dir + L"\""
-                                           : L"-xf \"" + archive + L"\" -C \"" + dir + L"\" \"" + raw + L"\"";
+                                           : L"-xf \"" + archive + L"\" -C \"" + dir + L"\" -- \"" + raw + L"\"";
                 if (part.len ? !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, *err, part) : false) return;
-                if (!part.len && (!RunTar(args, nullptr, 0, 60000, code, [this] { return Cancelled(); }, why) || code != 0)) {
+                if (!part.len && ((!single && !PlainForTar(raw)) || !RunTar(args, nullptr, 0, 60000, code, [this] { return Cancelled(); }, why) || code != 0)) {
                     std::wstring lib;
                     if (Cancelled() || single || !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, lib)) {
                         *err = !lib.empty() ? lib : why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
@@ -1154,7 +1173,7 @@ private:
 
     struct ArchiveInfo {
         uint64_t declared = 0, encrypted = 0, stored = 0, deflated = 0, otherMethod = 0;
-        bool truncated = false, sizesKnown = true;
+        bool truncated = false, damaged = false, sizesKnown = true;
         std::wstring comment;
         std::vector<InfoRow> adv;   // 2.2 advanced rows (methods, largest files, types, depth)
     };
