@@ -1010,7 +1010,7 @@ void AppWindow::DrawRowControl(ui::Painter& p, Block& b) {
             }
             case Block::PartChipX:
                 if (hv > 0.01f) p.FillRound(r, ui::Tok::RadiusSm, ui::WithAlpha(t.subtleHover, t.subtleHover.a * hv));
-                p.Glyph(0xE711, r, 8.f, ui::Mix(t.textDim, t.text, hv));
+                p.Glyph(0xE711, r, 10.f, ui::Mix(t.textDim, t.text, std::max(0.5f, hv)));
                 break;
             case Block::PartAdd:
                 p.FillRound(r, ui::Tok::RadiusSm, ui::Mix(t.control, t.controlHover, hv));
