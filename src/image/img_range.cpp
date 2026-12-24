@@ -175,6 +175,7 @@ class RangeView final : public ZoomView {
         const int have = std::max(data_->w, data_->h);
         if (target > triedEdge_ && target > 1.15 * have) { triedEdge_ = target; Load(shown_, target); }
     }
+    bool HasTextSource() override { return pic_.w != 0; }   // without the copy of the picture
     std::function<ComPtr<IWICBitmap>()> TextSource() override {
         if (!pic_.w) return nullptr;
         auto px = std::make_shared<thumbs::Pixels>(pic_);
