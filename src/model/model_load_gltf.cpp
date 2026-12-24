@@ -5,7 +5,7 @@
 // weights / sparse morph deltas, and the pose is evaluated by model_anim.cpp.
 // Materials: metallic-roughness and specular-glossiness, normal / occlusion / emissive maps, KHR_texture_transform,
 // KHR_materials_emissive_strength, KHR_materials_unlit, alpha modes, double-sided, TEXCOORD_0/1.
-// Draco / meshopt compressed primitives are skipped.
+// Draco and meshopt compressed primitives are unpacked by model_draco.cpp and model_meshopt.cpp.
 #define CGLTF_IMPLEMENTATION
 #include "cgltf/cgltf.h"
 #include "model/model_anim.h"

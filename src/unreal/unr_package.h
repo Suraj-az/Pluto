@@ -110,7 +110,6 @@ struct Package {
     bool Unversioned() const { return fileUE4 == 0 && fileUE5 == 0 && licensee == 0; }
     bool Cooked() const { return (packageFlags & 0x200) != 0; }
     bool FilterEditorOnly() const { return (packageFlags & 0x80000000u) != 0; }
-    bool IsMap() const { return (packageFlags & 0x20000) != 0; }
     bool UE5() const { return fileUE5 >= 1000; }
 
     // Package index helpers: > 0 = export index + 1, < 0 = -(import index + 1), 0 = null.

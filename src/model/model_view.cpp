@@ -192,7 +192,6 @@ struct LoadResult {
     std::vector<std::pair<std::wstring, std::vector<std::pair<std::wstring, std::wstring>>>> infoLists;
     std::vector<PartRow> pieces;
     std::shared_ptr<Toolpath> path;    // without its moves, which are on the graphics card
-    bool needsFull = false;
     Stats stats;
     std::wstring blender, cachePath;
     bool cached = false;
@@ -303,7 +302,7 @@ private:
     void ShowFullPanel();
     bool RenderFullPanel(ID2D1RenderTarget* rt, D2D1_SIZE_F sz);
     FullState fullState_ = FullState::None;
-    bool usingFull_ = false, needsFull_ = false, fullCancelled_ = false;
+    bool usingFull_ = false, fullCancelled_ = false;
     std::shared_ptr<SceneWork> sceneWork_;
     std::wstring blender_, fullError_, cachePath_;
     bool cachedFull_ = false;
@@ -475,7 +474,6 @@ private:
     ui::Button bPlay_, bPrev_, bNext_, bClip_, bLoop_;
     ui::Slider seek_;
     D2D1_RECT_F frameRc_{}, timeRc_{};
-    std::vector<D2D1_RECT_F> tlSeps_;
     ui::Button* tipBtn_ = nullptr;
     double tipSince_ = 0;
     ui::Button* tlTipBtn_ = nullptr;
@@ -585,7 +583,6 @@ void ModelPreviewer::StartLoad(bool reload) {
             }
             res->info = scene->info;
             res->infoLists = scene->infoLists;
-            res->needsFull = scene->needsFullScene;
             res->pieces = PartRows(*scene);
             if (scene->path) {
                 for (auto& p : scene->path->runs) { std::vector<PathSeg>().swap(p.segs); std::vector<uint32_t>().swap(p.end); }
@@ -704,7 +701,6 @@ void ModelPreviewer::OnLoaded(std::shared_ptr<LoadResult> res, bool reload) {
         RenderNow();
     }
     if (!hidden_.empty()) { r_->SetHidden(hidden_); RenderNow(); }
-    needsFull_ = res->needsFull;
     if (hasTextures_ && !res->obj) DecodeTextures(res->textures);
     if (autoTex_ && !reload) Note(Format(L"%d %s connected by name", autoTex_, autoTex_ == 1 ? L"texture" : L"textures"));
     if (linkOpen_) { linkState_ = MissingRefs().empty() ? LinkState::Found : LinkState::Missing; BuildRows(); ShowLinkPanel(true); }

@@ -20,7 +20,6 @@ TexMatchResult MatchTextures(Scene& s, const std::wstring& modelPath, const std:
 
 // For FBX / OBJ / glTF after loading: looks beside the model and in the folder the user chose earlier.
 TexMatchResult ConnectTextures(Scene& s, const std::wstring& modelPath, const LoadCtx& ctx);
-int UntexturedMaterials(const Scene& s);              // used materials without a colour picture
 
 std::wstring DropCopyNumber(const std::wstring& name);   // "a.jpg.003" -> "a.jpg" (how Blender unpacks same-named images)
 bool IsImageFile(const std::wstring& path);

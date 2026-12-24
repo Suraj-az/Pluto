@@ -122,7 +122,7 @@ private:
     double loadT0_ = 0;
     // presentation stats (for the log / tests): intervals between presented frames while playing
     struct Stats {
-        int presented = 0, slips = 0, stalls = 0, skips = 0;
+        int presented = 0, slips = 0, stalls = 0;
         double lastAt = 0, sum = 0, sum2 = 0, maxDt = 0, minDt = 1e9;
         double stallMs = 0;
         int intervals = 0;        // what sum / sum2 add up (a stall starts a new run of them)

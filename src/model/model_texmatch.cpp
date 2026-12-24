@@ -175,15 +175,6 @@ void ListImages(const std::wstring& dir, int depth, size_t max, double ms, std::
     }
 }
 
-int UntexturedMaterials(const Scene& s) {
-    if (s.uv.empty()) return 0;
-    std::set<int> used;
-    for (auto& d : s.draws) used.insert(d.material);
-    int n = 0;
-    for (int m : used) n += m >= 0 && size_t(m) < s.materials.size() && s.materials[size_t(m)].map[kTexBase].tex < 0;
-    return n;
-}
-
 TexMatchResult MatchTextures(Scene& s, const std::wstring& modelPath, const std::vector<std::wstring>& images, bool certain) {
     TexMatchResult res;
     if (s.uv.empty() || images.empty() || s.obj) return res;

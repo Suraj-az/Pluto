@@ -181,7 +181,6 @@ public:
         double dt = (lastDoneAt_.load() - t0_) / 1000.0;
         return dt > 0.05 ? decoded_.load() / dt : 0;
     }
-    int Decoded() const { return decoded_.load(); }
     size_t BytesInUse() {
         std::lock_guard<std::mutex> lk(mx_);
         return size_t(allocated_) * frameBytes_;

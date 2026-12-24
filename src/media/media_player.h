@@ -81,7 +81,6 @@ public:
     void Resize(const RECT& contentPx);
     void ShowVideo(bool show);
     HWND VideoWindow() const { return video_; }
-    uint64_t Gen() const { return gen_; }
     const PlayState& Play() const { return play_; }
 
     // mpv's own window (child of VideoWindow): make it mouse-transparent once per window

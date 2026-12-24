@@ -296,12 +296,11 @@ public:
         if (!mp) return -1;
         float ang = f.version >= 401 ? SmoothAngle(o) : -1;
         int levels = 0, axis = -1;
-        bool simple = false, mirrors = false;
+        bool simple = false;
         f.List(o, "modifiers", [&](const Ref& m) {
             Ref md = f.Sub(m, "modifier");
             if (!md || !(f.Int(md, "mode", 1) & 1)) return;   // shown in viewports
             if (m.st->name == "MirrorModifierData" && !levels) {
-                mirrors = true;
                 if (!f.Ptr(m, "mirror_ob")) for (int a = 0; a < 3; ++a) if (f.Int(m, "flag") & (8 << a)) axis = axis < 0 ? a : 3;
             }
             if (m.st->name == "SubsurfModifierData" && !levels) {
@@ -691,7 +690,6 @@ bool LoadBlend(const std::wstring& path, Scene& s, std::wstring& err, const Load
     if (r.actions) add(L"Actions", Format(L"%d", r.actions));
     if (r.modifiers) add(L"Modifiers", Format(L"%d", r.modifiers) + (r.geoNodes ? Format(L" (%d geometry nodes)", r.geoNodes) : L""));
     for (auto& l : r.libraries) add(L"Linked library", l.name);
-    s.needsFullScene = r.modifiers > 0 || r.armatures > 0;
     auto list = [&](const wchar_t* title, const std::vector<BlendReport::Row>& rows, size_t max) {
         if (rows.empty()) return;
         s.infoLists.push_back({Format(L"%s (%zu)", title, rows.size()), {}});
@@ -714,7 +712,6 @@ bool LoadBlend(const std::wstring& path, Scene& s, std::wstring& err, const Load
     s.obj.reset();
     s.anim.reset();
     s.pos.clear(); s.nrm.clear(); s.uv.clear(); s.draws.clear(); s.materials.clear(); s.textures.clear();
-    s.needsFullScene = true;
     s.hasCam = false;
     Texture t;
     t.encoded = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, uint8_t(r.thumbW), uint8_t(r.thumbW >> 8), uint8_t(r.thumbH), uint8_t(r.thumbH >> 8), 32, 0x28};
