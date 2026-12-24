@@ -12,12 +12,12 @@ namespace {
 
 struct Def { Dep id; const wchar_t* name; const wchar_t* file; const wchar_t* purpose; const wchar_t* winget; const wchar_t* url; bool required; };
 const Def kDefs[] = {
-    {Dep::Mpv, L"libmpv", L"libmpv-2.dll", L"Video, audio, image sequences and pro still formats (EXR, DPX, ...)", L"",
+    {Dep::Mpv, L"libmpv", L"libmpv-2.dll", L"Video, audio, image sequences and pro still formats (EXR, DPX, …)", L"",
      L"https://github.com/Suraj-az/Pluto-media/releases", true},
     {Dep::Pdfium, L"PDFium", L"pdfium.dll", L"PDF preview and the PDF editor", L"", L"https://github.com/bblanchon/pdfium-binaries/releases", true},
     {Dep::Ffmpeg, L"FFmpeg", L"ffmpeg.exe", L"Quick Edit: video / audio export, pro image formats, waveforms and loudness",
      L"", L"https://github.com/Suraj-az/Pluto-media/releases", false},
-    {Dep::Ffprobe, L"ffprobe", L"ffprobe.exe", L"Video metadata (timecode, color, HDR) and the video editor", L"",
+    {Dep::Ffprobe, L"ffprobe", L"ffprobe.exe", L"Video metadata (timecode, colour, HDR) and the video editor", L"",
      L"https://github.com/Suraj-az/Pluto-media/releases", false},
     {Dep::Hook64, L"Dialog support (64-bit)", L"PlutoHook64.dll", L"Space in Open / Save dialogs of 64-bit apps", L"", L"", false},
     {Dep::Hook32, L"Dialog support (32-bit)", L"PlutoHook32.dll", L"Space in Open / Save dialogs of 32-bit apps", L"", L"", false},
@@ -137,7 +137,7 @@ std::vector<DepInfo> CheckAllDeps(bool probeVersion) {
 
 std::wstring MissingDepText(Dep d) {
     const Def& def = DefOf(d);
-    return std::wstring(def.name) + L" (" + def.file + L") is missing - open Settings > Dependencies to install it";
+    return std::wstring(def.name) + L" (" + def.file + L") is missing. Open Settings > Dependencies to install it.";
 }
 
 } // namespace glimpse

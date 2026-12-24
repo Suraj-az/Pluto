@@ -107,12 +107,12 @@ bool EnsureSettingsFile(const std::wstring& path) {
     // Every setting is commented out so the built-in defaults stay in effect until the user edits one.
     static const char kText[] =
         "; Pluto settings. Remove the ';' in front of a line to change a setting.\r\n"
-        "; When this file was opened from the tray menu, saving it applies the changes.\r\n"
+        "; When this file was opened from Settings, saving it applies the changes.\r\n"
         "; Otherwise (or if a change does not take effect) restart Pluto: tray menu > Exit, then start it.\r\n"
         "[Pluto]\r\n"
         "; Key that opens the preview in Explorer: space | ctrlspace\r\n"
         ";trigger=space\r\n"
-        "; Window colors: system (match Windows) | dark | light\r\n"
+        "; Window colours: system (match Windows) | dark | light\r\n"
         ";theme=system\r\n"
         "; Process priority while a preview is shown: high | abovenormal | normal\r\n"
         ";priority=high\r\n"
@@ -129,8 +129,6 @@ bool EnsureSettingsFile(const std::wstring& path) {
         ";follow_selection=1\r\n"
         "; Keep the window size you chose instead of fitting each file\r\n"
         ";keep_size=0\r\n"
-        "; Keep the video engine loaded after first use (faster next time, uses more memory)\r\n"
-        ";warm_video=1\r\n"
         "; Logs in %LOCALAPPDATA%\\Pluto\\logs (on by default; 0 = off). log_level: 0 errors, 1 info, 2 debug\r\n"
         ";log=1\r\n"
         ";log_level=1\r\n"

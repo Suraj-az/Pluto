@@ -58,7 +58,7 @@ template <class F> WhyReport Explain(const WhyFacts& f, F mode, const std::wstri
     if (!entry) say(L"Pluto is not registered for this type yet", L"Start the installed Pluto once, or turn \u201c" + std::wstring(group ? group->label : L"") + L"\u201d off and on again.");
     if (!ready) say(L"Part of Pluto is missing", L"File Explorer can't find Pluto's thumbnail file. Installing Pluto again puts it back.");
     if (f.online) say(L"This file is only online", L"Pluto never downloads a file for a thumbnail. Open it once, or choose \u201cAlways keep on this device\u201d.");
-    if (!f.running) say(L"Pluto isn't running", L"File Explorer gets new pictures from Pluto only while it sits in the notification area.");
+    if (!f.running) say(L"Pluto isn't running", L"File Explorer gets new pictures from Pluto only while it sits near the clock.");
     if (f.drawn == 0) say(L"Pluto found no picture in this file", how == Draw::Saved || how == Draw::Office
                           ? L"The program that made it didn't save a preview picture inside. Many programs have a setting for that."
                           : L"The file may be damaged, empty or a variant Pluto can't read yet.");

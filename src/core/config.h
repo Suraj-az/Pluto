@@ -5,7 +5,7 @@
 // Known keys (default):
 //   trigger=space          space | ctrlspace       key that opens the preview in Explorer
 //   theme=system           dark | light | system (Match Windows)
-//   style=mica             solid | mica (Subtle) | glass: window backdrop (ui::Look, Windows 11)
+//   style=mica             solid | mica: window backdrop (ui::Look, Windows 11)
 //   accent.windows=1       follow the Windows accent colour; 0 = use accent=
 //   accent=#1B5FDB         chosen accent (one of ui::AccentSwatches or any #RRGGBB)
 //   animations=auto        auto (Windows' Animation effects) | on | off
@@ -18,8 +18,7 @@
 //   follow_selection=1     update the preview when the Explorer selection changes
 //   live_refresh=1         show the new content when the open file is saved again
 //   keep_size=0            keep the window size the user chose instead of fitting each file
-//   warm_video=1           keep the video engine loaded after first use (faster next time)
-//   log=0
+//   log=1
 //   autostart=1            (tray) start with Windows
 //   update.auto=1          (tray) look for a new version once a day
 //   window.pos=center      center | remember: where the preview opens; window.x / window.y = the remembered centre

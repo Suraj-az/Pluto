@@ -17,7 +17,7 @@ const std::vector<Action> kActions = {
     {L"close",          L"General", L"Close the preview",            L"Space / Esc"},
     {L"open_default",   L"General", L"Open in the default app",      L"Enter"},
     {L"open_with",      L"General", L"Open with…",              L"Ctrl+Shift+O"},
-    {L"quick_edit",     L"General", L"Quick edit",                   L"E"},
+    {L"quick_edit",     L"General", L"Quick Edit",                   L"E"},
     {L"copy_file",      L"General", L"Copy the file",                L"Ctrl+C", true},
     {L"copy_path",      L"General", L"Copy the path",                L"Ctrl+Shift+C"},
     {L"copy_view",      L"General", L"Copy what the preview shows as an image", L"Shift+C"},

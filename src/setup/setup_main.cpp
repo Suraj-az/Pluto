@@ -369,7 +369,7 @@ void Build() {
     case Page::Install:
         location(L"Installation location");
         begin();
-        row(kIconPower, L"Start with Windows", L"Pluto waits quietly in the notification area");
+        row(kIconPower, L"Start with Windows", L"Pluto waits quietly near the clock");
         rowToggle(L"autostart", g.tAutostart);
         row(kIconStart, L"Add to Start menu", L"Find Pluto, its settings and the guide in Start");
         rowToggle(L"startmenu", g.tStartMenu);
@@ -1440,7 +1440,7 @@ int RunUiTest(int argc, wchar_t** argv, int at) {
     else if (state == L"uninstall-confirm") { fake(GLIMPSE_VERSION_WSTR); p = Page::Confirm; }
     else if (state == L"uninstalled") { fake(GLIMPSE_VERSION_WSTR); g.action = Action::Uninstall; g.doneOk = true; g.keptSettings = true; p = Page::Done; }
     else if (state == L"error") {
-        g.error = L"Pluto.exe is in use and could not be replaced. Close Pluto (its icon is in the notification area) and try again.";
+        g.error = L"Pluto.exe is in use and could not be replaced. Close Pluto (its icon is near the clock) and try again.";
         g.canRetry = true;
         p = Page::Error;
     } else return 1;

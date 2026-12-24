@@ -135,6 +135,7 @@ static int GuideTasks(const std::wstring& dir) {
         g->Select(0); Pump(50);
         Check(g->FindBlock(L"Select a file and press Ctrl+Space") && g->FindBlock(L"Choose Edit (Ctrl+F2)") &&
               g->FindBlock(L"Try the next file"), "Guide reflects trigger, remapped Edit and unbound Next");
+        g->TestKey(VK_TAB);   // the search box
         g->TestKey(VK_TAB);
         g->TestKey(VK_RETURN); Pump(60);
         Check(g->CurrentPage() == 2, "Guide first task opens from the keyboard");
@@ -639,7 +640,7 @@ static void ToggleMotionTests(AppWindow* s, const std::wstring& shots = {}) {
     s->Select(detail::kSetGeneral); Pump(400);
     auto knob = [&](const wchar_t* t) { Block* b = s->FindBlock(t); return b ? b->toggle.knob.Value() : -1.f; };
     auto shot = [&](const wchar_t* n) { if (!shots.empty()) s->SavePng(shots + L"\\switch-" + n + L".png"); };
-    for (const wchar_t* t : {L"Follow the Explorer selection", L"Use the Windows accent colour"}) {   // the second rebuilds its page
+    for (const wchar_t* t : {L"Follow the File Explorer selection", L"Use the Windows accent colour"}) {   // the second rebuilds its page
         printf("  %ls\n", t);
         if (!shots.empty()) { if (Block* b = s->FindBlock(t)) s->ScrollTo(b->card.top - 60, false); Pump(100); }
         const float from = knob(t), to = 1 - from;
@@ -688,13 +689,13 @@ static void ToggleMotionTests(AppWindow* s, const std::wstring& shots = {}) {
     }
     shot(L"end");
     CfgSet(L"animations", L"off");
-    s->TestClick(L"Follow the Explorer selection");
-    const float now = knob(L"Follow the Explorer selection");
+    s->TestClick(L"Follow the File Explorer selection");
+    const float now = knob(L"Follow the File Explorer selection");
     Check(now == 0.f || now == 1.f, "switch: animations off - there at once");
-    s->TestClick(L"Follow the Explorer selection"); Pump(100);
+    s->TestClick(L"Follow the File Explorer selection"); Pump(100);
     const bool was = CfgBool(L"follow_selection", true);
     while (s->FocusIndex() < 0) s->TestKey(VK_TAB);
-    for (int i = 0; i < 60 && !(s->FindBlock(L"Follow the Explorer selection") && s->FocusIndex() == s->FocusIndexOf(L"Follow the Explorer selection")); ++i) s->TestKey(VK_TAB);
+    for (int i = 0; i < 60 && !(s->FindBlock(L"Follow the File Explorer selection") && s->FocusIndex() == s->FocusIndexOf(L"Follow the File Explorer selection")); ++i) s->TestKey(VK_TAB);
     SendMessageW(s->Hwnd(), WM_KEYDOWN, VK_SPACE, 1);
     for (int i = 0; i < 5; ++i) SendMessageW(s->Hwnd(), WM_KEYDOWN, VK_SPACE, 1 | (1 << 30));
     Pump(60);
@@ -724,7 +725,7 @@ static void ExportSettingsTests(AppWindow* s, const std::wstring& shots = {}) {
     SetEnvironmentVariableW(L"PLUTO_TEST_SETTINGS_FILE", file.c_str());
     keys::Set(L"close", keys::ParseList(L"Q"));
     const bool was = CfgBool(L"follow_selection", true);
-    s->TestClick(L"Follow the Explorer selection"); Pump(50);
+    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
     s->TestClick(L"Export settings"); Pump(120);
     const std::string t = text();
     Check(t.find(was ? "\r\nfollow_selection=0\r\n" : "\r\nfollow_selection=1\r\n") != std::string::npos, "export: a switch flipped a moment ago is in the file");
@@ -732,7 +733,7 @@ static void ExportSettingsTests(AppWindow* s, const std::wstring& shots = {}) {
     Block* m = s->FindBlock(L"Exported your settings to " + file);
     Check(m != nullptr, "export: says where the file is");
     if (!shots.empty()) { if (m) s->ScrollTo(m->card.top - 300, false); Pump(250); s->SavePng(shots + L"\\export.png"); }
-    s->TestClick(L"Follow the Explorer selection"); Pump(50);
+    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
     s->TestClick(L"Export shortcuts"); Pump(80);
     Check(s->CurrentPage() == detail::kSetShortcuts, "export: the link opens Shortcuts");
     keys::ResetAll();
@@ -760,7 +761,7 @@ static void SupportSettingsTests(AppWindow* s,const std::wstring& shots={}) {
     Check(!show(L"Check now") && !show(L"Check automatically") && !show(L"Notify me") &&
           !show(L"How often") && !show(L"Update") && !show(L"Install with winget") &&
           !s->NavItems()[detail::kSetDeps].dot,"no update controls or badge");
-    Check(show(L"Reinstall components") && s->TestClick(L"Re-check"),"legacy install has instructions and re-check");
+    Check(show(L"Reinstall components") && s->TestClick(L"Refresh"),"legacy install has instructions and re-check");
     Pump(250);
     snap(L"legacy");
     s->Select(detail::kSetLogs);
@@ -1076,9 +1077,9 @@ static int SelfTest() {
     SetMenuTestChoice(L"Ctrl+Space");
     s->TestClick(L"Preview key"); Pump(50);
     Check(Ini(L"trigger") == L"ctrlspace", "trigger=ctrlspace written");
-    s->TestClick(L"Follow the Explorer selection"); Pump(50);
+    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
     Check(Ini(L"follow_selection") == L"0", "follow_selection=0 written (toggle off)");
-    s->TestClick(L"Follow the Explorer selection"); Pump(50);
+    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
     Check(Ini(L"follow_selection") == L"1", "follow_selection=1 written (toggle on again)");
     s->TestClick(L"Start with Windows"); Pump(50);
     Check(Ini(L"autostart") == L"0", "autostart=0 written");
@@ -1195,14 +1196,14 @@ static int SelfTest() {
         Check(g->FindBlock(L"Video & audio") != nullptr && g->FindBlock(L"Change shortcuts\u2026") != nullptr,
               "Guide > Keyboard shortcuts generated from the keymap (+ Change shortcuts link)");
         g->Select(2); Pump(50);
-        Check(g->FindBlock(L"Info panel") != nullptr && g->FindBlock(L"Same everywhere") != nullptr, "Guide > Grid view & info panel");
+        Check(g->FindBlock(L"Info panel") != nullptr && g->FindBlock(L"Find an action") != nullptr, "Guide > Grid view & info panel");
         g->Select(3); Pump(50);
         Check(g->FindBlock(L"Images") != nullptr && g->FindBlock(L"Limits") != nullptr, "Guide > Quick edit lists editors + Not editable");
         int pp = detail::GuidePageOf(L"Projects");
         g->Select(pp); Pump(50);
         Check(pp > 0 && g->FindBlock(L"Premiere Pro") != nullptr && g->FindBlock(L"Missing media") != nullptr, "Guide > Projects page");
         g->Select(detail::GuidePageOf(L"3D models")); Pump(50);
-        Check(g->FindBlock(L"Animation") != nullptr && g->FindBlock(L"In Quick edit") != nullptr, "Guide > 3D models: Animation section");
+        Check(g->FindBlock(L"Animation") != nullptr && g->FindBlock(L"In Quick Edit") != nullptr, "Guide > 3D models: Animation section");
         g->Select(detail::GuidePageOf(L"Everything else") + 2); Pump(50);
         Check(g->FindBlock(L"Something is missing") != nullptr && g->FindBlock(L"Crash reports") != nullptr, "Guide > Dependencies & logs");
         int p3 = detail::GuidePageOf(L"3D models");
@@ -1908,7 +1909,7 @@ static int TourTest(const std::wstring& dir) {
     detail::TakeTestLog();
     OpenWelcomeTour();
     detail::WelcomeTourGoTo(2);
-    detail::WelcomeTourClick(L"Open settings");
+    detail::WelcomeTourClick(L"Open Settings");
     Pump(50);
     Check(detail::TakeTestLog().find(L"tour: open settings") != std::wstring::npos && !detail::WelcomeTourWindow(), "tour: Open settings");
     OpenWelcomeTour();

@@ -137,7 +137,7 @@ void ShowWelcomeOnce() {
     nid.hBalloonIcon = g_icon;
     nid.dwInfoFlags = NIIF_USER;
     wcsncpy_s(nid.szInfoTitle, L"Pluto is running in the background", _TRUNCATE);
-    wcsncpy_s(nid.szInfo, L"Select a file and press Space to preview it. Settings and the guide are in the system tray.", _TRUNCATE);
+    wcsncpy_s(nid.szInfo, L"Select a file and press Space to preview it. Settings and the guide are behind the Pluto icon near the clock.", _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 

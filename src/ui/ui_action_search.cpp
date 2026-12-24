@@ -47,7 +47,7 @@ struct Search {
         bool pinned = a && Pinned(*a);
         EnableWindow(GetDlgItem(h,IDOK), a != nullptr);
         EnableWindow(GetDlgItem(h,kFavorite), a && (pinned || pins.size() < 5));
-        SetDlgItemTextW(h,kFavorite,pinned ? L"Remove &favorite" : pins.size() >= 5 ? L"5 favorites saved" : L"Add &favorite");
+        SetDlgItemTextW(h,kFavorite,pinned ? L"Remove &favourite" : pins.size() >= 5 ? L"5 favourites saved" : L"Add &favourite");
     }
     void Refresh(HWND h, const qa::Action* keep = nullptr) {
         wchar_t query[161]{};
@@ -60,7 +60,7 @@ struct Search {
             if (Pinned(*a) != favorites || !Matches(*a,text)) continue;
             if (a == keep) selected = visible.size();
             visible.push_back(a);
-            auto row = (favorites ? L"Favorite - " : L"") + Label(*a);
+            auto row = (favorites ? L"Favourite: " : L"") + Label(*a);
             SendDlgItemMessageW(h,kList,LB_ADDSTRING,0,LPARAM(row.c_str()));
         }
         if (visible.empty()) SendDlgItemMessageW(h,kList,LB_ADDSTRING,0,LPARAM(L"No matching actions"));

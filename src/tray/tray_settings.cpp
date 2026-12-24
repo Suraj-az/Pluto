@@ -253,7 +253,7 @@ private:
             btns.push_back({L"Undo import", [this] {
                 keys::RestoreSnapshot(undoSnap_);
                 canUndoImport_ = false;
-                backupMsg_ = L"Import undone - your previous shortcuts are back";
+                backupMsg_ = L"Import undone. Your previous shortcuts are back.";
                 detail::TestLog(L"shortcuts import undone");
                 Changed();
                 EndCapture();
@@ -360,7 +360,7 @@ private:
                        CfgSet(L"trigger", i == 1 ? L"ctrlspace" : L"space");
                        Changed();
                    });
-        b.Toggle(0xE8B3, L"Follow the Explorer selection", L"Update the open preview when you select another file in Explorer",
+        b.Toggle(0xE8B3, L"Follow the File Explorer selection", L"Update the open preview when you select another file",
                  CfgBool(L"follow_selection", true), [](bool on) { SetBool(L"follow_selection", on); });
         b.Toggle(0xE72C, L"Update when the file changes", L"Show the new content when the previewed file is saved again. Zoom, page and playback position stay",
                  CfgBool(L"live_refresh", true), [](bool on) { SetBool(L"live_refresh", on); });
@@ -510,7 +510,7 @@ private:
     void Appearance(PageBuilder& b) {
         b.Section(L"Appearance");
         std::wstring t = Lower(L"theme", L"system");
-        b.Dropdown(0xE790, L"Theme", L"Colors of the preview, Settings, Guide and Quick Edit windows",
+        b.Dropdown(0xE790, L"Theme", L"Colours of the preview, Settings, Guide and Quick Edit windows",
                    {L"Match Windows", L"Light", L"Dark"}, t == L"light" ? 1 : t == L"dark" ? 2 : 0, [](int i) {
                        CfgSet(L"theme", i == 1 ? L"light" : i == 2 ? L"dark" : L"system");
                        LookChanged();
@@ -711,7 +711,7 @@ private:
         b.Section(L"Related");
         if (CategoryOn(L"Office")) {
             b.Toggle(0xE8A5, L"Use installed Office preview handlers",
-                     L"Prefer another app's layout when available. Needed for older Office files, email and RTF.",
+                     L"Show these files the way the installed app draws them. Pluto can read them without it.",
                      CfgBool(L"office.handlers", false), [](bool on) { SetBool(L"office.handlers", on); });
         }
         b.Link(0xE8A5, L"See every supported extension", L"The Guide lists the exact extensions and codecs per category",
@@ -791,7 +791,7 @@ private:
         auto title=s.issues?L"Some components need attention":s.verified?L"Bundled files verified":L"All components found";
         auto summary=Format(L"%d of %d available  ·  Checked at %s",int(s.items.size())-s.issues,int(s.items.size()),depTime_.c_str());
         b.Status(depsBusy_?Block::DotPending:s.issues?Block::DotWarn:Block::DotOk,depsBusy_?L"Checking files…":title,L"",summary,
-            {{s.repairable?L"Verify files":L"Re-check",[this]{ InspectComponents(deps_.repairable); PostRebuild(); }}}).enabled=!depsBusy_;
+            {{s.repairable?L"Verify files":L"Refresh",[this]{ InspectComponents(deps_.repairable); PostRebuild(); }}}).enabled=!depsBusy_;
         if (!depMessage_.empty()) b.Status(Block::DotWarn,L"Setup couldn’t start",L"",depMessage_);
         if (s.repairable) {
             b.Button(0xE90F,L"Reinstall components",L"Choose PlutoSetup " GLIMPSE_VERSION_WSTR L", then select Repair. Your settings and shortcuts stay. "
@@ -893,7 +893,7 @@ private:
             if (!dir.empty()) std::thread([dir]{ auto hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED); detail::OpenFolder(dir); if (SUCCEEDED(hr)) CoUninitialize(); }).detach();
         };
         auto size=Format(li.files==1?L"%d file  ·  %s":L"%d files  ·  %s",li.files,FormatSize(li.bytes).c_str());
-        b.Status(0,L"Saved logs",L"",!logsReady_?L"Checking…":size+L"  ·  Up to three previous copies per log at 5 MiB each.",
+        b.Status(0xE8B7,L"Saved logs",L"",!logsReady_?L"Checking…":size+L"  ·  Up to three previous copies per log at 5 MiB each.",
                  {{L"Open folder",[open,dir=li.dir]{ open(dir); }},{L"Refresh",[this]{ ReadLogs(); PostRebuild(); }}}).enabled=idle;
         if (li.incomplete) b.Status(Block::DotWarn,L"Partial results",L"",L"Some files could not be checked. Counts may be incomplete.");
         b.Section(L"Crash reports");
@@ -1004,7 +1004,7 @@ private:
         bool ready=sized_ && !sizing_ && !cache_.unavailable;
         bool full=ready && bytes>=cap, nearLimit=ready && bytes>=cap-cap/20;
         std::wstring limit=LimitName(cap);
-        b.Para(L"Pluto keeps reusable previews on this PC so files open faster. One limit covers all cached files.");
+        b.Para(L"Pluto keeps reusable previews on this PC so files open faster. One limit covers all cached files.", true);
         if (!ready) {
             if (sizing_) b.Status(Block::DotPending,L"Checking storage…",L"",L"").progress=-1;
             else b.Status(Block::DotWarn,L"Cache unavailable",L"",L"Pluto couldn’t check the cache folders. New cache writes may be paused.",

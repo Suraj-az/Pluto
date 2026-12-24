@@ -60,7 +60,7 @@ void NoticeNewCrashReport() {
     if (slash != std::wstring::npos) file = file.substr(slash + 1);
     std::wstring what = role == L"editor" ? L"The editor" : role == L"worker" ? L"The preview" : L"Pluto";
     std::wstring body = what + L" closed unexpectedly" + (file.empty() ? std::wstring() : L" while opening " + file) +
-                        L". A report was saved on this PC - click to see it.";
+                        L". A report was saved on this PC. Click to see it.";
     Log(L"crash: notice for the report of %s", ReportLine(text, L"Time: ").c_str());
     detail::ShowTrayNotice(L"Pluto closed unexpectedly", body, detail::kSetLogs);
 }

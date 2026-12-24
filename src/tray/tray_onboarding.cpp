@@ -289,7 +289,7 @@ void Tour::BuildControls() {
         add(Control::Card, L"Quick Edit", [this] { StartEdit(); });
         if (editing_ && !saved_) add(Control::Button, L"Save a copy", [this] { SaveCopy(); });
     } else {
-        add(Control::Button, L"Open settings", [this] {
+        add(Control::Button, L"Open Settings", [this] {
             if (detail::AppWindowTestMode()) detail::TestLog(L"tour: open settings");
             else OpenSettings();
             Finish(L"settings");
@@ -894,8 +894,8 @@ void Tour::DrawUseScene(ID2D1RenderTarget* rt, ui::Painter& p) {
 void Tour::DrawReady(ID2D1RenderTarget* rt, ui::Painter& p) {
     const Theme& th = theme_;
     const std::wstring key = PreviewKeyName();
-    float y = DrawHeading(p, L"You're ready", L"Select a file in File Explorer and press " + key + L". Pluto stays available in the system tray.");
-    if (Control* c = Find(L"Open settings")) {
+    float y = DrawHeading(p, L"You're ready", L"Select a file in File Explorer and press " + key + L". Pluto stays near the clock.");
+    if (Control* c = Find(L"Open Settings")) {
         const float w = p.TextButtonWidth(c->title, ui::Icon::Settings);
         c->btn.rect = Rc(kPadX, y + 4, w, ui::Tok::Ctl);
         c->btn.focused = focusVisible_ && focus_ == 0;

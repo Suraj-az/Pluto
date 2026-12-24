@@ -110,7 +110,7 @@ const std::vector<Category>& Table() {
          {{L"Premiere Pro", L"prproj"}, {L"After Effects", L"aep aepx"}, {L"Templates", L"mogrt"},
           {L"Unreal Engine", L"uasset umap"}, {L"PureRef", L"pur"}, {L"Houdini", L"hip hiplc hipnc"}},
          {},
-         {{0xE7BA, L"Missing media", L"Media paths that don't exist on this PC are marked missing - handy after moving a project "
+         {{0xE7BA, L"Missing media", L"Media paths that don't exist on this PC are marked missing, which helps after moving a project "
                                       L"to another drive or machine."},
           {0xE946, L"Info panel", L"The info panel lists the project's details next to the preview; every value can be copied "
                                   L"(see Browse and inspect)."}}},
@@ -129,7 +129,7 @@ const std::vector<Category>& Table() {
          {{L"Documents", L"pdf"}, {L"Adobe Illustrator", L"ai"}}, {},
          {{0xE8A3, L"Zoom and pages", L"Use the zoom controls to read fine print. Scroll to move between pages."},
           {0xE72E, L"Protected files", L"Password-protected PDFs show the file's info card instead."},
-          {0xE8A5, L"Illustrator", L"Illustrator files open when they were saved with \"Create PDF Compatible File\", which is its default. Others show the small picture saved in them."}}},
+          {0xE8A5, L"Illustrator", L"Illustrator files open when they were saved with Create PDF Compatible File, which is its default. Others show the small picture saved in them."}}},
         {L"Books", 0xE82D, L"E-books and comic books",
          L"Read chapter by chapter or page by page.",
          {{L"E-books", L"epub fb2 fbz mobi azw azw3 prc"}, {L"Comic books", L"cbz cbr cb7 cbt"}}, {},
@@ -163,7 +163,7 @@ const std::vector<Category>& Table() {
           {0xE82D, L"Notebooks", L"Jupyter notebooks show their notes, code and saved results. Click below a long result to see all of it. Nothing runs."},
           {0xE8A5, L"Files without an extension", L"Makefile, Dockerfile, LICENSE, README, CHANGELOG, Gemfile, .gitignore, .env and similar "
                                                  L"names open as text too. Unknown files that look like text are detected automatically."},
-          {0xE80A, L"SQLite databases", L"Click a table's name at the bottom. A long table is shown 20 000 rows at a time: use the arrows at the top, or right-click for the last rows. The database is only read, never changed."}},
+          {0xE80A, L"SQLite databases", L"Click a table's name at the bottom. A long table is shown 20,000 rows at a time: use the arrows at the top, or right-click for the last rows. The database is only read, never changed."}},
          L"md markdown mdown mkd mdx csv tsv tab"},
         {L"Markdown & CSV", 0xE80A, L"Markdown documents and CSV / TSV tables",
          L"Read formatted notes or clean up table rows.",
@@ -428,17 +428,17 @@ private:
         if (query_.find_first_not_of(L' ') != std::wstring::npos) return Results(b);
         b.Para(L"Try this with a picture in File Explorer. Keep the folder open so you can move between files.");
         b.Step(1, L"Select a file and press " + TriggerKey(), L"Click the file once. Move the pointer over the preview to see its controls.");
-        b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the Explorer selection enabled, click another file to switch previews. "
+        b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the File Explorer selection enabled, click another file to switch previews. "
                L"To compare several files, select them together before opening the preview. Save or export the open file again and its preview updates by itself.");
         b.Step(3, WithKey(L"quick_edit", L"Choose Edit"), L"Try a crop. Choose Save a copy and a new name to keep the original. "
                L"No Edit button? See Supported files for the tools available for that format.");
-        b.Step(4, WithKey(L"close", L"Close the preview"), L"Use the close button in the title bar. During playback, the same key may pause the video.");
+        b.Step(4, WithKey(L"close", L"Close the preview"), L"Esc and the close button work too. In a video Space plays and pauses, so press Esc.");
         b.Section(L"Try another task");
         Jump(b, P_Grid, 0xF0E2, L"Browse a folder or ZIP", L"Look inside, copy one file or compare pictures.");
         Jump(b, P_Edit, 0xE70F, L"Choose an editor", L"Trim a video, mark up a PDF or fix a spreadsheet.");
         Jump(b, TroublePage(), 0xE90F, L"Preview did not open", L"Check the preview key, file type and components.");
         b.Section(L"Find Pluto later");
-        b.Para(L"Right-click the Pluto icon near the Windows clock to pause previews, replay the welcome tour, read the Changelog or exit.");
+        b.Para(L"Right-click the Pluto icon near the clock to pause previews, replay the welcome tour, read the Changelog or exit.");
         Setting(b, detail::kSetGeneral, L"General settings", L"Change the preview key, Explorer thumbnails and appearance.");
     }
 
@@ -487,7 +487,7 @@ private:
                 {{L"Esc"}, L"Back to the file"}});
         b.Section(L"Mouse");
         b.Keys({{{L"Click"}, L"Video: play / pause. Archives: expand a folder"},
-                {{L"Double-click"}, L"Video: full screen. Images: fit / 100 %. Folders and archives: look inside"},
+                {{L"Double-click"}, L"Video: full screen. Images: fit / 100%. Folders and archives: look inside"},
                 {{L"Wheel"}, L"Scroll, zoom a picture or change playback volume"},
                 {{L"Right-click"}, L"Menu with everything you can do with the file"}});
     }
@@ -498,7 +498,7 @@ private:
         b.Step(1, L"Make a grid", L"Select several files in Explorer and press " + TriggerKey() +
                L". Pick a thumbnail for a single preview. The other files stay in the grid.");
         b.Step(2, WithKey(L"view.grid", L"Return to the grid"), L"Use the arrow keys to move the highlight. Press Enter to preview the highlighted item.");
-        b.TextCard(0xE946, L"Same everywhere", WithKey(L"quick.search", L"Find a quick action") +
+        b.TextCard(0xE946, L"Find an action", WithKey(L"quick.search", L"Find a quick action") +
                    L" searches the commands available for this selection. Try it on two pictures or a PDF.");
         b.Section(L"Find one file");
         b.TextCard(0xE8B7, L"Inside a folder", L"Select one row for a side preview. Move up or down to inspect the next item. "
@@ -692,7 +692,7 @@ private:
                     {Caps(keys::Get(L"edit.image_inspector")), L"Show or hide Properties"}});
             b.Section(L"Frames and render passes");
             b.TextCard(0xE768, L"Play numbered frames", L"Preview one frame and check the count and gaps in the title bar. Choose Play to see the sequence. "
-                       L"For animated images use Edit as animation when available. Check timing and transparency on export.");
+                       L"For animated images choose Edit animation or Edit sequence. Check timing and transparency on export.");
             b.TextCard(0xE8B9, L"Inspect an EXR", L"Choose Layers, pick a pass, then try Channels or Exposure. Copy image captures the displayed view. "
                        L"Deep data and some compression modes cannot show individual passes.");
             b.TextCard(0xE790, L"Pick a Cryptomatte ID", L"Open a Cryptomatte group in Layers. Click a colour for its coverage mask and name or ID. "
@@ -790,7 +790,7 @@ private:
                     {Caps(keys::Get(L"model.anim_prev_frame")), L"Previous frame (pauses)"},
                     {Caps(keys::Get(L"model.anim_next_frame")), L"Next frame (pauses)"},
                     {Caps(keys::Get(L"model.bones")), L"Show or hide the bones"}});
-            b.TextCard(0xE70F, L"In Quick edit", L"Choose a frame range (say 60 - 200 of 300), loop it, and export it as MP4, GIF or a PNG "
+            b.TextCard(0xE70F, L"In Quick Edit", L"Choose a frame range (say 60 to 200 of 300), loop it, and export it as MP4, GIF or a PNG "
                        L"sequence, or as GLB with just that part of the animation. A single frame's pose can be saved as a static mesh.");
         }
         if (!c.tips.empty()) {
@@ -850,7 +850,7 @@ private:
         b.Step(1, L"Check the tray", L"Look for Pluto near the clock and resume if paused. Click a file once, leave any rename box and press " + TriggerKey() + L".");
         b.Step(2, L"Try a local picture", L"If that works, check the other file’s category in File types. Download an online-only file first. "
                L"Some password-protected or damaged files show only details.");
-        b.Step(3, WithKey(L"view.center", L"Bring the window back"), L"Restore a minimized preview first. Check placement in Preview window after disconnecting a monitor.");
+        b.Step(3, WithKey(L"view.center", L"Bring the window back"), L"Restore a minimised preview first. Check placement in Preview window after disconnecting a monitor.");
         Setting(b, detail::kSetTypes, L"File types", L"Check that the category is enabled.");
         Jump(b, DepsPage(), 0xEA86, L"Check components or report a problem", L"Repair a missing part or collect a local diagnostic report.");
         b.Section(L"Recover an edit");
@@ -892,11 +892,11 @@ private:
 
     void AboutPageBuild(PageBuilder& b) {
         b.Title(L"About");
-        b.Hero(L"Pluto", L"Version " GLIMPSE_VERSION_WSTR, L"Instant previews and quick edits for Windows - select a file and press " + TriggerKey() + L".");
+        b.Hero(L"Pluto", L"Version " GLIMPSE_VERSION_WSTR, L"Instant previews and quick edits for Windows. Select a file and press " + TriggerKey() + L".");
         b.Section(L"Built with");
-        b.TextCard(0xE714, L"libmpv and FFmpeg", L"Video, audio and exotic image formats. Licensed under the LGPL 2.1 or later.");
-        b.TextCard(0xE7C3, L"PDFium", L"PDF rendering. BSD 3-Clause and Apache 2.0 licenses.");
-        b.TextCard(0xE7F8, L"Windows", L"Direct2D, DirectWrite, Windows Imaging Component and the shell's preview handlers - no "
+        b.TextCard(0xE714, L"libmpv and FFmpeg", L"Video, audio and unusual picture formats. Licensed under the GPL 3.");
+        b.TextCard(0xE7C3, L"PDFium", L"PDF rendering. BSD 3-Clause and Apache 2.0 licences.");
+        b.TextCard(0xE7F8, L"Windows", L"Direct2D, DirectWrite, Windows Imaging Component and the shell's preview handlers. No "
                    L"browser engine, no runtime to install.");
         b.Section(L"Files");
         b.Info(0xE70F, L"Settings file", ConfigPath());

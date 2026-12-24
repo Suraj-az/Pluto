@@ -168,7 +168,7 @@ inline const std::vector<Action>& Actions() {
         {L"image.strip",   nullptr, L"Remove location and camera data", kImage, 1, kMany, Run::Job, 0xE7B7, true, false, L"Removing location and camera data"},
         {L"image.left",    nullptr, L"Rotate left",         kImage, 1, kMany, Run::Job, 0xE80C, true, false, L"Rotating left"},
         {L"image.right",   nullptr, L"Rotate right",        kImage, 1, kMany, Run::Job, 0xE7AD, true, false, L"Rotating right"},
-        {L"image.compare", nullptr, L"Compare two images...", kImage, 2, 2, Run::Edit, 0xE8B3, false, true},
+        {L"image.compare", nullptr, L"Compare two images…", kImage, 2, 2, Run::Edit, 0xE8B3, false, true},
         {L"image.share",   nullptr, L"Make share-ready copies…", kImage, 1, 128, Run::Edit, 0xE72D},
         {L"pdf.pack",      nullptr, L"Create ordered PDF…", kPdf | kImage, 1, 64, Run::Edit, 0xEA90},
         {L"image.combine", nullptr, L"Combine into one PDF", kImage, 2, kMany, Run::Job, 0xEA90, true, false, L"Combining into one PDF"},
