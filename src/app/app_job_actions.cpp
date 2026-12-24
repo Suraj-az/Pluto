@@ -87,9 +87,12 @@ const AvSpec* AvSpecOf(const std::wstring& id) {
     return nullptr;
 }
 
+constexpr wchar_t kAlreadySmall[] = L"\tAlready small. A compressed copy would not be smaller.";
+
 // Compress: a bit rate that makes the file clearly smaller than the original and still looks right for its size, reached in
 // two passes (QuickOptions::fitMB). The picture gets smaller too for Balanced (1080) and Smallest (720).
-void CompressOptions(const av::Source& s, uint64_t bytes, int level, av::QuickOptions& o) {
+// False: the file already has about the lowest rate this level goes down to.
+bool CompressOptions(const av::Source& s, uint64_t bytes, int level, av::QuickOptions& o) {
     static const double kShare[] = {0, 0.6, 0.4, 0.2};          // of the original's bit rate
     static const double kCap1080[] = {0, 8000, 4000, 1500};     // kbps at 1920 x 1080, scaled by the picture size
     static const int kShort[] = {0, 0, 1080, 720};
@@ -102,6 +105,14 @@ void CompressOptions(const av::Source& s, uint64_t bytes, int level, av::QuickOp
     double kbps = std::min(srcKbps * kShare[level], kCap1080[level] * std::pow(px / (1920.0 * 1080.0), 0.75)) - audio;
     kbps = std::max(kbps, level == 3 ? 250.0 : 400.0);
     o.fitMB = (kbps + audio) * 1000.0 * s.duration / (8.0 * 1024 * 1024 * 0.96);
+    return kbps + audio < srcKbps * 0.9;
+}
+// A "compressed" copy that isn't smaller helps nobody: it goes, and the result says why.
+bool KeepIfSmaller(const std::wstring& file, const std::wstring& out, Result& r) {
+    if (SizeOf(out) < SizeOf(file)) return true;
+    DeleteFileW(out.c_str());
+    r.info.push_back(NameOf(file) + kAlreadySmall);
+    return false;
 }
 
 bool RunAv(const AvSpec& sp, const std::wstring& file, Handle& job, Result& r, std::wstring& err) {
@@ -120,13 +131,14 @@ bool RunAv(const AvSpec& sp, const std::wstring& file, Handle& job, Result& r, s
         bool copyOk = in(s.vcodec, {"h264", "hevc"}) && (!s.hasAudio || in(s.acodec, {"aac", "mp3", "alac", "ac3", "eac3"}));
         o.format = copyOk ? 25 : 1;
     }
-    if (sp.compress) CompressOptions(s, SizeOf(file), sp.compress, o);
+    if (sp.compress && !CompressOptions(s, SizeOf(file), sp.compress, o)) { r.info.push_back(NameOf(file) + kAlreadySmall); return true; }
     if (sp.mute && !s.hasAudio) { err = L"there is no sound to remove"; return false; }
     std::wstring out = av::QuickOutputPath(file, sp.what, av::QuickExtension(s, o));
     if (!av::QuickExport(file, o, out, job, err)) {
         if (!job.Cancelled() && err.empty()) err = L"the export failed";
         return false;
     }
+    if (sp.compress && !KeepIfSmaller(file, out, r)) return true;
     r.outputs.push_back(out);
     return true;
 }
@@ -399,6 +411,9 @@ bool RunImagePdf(const std::wstring& action, const std::vector<std::wstring>& fi
         }
         std::wstring out = edit::QuickOutputPath(f, s.what, edit::QuickImageExtension(f, o));
         if (!edit::QuickImage(f, o, out, job, err)) return false;
+        if (s.quality && !KeepIfSmaller(f, out, r)) return true;
+        if (const unsigned n = edit::QuickImageFrames(f); n > 1)
+            r.info.push_back(NameOf(f) + Format(L"\tOnly the first of %u pictures in it", n));
         r.outputs.push_back(out);
         return true;
     }

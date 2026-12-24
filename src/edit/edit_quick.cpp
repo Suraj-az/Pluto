@@ -50,6 +50,13 @@ bool ParsePageRanges(const std::wstring& text, int pages, std::vector<std::pair<
 namespace {
 bool Exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
+// Where `out` is written until it's complete: never a file that is already there.
+std::wstring PartName(const std::wstring& out) {
+    std::wstring p = out + L".part";
+    for (int n = 2; Exists(p); ++n) p = out + Format(L".%d.part", n);
+    return p;
+}
+
 std::wstring NormExt(std::wstring e) {
     e = ToLower(e);
     if (!e.empty() && e[0] == L'.') e.erase(0, 1);
@@ -131,8 +138,7 @@ bool RotateJpegLossless(const std::wstring& in, int quarter, const std::wstring&
                              0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, (char)no, 0, 0, 0, 0, 0, 0};
         b.insert(afterApp0, app1, sizeof app1);
     }
-    std::string e2;
-    std::wstring part = out + L".part", we;
+    std::wstring part = PartName(out);
     HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD wrote = 0;
     bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, b.data(), (DWORD)b.size(), &wrote, nullptr) && wrote == b.size();
@@ -154,6 +160,12 @@ std::wstring QuickImageExtension(const std::wstring& in, const QuickImageOptions
             alpha = L.src.alpha;
     }
     return ExtFor(in, o, alpha);
+}
+
+unsigned QuickImageFrames(const std::wstring& in) {
+    ComInit com;
+    ComPtr<IWICImagingFactory> wic;
+    return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ? img::FrameCount(wic.Get(), in) : 1;
 }
 
 bool QuickImage(const std::wstring& in, const QuickImageOptions& o, const std::wstring& out, Job& job, std::wstring& err,
@@ -209,7 +221,7 @@ bool QuickImage(const std::wstring& in, const QuickImageOptions& o, const std::w
     j.author = o.author;
     j.copyright = o.copyright;
     j.result = std::make_shared<std::wstring>();
-    std::wstring part = out + L".part";
+    std::wstring part = PartName(out);
     j.outPath = part;
     if (!img::SaveFullResolution(wic.Get(), j, job, err)) {
         DeleteFileW(part.c_str());

@@ -421,6 +421,7 @@ private:
                 }
             }
             if (act && !wcscmp(act->id, L"audio.key")) btns_.push_back({{}, L"Copy", ui::BtnKind::Secondary, kCopy});
+            if (!outs.empty()) btns_.push_back({{}, L"Show in folder", ui::BtnKind::Secondary, kFolder});
             btns_.push_back({{}, L"Close", ui::BtnKind::Primary, kClose});
         } else {
             mode_ = Mode::Done;

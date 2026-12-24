@@ -43,6 +43,8 @@ struct QuickImageOptions {
 // ("quality 74 · 482 KB", "rotated without re-encoding", "1080 × 720").
 bool QuickImage(const std::wstring& in, const QuickImageOptions& o, const std::wstring& out, Job& job, std::wstring& err,
                 std::wstring* info = nullptr);
+// Frames or pages in the file: QuickImage writes the first one only, so the caller says so.
+unsigned QuickImageFrames(const std::wstring& in);
 // The extension QuickImage writes for this input and these options ("jpg", "png" ...).
 std::wstring QuickImageExtension(const std::wstring& in, const QuickImageOptions& o);
 
