@@ -250,6 +250,9 @@ public:
     virtual void BuildMenu(Menu& m) { (void)m; }
     virtual void OnMenu(UINT id) { (void)id; }
     virtual void OnDeviceLost() {}   // drop ID2D1Bitmap/brush etc.; Render will be called again
+    // What is on screen now, line by line (rows of a list, lines or paragraphs of a text), for a screen reader. UI thread, cheap:
+    // the visible part only.
+    virtual void SayContent(std::vector<std::wstring>& lines) const { (void)lines; }
     // info panel: UI thread, cheap (return what is already known; call host.InfoChanged() when more arrives).
     virtual void BuildInfo(std::vector<InfoSection>& out) { (void)out; }
     // The file got longer while it is shown (a log). true: the previewer reads what is new itself, the file isn't opened again.
