@@ -1,6 +1,6 @@
 // Pluto - single source of the version number (used by .rc files, About, Guide, Setup).
 #pragma once
-#define GLIMPSE_VERSION_RC    1,6,0,0
-#define GLIMPSE_VERSION_STR   "1.6.0"
-#define GLIMPSE_VERSION_WSTR  L"1.6.0"
+#define GLIMPSE_VERSION_RC    1,7,0,0
+#define GLIMPSE_VERSION_STR   "1.7.0"
+#define GLIMPSE_VERSION_WSTR  L"1.7.0"
 #define GLIMPSE_NAME          "Pluto"
