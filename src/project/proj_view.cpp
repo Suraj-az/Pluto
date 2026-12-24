@@ -166,7 +166,7 @@ public:
         if (content_ > view_ + 1) {
             float h = std::max(28.f, H * view_ / content_);
             float t = rc.top + (H - h) * (scroll_ / std::max(1.f, maxS));
-            p.FillRound(D2D1::RectF(rc.right - 7, t + 2, rc.right - 3, t + h - 2), 2, ui::WithAlpha(th.textDim, 0.45f));
+            p.ScrollThumb(D2D1::RectF(rc.right - 12, t + 2, rc.right, t + h - 2), false);
         }
     }
 
