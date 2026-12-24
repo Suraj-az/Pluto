@@ -182,7 +182,8 @@ log = run("metadata", tagged, ["tool:Save options", "set:Remove location and cam
     "set:Author=StudioExample", "press:Check size", "waitjob", *save("stripped.png")])
 raw = (root / "stripped.png").read_bytes()
 assert b"SOURCE_PRIVATE_FIELD" not in raw and b"StudioExample" in raw
-assert f"Measured · {len(raw)} bytes" in log
+measured = float(re.search(r"Measured · ([\d.]+) KB", log)[1])
+assert abs(measured - len(raw) / 1024) < 0.01, (measured, len(raw))
 run("vertical", photo, ["tool:Background", "set:Canvas width=501", "set:Canvas height=501",
     "set:Background=Transparent", "set:Vertical=Bottom", *save("bottom.png"), "set:Vertical=Top",
     *save("top.png"), "set:Canvas height=1", "expect:size=501x501"])
