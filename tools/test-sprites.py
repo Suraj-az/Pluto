@@ -5,7 +5,7 @@
 The sprites are written here from the published file description, and what each frame must look like is worked out here too. With the third
 argument, frames are also compared with pictures that Aseprite exported: name.png or name_02.png for the second frame.
 """
-import argparse, concurrent.futures, os, re, struct, subprocess, sys
+import argparse, concurrent.futures, os, re, struct, subprocess, sys, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -59,6 +59,19 @@ def main():
     got = frame(p, 0, 2); check(got is not None and tuple(got[0, 0]) == (80, 80, 80, 255) and got[0, 1, 3] == 128, "grey with transparency", str(got))
     one = d / "one.aseprite.ase"; one.write_bytes(ts.ase((3, 3), [(100, [(0, 0, 0, 255, 0, fill(3, 3, G))])])); t = view(one, "wait:50;action:image.zoom_in;key:K")
     check("previewer=image.sprite" in t and "3 × 3" in t and "frames" not in t, "one frame, two suffixes", t[-300:])
+    # tiles, and tile sets of a size that doesn't fit in the file
+    ck = lambda t, b: struct.pack("<IH", 6 + len(b), t) + b
+    def tiles(w, h, n, data):
+        layer = ck(0x2004, struct.pack("<HHHHHHB3xH", 1, 2, 0, 0, 0, 0, 255, 1) + b"T" + struct.pack("<I", 0)); z = zlib.compress(data)
+        tileset = ck(0x2023, struct.pack("<IIIHHh14xH", 0, 2, n, w, h, 1, 1) + b"S" + struct.pack("<I", len(z)) + z)
+        cel = ck(0x2005, struct.pack("<HhhBHh5xHHHIIII10x", 0, 0, 0, 255, 3, 0, 1, 1, 32, 0x1FFFFFFF, 1 << 29, 1 << 30, 1 << 31) + zlib.compress(struct.pack("<I", 1)))
+        body = layer + tileset + cel; head = struct.pack("<IHHHHHIH", 144 + len(body), 0xA5E0, 1, 32, 32, 32, 1, 100).ljust(128, b"\0")
+        return head + struct.pack("<IHHH2xI", 16 + len(body), 0xF1FA, 3, 100, 3) + body
+    p = d / "tiles.aseprite"; p.write_bytes(tiles(16, 16, 2, bytes(R) * 256 + bytes(G) * 256)); got = frame(p, 0, 32)
+    check(got is not None and tuple(got[8, 8]) == G and got[8, 20, 3] == 0, "a tile", str(None if got is None else got[8, 8]))
+    for name, w, h, n in (("wide tiles", 65320, 65535, 1077308909), ("many tiles", 16, 16, 0xFFFFFFFF)):
+        p = d / (name + ".aseprite"); p.write_bytes(tiles(w, h, n, bytes(R) * 1024)); got = frame(p, 0, 32); t = view(p, "wait:100")
+        check("previewer=image.sprite" in t and got is not None and not got[..., 3].any(), name + " are left out", t[-300:])
     # not sprites, or broken ones
     pal = b"ASEF\0\1\0\0\0\0\0\1" + b"\0\1" + struct.pack(">I", 2 + 4 + 4 + 12 + 2) + struct.pack(">H", 2) + "R".encode("utf-16-be") + b"\0\0" + b"RGB " + struct.pack(">3f", 1, 0, 0) + b"\0\0"
     good = ts.ase((8, 6), fr, layers); many = ts.ase((2, 2), [(1, [(0, 0, 0, 255, 0, fill(2, 2, R) if i == 0 else 0)]) for i in range(3000)])

@@ -209,6 +209,12 @@ ui::FlyoutItem Item(int id, const std::wstring& text, bool checked = false, wcha
 ui::FlyoutItem Header(const std::wstring& text) { ui::FlyoutItem it; it.text = text; it.header = true; return it; }
 ui::FlyoutItem Sep() { ui::FlyoutItem it; it.separator = true; return it; }
 
+// A side larger than the window stops at its edges, a smaller one stays in the middle.
+double LimitPan(double pan, double size, double window) {
+    const double most = std::max(0.0, (size - window) / 2 / size);
+    return std::clamp(pan, -most, most);
+}
+
 } // namespace
 
 // ================================================================== overlays
@@ -1578,8 +1584,8 @@ bool MediaPreviewer::OnVideoMessage(HWND w, UINT msg, WPARAM wp, LPARAM lp, LRES
             double k0 = std::pow(2.0, zoom_);
             double sw = w_ * s0 * k0, sh = h_ * s0 * k0;
             if (sw > 0 && sh > 0) {
-                panX_ += (pt.x - dragLast_.x) / sw;
-                panY_ += (pt.y - dragLast_.y) / sh;
+                panX_ = LimitPan(panX_ + (pt.x - dragLast_.x) / sw, sw, rc.right);
+                panY_ = LimitPan(panY_ + (pt.y - dragLast_.y) / sh, sh, rc.bottom);
                 auto& e = Engine::Get();
                 e.SetDouble("video-pan-x", panX_);
                 e.SetDouble("video-pan-y", panY_);
@@ -1702,8 +1708,8 @@ void MediaPreviewer::Zoom(double delta, POINT anchor, bool atPoint) {
     zoom_ = nz;
     if (zoom_ <= 0) { panX_ = panY_ = 0; }   // fits the window again: re-centre
     else {
-        panX_ = (pt.x - u * sw2 - (W - sw2) / 2) / sw2;
-        panY_ = (pt.y - t * sh2 - (H - sh2) / 2) / sh2;
+        panX_ = LimitPan((pt.x - u * sw2 - (W - sw2) / 2) / sw2, sw2, W);
+        panY_ = LimitPan((pt.y - t * sh2 - (H - sh2) / 2) / sh2, sh2, H);
     }
     auto& e = Engine::Get();
     e.SetDouble("video-zoom", zoom_);

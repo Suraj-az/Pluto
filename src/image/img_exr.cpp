@@ -161,9 +161,11 @@ public:
         ui::Painter p(dc,host.GetTheme(),host.DWrite());
         float right=std::min(rc.right-(shown_.pick?128.f:14.f),272.f);
         choose_.rect={12,12,std::max(130.f,right),44};
+        p.Panel(choose_.rect);
         p.TextButton(choose_,busy_?L"Reading EXR…":L"Layers  ·  "+caption_+L"  ▾");
         if (shown_.pick) {
             back_.rect={right+6,12,right+118,44};
+            p.Panel(back_.rect);
             p.TextButton(back_,L"Show all IDs");
         } else if (!Current().ranks.empty() && rc.right>460) {
             p.Panel({right+6,12,right+184,44});

@@ -1,6 +1,6 @@
 """FITS, Radiance HDR and PFM pictures made here from known numbers: ranges, stretches, exposure, planes, missing values, damaged and hostile files.
 usage: test-range.py <Pluto.exe> <new work folder>"""
-import argparse, concurrent.futures, math, os, re, struct, subprocess, sys, threading, time
+import argparse, concurrent.futures, math, os, re, struct, subprocess, sys, threading, time, zlib
 from pathlib import Path
 from PIL import Image
 
@@ -121,11 +121,12 @@ def light():
         check("PFM colour " + order, c and near(c[0], want[0], 4) and near(c[1], want[1], 4) and c[2] > 215, c, want)
     s = Shown(pf("grey.pfm", "Pf", "<", [-3. + x for _ in range(H) for x in range(W)])); check("PFM of numbers", s.by == "image.range" and s.row("Lowest") == "-3" and s.row("Stretch") == "Automatic", s.rows)
 
-def exr(name, channels, w=W, h=H):
-    """an EXR without compression, one 32-bit channel per function of x and y"""
+def exr(name, channels, w=W, h=H, black=False):
+    """an EXR without compression, one 32-bit channel per function of x and y; or black, up to 16 rows packed into one block"""
     names = sorted(channels); att = lambda n, t, v: n.encode() + b"\0" + t.encode() + b"\0" + struct.pack("<i", len(v)) + v; box = struct.pack("<4i", 0, 0, w - 1, h - 1)
-    head = struct.pack("<ii", 20000630, 2) + att("channels", "chlist", b"".join(n.encode() + b"\0" + struct.pack("<iiii", 2, 0, 1, 1) for n in names) + b"\0") + att("compression", "compression", b"\0") + att("dataWindow", "box2i", box) + att("displayWindow", "box2i", box) \
+    head = struct.pack("<ii", 20000630, 2) + att("channels", "chlist", b"".join(n.encode() + b"\0" + struct.pack("<iiii", 2, 0, 1, 1) for n in names) + b"\0") + att("compression", "compression", b"\3" if black else b"\0") + att("dataWindow", "box2i", box) + att("displayWindow", "box2i", box) \
         + att("lineOrder", "lineOrder", b"\0") + att("pixelAspectRatio", "float", struct.pack("<f", 1)) + att("screenWindowCenter", "v2f", bytes(8)) + att("screenWindowWidth", "float", struct.pack("<f", 1)) + b"\0"
+    if black: z = zlib.compress(b"\0" + b"\x80" * (4 * w * h * len(names) - 1)); return save(name, head + struct.pack("<Qii", len(head) + 8, 0, len(z)) + z)
     row = 8 + 4 * w * len(names); at = len(head) + 8 * h
     return save(name, head + struct.pack(f"<{h}Q", *(at + y * row for y in range(h))) + b"".join(struct.pack("<ii", y, row - 8) + b"".join(struct.pack(f"<{w}f", *(channels[n](x, y) for x in range(w))) for n in names) for y in range(h)))
 def passes():
@@ -136,6 +137,7 @@ def passes():
     s = Shown(p, "menu:mask;rclick:100,60;wait:400;menu:mask.V;rclick:100,60;wait:400"); check("EXR numbers from 0 to 1 stay", s.row("Stretch") == "No stretch", s.rows)
     s = Shown(p, "menu:mask;rclick:100,60;wait:400;menu:mask.V;rclick:100,60;wait:400;menu:Logarithmic;rclick:100,60;wait:400"); check("EXR stretch from the menu", s.row("Stretch") == "Logarithmic", s.rows)
     s = Shown(p, "menu:+3 EV;rclick:100,60;wait:400;menu:Soft highlights;rclick:100,60;wait:400"); check("EXR exposure and highlights", "+3 EV" in s.row("Showing") and "Highlights" in s.rows, s.rows)
+    p = exr("many.exr", [*"RGB", *(f"pass{i:02}.V" for i in range(61))], 8192, 16, True); s = Shown(p); check("EXR of 64 passes, 33 MB in one block", s.by == "image.exr" and s.row("pass60"), s.by, s.rows)
     p = exr("dim.exr", {k: lambda x, y: .0002 for k in "RGB"}); s = Shown(p); check("EXR stays as saved", "EV" not in s.row("Showing"), s.rows); s = Shown(p, "menu:Automatic;rclick:100,60;wait:400"); check("EXR automatic exposure", "+10 EV" in s.row("Showing"), s.rows)
 
 def damaged():

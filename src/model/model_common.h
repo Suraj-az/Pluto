@@ -170,7 +170,6 @@ struct Scene {
     bool hasCam = false;             // the file's own camera: where the view starts
     float camEye[3] = {}, camDir[3] = {}, camTan[2] = {};   // camTan: half width, half height of its picture at distance 1
     int autoTextures = 0;            // textures connected by their names
-    bool needsFullScene = false;     // .blend: has modifiers / armatures only Blender can evaluate
     std::vector<std::wstring> missingFiles;   // .mtl files that were not found
     std::shared_ptr<Anim> anim;      // null for static models
     std::shared_ptr<ObjScene> obj;   // .blend: objects instead of the vertex streams above (which are empty then)

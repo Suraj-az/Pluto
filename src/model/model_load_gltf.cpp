@@ -5,7 +5,7 @@
 // weights / sparse morph deltas, and the pose is evaluated by model_anim.cpp.
 // Materials: metallic-roughness and specular-glossiness, normal / occlusion / emissive maps, KHR_texture_transform,
 // KHR_materials_emissive_strength, KHR_materials_unlit, alpha modes, double-sided, TEXCOORD_0/1.
-// Draco / meshopt compressed primitives are skipped.
+// Draco and meshopt compressed primitives are unpacked by model_draco.cpp and model_meshopt.cpp.
 #define CGLTF_IMPLEMENTATION
 #include "cgltf/cgltf.h"
 #include "model/model_anim.h"
@@ -58,12 +58,39 @@ cgltf_result ReadCb(const cgltf_memory_options*, const cgltf_file_options*, cons
 }
 void ReleaseCb(const cgltf_memory_options*, const cgltf_file_options*, void* data) { std::free(data); }
 
+// cgltf hands out what the file says without comparing it to the data that is there. These do, for every read.
+const uint8_t* ViewData(const cgltf_buffer_view* v) {
+    if (!v) return nullptr;
+    if (v->data) return static_cast<const uint8_t*>(v->data);   // decoded: size is what was decoded
+    if (v->has_meshopt_compression || !v->buffer || !v->buffer->data || v->offset > v->buffer->size || v->size > v->buffer->size - v->offset) return nullptr;
+    return static_cast<const uint8_t*>(v->buffer->data) + v->offset;
+}
+bool Inside(const cgltf_buffer_view* v, size_t offset, size_t count, size_t stride, size_t elem) {
+    return ViewData(v) && elem && count && elem <= v->size && offset <= v->size - elem && (count == 1 || !stride || count - 1 <= (v->size - elem - offset) / stride);
+}
 bool ViewUsable(const cgltf_accessor* a) {
-    if (!a) return false;
-    if (a->buffer_view && a->buffer_view->has_meshopt_compression && !a->buffer_view->data) return false;
-    if (!a->buffer_view && !a->is_sparse) return false;
-    if (a->buffer_view && !a->buffer_view->buffer->data && !a->buffer_view->data) return false;
-    return true;
+    if (!a || (!a->buffer_view && !a->is_sparse)) return false;
+    const size_t elem = cgltf_calc_size(a->type, a->component_type);
+    if (!elem || !a->count || a->count > kModelDecodedBytes / (cgltf_num_components(a->type) * sizeof(float))) return false;
+    if (a->buffer_view && !Inside(a->buffer_view, a->offset, a->count, a->stride, elem)) return false;
+    if (!a->is_sparse || !a->sparse.count) return true;
+    const cgltf_accessor_sparse& sp = a->sparse;
+    const size_t step = cgltf_component_size(sp.indices_component_type);
+    return Inside(sp.indices_buffer_view, sp.indices_byte_offset, sp.count, step, step) && Inside(sp.values_buffer_view, sp.values_byte_offset, sp.count, elem, elem);
+}
+// Reads numbers of a usable accessor. The changed elements of a sparse one lie packed, also when the others don't.
+void Floats(const cgltf_accessor* a, float* out, size_t n) {
+    cgltf_accessor plain = *a;
+    plain.is_sparse = 0;
+    cgltf_accessor_unpack_floats(&plain, out, n);
+    if (!a->is_sparse || !a->sparse.count) return;
+    const cgltf_accessor_sparse& sp = a->sparse;
+    const size_t comps = cgltf_num_components(a->type), elem = cgltf_calc_size(a->type, a->component_type), step = cgltf_component_size(sp.indices_component_type);
+    const uint8_t *index = ViewData(sp.indices_buffer_view) + sp.indices_byte_offset, *value = ViewData(sp.values_buffer_view) + sp.values_byte_offset;
+    for (size_t i = 0; i < sp.count; ++i, index += step, value += elem) {
+        const size_t at = cgltf_component_read_index(index, sp.indices_component_type);
+        if (at < a->count && at < n / comps) cgltf_element_read_float(value, a->type, a->component_type, a->normalized, out + at * comps, comps);
+    }
 }
 
 // KHR_texture_transform: uv' = T * R * S * uv (glTF rotation is counter-clockwise in uv space).
@@ -128,7 +155,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
             cgltf_primitive& pr = gd->meshes[mi].primitives[pi];
             if (!pr.has_draco_mesh_compression || !pr.draco_mesh_compression.buffer_view) continue;
             if (ctx.Cancelled()) { err = L"cancelled"; return false; }
-            const uint8_t* src = cgltf_buffer_view_data(pr.draco_mesh_compression.buffer_view);
+            const uint8_t* src = ViewData(pr.draco_mesh_compression.buffer_view);
             auto dm = src ? DracoMesh::Decode(src, pr.draco_mesh_compression.buffer_view->size) : nullptr;
             if (!dm) { Log(L"model: Draco primitive %zu.%zu could not be decoded", mi, pi); continue; }
             auto attach = [&](cgltf_accessor* a, size_t count, size_t elem, std::vector<uint8_t>&& bytes) {
@@ -181,6 +208,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
         }
         bv.data = std::malloc(std::max<size_t>(out.size(), 1));   // freed by cgltf_free
         if (bv.data) std::memcpy(bv.data, out.data(), out.size());
+        bv.size = out.size();
     }
     if (ctx.Cancelled()) { err = L"cancelled"; return false; }
     ctx.Progress(0.3f);
@@ -202,7 +230,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
         Texture tex;
         tex.maxSize = maxSize;
         if (img->buffer_view) {
-            const uint8_t* p = cgltf_buffer_view_data(img->buffer_view);
+            const uint8_t* p = ViewData(img->buffer_view);
             if (p) tex.encoded.assign(p, p + img->buffer_view->size);
         } else if (img->uri) {
             const char* uri = img->uri;
@@ -322,8 +350,8 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                 float* m = &skin.invBind[j * 16];
                 m[0] = m[5] = m[10] = m[15] = 1;
             }
-            if (sk.inverse_bind_matrices && ViewUsable(sk.inverse_bind_matrices) && sk.inverse_bind_matrices->count >= sk.joints_count)
-                cgltf_accessor_unpack_floats(sk.inverse_bind_matrices, skin.invBind.data(), skin.invBind.size());
+            if (sk.inverse_bind_matrices && ViewUsable(sk.inverse_bind_matrices) && sk.inverse_bind_matrices->type == cgltf_type_mat4 && sk.inverse_bind_matrices->count >= sk.joints_count)
+                Floats(sk.inverse_bind_matrices, skin.invBind.data(), skin.invBind.size());
             anim->skins.push_back(std::move(skin));
         }
         morphSetOfNode.assign(gd->nodes_count, -1);
@@ -340,8 +368,8 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
     std::vector<const cgltf_node*> stack(roots.rbegin(), roots.rend());
     std::vector<float> tmp;
     std::vector<uint32_t> ind;
-    bool anyNormals = false, anyUV = false, anyUV1 = false, anyColor = false, anyTan = false, skippedCompressed = false;
-    size_t visited = 0;
+    bool anyNormals = false, anyUV = false, anyUV1 = false, anyColor = false, anyTan = false, skippedCompressed = false, damaged = false;
+    size_t visited = 0, motionBytes = 0;   // morph targets and tracks may name the same data over and over
     std::vector<std::pair<const cgltf_mesh*, const cgltf_node*>> work;
     while (!stack.empty()) {
         const cgltf_node* n = stack.back();
@@ -411,7 +439,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                 else if (x.type == cgltf_attribute_type_weights && x.index == 0) aw = x.data;
             }
             if (prim.has_draco_mesh_compression && !ViewUsable(ap)) { skippedCompressed = true; continue; }
-            if (!ViewUsable(ap) || ap->type != cgltf_type_vec3 || ap->count == 0) { if (ap) skippedCompressed = true; continue; }
+            if (!ViewUsable(ap) || ap->type != cgltf_type_vec3 || (prim.indices && !ViewUsable(prim.indices))) { if (ap) damaged = true; continue; }
             size_t nv = ap->count;
             auto ok = [&](const cgltf_accessor*& x, cgltf_type t1, cgltf_type t2) {
                 if (x && (!ViewUsable(x) || (x->type != t1 && x->type != t2) || x->count != nv)) x = nullptr;
@@ -425,10 +453,10 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
             ok(aw, cgltf_type_vec4, cgltf_type_vec4);
             if (anim) atg = nullptr;   // animated meshes derive the tangent frame per pixel
             size_t base = s.VertexCount();
-            if (base + nv > (size_t(1) << 31)) { err = L"model too large"; return false; }
+            if (base + nv > kModelDecodedBytes / 64) { err = L"model too large"; return false; }   // what LoadModel accepts, before it is taken
             // positions
             tmp.resize(nv * 3);
-            cgltf_accessor_unpack_floats(ap, tmp.data(), nv * 3);
+            Floats(ap, tmp.data(), nv * 3);
             s.pos.resize((base + nv) * 3);
             for (size_t v = 0; v < nv; ++v) {
                 const float* p = &tmp[v * 3];
@@ -443,7 +471,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                 s.nrm.resize((base + nv) * 4, 0);
                 if (an) {
                     tmp.resize(nv * 3);
-                    cgltf_accessor_unpack_floats(an, tmp.data(), nv * 3);
+                    Floats(an, tmp.data(), nv * 3);
                     for (size_t v = 0; v < nv; ++v) {
                         const float* p = &tmp[v * 3];
                         float x = sgn * (N[0] * p[0] + N[1] * p[1] + N[2] * p[2]);
@@ -460,7 +488,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                 s.tan.resize((base + nv) * 4, 0);
                 if (atg) {
                     tmp.resize(nv * 4);
-                    cgltf_accessor_unpack_floats(atg, tmp.data(), nv * 4);
+                    Floats(atg, tmp.data(), nv * 4);
                     for (size_t v = 0; v < nv; ++v) {
                         const float* p = &tmp[v * 4];
                         float x = M[0] * p[0] + M[4] * p[1] + M[8] * p[2];
@@ -478,12 +506,12 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
             if (at || anyUV) {
                 grow(s.uv, anyUV, base, 2, 0.f);
                 s.uv.resize((base + nv) * 2, 0.f);
-                if (at) cgltf_accessor_unpack_floats(at, &s.uv[base * 2], nv * 2);
+                if (at) Floats(at, &s.uv[base * 2], nv * 2);
             }
             if (at1 || anyUV1) {
                 grow(s.uv1, anyUV1, base, 2, 0.f);
                 s.uv1.resize((base + nv) * 2, 0.f);
-                if (at1) cgltf_accessor_unpack_floats(at1, &s.uv1[base * 2], nv * 2);
+                if (at1) Floats(at1, &s.uv1[base * 2], nv * 2);
             }
             if (ac || anyColor) {
                 grow(s.col, anyColor, base, 1, 0xFFFFFFFFu);
@@ -491,7 +519,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                 if (ac) {
                     size_t nc = cgltf_num_components(ac->type);
                     tmp.resize(nv * nc);
-                    cgltf_accessor_unpack_floats(ac, tmp.data(), nv * nc);
+                    Floats(ac, tmp.data(), nv * nc);
                     for (size_t v = 0; v < nv; ++v) {
                         const float* p = &tmp[v * nc];
                         s.col[base + v] = PackColor(LinearToSrgb(p[0]), LinearToSrgb(p[1]), LinearToSrgb(p[2]), nc == 4 ? p[3] : 1.f);
@@ -508,7 +536,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                         cgltf_accessor_read_uint(aj, v, jj.data(), 4);
                         for (int q = 0; q < 4; ++q) anim->joints[(base + v) * 4 + q] = uint16_t(jj[q]);
                     }
-                    cgltf_accessor_unpack_floats(aw, &anim->weights[base * 4], nv * 4);
+                    Floats(aw, &anim->weights[base * 4], nv * 4);
                 } else if (piece.skin >= 0) {
                     for (size_t v = 0; v < nv; ++v) anim->weights[(base + v) * 4] = 0;   // unweighted: stays in bind space
                 }
@@ -519,25 +547,27 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                         if (mt.attributes[q].type == cgltf_attribute_type_position) dp = mt.attributes[q].data;
                         else if (mt.attributes[q].type == cgltf_attribute_type_normal) dn = mt.attributes[q].data;
                     }
-                    if (!dp || dp->count != nv || !ViewUsable(dp)) continue;
+                    if (!dp || dp->count != nv || dp->type != cgltf_type_vec3 || !ViewUsable(dp)) continue;
                     std::vector<float> P(nv * 3), Nn;
-                    cgltf_accessor_unpack_floats(dp, P.data(), P.size());
-                    if (dn && dn->count == nv && ViewUsable(dn)) { Nn.resize(nv * 3); cgltf_accessor_unpack_floats(dn, Nn.data(), Nn.size()); }
+                    Floats(dp, P.data(), P.size());
+                    if (dn && dn->count == nv && dn->type == cgltf_type_vec3 && ViewUsable(dn)) { Nn.resize(nv * 3); Floats(dn, Nn.data(), Nn.size()); }
                     MorphTarget& T = piece.targets[ti];
                     for (size_t v = 0; v < nv; ++v) {
                         bool moves = P[v * 3] != 0 || P[v * 3 + 1] != 0 || P[v * 3 + 2] != 0;
                         bool turns = !Nn.empty() && (Nn[v * 3] != 0 || Nn[v * 3 + 1] != 0 || Nn[v * 3 + 2] != 0);
                         if (!moves && !turns) continue;
+                        motionBytes += 28;
                         T.vtx.push_back(uint32_t(base + v - piece.v0));
                         T.dpos.insert(T.dpos.end(), &P[v * 3], &P[v * 3] + 3);
-                        if (!Nn.empty()) T.dnrm.insert(T.dnrm.end(), &Nn[v * 3], &Nn[v * 3] + 3);
+                        if (!Nn.empty()) T.dnrm.resize((T.vtx.size() - 1) * 3, 0.f), T.dnrm.insert(T.dnrm.end(), &Nn[v * 3], &Nn[v * 3] + 3);   // an earlier primitive may have had none
                         else if (!T.dnrm.empty()) T.dnrm.insert(T.dnrm.end(), 3, 0.f);
                     }
+                    if (motionBytes > kModelDecodedBytes) { err = L"model too large"; return false; }
                 }
             }
             // indices -> triangle list (absolute)
             ind.clear();
-            if (prim.indices && ViewUsable(prim.indices)) {
+            if (prim.indices) {
                 ind.resize(prim.indices->count);
                 cgltf_accessor_unpack_indices(prim.indices, ind.data(), sizeof(uint32_t), ind.size());
             } else {
@@ -574,7 +604,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
         if (anim && piece.v1 > piece.v0) anim->pieces.push_back(std::move(piece));
     }
     if (s.draws.empty()) {
-        err = skippedCompressed ? L"compressed glTF (Draco / meshopt) is not supported" : L"no triangle meshes in the glTF";
+        err = skippedCompressed ? L"compressed glTF (Draco / meshopt) is not supported" : damaged ? L"the glTF file is damaged" : L"no triangle meshes in the glTF";
         return false;
     }
 
@@ -588,7 +618,7 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
             for (cgltf_size ci = 0; ci < ga.channels_count; ++ci) {
                 const cgltf_animation_channel& ch = ga.channels[ci];
                 const cgltf_animation_sampler* sm = ch.sampler;
-                if (!sm || !ch.target_node || !ViewUsable(sm->input) || !ViewUsable(sm->output)) continue;
+                if (!sm || !ch.target_node || !ViewUsable(sm->input) || sm->input->type != cgltf_type_scalar || !ViewUsable(sm->output)) continue;
                 Track tr;
                 int ni = nodeIndex(ch.target_node);
                 switch (ch.target_path) {
@@ -611,12 +641,13 @@ bool LoadGltf(const std::wstring& path, Scene& s, std::wstring& err, const LoadC
                 size_t per = size_t(tr.width) * (tr.interp == Track::Cubic ? 3 : 1);
                 if (!keys || !tr.width) continue;
                 tr.times.resize(keys);
-                cgltf_accessor_unpack_floats(sm->input, tr.times.data(), keys);
+                Floats(sm->input, tr.times.data(), keys);
                 size_t comps = cgltf_num_components(sm->output->type);
                 size_t total = sm->output->count * comps;
                 if (total < keys * per) continue;
+                if ((motionBytes += (keys + total) * 4) > kModelDecodedBytes) { err = L"model too large"; return false; }
                 tr.values.resize(total);
-                cgltf_accessor_unpack_floats(sm->output, tr.values.data(), total);
+                Floats(sm->output, tr.values.data(), total);
                 tr.values.resize(keys * per);
                 t0 = std::min(t0, tr.times.front());
                 t1 = std::max(t1, tr.times.back());

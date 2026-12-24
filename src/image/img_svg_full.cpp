@@ -90,6 +90,7 @@ bool TooManySvgParts(const std::vector<uint8_t>& b) {
     std::unordered_map<std::string_view, size_t> ids;
     std::vector<size_t> open{0};     // the part each open element belongs to
     bool uses = false;
+    size_t longest = 0;              // id
     for (size_t p = t.find('<'); p != t.npos && p + 1 < t.size(); p = t.find('<', p + 1)) {
         if (t[p + 1] == '/') { if (open.size() > 1) open.pop_back(); continue; }
         if (t[p + 1] == '?') continue;
@@ -104,13 +105,20 @@ bool TooManySvgParts(const std::vector<uint8_t>& b) {
                 parts.emplace_back();
                 parts[part].in.push_back(parts.size() - 1);
                 part = parts.size() - 1;
+                longest = std::max(longest, end - i - 5);
                 ids.emplace(tag.substr(i + 5, end - i - 5), part);
             }
         }
         ++parts[part].own;
+        size_t stop = 0;      // where the reference ends; for "url(#url(#..." it is the same place each time
         for (size_t r = tag.find('#'); r != tag.npos; r = tag.find('#', r + 1))
-            if (r > 4 && (tag.substr(r - 4, 4) == "url(" || tag.substr(r - 4, 3) == "ef=")) { parts[part].refs.push_back(tag.substr(r + 1, tag.find_first_of(")\"' ", r) - r - 1)); uses = true; }
+            if (r > 4 && (tag.substr(r - 4, 4) == "url(" || tag.substr(r - 4, 3) == "ef=")) {
+                if (stop <= r) stop = std::min(tag.find_first_of(")\"' ", r), tag.size());
+                parts[part].refs.push_back(tag.substr(r + 1, stop - r - 1));
+                uses = true;
+            }
         if (tag.back() != '/') open.push_back(part);
+        p = e;                // nothing inside a tag is another tag
     }
     if (!uses) return false;
     // Depth first without recursion. -2 marks a part that is being counted: a circle counts nothing.
@@ -124,7 +132,7 @@ bool TooManySvgParts(const std::vector<uint8_t>& b) {
         double sum = p.own;
         auto child = [&](size_t c) { if (second) sum += std::max(0.0, parts[c].all); else if (parts[c].all == -1) todo.push_back(c); };
         for (size_t c : p.in) child(c);
-        for (auto r : p.refs) if (const auto it = ids.find(r); it != ids.end()) child(it->second);
+        for (auto r : p.refs) if (r.size() <= longest) if (const auto it = ids.find(r); it != ids.end()) child(it->second);
         if (second) { p.all = std::min(sum, 1e18); todo.pop_back(); }
     }
     return parts[0].all > 4e6;
@@ -136,14 +144,15 @@ bool NeedsFullSvg(const std::vector<uint8_t>& b) {
     static constexpr std::string_view plain[] = {"svg", "g", "defs", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "linearGradient",
                                                  "radialGradient", "stop", "clipPath", "use", "title", "desc", "metadata"};
     int roots = 0;
+    // A tag ends at the next < too, if nothing closes it, so that no text is read again for every tag before it.
     for (size_t p = t.find('<'); p != t.npos; p = t.find('<', p + 1)) {
         if (p + 1 >= t.size()) break;
         const char c = t[p + 1];
         if (c == '/' || c == '?') continue;
         if (t.compare(p, 4, "<!--") == 0) { p = t.find("-->", p); if (p == t.npos) break; continue; }
-        if (c == '!') { if (t.compare(p, 9, "<!DOCTYPE") || t.substr(p, t.find('>', p) - p).find('[') != t.npos) return true; continue; }   // entities, CDATA
+        if (c == '!') { if (t.compare(p, 9, "<!DOCTYPE") || t.substr(p, t.find_first_of("<>", p + 1) - p).find('[') != t.npos) return true; continue; }   // entities, CDATA
         size_t e = p + 1;
-        while (e < t.size() && !strchr(" \t\r\n/>", t[e])) ++e;
+        while (e < t.size() && !strchr(" \t\r\n/<>", t[e])) ++e;
         std::string_view name = t.substr(p + 1, e - p - 1);
         if (const size_t colon = name.find(':'); colon != name.npos) {
             if (name.substr(0, colon) != "svg") continue;     // an editor's own notes
@@ -151,16 +160,18 @@ bool NeedsFullSvg(const std::vector<uint8_t>& b) {
         }
         if (std::find(std::begin(plain), std::end(plain), name) == std::end(plain) || (name == "svg" && ++roots > 1)) return true;
         // Values Direct2D reads wrongly, though it knows the attribute.
-        const std::string_view tag = t.substr(e, t.find('>', e) - e);
+        const std::string_view tag = t.substr(e, t.find_first_of("<>", e) - e);
         if (tag.find(" href=") != tag.npos) return true;                        // it wants xlink:href
         if (name == "svg" && tag.find(" transform=") != tag.npos) return true;
         if (tag.find("url(") != tag.npos && tag.find("-opacity") != tag.npos) return true;
         if (name.ends_with("Gradient") && (tag.find(" fr=") != tag.npos || (tag.find("href=") != tag.npos && tag.find("gradientTransform") == tag.npos))) return true;
         if (name == "ellipse" && (tag.find(" rx=") == tag.npos || tag.find(" ry=") == tag.npos)) return true;
-        for (size_t o = tag.find("opacity"); o != tag.npos; o = tag.find("opacity", o + 7))
-            if (const size_t v = tag.find_first_of(";%\"'<", tag.find_first_of("0123456789.", o)); v != tag.npos && tag[v] == '%') return true;
+        for (size_t o = tag.find("opacity"); o != tag.npos; o = tag.find("opacity", o + 7)) {
+            const auto value = tag.substr(o, 200);
+            if (const size_t v = value.find_first_of(";%\"'<", value.find_first_of("0123456789.")); v != value.npos && value[v] == '%') return true;
+        }
         for (size_t s = tag.find("style="); s != tag.npos; s = tag.npos) if (tag.find("transform:", s) != tag.npos || tag.find("/*", s) != tag.npos) return true;
-        for (size_t o = tag.find("rgb("); o != tag.npos; o = tag.find("rgb(", o + 4)) if (tag.substr(o, tag.find(')', o) - o).find_first_of("./") != tag.npos) return true;
+        for (size_t o = tag.find("rgb("); o != tag.npos; o = tag.find("rgb(", o + 4)) if (const auto value = tag.substr(o, 200); value.substr(0, value.find(')')).find_first_of("./") != value.npos) return true;
         for (size_t o = tag.find('#'); o != tag.npos; o = tag.find('#', o + 1)) {   // #RGBA and #RRGGBBAA
             const size_t n = std::min(tag.find_first_not_of("0123456789abcdefABCDEF", o + 1), tag.size()) - o - 1;
             if ((n == 4 || n == 8) && o && strchr("\"': ", tag[o - 1]) && (o < 6 || tag.compare(o - 6, 5, "href="))) return true;
@@ -193,29 +204,32 @@ std::string_view Trimmed(std::string_view s) {
 // light-dark(a, b) is a. var(--n, x) is what the drawing says for --n, else x.
 struct Css {
     std::string_view all;
-    std::vector<std::pair<std::string, std::string>> known;
+    std::unordered_map<std::string_view, std::string_view> known;
     size_t budget;
     int steps = 200000;       // a value can be made of values made of values
 
-    std::string Value(std::string_view name) {   // the first "--name: value" of the drawing
-        for (auto& [n, v] : known) if (n == name) return v;
-        std::string v;
-        for (size_t p = all.find(name); p != all.npos; p = all.find(name, p + 1)) {
-            size_t e = p + name.size();
+    std::string Value(std::string_view name) {   // the first "--name: value" of the drawing, all of them found in one go
+        for (size_t p = known.empty() ? all.find("--") : all.npos; p != all.npos; p = all.find("--", p)) {
+            const size_t from = p;
+            p = std::min(all.find_first_of(" \t\r\n:;,()<>{}\"'", p), all.size());
+            size_t e = p;
             while (e < all.size() && isspace(uint8_t(all[e]))) ++e;
             if (e >= all.size() || all[e] != ':') continue;
-            const size_t end = all.find_first_of(";}\"<", ++e);
-            if (end != all.npos && end - e < 400) v = Trimmed(all.substr(e, end - e));
-            break;
+            const std::string_view v = all.substr(e + 1, 400);
+            const size_t end = v.find_first_of(";}\"<");
+            known.try_emplace(all.substr(from, p - from), end == v.npos ? std::string_view() : Trimmed(v.substr(0, end)));
         }
-        if (known.size() < 200) known.emplace_back(name, v);
-        return v;
+        known.try_emplace(std::string_view());
+        const auto it = known.find(name);
+        return it == known.end() ? std::string() : std::string(it->second);
     }
     std::string Plain(std::string_view s, int depth = 0) {
         std::string out;
-        size_t at = 0;
+        size_t at = 0, a = 0, b = 0;
         while (at < s.size()) {
-            const size_t a = s.find("light-dark(", at), b = s.find("var(--", at), p = std::min(a, b);
+            if (a <= at) a = s.find("light-dark(", at);
+            if (b <= at) b = s.find("var(--", at);
+            const size_t p = std::min(a, b);
             if (p == s.npos || depth > 8 || out.size() > budget || --steps < 0) break;
             const size_t open = s.find('(', p), close = Closing(s, open);
             if (close == s.npos) { out += s.substr(at, open + 1 - at); at = open + 1; continue; }
@@ -291,14 +305,18 @@ std::vector<uint8_t> PlainSvg(const std::vector<uint8_t>& b, bool& missing) {
         if (!src.compare(p, 7, "<switch")) ++inSwitch;
         else if (!src.compare(p, 8, "</switch")) --inSwitch;
         if (inSwitch > 0 || src.compare(p, 14, "<foreignObject")) continue;   // in a switch something else stands in for it
-        const size_t head = src.find('>', p), end = src.find("</foreignObject", p);
-        if (head == src.npos || src[head - 1] == '/' || end == src.npos || end < head) continue;
+        const size_t head = src.find('>', p);
+        if (head == src.npos) break;
+        if (src[head - 1] == '/') continue;
+        const size_t end = src.find("</foreignObject", p);
+        if (end == src.npos) break;
+        if (end < head) { p = head; continue; }
         const std::string_view attrs = src.substr(p, head - p), html = src.substr(head + 1, end - head - 1);
         const double w = Number(attrs, "width"), h = Number(attrs, "height"), x = std::max(0.0, Number(attrs, "x")), y = std::max(0.0, Number(attrs, "y"));
         std::vector<std::string> lines;
         const bool words = HtmlText(html, lines);
-        if (words && lines.empty()) continue;
-        if (!words || w <= 0 || h <= 0) { missing = true; continue; }
+        if (words && lines.empty()) { p = end; continue; }
+        if (!words || w <= 0 || h <= 0) { missing = true; p = end; continue; }
         double size = Number(html, "font-size");
         if (size <= 0) size = 16;
         // HTML wraps at the width of its box: as many rows as fit the height, about the same length each.

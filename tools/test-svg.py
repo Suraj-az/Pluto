@@ -117,6 +117,15 @@ for name, text in hostile.items():
     t = time.time()
     im, how = draw(name + ".svg", text, limit=45)
     check("harmless: " + name, how != "timeout" and how in range(0, 256), f"{how} after {time.time() - t:.0f} s")
+# Text that nothing closes is read once, not again for every tag in it.
+OPEN = SVG.split("%s")[0]
+for name, text in {
+    "open tags": OPEN + "<g " * 500000, "one bracket for many tags": OPEN + ">" + "<g " * 300000 + "></svg>", "open ids": OPEN + ">" + '<g id="' * 300000 + "</svg>",
+    "open labels": OPEN + ">" + "<foreignObject " * 300000, "nested labels": OPEN + ">" + "<foreignObject>" * 150000 + "x</foreignObject></svg>",
+    "references": SVG % ("", '<path d="' + "url(#" * 300000 + '"/>'), "many variables": SVG % ("", "".join(f'<g fill="var(--a{i})"/>' for i in range(75000))),
+}.items():
+    im, how = draw(name.replace(" ", "-") + ".svg", text, limit=6)
+    check("read once: " + name, how != "timeout" and how in range(0, 256), how)
 im, how = draw("bomb.svgz", gzip.compress(b"<svg>" + b" " * 900_000_000))
 check("harmless: packed bomb", im is None and how in range(0, 256), how)
 

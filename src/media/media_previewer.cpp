@@ -255,7 +255,8 @@ void MediaPreviewer::OnReload() {
 // ------------------------------------------------------------------ mpv events
 void MediaPreviewer::OnFileLoaded() {
     auto& e = Engine::Get();
-    infoPending_ = 5;
+    infoPending_ = 6;
+    e.GetProp(kTagFormat, "file-format", MPV_FORMAT_STRING);
     e.GetProp(kTagVideoTrack, "current-tracks/video", MPV_FORMAT_NODE);
     e.GetProp(kTagAudioTrack, "current-tracks/audio", MPV_FORMAT_NODE);
     e.GetProp(kTagDuration, "duration", MPV_FORMAT_DOUBLE);
@@ -318,6 +319,9 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
         }
         break;
     }
+    case kTagFormat:   // the one kind of list the access-references option lets through
+        if (ok && p->format == MPV_FORMAT_STRING && !strcmp(*(char**)p->data, "concat")) { OnLoadError(L"a list of other files"); return; }
+        break;
     case kTagDuration:
         if (ok && p->format == MPV_FORMAT_DOUBLE) dur_ = *(double*)p->data;
         break;
@@ -367,7 +371,7 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
         return;
     }
 
-    if (tag >= kTagVideoTrack && tag <= kTagMetadata && infoPending_ > 0 && --infoPending_ == 0) {
+    if (tag >= kTagVideoTrack && tag <= kTagFormat && infoPending_ > 0 && --infoPending_ == 0) {
         infoDone_ = true;
         UpdateStatus();
         // "Loop short videos" preference (Settings > Video & audio).

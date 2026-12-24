@@ -465,6 +465,7 @@ mpv_handle* Engine::CreateCore(const InitOpts& o, std::string& err) {
     set("demuxer-max-back-bytes", "16MiB");
     set("cache", "no");
     set("audio-display", "embedded-first");
+    set("access-references", "no");          // plays this file, not another one or an address it names
     set("sub-auto", "fuzzy");
     set("background-color", o.bg);
     set("volume", std::to_string((int)o.volume));
@@ -482,7 +483,7 @@ mpv_handle* Engine::CreateCore(const InitOpts& o, std::string& err) {
     set("icc-cache", "no");
     // NOTE: mpv's "priority" option is deliberately not set (it would change Pluto's priority class).
 
-    // Diagnostics: GLIMPSE_MPV_OPTS="key=value;key=value" overrides options (testing only).
+    // Diagnostics: PLUTO_MPV_OPTS="key=value;key=value" overrides options (testing only).
     if (const char* extra = getenv("PLUTO_MPV_OPTS")) {
         std::string all = extra;
         size_t pos = 0;

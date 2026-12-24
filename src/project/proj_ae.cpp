@@ -222,10 +222,14 @@ struct Ctx {
 };
 
 // Footage that is not at its saved path: After Effects also stores how many levels the project and the file sit below
-// their common folder, so a moved or copied project finds its files again. Same rule here.
+// their common folder, so a moved or copied project finds its files again. Same rule here. Only local drives and the
+// project's own drive or share are looked at.
 std::wstring Relink(const std::wstring& project, const std::wstring& full, int up, int down) {
-    if (full.empty() || project.empty() || GetFileAttributesW(full.c_str()) != INVALID_FILE_ATTRIBUTES) return full;
-    auto tryIt = [](const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    if (full.empty() || project.empty()) return full;
+    auto tryIt = [root = RootOf(project)](const std::wstring& p) {
+        return (OnLocalDrive(p) || (!root.empty() && p.rfind(root, 0) == 0)) && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    if (tryIt(full)) return full;
     std::wstring tail = BaseNameOf(full), head = full.substr(0, full.size() - tail.size());
     if (up > 0 && down > 0 && up < 40 && down < 40) {
         std::wstring base = project;

@@ -117,8 +117,9 @@ void Sample(const Track& tr, float t, float* out) {
     size_t stride = cubic ? size_t(w) * 3 : size_t(w);
     auto val = [&](size_t k) { return &tr.values[k * stride + (cubic ? w : 0)]; };
     if (!n || tr.values.size() < n * stride) return;
-    if (t <= tr.times[0] || n == 1) { std::memcpy(out, val(0), sizeof(float) * w); return; }
-    if (t >= tr.times[n - 1]) { std::memcpy(out, val(n - 1), sizeof(float) * w); return; }
+    // Written this way round so that a time that is no number ends here too.
+    if (!(t > tr.times[0]) || n == 1) { std::memcpy(out, val(0), sizeof(float) * w); return; }
+    if (!(t < tr.times[n - 1])) { std::memcpy(out, val(n - 1), sizeof(float) * w); return; }
     size_t hi = size_t(std::upper_bound(tr.times.begin(), tr.times.end(), t) - tr.times.begin());
     size_t lo = hi - 1;
     float t0 = tr.times[lo], t1 = tr.times[hi], dt = t1 - t0;

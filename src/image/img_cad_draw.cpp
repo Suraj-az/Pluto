@@ -446,12 +446,13 @@ class Pen {
             double a = 1e300, b = -1e300;
             for (const P2 c : {lo, hi, P2{lo.x, hi.y}, P2{hi.x, lo.y}}) { const double v = ((c.x - l.base.x) * nrm.x + (c.y - l.base.y) * nrm.y) / gap; a = std::min(a, v); b = std::max(b, v); }
             const double from = std::ceil(a - 1e-9), count = std::floor(b + 1e-9) - from + 1;
-            if (count > 20000 || count * double(edges.size()) > 3e7) { tint(px); continue; }
+            if (!(count <= 20000 && count * double(edges.size()) <= 3e7)) { tint(px); continue; }
             double pat = 0;
             for (double v : l.dash) pat += std::abs(v);
             const bool solid = l.dash.empty() || pat * k < 3;
-            for (double q = from; q < from + count; ++q) {
+            for (int j = 0; j < int(count); ++j) {   // whole numbers: far from the origin a double plus 1 can be the same double
                 if (stop_ && stop_()) return;
+                const double q = from + j;
                 const P2 z{l.base.x + l.step.x * q, l.base.y + l.step.y * q};
                 hit.clear();
                 for (const Edge& e : edges) {
@@ -477,9 +478,10 @@ class Pen {
                     double t0, t1;
                     if (!Cut({float(p0.x), float(p0.y)}, {float(p1.x), float(p1.y)}, r, t0, t1)) continue;
                     const double len = hit[c + 1] - hit[c], s0 = hit[c] + len * t0, s1 = hit[c] + len * t1;
-                    if ((s1 - s0) / pat > 20000) { seg(s0, s1); continue; }
-                    for (double at = std::floor(s0 / pat) * pat; at < s1; at += pat) {
-                        double d = at;
+                    if (!((s1 - s0) / pat <= 20000)) { seg(s0, s1); continue; }
+                    const double at = std::floor(s0 / pat) * pat;
+                    for (int t = 0, n = int(std::ceil((s1 - at) / pat)); t < n && t <= 20001; ++t) {
+                        double d = at + t * pat;
                         for (double v : l.dash) {
                             const double e = d + std::abs(v);
                             if (v > 0 && e > s0 && d < s1) seg(std::max(d, s0), std::min(e, s1));

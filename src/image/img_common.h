@@ -93,6 +93,7 @@ protected:
     virtual void CopyImage() {}
     // Text in the image: what a worker gets the pixels from (unrotated, best resolution); null = not possible.
     virtual std::function<ComPtr<IWICBitmap>()> TextSource() { return nullptr; }
+    virtual bool HasTextSource() { return TextSource() != nullptr; }   // asked for every frame
     virtual void AddMenuItems(Menu& m) { (void)m; }   // after the view items, before the host's
     virtual void OnSubMenu(UINT id) { (void)id; }      // ids >= kMenuSubBase
 
@@ -123,7 +124,7 @@ private:
     void FillBackgrounds(Menu& m);
     // 2.6 colour picker: the loupe follows the pointer over the picture; a click copies the colour. The pixels come from
     // TextSource() (unrotated, best resolution, colour-managed to sRGB), read on a worker once per session.
-    bool CanPick() { return HasNaturalSize() && !HasAnimation() && TextSource() != nullptr; }
+    bool CanPick() { return HasNaturalSize() && !HasAnimation() && HasTextSource(); }
     void TogglePicker();
 public:
     // The pixels changed (another layer shown...): text read and picker samples are stale.
@@ -139,7 +140,7 @@ private:
     int pickX_ = 0, pickY_ = 0;          // sampled pixel in pickSrc_
     uint32_t pickPx_[81] = {};           // 9 x 9 around it, BGRA
     // text in the image
-    bool CanReadText() { return HasNaturalSize() && TextSource() != nullptr; }
+    bool CanReadText() { return HasNaturalSize() && HasTextSource(); }
     void ToggleText();
     void ReadTextNow();
     void DrawText(ID2D1DeviceContext* dc, const D2D1_MATRIX_3X2_F& m, double kd, const D2D1_RECT_F& image);

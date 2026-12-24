@@ -138,7 +138,6 @@ public:
     UINT Samples() const { return samples_; }
     void DropAntialiasing() { samples_ = 1; main_ = Target{}; snap_ = Target{}; snapResolved_.Reset(); snapStaging_.Reset(); }
     void Release();   // drops everything (Close / device lost)
-    bool HasTextures() const { return !texSrv_.empty(); }
     // Parts (Scene::parts) that aren't drawn, one byte each; empty = everything is.
     void SetHidden(std::vector<uint8_t> hidden);
     // Tool paths: only the steps from..to are drawn (both included).
