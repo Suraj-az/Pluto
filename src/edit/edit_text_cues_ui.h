@@ -43,7 +43,7 @@
         if (selected == v.row || selected >= v.index.cues.size()) return;
         if (v.pending) {
             v.list.GoToLine(int(v.row + 1));
-            Note(L"Apply or discard the cue changes first.");
+            NoteInfo(L"Apply or discard the cue changes first.");
             return;
         }
         v.row = selected;
