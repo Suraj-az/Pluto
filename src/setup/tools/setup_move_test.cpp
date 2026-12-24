@@ -192,6 +192,21 @@ int wmain(int argc, wchar_t** argv) {
     Check(r.ok && !r.moved && OnlyIn(a, L"") && Get(a + L"\\pluto.ini") == kSettings, "repair in the same folder keeps the settings byte for byte");
     Check(UserDataThere() && Get(a + L"\\my notes.txt") == "mine", "repair: projects, recovery and the user's own files are untouched");
 
+    Section("after an update that a power cut stopped");
+    OldInstall(a);   // the new version's DLL is there, the old version's list of files doesn't have it
+    DeleteFileW((a + L"\\" + kInstallManifest).c_str());
+    WriteInstallManifest(a + L"\\" + kInstallManifest, a, {L"Pluto.exe", L"licenses\\pdfium\\LICENSE"});
+    r = Run(Opt(Action::Repair, a, a));
+    Check(r.ok && Has(a) && FileExists(a + L"\\PlutoThumbs64.dll"), "a file the stopped update left: the next setup goes on");
+    OldInstall(a);
+    DeleteFileW((a + L"\\" + kInstallManifest).c_str());
+    WriteInstallManifest(a + L"\\" + kInstallManifest, a, {L"Pluto.exe", L"licenses\\pdfium\\LICENSE"});
+    Put(a + L"\\PlutoThumbs64.dll", "somebody else's");
+    r = Run(Opt(Action::Repair, a, a));
+    Check(!r.ok && Get(a + L"\\PlutoThumbs64.dll") == "somebody else's", "a different file of that name is never replaced");
+    OldInstall(a, GLIMPSE_VERSION_STR);
+    r = Run(Opt(Action::Repair, a, a));
+
     Section("to the other drive");
     const std::wstring before = Hash(a + L"\\pluto.ini");
     r = Run(Opt(Action::Repair, a, b));

@@ -266,6 +266,8 @@ bool IniAutostart(const std::wstring& ini, bool def) {
     return s == L"1" || s == L"true" || s == L"yes" || s == L"on";
 }
 
+bool SameFile(const std::wstring& a, const std::wstring& b);
+
 // Publish just the payload paths, leaving everything else in the install directory.
 bool ReplaceInPlace(const std::wstring& stage, const std::wstring& backup, const std::wstring& dir,
                     const std::vector<std::wstring>& files, const std::vector<std::wstring>& previous,
@@ -273,9 +275,11 @@ bool ReplaceInPlace(const std::wstring& stage, const std::wstring& backup, const
     std::vector<std::pair<std::wstring, std::wstring>> moved;
     std::vector<std::wstring> added;
     InstallDirectoryPins parents;
-    auto owned = [&previous](const std::wstring& file) {
-        return std::any_of(previous.begin(), previous.end(),
-                           [&file](const auto& old) { return !_wcsicmp(file.c_str(), old.c_str()); });
+    auto owned = [&](const std::wstring& file) {
+        if (std::any_of(previous.begin(), previous.end(),
+                        [&file](const auto& old) { return !_wcsicmp(file.c_str(), old.c_str()); })) return true;
+        // This same file, put there by an update that a power cut stopped.
+        return PlainOwnedFile(dir + L"\\" + file) && SameFile(dir + L"\\" + file, stage + L"\\" + file);
     };
     for (const auto& f : files) {
         const auto dst = dir + L"\\" + f;
