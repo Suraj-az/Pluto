@@ -199,7 +199,7 @@ Linux programs: `so`, `ko`, `elf`, `appimage`<br>
 Certificates and keys: `cer`, `crt`, `der`, `pem`, `p7b`, `p7c`, `crl`, `csr`, `pfx`, `p12`, `ppk`, `key`
 
 **Office**<br>
-Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads e-mail files, Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc` and `ppt` files open as well. To see any of them drawn by Office itself, enable **Use installed Office preview handlers** in Settings → File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
+Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads e-mail files, Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc` and `ppt` files open as well. To see any of them drawn by Office itself, enable **Use installed Office preview handlers** in Settings > File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
 Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`, `ott`<br>
 Excel & spreadsheets: `xlsx`, `xlsm`, `xltx`, `xltm`, `xlsb`, `xls`, `xlt`, `ods`, `ots`<br>
 PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `ppsm`, `potx`, `potm`, `ppt`, `pps`, `odp`, `otp`, `odg`, `otg`<br>

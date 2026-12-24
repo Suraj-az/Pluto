@@ -10,6 +10,7 @@
 #include "core/quick_actions.h"
 #include "core/thumbs.h"
 #include "core/util.h"
+#include "core/zone_mark.h"
 #include "edit/edit_av.h"
 #include "edit/edit_quick.h"
 #include "files/fil_extract.h"
@@ -284,6 +285,24 @@ bool Untar(const std::wstring& file, const std::wstring& dest, Handle& job, std:
     return true;
 }
 
+// What comes out of an archive from the internet is from the internet too. Explorer marks it the same way.
+void MarkUnpacked(const std::wstring& dir, const std::string& mark, int depth = 0) {
+    if (mark.empty() || depth > 64) return;
+    WIN32_FIND_DATAW fd{};
+    HANDLE search = FindFirstFileW(extract::Join(dir, L"*").c_str(), &fd);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        const auto path = extract::Join(dir, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { MarkUnpacked(path, mark, depth + 1); continue; }
+        const bool locked = fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY;
+        if (locked) SetFileAttributesW(path.c_str(), fd.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
+        WriteZoneMark(path, mark);
+        if (locked) SetFileAttributesW(path.c_str(), fd.dwFileAttributes);
+    } while (FindNextFileW(search, &fd));
+    FindClose(search);
+}
+
 bool RunExtract(const std::wstring& file, bool here, Handle& job, Result& r, std::wstring& err) {
     job.Progress(-1, L"Extracting…");
     std::wstring dir = DirOf(file);
@@ -318,6 +337,7 @@ bool RunExtract(const std::wstring& file, bool here, Handle& job, Result& r, std
         return false;
     }
 
+    MarkUnpacked(stage, ReadZoneMark(file));
     job.Progress(-1, L"Moving extracted files…");
     const auto keep = [&] {
         err = L"Moved " + std::to_wstring(r.outputs.size()) + L" of " + std::to_wstring(top.size()) +

@@ -28,3 +28,18 @@ print("PASS Quick Edit works on a copy the user chose a place for")
 left = [p for p in (out / "Pluto/preview").rglob("*") if p.is_file()] if (out / "Pluto/preview").exists() else []
 assert not left, left
 print("PASS the preview's own copy is gone")
+
+# "Extract here" passes the archive's internet mark on to every file, as Explorer does, and leaves unmarked archives alone.
+MARK = b"[ZoneTransfer]\r\nZoneId=3\r\n"
+for marked in (True, False):
+    place = out / f"extract-{marked}"; place.mkdir()
+    with zipfile.ZipFile(place / "pack.zip", "w") as z: z.writestr("deep/er/note.txt", "hello"); z.writestr("top.txt", "hi")
+    if marked: open(f"{place / 'pack.zip'}:Zone.Identifier", "wb").write(MARK)
+    subprocess.run([exe, "--job", "archive.here", place / "pack.zip", "--out", place / "result.log"], env=dict(env, PLUTO_JOB_TEST="1"), timeout=60)
+    for name in ("deep/er/note.txt", "top.txt"):
+        file = place / name
+        assert file.exists(), (name, "not extracted")
+        try: found = open(f"{file}:Zone.Identifier", "rb").read()
+        except FileNotFoundError: found = None
+        assert found == (MARK if marked else None), (marked, name, found)
+print("PASS extracted files keep the archive's internet mark")
