@@ -76,6 +76,9 @@ bool ParseLayerInfo(Reader& r, uint64_t end, PsdDoc& doc) {
     for (int i = 0; i < count && !r.bad; ++i) {
         PsdLayer L;
         L.top = int32_t(r.U32()); L.left = int32_t(r.U32()); L.bottom = int32_t(r.U32()); L.right = int32_t(r.U32());
+        // Larger than any document can be, or inside out: damaged, so there is nothing of it to show.
+        const int64_t w = int64_t(L.right) - L.left, h = int64_t(L.bottom) - L.top;
+        if (w < 0 || h < 0 || w > 300000 || h > 300000) L.top = L.left = L.bottom = L.right = 0;
         int nch = int(r.U16());
         if (nch > 56) return false;
         for (int c = 0; c < nch; ++c) {
@@ -112,7 +115,7 @@ bool ParseLayerInfo(Reader& r, uint64_t end, PsdDoc& doc) {
             for (int k = 0; k < 4; ++k) key[k] = char(r.U8());
             uint64_t len = doc.psb && LongKey(key) ? r.U64() : r.U32();
             uint64_t dataStart = r.pos;
-            if (r.bad || len > extraEnd - dataStart) break;
+            if (r.bad || dataStart > extraEnd || len > extraEnd - dataStart) break;
             Reader d{r.p, dataStart + len, dataStart};
             if (!memcmp(key, "luni", 4)) {
                 uint32_t n = d.U32();
@@ -265,7 +268,7 @@ bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err) {
     if (lmLen) {
         uint64_t liLen = doc.psb ? r.U64() : r.U32();
         uint64_t liStart = r.pos;
-        if (!r.bad && liLen && liLen <= lmEnd - liStart) {
+        if (!r.bad && liLen && liStart <= lmEnd && liLen <= lmEnd - liStart) {
             Reader li{m.p, liStart + liLen, liStart};
             ParseLayerInfo(li, liStart + liLen, doc);
         }
@@ -279,7 +282,7 @@ bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err) {
             for (int k = 0; k < 4; ++k) key[k] = char(r.U8());
             uint64_t len = doc.psb && LongKey(key) ? r.U64() : r.U32();
             uint64_t ds = r.pos;
-            if (r.bad || len > lmEnd - ds) break;
+            if (r.bad || ds > lmEnd || len > lmEnd - ds) break;
             if (!memcmp(key, "Lr16", 4) || !memcmp(key, "Lr32", 4) || !memcmp(key, "Layr", 4)) {
                 Reader li{m.p, ds + len, ds};
                 ParseLayerInfo(li, ds + len, doc);

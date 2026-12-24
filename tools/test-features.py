@@ -287,6 +287,18 @@ def main():
     check("psb 16-bit opens with layers", "Document = RGB, 16-bit" in text and "large document (PSB)" in text and
           'expect "layer: Blue square": PASS' in text and blue > 700 and red == 0, f"{text}\nred {red} blue {blue}")
 
+    # A layer larger than any document, and blocks that end inside their own length field: listed as empty, the picture as before.
+    data = psd.read_bytes(); at = data.index(struct.pack(">4i", 16, 32, 48, 64))
+    (out / "wide.psd").write_bytes(data[:at] + struct.pack(">4i", 0, 0, 1, 2 ** 31 - 1) + data[at + 16:])
+    text, png = snap("psd-wide-layer", out / "wide.psd", "when_ready:info;info")
+    red, blue = colours(png)
+    check("psd layer larger than any document", "Blue square = Empty" in text and red > 2000 and blue > 700, f"{text}\nred {red} blue {blue}")
+    head = b"8BPS" + struct.pack(">H6xHIIHHII", 2, 3, 4, 4, 8, 3, 0, 0)
+    for name, block in (("tail", bytes(12) + b"8BIMLr16" + bytes(4)), ("short", bytes(4))):
+        (out / f"{name}.psb").write_bytes(head + struct.pack(">Q", len(block)) + block + b"\0\0\x7f\xff" + b"\xc8" * 46)
+        text, png = snap("psb-" + name, out / f"{name}.psb", "when_ready:info;info")
+        check(f"psb with a cut off block ({name})", "saved=1" in text and "4 × 4" in text, text)
+
     # Colour picker on a flat colour: the click copies its hex value; Shift+click the rgb() form.
     flat = out / "flat.png"
     Image.new("RGB", (400, 300), (0x33, 0x66, 0xCC)).save(flat)
