@@ -1273,14 +1273,17 @@ HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICB
 } // namespace
 
 // Reopen the same frame and RAW preview chosen by the ordinary editor.
-bool PerspectiveSource(IWICImagingFactory* wic, const std::wstring& path, SourceInfo expected, IWICBitmapSource** out) {
+bool PerspectiveSource(IWICImagingFactory* wic, const std::wstring& path, SourceInfo expected, IWICBitmapSource** out,
+                       IWICColorContext** profile) {
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapSource> src;
     SourceInfo info = expected;
-    return SUCCEEDED(OpenSource(wic, path, dec, frame, src, info, false)) &&
-           info.rawW == expected.rawW && info.rawH == expected.rawH && info.orient == expected.orient &&
-           SUCCEEDED(WICConvertBitmapSource(GUID_WICPixelFormat32bppPBGRA, src.Get(), out));
+    if (FAILED(OpenSource(wic, path, dec, frame, src, info, false)) ||
+        info.rawW != expected.rawW || info.rawH != expected.rawH || info.orient != expected.orient ||
+        FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppPBGRA, src.Get(), out))) return false;
+    if (!info.usePreview) *profile = RgbProfile(wic, frame.Get()).Detach();
+    return true;
 }
 
 bool ScanAlphaBounds(IWICImagingFactory* f, const std::wstring& path, SourceInfo expected, Geometry g,

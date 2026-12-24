@@ -121,7 +121,7 @@ struct Sampler {
 };
 
 bool Correct(IWICImagingFactory* wic, const Loaded& photo, const Quad& corners, Job& job,
-             IWICBitmapSource* source, const std::wstring& file, ComPtr<IWICBitmap>* preview) {
+             IWICBitmapSource* source, IWICColorContext* profile, const std::wstring& file, ComPtr<IWICBitmap>* preview) {
     auto size = Paper(photo.src, corners);
     UINT w = 0, h = 0;
     if (!Valid(corners) || FAILED(source->GetSize(&w,&h)) || !w || !h) return false;
@@ -139,6 +139,7 @@ bool Correct(IWICImagingFactory* wic, const Loaded& photo, const Quad& corners, 
             FAILED(enc->Initialize(stream.Get(),WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(&frame,nullptr)) ||
             FAILED(frame->Initialize(nullptr)) || FAILED(frame->SetSize(size.width,size.height)) ||
             FAILED(frame->SetPixelFormat(&pf)) || pf != GUID_WICPixelFormat32bppBGRA) return false;
+        if (profile) frame->SetColorContexts(1,&profile);
     }
     Sampler sampler{source, BackMap(photo.src,corners,w,h), w,h,size};
     const UINT stride = 4*size.width;
@@ -193,7 +194,7 @@ private:
         sampling_ = true;
         auto result = std::make_shared<ComPtr<IWICBitmap>>();
         RunJob(L"Correcting preview", [pic = photo_, q = quad_, wic = WIC(), result](Job& job, std::wstring&) {
-            return Correct(wic, *pic, q, job, pic->proxy.Get(), {}, result.get());
+            return Correct(wic, *pic, q, job, pic->proxy.Get(), nullptr, {}, result.get());
         }, [this, result, id = generation_](bool ok, bool cancelled, const std::wstring&) {
             sampling_ = false;
             if (cancelled) return;
@@ -340,7 +341,8 @@ private:
             auto changed = [&] { return !expected.Matches(ReadEditFileRevision(path)); };
             if (changed()) { why = L"Original changed. Reopen the photograph."; return false; }
             ComPtr<IWICBitmapSource> src;
-            if (!PerspectiveSource(wic,path,pic->src,&src) || !Correct(wic,*pic,q,job,src.Get(),tmp,nullptr)) {
+            ComPtr<IWICColorContext> profile;
+            if (!PerspectiveSource(wic,path,pic->src,&src,&profile) || !Correct(wic,*pic,q,job,src.Get(),profile.Get(),tmp,nullptr)) {
                 why = L"Could not write the corrected page. Check the original and disk space."; return false;
             }
             if (changed()) { why = L"Original changed during correction."; return false; }

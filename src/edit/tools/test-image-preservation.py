@@ -102,6 +102,11 @@ for name in ("wide.jpg", "wide.png"):
     for f in ("jpg", "png", "tif"):
         with Image.open(root / f"{name}.{f}") as im: check(f"{name} keeps its profile in {f}", im.info.get("icc_profile") == P3)
 
+# Correcting the perspective keeps the look too.
+edit("perspective of a wide-gamut picture", root / "wide.png", ["tool:Crop", "press:Correct perspective", "waitjob", "expect:windows=2", "wait:300",
+     "x:corner 0 40 30", "x:corner 1 360 30", "x:corner 2 390 290", "x:corner 3 10 290", "waitjob", f"saveas:{root / 'straight.png'}", "waitjob"])
+check("perspective keeps the colours", near(seen(root / "straight.png", (100, 100)), want), seen(root / "straight.png", (100, 100)), want)
+
 # A profile of another colour space never describes RGB pixels.
 Image.new("L", (300, 200), 120).save(root / "grey.jpg", icc_profile=profile(b"GRAY"))
 swop = Path(os.environ["SystemRoot"], "System32/spool/drivers/color/RSWOP.icm").read_bytes()   # part of Windows
