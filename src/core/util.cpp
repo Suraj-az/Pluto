@@ -224,8 +224,18 @@ std::wstring ExeDir() {
 }
 
 static std::wstring isolatedEngineDir;
-void SetIsolatedEngineDir(const wchar_t* path) { isolatedEngineDir = path; }
-std::wstring PreviewEngineDir() { return isolatedEngineDir.empty() ? ExeDir() : isolatedEngineDir; }
+static SRWLOCK engineLock = SRWLOCK_INIT;   // readers are workers of the file before
+void SetIsolatedEngineDir(const wchar_t* path) {
+    AcquireSRWLockExclusive(&engineLock);
+    isolatedEngineDir = path;
+    ReleaseSRWLockExclusive(&engineLock);
+}
+std::wstring PreviewEngineDir() {
+    AcquireSRWLockShared(&engineLock);
+    std::wstring d = isolatedEngineDir;
+    ReleaseSRWLockShared(&engineLock);
+    return d.empty() ? ExeDir() : d;
+}
 
 std::wstring DataDir() {
     static std::wstring dir = [] {

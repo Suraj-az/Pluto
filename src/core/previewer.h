@@ -82,7 +82,11 @@ namespace ui { class Overlay; }   // ui/overlay.h
 
 // Services the host window gives previewers.
 // "UI thread" = the thread that owns the preview window; Render/OnKey/etc. are called there.
-enum class PreviewIssue { None, Password, Encrypted, Shop, Damaged, UnsupportedSecurity, EngineUnavailable, Unreadable, Empty, NotShown };
+enum class PreviewIssue { None, Password, Encrypted, Shop, Damaged, UnsupportedSecurity, EngineUnavailable, Unreadable, Empty, NotShown,
+                          TooLarge, Network, Kept };   // these three: the protected viewer didn't take the file
+
+// Not opened here at all, not even for its picture or icon: only its name, type, size and dates are shown.
+inline bool KeptClosed(PreviewIssue i) { return i == PreviewIssue::TooLarge || i == PreviewIssue::Network || i == PreviewIssue::Kept; }
 
 inline bool OnlineOnly(const FileInfo& f) {
     return (f.attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
@@ -98,6 +102,9 @@ inline const wchar_t* PreviewIssueText(PreviewIssue issue) {
     case PreviewIssue::EngineUnavailable: return L"Preview engine unavailable";
     case PreviewIssue::Unreadable: return L"Could not read the file";
     case PreviewIssue::Empty: return L"This file is empty";
+    case PreviewIssue::TooLarge: return L"Downloaded files over 1 GB can't be shown here.";
+    case PreviewIssue::Network: return L"Files on a network location can't be shown here. Copy the file to this PC first.";
+    case PreviewIssue::Kept:
     case PreviewIssue::NotShown: return L"Pluto couldn't show this file. It may be damaged or of a kind it doesn't support.";
     default: return L"";
     }

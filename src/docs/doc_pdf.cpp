@@ -117,10 +117,12 @@ public:
     }
     // Engine thread only.
     bool Ensure(std::wstring& err) {
-        if (tried_) { err = err_; return ok_; }
+        const std::wstring dir = PreviewEngineDir();
+        if (tried_ && (ok_ || dir == triedIn_)) { err = err_; return ok_; }   // the protected viewer gets the library with the first PDF
         tried_ = true;
+        triedIn_ = dir;
         double t0 = NowMs();
-        std::wstring dll = PreviewEngineDir() + L"\\pdfium.dll";
+        std::wstring dll = dir + L"\\pdfium.dll";
         HMODULE m = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!m) { err_ = err = Format(L"pdfium.dll not loaded (error %u)", GetLastError()); return false; }
         bool all = true;
@@ -188,6 +190,7 @@ private:
     std::deque<std::function<void()>> hi_, lo_;
     bool started_ = false;
     bool tried_ = false, ok_ = false;
+    std::wstring triedIn_;
     std::wstring err_;
 };
 

@@ -83,6 +83,7 @@ public:
     void LoadImage(const FileInfo& f) {
         const float s = host.Scale();
         if (!exists_ || offline_) return;
+        const bool closed = KeptClosed(host.FallbackIssue());
         int px = int(256 * s);
         std::wstring path = f.path;
         struct Result { bool thumbnail = false; std::wstring type; ComPtr<IWICBitmap> bmp; };
@@ -90,7 +91,7 @@ public:
         // The name of the type and, for a file that couldn't be shown, its icon. Asking for a picture of a damaged file can take seconds.
         auto first = std::make_shared<Result>();
         AsyncSta(
-            [first, path, px, icon = explained_] {
+            [first, path, px, icon = explained_ && !closed] {
                 first->type = ShellTypeName(path);
                 if (icon) GetShellImage(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &first->bmp);
             },
@@ -99,6 +100,7 @@ public:
                 if (!wic_) { wic_ = first->bmp; bmp_.Reset(); }
                 host.Invalidate();
             });
+        if (closed) return;
         AsyncSta(
             [res, path, px] {
                 // Full thumbnail extraction is fine here: nothing better is coming.

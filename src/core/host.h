@@ -89,7 +89,19 @@ public:
     enum class Intent { Previous, Next, Edit, Sequence, Open, OpenWith, Reveal };
     std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;
+    bool steadyIntents = false;   // the coordinator keeps this window for the next file: a held arrow key may go on
     void ResumeSelection(int delta);
+    bool CanMove(int delta) const { const int n = index_ + delta; return subStack_.empty() && delta && n != index_ && n >= 0 && n < int(items_.size()); }
+    // Another window (the protected viewer's, or this one for it) shows the preview now and this one takes over: the next file opens at
+    // the same place and size and only appears once it can be drawn, so nothing blinks. Until it is shown or hidden.
+    struct Stance { bool on = false, full = false, zoomed = false, sized = false; RECT rect{}; HWND window = nullptr; };
+    Stance CurrentStance() const;
+    void TakeOverFrom(const Stance& s);
+    void ShowRefused(PreviewIssue why);   // the current file, which the protected viewer didn't take: what is known without opening it
+    void LeaveOnScreen();      // the file is closed, its picture stays until Hide()
+    bool UserSized() const { return userSized_; }
+    void SetPosition(int index, int count);   // "3 of 12" for a window that only knows its own file
+    std::pair<int, int> Position() const { return items_.size() > 1 || places_ < 2 ? std::pair(index_ + 1, int(items_.size())) : std::pair(place_ + 1, places_); }
     static bool StartEditorProcess(const std::wstring& path);
     std::function<void(HWND explorer, const std::wstring& path)> onNavigate; // user moved to another item
     std::function<void()> onReady;                                         // current previewer became ready
@@ -178,6 +190,14 @@ private:
     void ReloadDone();
     void ForgetReload();
     void CloseCurrent();
+    // Moving to another file: the picture (and for a moment the title) on screen stays until the new one can be drawn (host_nav.cpp).
+    static constexpr UINT_PTR kTimerHold = 23;
+    struct Hold { bool on = false, fit = false; double since = 0; } hold_;
+    void HoldPicture();
+    void ReleasePicture(bool now = false);   // now: draw at once instead of with the next WM_PAINT
+    bool PictureNext() const;                // the file being opened is a picture
+    Stance from_;
+    int place_ = 0, places_ = 0;
     void Navigate(int delta, bool repeat);
     void ToggleFullscreen();
     bool HandleKey(UINT vk, bool ctrl, bool shift, bool repeat);       // host shortcuts, before the previewer
@@ -255,7 +275,7 @@ private:
     UINT serial_ = 0;          // bumps per previewer start; guards Fail
     double openT0_ = 0, readyMs_ = -1;
     SIZE contentSize_{};
-    PreviewIssue previewIssue_ = PreviewIssue::None;
+    PreviewIssue previewIssue_ = PreviewIssue::None, refused_ = PreviewIssue::None;
     std::wstring status_, openWith_;
     std::wstring note_;        // short confirmation shown instead of the status ("Path copied"), see SetStatusNote
     std::wstring pendingAction_, pendingFor_;   // RunWhenReady: a previewer action waiting for this file's previewer to be ready

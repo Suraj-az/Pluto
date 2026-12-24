@@ -1,0 +1,225 @@
+"""Arrow keys from file to file, also for files with the internet mark (protected viewer).
+usage: test-navigation.py <Pluto.exe> <out dir> [sample.pdf] [sample.mp4]
+Plays the resident process: starts the preview worker, sends it a folder, presses the keys in the preview window and watches that
+window all the time. Run it on a desktop of its own (tools/test-all.ps1 does)."""
+import ctypes as C, os, shutil, struct, subprocess, sys, threading, time
+from ctypes import wintypes as W
+
+u = C.WinDLL('user32', use_last_error=True); k = C.WinDLL('kernel32', use_last_error=True)
+LRESULT = C.c_ssize_t
+PROC = C.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+ENUM = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+u.DefWindowProcW.restype = LRESULT; u.DefWindowProcW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+u.CreateWindowExW.restype = W.HWND
+u.CreateWindowExW.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD] + [C.c_int] * 4 + [W.HWND, W.HMENU, W.HINSTANCE, C.c_void_p]
+u.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, C.c_void_p, W.UINT, W.UINT, C.c_void_p]
+u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+u.SetForegroundWindow.argtypes = [W.HWND]; u.IsWindowVisible.argtypes = [W.HWND]
+u.GetWindowRect.argtypes = [W.HWND, C.POINTER(W.RECT)]; u.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
+u.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
+class WNDCLASS(C.Structure): _fields_ = [('style', W.UINT), ('proc', PROC), ('a', C.c_int), ('b', C.c_int), ('inst', W.HINSTANCE), ('icon', W.HANDLE), ('cur', W.HANDLE), ('bg', W.HANDLE), ('menu', W.LPCWSTR), ('name', W.LPCWSTR)]
+class COPY(C.Structure): _fields_ = [('kind', C.c_size_t), ('n', W.DWORD), ('p', C.c_void_p)]
+SHOW, HIDE, QUIT = 0x504C5410, 0x504C5411, 0x504C5413
+HELLO, VIS, NAV, READY, NOTICE = 0x504C5420, 0x504C5421, 0x504C5422, 0x504C5424, 0x504C5426
+RIGHT, LEFT, ESC = 0x27, 0x25, 0x1B
+
+exe, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+pdf, mp4 = (sys.argv + [None, None])[3:5]
+shutil.rmtree(out, ignore_errors=True); os.makedirs(out + r'\pics')
+app = out + r'\build\app'; os.makedirs(app)   # test copies live below a folder named build
+for f in ('Pluto.exe', 'pdfium.dll', 'libmpv-2.dll'):
+    s = os.path.join(os.path.dirname(exe), f)
+    if os.path.exists(s):
+        try: os.link(s, os.path.join(app, f))
+        except OSError: shutil.copy2(s, app)
+def settings(extra=''):
+    open(app + r'\pluto.ini', 'w').write('[Pluto]\nonboarded=1\nautostart=0\nthumbs=0\nupdate.auto=0\nlog=1\nlog_level=2\n' + extra)
+
+from PIL import Image, ImageDraw
+def picture(name, w, h, colour, mark):
+    p = os.path.join(out, 'pics', name)
+    base = Image.effect_noise((w // 4, h // 4), 60).resize((w, h)).convert('RGB')
+    im = Image.blend(base, Image.new('RGB', (w, h), colour), .6)
+    ImageDraw.Draw(im).ellipse((w * .3, h * .3, w * .7, h * .7), fill=colour)
+    im.save(p, quality=90)
+    if mark: marked(p)
+    return p
+def marked(p): open(p + ':Zone.Identifier', 'w').write('[ZoneTransfer]\nZoneId=3\n')
+
+events, lock, fails, workers = [], threading.Lock(), 0, []
+def check(ok, what):
+    global fails
+    fails += not ok
+    print(('PASS  ' if ok else 'FAIL  ') + what, flush=True)
+
+@PROC
+def proc(h, m, w, l):
+    if m == 0x4A:
+        c = C.cast(l, C.POINTER(COPY)).contents
+        with lock: events.append((time.perf_counter(), c.kind, C.string_at(c.p, c.n) if c.n else b''))
+        return 1
+    return u.DefWindowProcW(h, m, w, l)
+wc = WNDCLASS(); wc.proc = proc; wc.name = 'PlutoNavTest'
+u.RegisterClassW(C.byref(wc))
+broker = u.CreateWindowExW(0, 'PlutoNavTest', '', 0, 0, 0, 0, 0, None, None, None, None)
+def pump(seconds, until=None):
+    msg = W.MSG(); end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        while u.PeekMessageW(C.byref(msg), None, 0, 0, 1): u.TranslateMessage(C.byref(msg)); u.DispatchMessageW(C.byref(msg))
+        if until and until(): return True
+        u.MsgWaitForMultipleObjects(0, None, False, 1, 0x4FF)
+    return not until
+def seen(kind, since=0): return [e for e in events[since:] if e[1] == kind]
+
+def previews():
+    found = []
+    @ENUM
+    def each(h, _):
+        c = C.create_unicode_buffer(32); u.GetClassNameW(h, c, 32)
+        if c.value == 'PlutoHost' and u.IsWindowVisible(h):
+            p = W.DWORD(); u.GetWindowThreadProcessId(h, C.byref(p))
+            r = W.RECT(); u.GetWindowRect(h, C.byref(r)); found.append((h, p.value, (r.left, r.top, r.right, r.bottom)))
+        return True
+    u.EnumWindows(each, 0)
+    return found
+class Watch(threading.Thread):   # is a preview on screen all the time?
+    def __init__(self): super().__init__(daemon=True); self.gap = self.worst = 0; self.pids = set(); self.on = True; self.rects = []
+    def run(self):
+        last = time.perf_counter()
+        while self.on:
+            now = time.perf_counter(); p = previews()
+            if p:
+                last = now
+                self.pids |= {x[1] for x in p}
+                if not self.rects or self.rects[-1] != p[0][2]: self.rects.append(p[0][2])
+            self.worst = max(self.worst, now - last)
+            time.sleep(.001)
+    def stop(self): self.on = False; self.join(); return self
+
+class Worker:
+    def __init__(self, extra=''):
+        settings(extra); events.clear()
+        self.p = subprocess.Popen([app + r'\Pluto.exe', '--worker', str(broker), '--test'], env=dict(os.environ, PLUTO_TEST_PROTECTED='1'))
+        self.gen = 0; workers.append(self)
+        assert pump(30, lambda: seen(HELLO)), 'the worker never said hello'
+        self.msg = struct.unpack('<QQI', seen(HELLO)[0][2])[0]
+    def send(self, kind, data=b''):
+        b = C.create_string_buffer(data, len(data)); c = COPY(kind, len(data), C.cast(b, C.c_void_p)); r = C.c_size_t()
+        u.SendMessageTimeoutW(self.msg, 0x4A, broker, C.byref(c), 2, 5000, C.byref(r))
+    def show(self, items, index, passive=False):
+        self.gen += 1; n = len(events)
+        self.send(SHOW, struct.pack('<IIIQI', len(items), index, 8 if passive else 0, 0, self.gen) + b''.join((i + '\0').encode('utf-16le') for i in items))
+        return self.ready(items[index], n)
+    def ready(self, path, since, wait=20):
+        t0 = time.perf_counter()
+        name = path.lower()
+        ok = pump(wait, lambda: any(e[2][20:].decode('utf-16le').rstrip('\0').lower() == name for e in seen(READY, since)))
+        return (time.perf_counter() - t0) * 1000 if ok else None
+    def key(self, vk, path, twice=False):
+        n = len(events); w = previews()
+        if not w: return None
+        u.PostMessageW(w[0][0], 0x100, vk, 0x40000001 if twice else 1); u.PostMessageW(w[0][0], 0x101, vk, 0)
+        return self.ready(path, n)
+    def hide(self): self.gen += 1; self.send(HIDE, struct.pack('<I', self.gen)); return pump(5, lambda: not previews())
+    def log(self): return open(temp + rf'\pluto-test-logs\test-worker-{self.p.pid}.log', encoding='utf-8', errors='replace').read()
+    def quit(self):
+        self.send(QUIT)
+        try: self.p.wait(15)
+        except subprocess.TimeoutExpired: self.p.kill(); check(False, 'the worker ends when asked')
+def median(v): v = sorted(x for x in v if x is not None); return v[len(v) // 2] if v else 0
+def walk(w, items, keys, start=0):
+    """Presses the keys one after the other; the time each file took, and what the window did meanwhile."""
+    watch = Watch(); watch.start(); times, at = [], start
+    for vk in keys:
+        at += 1 if vk == RIGHT else -1
+        times.append(w.key(vk, items[at])); pump(.12)
+    watch.stop()
+    return times, watch
+def report(name, times, watch):
+    check(None not in times, f'{name}: every file is shown')
+    check(watch.worst < .035, f'{name}: a preview is on screen all the time (longest gap {watch.worst * 1000:.0f} ms)')
+    print(f'      {name}: median {median(times):.0f} ms, longest {max([t or 0 for t in times]):.0f} ms, {len(watch.pids)} process(es)', flush=True)
+
+colours = ['#c33', '#3c3', '#33c', '#cc3', '#3cc', '#c3c', '#e83', '#38e']
+web = [picture(f'web {i}.jpg', *((4000, 3000) if i % 2 else (3000, 4000)), colours[i], True) for i in range(8)]
+own = [picture(f'own {i}.jpg', *((4000, 3000) if i % 2 else (3000, 4000)), colours[i], False) for i in range(6)]
+mixed = [web[0], own[0], web[1], web[2], own[1], own[2], web[3], own[3]]
+only = os.environ.get('NAV_ONLY', '')
+import atexit; atexit.register(lambda: [w.p.kill() for w in workers if w.p.poll() is None])
+temp = out + r'\temp'; os.makedirs(temp); os.environ['TEMP'] = os.environ['TMP'] = temp   # the viewer's copies
+def copies(): return [d for d in os.listdir(temp) if d.startswith('Pluto.View.') and not d.endswith('.engine')]
+
+w = Worker()
+if 'own' in only or not only:
+    check(w.show(own, 0) is not None, 'own pictures: the first one opens')
+    t, watch = walk(w, own, [RIGHT] * 5 + [LEFT] * 5); report('own pictures', t, watch)
+    check(len(watch.pids) == 1, 'own pictures: one process')
+    check(w.hide(), 'own pictures: the preview closes')
+if 'large' in only or not only:   # photos of 48 megapixels, with the time it takes to look at one
+    large = [picture(f'large {i}.jpg', *((8000, 6000) if i % 2 else (6000, 8000)), colours[i], False) for i in range(5)]
+    check(w.show(large, 0) is not None, 'large pictures: the first one opens'); pump(1)
+    watch = Watch(); watch.start(); times, at = [], 0
+    for vk in [RIGHT] * 4 + [LEFT] * 4:
+        at += 1 if vk == RIGHT else -1
+        times.append(w.key(vk, large[at])); pump(.7)
+    report('large pictures', times, watch.stop())
+    print('     ', ' '.join('%.0f' % (t or 0) for t in times), 'ms', flush=True)
+    check(w.hide(), 'large pictures: the preview closes')
+if 'web' in only or not only:
+    first = w.show(web, 0); check(first is not None, 'downloaded pictures: the first one opens')
+    print(f'      first one: {first or 0:.0f} ms', flush=True); pump(.2)
+    t, watch = walk(w, web, [RIGHT] * 7 + [LEFT] * 7); report('downloaded pictures', t, watch)
+    check(len(watch.pids) == 1, 'downloaded pictures: the same viewer shows them all')
+    n = [e[2][20:].decode('utf-16le').rstrip('\0') for e in seen(NAV)][-14:]
+    check(n == web[1:] + web[-2::-1], 'downloaded pictures: File Explorer is told every step')
+    before = previews()[0][2]; k0 = len(events)
+    u.PostMessageW(previews()[0][0], 0x100, LEFT, 1); pump(.4)
+    check(not seen(NAV, k0) and not seen(READY, k0) and previews()[0][2] == before, 'downloaded pictures: nothing happens at the first file')
+    t = [w.show(web, i, True) for i in (3, 5, 2, 6)]
+    check(None not in t and len({p[1] for p in previews()}) == 1, f'downloaded pictures: following File Explorer (median {median(t):.0f} ms)')
+    check(w.hide(), 'downloaded pictures: the preview closes')
+    check(pump(6, lambda: not copies()), 'downloaded pictures: no copies stay behind')
+if 'mixed' in only or not only:
+    check(w.show(mixed, 0) is not None, 'mixed folder: the first one opens'); pump(.2)
+    t, watch = walk(w, mixed, [RIGHT] * 7 + [LEFT] * 7); report('mixed folder', t, watch)
+    check(len(watch.pids) == 2, 'mixed folder: one viewer beside the ordinary preview')
+    pump(.3); check(len(previews()) == 1, 'mixed folder: one window is left')
+    check(w.hide(), 'mixed folder: the preview closes')
+if ('types' in only or not only) and pdf and mp4:
+    docs = []
+    for i, f in enumerate((pdf, mp4, pdf, mp4)):
+        p = os.path.join(out, 'pics', f'file {i}{os.path.splitext(f)[1]}'); shutil.copyfile(f, p); marked(p); docs.append(p)
+    kinds = [web[0], docs[0], docs[1], web[1], docs[2], docs[3]]
+    check(w.show(kinds, 0) is not None, 'pictures, PDFs and videos: the first one opens'); pump(.2)
+    t, watch = walk(w, kinds, [RIGHT] * 5 + [LEFT] * 5); report('pictures, PDFs and videos', t, watch)
+    check(len(watch.pids) == 1, 'pictures, PDFs and videos: the same viewer shows them all')
+    n = len(events)
+    if previews(): u.PostMessageW(previews()[0][0], 0x100, ESC, 1)
+    check(pump(5, lambda: seen(VIS, n) and not previews()), 'Esc closes the protected viewer')
+if 'big' in only or not only:   # a file the viewer doesn't take: its details, and browsing goes on
+    big = os.path.join(out, 'pics', 'big.mp4')
+    with open(big, 'wb') as f:
+        k.DeviceIoControl(W.HANDLE(__import__('msvcrt').get_osfhandle(f.fileno())), 0x900C4, None, 0, None, 0, C.byref(W.DWORD()), None)   # sparse
+        f.truncate((1 << 30) + 4096)
+    marked(big)
+    items = [web[0], big, web[1], big]
+    check(w.show(items, 0) is not None, 'too large: the first one opens'); pump(.2)
+    t, watch = walk(w, items, [RIGHT] * 3 + [LEFT] * 3); report('too large', t, watch)
+    pump(.3); check(len(previews()) == 1, 'too large: one window is left')
+    check(w.hide(), 'too large: the preview closes'); os.remove(big)
+if 'held' in only or not only:
+    check(w.show(web, 0) is not None, 'held key: the first one opens'); pump(.2)
+    n = len(events); h = previews()[0][0]; before = w.log().count('is on screen')
+    for i in range(30): u.PostMessageW(h, 0x100, RIGHT, 0x40000001 if i else 1); pump(.033)
+    check(w.ready(web[7], n, 5) is not None, 'held key: arrives at the last file')
+    drawn = w.log().count('is on screen') - before
+    check(drawn >= 5, f'held key: the files in between are seen ({drawn} of 7)')
+    check(w.hide(), 'held key: the preview closes')
+w.quit()
+if 'all' in only or not only:   # a viewer for every file, for those who chose that in 1.0.1
+    w = Worker('preview.protection=all\n')
+    check(w.show(web, 0) is not None, 'one viewer per file: the first one opens'); pump(.2)
+    t, watch = walk(w, web, [RIGHT] * 4); report('one viewer per file', t, watch)
+    check(len(watch.pids) == 5, 'one viewer per file: five files, five processes')
+    w.hide(); w.quit()
+print('FAILED (%d)' % fails if fails else 'ALL PASSED'); sys.exit(fails != 0)

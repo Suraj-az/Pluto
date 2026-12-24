@@ -1,7 +1,11 @@
-// The preview supervisor creates an ephemeral AppContainer SID, a private read-only view
-// of one document, and a job that cannot outlive the broker. Never add ACEs
-// to originals or their directories. No upward IPC, inherited handles,
-// network capabilities, parent environment, or fallback on sandbox failure.
+// The preview supervisor creates an ephemeral AppContainer SID, a private read-only copy
+// of the document on screen, and a job that cannot outlive the broker. Never add ACEs
+// to originals or their directories. No network capabilities, parent environment, or
+// fallback on sandbox failure.
+// One viewer shows one browsing session: moving on puts the next marked file's copy in its folder
+// and takes the last one away. The four inherited handles are all there is between the two sides:
+// orders the viewer can only read, a few numbers it can write, and an event each way. The numbers
+// say "next", "previous", "drawn" and a book's page. They never name a file or authorize anything.
 #include "app/app_protected.h"
 #include "app/app.h"
 #include "core/config.h"
@@ -17,6 +21,7 @@
 #include <sddl.h>
 #include <userenv.h>
 #include <algorithm>
+#include <thread>
 #include <vector>
 #pragma comment(lib, "userenv.lib")
 
@@ -26,6 +31,7 @@ struct Handle {
     HANDLE h;
     explicit Handle(HANDLE value = nullptr) : h(value) {}
     Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
     ~Handle() { if (valid()) CloseHandle(h); }
     bool valid() const { return h && h != INVALID_HANDLE_VALUE; }
 };
@@ -34,12 +40,32 @@ struct Staging {
     PSECURITY_DESCRIPTOR sd{};
     std::wstring dir, input, profile, ownerAcl, inputAcl, engineDir;
     std::vector<std::wstring> created;
-    ~Staging() {
-        for (auto it = created.rbegin(); it != created.rend(); ++it) DeleteFileW(it->c_str());
-        if (!dir.empty()) {
-            RemoveDirectoryW((dir + L"\\input").c_str());
-            RemoveDirectoryW(dir.c_str());
+    struct Document { LONG number; std::wstring dir; std::vector<std::wstring> files; };
+    std::vector<Document> documents;   // the last one is on screen
+    // A folder of its own for the next document, which the viewer can only read.
+    bool Next(LONG number) {
+        documents.push_back({number, dir + L"\\input" + (number > 1 ? std::to_wstring(number) : L""), {}});
+        remaining = 1ll << 30;
+        SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
+        return CreateDirectoryW(documents.back().dir.c_str(), &sa) != FALSE;
+    }
+    static bool Delete(Document& d) {
+        while (!d.files.empty()) {
+            if (!DeleteFileW(d.files.back().c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) return false;   // still being read
+            d.files.pop_back();
         }
+        return RemoveDirectoryW(d.dir.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    }
+    void DropLast() { if (!documents.empty()) { Delete(documents.back()); documents.pop_back(); } }
+    void DropBefore(LONG number) {
+        for (size_t i = 0; i < documents.size();)
+            if (documents[i].number < number && Delete(documents[i])) documents.erase(documents.begin() + i);
+            else ++i;
+    }
+    ~Staging() {
+        for (auto& d : documents) Delete(d);
+        for (auto it = created.rbegin(); it != created.rend(); ++it) DeleteFileW(it->c_str());
+        if (!dir.empty()) RemoveDirectoryW(dir.c_str());
         if (sd) LocalFree(sd);
         if (sid) FreeSid(sid);
         if (!profile.empty()) DeleteAppContainerProfile(profile.c_str());
@@ -68,7 +94,7 @@ struct Staging {
         auto path = tmp + name;
         if (!CreateDirectoryW(path.c_str(), &sa)) return false;
         dir = path;
-        return CreateDirectoryW((dir + L"\\input").c_str(), &sa) != FALSE;
+        return true;
     }
     bool MakePrivateProbe() {
         // Deliberately absent from the package ACL. Only the creator can read it.
@@ -102,7 +128,7 @@ struct Staging {
                                FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, nullptr));
         if (doc) LocalFree(doc);
         if (!out.valid()) return GetLastError();
-        created.push_back(dest);
+        (document ? documents.back().files : created).push_back(dest);
         // Tiny documents and individual sequence frames need only a small buffer.
         // Larger sequential transfers amortize system calls without buffering the file.
         std::vector<BYTE> data(size_t(std::min<LONGLONG>(sz.QuadPart, document ? 256 * 1024 : 1024 * 1024)));
@@ -121,7 +147,7 @@ struct Staging {
 
 // One worker thread services isolated requests serially. Keep at most
 // one pinned copy per engine (PDF and media). Never cache a document,
-// reuse a profile or change the ACL of anything in the installation.
+// reuse a profile for another session or change the ACL of anything in the installation.
 // The file stays open without write/delete sharing. Only a fresh package
 // SID and the owner/SYSTEM can read this copy on the next launch.
 // Does the registered previewer `name` list this extension? Types are added there, so the engine to copy follows by itself.
@@ -159,7 +185,7 @@ struct EngineSlot {
             }
         }
         Clear();
-        auto target = stage.dir + L".engine";
+        auto target = stage.dir + (wcscmp(name, L"pdfium.dll") ? L".media.engine" : L".pdf.engine");
         SECURITY_ATTRIBUTES sa{sizeof sa, stage.sd, FALSE};
         if (!CreateDirectoryW(target.c_str(), &sa)) return GetLastError();
         dir = target;
@@ -200,7 +226,7 @@ struct Attributes {
         list = p;
         return true;
     }
-    template<class T> bool Add(DWORD_PTR key, T& value) {
+    template<class T> bool Add(DWORD_PTR key, T& value) {   // an array is a list of values
         return UpdateProcThreadAttribute(list, 0, key, &value, sizeof value, nullptr, nullptr) != FALSE;
     }
 };
@@ -251,21 +277,126 @@ bool ObserveEdit(DWORD pid, const std::vector<keys::Combo>& bindings, EditGestur
     return true;
 }
 
-DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
+// ---- between the two sides (see the top of the file)
+struct Order {
+    LONG file = 0;                 // counts up. 1 is the file on the command line
+    BOOL rest = FALSE;             // no file: close it and hide
+    BOOL passive = FALSE, bookOn = FALSE;
+    int bookAt = -1, index = 0, count = 0;
+    unsigned long long made = 0, saved = 0;
+    BOOL over = FALSE, full = FALSE, zoomed = FALSE, sized = FALSE;   // where the preview is on screen already
+    RECT rect{};
+    wchar_t engine[MAX_PATH]{}, path[MAX_PATH]{};
+};
+struct Orders { volatile LONG turn; Order order; };   // turn is odd while the order is being written
+struct Signs {
+    volatile LONG file, ready, shown;     // opened, drawn, on screen
+    volatile LONG next, previous;         // how often that was pressed
+    volatile LONG sized;                  // the window has a size the user chose
+    volatile LONG place, bookOn, placeFile;
+};
+struct Link {
+    Handle orders, signs, call, answer;
+    Orders* o = nullptr;
+    Signs* s = nullptr;
+    ~Link() { if (o) UnmapViewOfFile(o); if (s) UnmapViewOfFile(s); }
+    bool Make() {
+        orders.h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Orders), nullptr);
+        signs.h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Signs), nullptr);
+        call.h = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        answer.h = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (orders.h) o = static_cast<Orders*>(MapViewOfFile(orders.h, FILE_MAP_WRITE, 0, 0, 0));
+        if (signs.h) s = static_cast<Signs*>(MapViewOfFile(signs.h, FILE_MAP_READ, 0, 0, 0));
+        return o && s && call.h && answer.h;
+    }
+    void Tell(const Order& order) {
+        InterlockedIncrement(&o->turn);
+        o->order = order;
+        InterlockedIncrement(&o->turn);
+        SetEvent(call.h);
+    }
+};
+
+struct Original {   // kept open while its copy is on screen
+    Handle file;
+    BY_HANDLE_FILE_INFORMATION info{};
+    std::wstring path;
+};
+struct View {
+    Staging stage;
+    Link link;
+    Handle job, process;
+    DWORD pid = 0;
+    EditGesture gesture;
+    std::vector<keys::Combo> bindings;
+    std::unique_ptr<Original> original;
+    std::vector<std::pair<LONG, std::wstring>> shownFiles;   // for the page a book was left at
+    Order order;
+    LONG next = 0, previous = 0, shown = 0, placed = 0;
+    ULONGLONG told = 0;
+    bool alone = false;   // this file gets no successor in the same viewer
+    ~View() {
+        if (!process.valid()) return;
+        TerminateJobObject(job.h, ERROR_CANCELLED);
+        WaitForSingleObject(process.h, 3000);
+    }
+    bool Alive() const { return process.valid() && WaitForSingleObject(process.h, 0) == WAIT_TIMEOUT; }
+};
+
+void Fill(View& v, const Active& r) {
+    Order& o = v.order;
+    ++o.file;
+    o.rest = FALSE;
+    o.passive = r->passive;
+    o.bookOn = places::On();
+    o.bookAt = places::Get(r->path);
+    o.index = r->index;
+    o.count = r->count;
+    o.made = o.saved = 0;
+    if (WIN32_FILE_ATTRIBUTE_DATA t{}; GetFileAttributesExW(r->path.c_str(), GetFileExInfoStandard, &t)) {
+        o.made = (unsigned long long)t.ftCreationTime.dwHighDateTime << 32 | t.ftCreationTime.dwLowDateTime;
+        o.saved = (unsigned long long)t.ftLastWriteTime.dwHighDateTime << 32 | t.ftLastWriteTime.dwLowDateTime;
+    }
+    o.over = r->over;
+    o.full = r->full;
+    o.zoomed = r->zoomed;
+    o.sized = r->sized;
+    o.rect = r->rect;
+    wcscpy_s(o.engine, v.stage.engineDir.c_str());
+    wcscpy_s(o.path, v.stage.input.c_str());
+    if (v.shownFiles.size() > 8) v.shownFiles.erase(v.shownFiles.begin());
+    v.shownFiles.push_back({o.file, r->path});
+    v.told = GetTickCount64();
+}
+
+DWORD Launch(View& v, const Active& r) {
+    const Staging& stage = v.stage;
+    const auto exe = ExeDir() + L"\\Pluto.exe";
+    if (!v.link.Make()) return GetLastError();
     // No component needs to launch child processes from protected view.
-    Handle job(CreateJobObjectW(nullptr, nullptr));
+    v.job.h = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
         JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
     limits.ProcessMemoryLimit = SIZE_T(2) << 30;
-    if (!job.valid() || !SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &limits, sizeof limits)) return GetLastError();
+    if (!v.job.valid() || !SetInformationJobObject(v.job.h, JobObjectExtendedLimitInformation, &limits, sizeof limits)) return GetLastError();
+    // Exactly these four, each with only the right it needs.
+    Handle given[4];
+    const std::pair<HANDLE, DWORD> rights[4] = {{v.link.orders.h, SECTION_MAP_READ}, {v.link.signs.h, SECTION_MAP_READ | SECTION_MAP_WRITE},
+                                                {v.link.call.h, SYNCHRONIZE}, {v.link.answer.h, EVENT_MODIFY_STATE}};
+    HANDLE list[4]{};
+    for (int i = 0; i < 4; ++i) {
+        if (!DuplicateHandle(GetCurrentProcess(), rights[i].first, GetCurrentProcess(), &given[i].h, rights[i].second, TRUE, 0)) return GetLastError();
+        list[i] = given[i].h;
+    }
     SECURITY_CAPABILITIES caps{};
     caps.AppContainerSid = stage.sid;
     DWORD child = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
     Attributes attr;
-    if (!attr.Init(3) || !attr.Add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, caps) ||
-        !attr.Add(PROC_THREAD_ATTRIBUTE_JOB_LIST, job.h) ||
+    if (!attr.Init(4) || !attr.Add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, caps) ||
+        !attr.Add(PROC_THREAD_ATTRIBUTE_JOB_LIST, v.job.h) ||
+        !attr.Add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, list) ||
         !attr.Add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, child)) return GetLastError();
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
@@ -282,62 +413,32 @@ DWORD Launch(const Staging& stage, const Active& r, const std::wstring& exe) {
         DWORD len = GetEnvironmentVariableW(key, value, _countof(value));
         if (len && len < _countof(value)) env += std::wstring(key) + L"=" + value + L'\0';
     }
-    // The isolated registry view cannot reliably read HKCU\\...\\DWM.
-    // Supply just the current caption colour, never the parent environment.
     if (!CategoryOn(L"Office")) env += std::wstring(L"PLUTO_OFFICE_OFF=1") + L'\0';
-    if (!stage.engineDir.empty()) env += L"PLUTO_ENGINE_ROOT=" + stage.engineDir + L'\0';
-    auto bindings = keys::Get(L"quick_edit");
+    v.bindings = keys::Get(L"quick_edit");
     std::wstring shortcut;
-    for (const auto& combo : bindings) {
+    for (const auto& combo : v.bindings) {
         if (!shortcut.empty()) shortcut += L" / ";
         shortcut += keys::Canonical(combo);
     }
     if (shortcut.empty()) shortcut = L"none";
-    if (shortcut.size() >= 2048) { shortcut = L"none"; bindings.clear(); }
+    if (shortcut.size() >= 2048) { shortcut = L"none"; v.bindings.clear(); }
     env += L"PLUTO_EDIT_KEYS=" + shortcut + L'\0';
-    if (WIN32_FILE_ATTRIBUTE_DATA t{}; GetFileAttributesExW(r->path.c_str(), GetFileExInfoStandard, &t))
-        env += Format(L"PLUTO_FILE_TIMES=%llu %llu", (unsigned long long)t.ftCreationTime.dwHighDateTime << 32 | t.ftCreationTime.dwLowDateTime,
-                      (unsigned long long)t.ftLastWriteTime.dwHighDateTime << 32 | t.ftLastWriteTime.dwLowDateTime) + L'\0';
-    env += Format(L"PLUTO_BOOK=%d %d", int(places::On()), places::Get(r->path)) + L'\0';
+    env += Format(L"PLUTO_LINK=%llx %llx %llx %llx", ULONG64(list[0]), ULONG64(list[1]), ULONG64(list[2]), ULONG64(list[3])) + L'\0';
+    // The isolated registry view cannot reliably read HKCU\\...\\DWM.
+    // Supply just the current caption colour, never the parent environment.
     UINT32 accent = 0;
     if (ui::AccentTitleBars(&accent)) env += Format(L"PLUTO_CAPTION_RGB=%06X", accent) + L'\0';
+    Fill(v, r);
+    v.link.Tell(v.order);
     if (r->cancelled) return ERROR_CANCELLED;
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                         CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                         env.data(), stage.dir.c_str(), &si.StartupInfo, &pi)) return GetLastError();
     CloseHandle(pi.hThread);
-    Handle process(pi.hProcess);
+    v.process.h = pi.hProcess;
+    v.pid = pi.dwProcessId;
     if (r->receiver) PostMessageW(r->receiver, kOpened, r->generation, pi.dwProcessId);
-    auto start = GetTickCount64();
-    EditGesture gesture;
-    ULONGLONG asked = 0;
-    for (;;) {
-        bool active = r->receiver && !r->sequence && ObserveEdit(pi.dwProcessId, bindings, gesture);
-        DWORD status = WaitForSingleObject(process.h, active ? 12 : 50);
-        if (status == WAIT_OBJECT_0) {
-            DWORD exit = 1;
-            if (!GetExitCodeProcess(process.h, &exit)) return GetLastError();
-            r->verifiedEdit = exit == kEdit && gesture.Recent(GetTickCount64());
-            return exit == STILL_ACTIVE ? ERROR_PROCESS_ABORTED : exit;
-        }
-        // Asked to go away while a page is to be remembered: let it close by itself, so that it can say where it was.
-        if (status == WAIT_TIMEOUT && r->cancelled && !asked && places::On()) {
-            asked = GetTickCount64();
-            EnumWindows([](HWND w, LPARAM pid) {
-                DWORD owner{};
-                wchar_t cls[32]{};
-                if (GetWindowThreadProcessId(w, &owner) && owner == DWORD(pid) && GetClassNameW(w, cls, _countof(cls)) && !wcscmp(cls, L"PlutoHost")) PostMessageW(w, WM_CLOSE, 0, 0);
-                return TRUE;
-            }, LPARAM(pi.dwProcessId));
-            continue;
-        }
-        if (asked && status == WAIT_TIMEOUT && GetTickCount64() - asked < 250) continue;
-        if (status != WAIT_TIMEOUT || r->cancelled || (r->test && GetTickCount64() - start > 45000)) {
-            TerminateJobObject(job.h, ERROR_CANCELLED);
-            WaitForSingleObject(process.h, 3000);
-            return r->cancelled ? ERROR_CANCELLED : ERROR_TIMEOUT;
-        }
-    }
+    return ERROR_SUCCESS;
 }
 
 } // namespace
@@ -354,7 +455,9 @@ bool Required(const std::wstring& path) {
     return e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND && e != ERROR_INVALID_NAME;
 }
 
-DWORD Run(const Active& r) {
+namespace {
+// Copies r's file into the viewer's folder, and the engine it needs.
+DWORD Prepare(const Active& r, Staging& stage, LONG number, Original& original) {
     if (r->cancelled) return ERROR_CANCELLED;
     const auto& path = r->path;
     // A private copy is never a directory traversal or a network operation.
@@ -362,20 +465,21 @@ DWORD Run(const Active& r) {
                        path.find(L':', 2) == std::wstring::npos && path.find(L'"') == std::wstring::npos;
     if (path.starts_with(L"\\\\") || (local && GetDriveTypeW(path.substr(0, 3).c_str()) == DRIVE_REMOTE)) return ERROR_BAD_NETPATH;
     if (!local) return ERROR_NOT_SUPPORTED;
-    Handle source(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    Handle& source = original.file;
+    BY_HANDLE_FILE_INFORMATION& info = original.info;
+    original.path = path;
+    source.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (!source.valid()) return GetLastError();
-    BY_HANDLE_FILE_INFORMATION info{};
     if (GetFileType(source.h) != FILE_TYPE_DISK || !GetFileInformationByHandle(source.h, &info) ||
         info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return ERROR_NOT_SUPPORTED;
 
     auto name = path.substr(path.find_last_of(L'\\') + 1);
     if (name.empty() || name == L"." || name == L".." || name.find(L'/') != std::wstring::npos) return ERROR_BAD_PATHNAME;
-    Staging stage;
-    if (!stage.Init()) return ERROR_ACCESS_DENIED;
-    if (r->test && !stage.MakePrivateProbe()) return 47;
+    if (!stage.Next(number)) return ERROR_ACCESS_DENIED;
+    const auto folder = stage.documents.back().dir + L"\\";
     // The private folder's path is longer than many originals'. A long name is shortened, its extension stays.
-    const auto room = MAX_PATH - 1 - (stage.dir + L"\\input\\").size();
+    const auto room = MAX_PATH - 1 - folder.size();
     if (name.size() > room) {
         const auto dot = name.find_last_of(L'.');
         const auto tail = dot == std::wstring::npos || name.size() - dot > 16 ? std::wstring() : name.substr(dot);
@@ -383,7 +487,7 @@ DWORD Run(const Active& r) {
         if (IS_HIGH_SURROGATE(name.back())) name.pop_back();
         name += L"…" + tail;
     }
-    stage.input = stage.dir + L"\\input\\" + name;
+    stage.input = folder + name;
     DWORD err = 0;
     if (r->sequence) {
         // Only a coordinator-confirmed request may include matching frames.
@@ -406,12 +510,12 @@ DWORD Run(const Active& r) {
             if (GetFileType(in.h) != FILE_TYPE_DISK || !GetFileInformationByHandle(in.h, &fi) ||
                 (fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)))
                 return ERROR_NOT_SUPPORTED;
-            localFiles->push_back(stage.dir + L"\\input\\" + leaf);
+            localFiles->push_back(folder + leaf);
             if (auto error = stage.Copy(in.h, localFiles->back(), r)) return error;
         }
         SequenceInfo isolated = *seq;
         isolated.files = localFiles;
-        stage.input = stage.dir + L"\\input\\Frames.gseq";
+        stage.input = folder + L"Frames.gseq";
         auto data = EncodeSequenceList(isolated);
         PSECURITY_DESCRIPTOR acl = nullptr;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(stage.inputAcl.c_str(), SDDL_REVISION_1, &acl, nullptr))
@@ -420,7 +524,7 @@ DWORD Run(const Active& r) {
         Handle manifest(CreateFileW(stage.input.c_str(), GENERIC_WRITE, 0, &sa, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
         LocalFree(acl);
         if (!manifest.valid()) return GetLastError();
-        stage.created.push_back(stage.input);
+        stage.documents.back().files.push_back(stage.input);
         DWORD done = 0;
         if (!WriteFile(manifest.h, data.data(), DWORD(data.size()), &done, nullptr) || done != data.size()) return ERROR_WRITE_FAULT;
     } else err = stage.Copy(source.h, stage.input, r);
@@ -456,25 +560,40 @@ DWORD Run(const Active& r) {
         } else err = stage.Copy(file.h, stage.dir + L"\\" + lib, r, false);
         if (err) return err;
     }
-    const auto exe = ExeDir() + L"\\Pluto.exe";
-    DWORD result = Launch(stage, r, exe);
-    // A book's page and its check box: numbers only, and only about this file. A hostile document could at worst
-    // choose its own page or flip the check box.
+    return ERROR_SUCCESS;
+}
+
+// The page a book was left at and its check box: numbers only, and only about a file this viewer was given. A hostile
+// document could at worst choose its own page or flip the check box.
+void KeepPlace(const std::wstring& path, bool on, int place) {
+    if (place < 0 || place > int(places::kMost)) return;
+    if (on != places::On()) places::Turn(on);
+    places::Put(path, place);
+}
+
+// The viewer asked for another file. Only while it is in front and the user is at the keyboard or mouse, as that is how it is asked.
+bool Asked(const View& v) {
+    DWORD owner{};
+    LASTINPUTINFO last{sizeof last};
+    return GetWindowThreadProcessId(GetForegroundWindow(), &owner) && owner == v.pid && GetLastInputInfo(&last) && GetTickCount() - last.dwTime < 2000;
+}
+
+DWORD Ended(View& v, const Active& r, DWORD result) {
+    r->verifiedEdit = result == kEdit && v.gesture.Recent(GetTickCount64());
+    if (result == STILL_ACTIVE) return ERROR_PROCESS_ABORTED;
     places::End end{};
     bool on = false;
     int place = 0;
     if (places::Unpack(result, end, on, place)) {
         if (r->test) Out(L"book page = %d, remembered = %d", place + 1, int(on));
-        else {
-            if (on != places::On()) places::Turn(on);
-            places::Put(path, place);
-        }
-        result = end == places::End::Next ? kNext : end == places::End::Previous ? kPrevious : ERROR_SUCCESS;
+        else KeepPlace(r->path, on, place);
+        result = ERROR_SUCCESS;
     }
     if ((result == kEdit || result == kOpen || result == kOpenWith) && !r->cancelled) {
         // The original handle is still open, but another program can rename
         // it and put something else at the same path during the preview.
-        Handle current(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        const auto& info = v.original->info;
+        Handle current(CreateFileW(r->path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                    OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
         BY_HANDLE_FILE_INFORMATION check{};
         if (!current.valid() || !GetFileInformationByHandle(current.h, &check) ||
@@ -487,6 +606,218 @@ DWORD Run(const Active& r) {
     return result;
 }
 
+bool Known(DWORD code) {
+    places::End end{};
+    bool on = false;
+    int place = 0;
+    return !code || (code >= kEdit && code <= kReveal) || places::Unpack(code, end, on, place);
+}
+} // namespace
+
+struct Session::Work {
+    Session& s;
+    std::unique_ptr<View> view, leaving;   // leaving: the last viewer, on screen until the new one is
+    Active cur;
+    ULONGLONG left = 0, resting = 0, began = GetTickCount64();
+    bool again = false;
+
+    void Finish(DWORD code) {
+        if (!cur) return;
+        cur->result = code;
+        if (!cur->cancelled && cur->receiver) PostMessageW(cur->receiver, kFinished, cur->generation, 0);
+        cur.reset();
+    }
+    DWORD Open(const Active& r) {
+        // Someone who asked for a viewer for every file (1.0.1) keeps one per file.
+        const bool alone = r->sequence || r->test || CfgStr(L"preview.protection", L"downloads") == L"all";
+        auto original = std::make_unique<Original>();
+        if (view && !alone && !view->alone && view->Alive()) {
+            if (const DWORD err = Prepare(r, view->stage, view->order.file + 1, *original)) {
+                view->stage.DropLast();
+                return err;
+            }
+            view->original = std::move(original);
+            view->gesture = {};
+            Fill(*view, r);
+            view->link.Tell(view->order);
+            return ERROR_SUCCESS;
+        }
+        auto fresh = std::make_unique<View>();
+        fresh->alone = alone;
+        if (!fresh->stage.Init()) return ERROR_ACCESS_DENIED;
+        if (r->test && !fresh->stage.MakePrivateProbe()) return 47;
+        if (const DWORD err = Prepare(r, fresh->stage, 1, *original)) return err;
+        fresh->original = std::move(original);
+        if (const DWORD err = Launch(*fresh, r)) return err;
+        if (view) { leaving = std::move(view); left = GetTickCount64(); }
+        view = std::move(fresh);
+        return ERROR_SUCCESS;
+    }
+    void Listen() {
+        View& v = *view;
+        const Signs& n = *v.link.s;
+        const LONG next = n.next, previous = n.previous, shown = n.shown;
+        const LONG by = std::clamp<LONG>((next - v.next) - (previous - v.previous), -8, 8);
+        v.next = next;
+        v.previous = previous;
+        if (by && cur && cur->receiver && (cur->lab || Asked(v))) PostMessageW(cur->receiver, kMove, s.id, by);
+        s.sized = n.sized != 0;
+        if (shown != v.shown) {
+            v.shown = shown;
+            if (shown == v.order.file) {
+                leaving.reset();
+                if (cur && cur->receiver) PostMessageW(cur->receiver, kShown, cur->generation, 0);
+            }
+        }
+        if (const LONG file = n.placeFile; file != v.placed) {
+            v.placed = file;
+            for (auto& f : v.shownFiles) if (f.first == file) KeepPlace(f.second, n.bookOn != 0, n.place);
+        }
+        v.stage.DropBefore(std::min<LONG>(LONG(n.file), v.order.file));
+    }
+    // Asked to go away while a page is to be remembered: let it close by itself, so that it can say where it was.
+    void Goodbye() {
+        if (!view || !cur || !places::On() || !view->Alive()) return;
+        EnumWindows([](HWND w, LPARAM pid) {
+            DWORD owner{};
+            wchar_t cls[32]{};
+            if (GetWindowThreadProcessId(w, &owner) && owner == DWORD(pid) && GetClassNameW(w, cls, _countof(cls)) && !wcscmp(cls, L"PlutoHost")) PostMessageW(w, WM_CLOSE, 0, 0);
+            return TRUE;
+        }, LPARAM(view->pid));
+        DWORD code = 0;
+        if (WaitForSingleObject(view->process.h, 250) == WAIT_OBJECT_0 && GetExitCodeProcess(view->process.h, &code)) Ended(*view, cur, code);
+    }
+    void Loop() {
+        for (;;) {
+            if (s.Closed()) { Goodbye(); s.End(true); return; }
+            const auto now = GetTickCount64();
+            // With an arrow key held down every picture is seen: the next one waits until this one is drawn, but not for long.
+            const bool busy = view && cur && view->link.s->ready != view->order.file && now - view->told < 100 && view->Alive();
+            Active r;
+            bool rest = false;
+            int index = 0, count = 0;
+            const bool placed = s.Take(!busy, r, rest, index, count);
+            if (r) {
+                cur = r;
+                again = false;
+                resting = 0;
+                const DWORD err = Open(r);
+                if (err == ERROR_CANCELLED) cur.reset();   // the user moved on, or closed the preview
+                else if (err) Finish(err);   // what is on screen stays until the coordinator says why there is no preview
+                continue;
+            }
+            if (!view) { if (s.End(false)) return; continue; }
+            if (rest && !resting) {
+                resting = now;
+                cur.reset();
+                ++view->order.file;
+                view->order.rest = TRUE;
+                view->link.Tell(view->order);
+            } else if (placed && cur) {
+                view->order.index = index;
+                view->order.count = count;
+                view->link.Tell(view->order);
+            }
+            if (resting && now - resting > 120000) { view.reset(); continue; }
+            if (leaving && now - left > 3000) leaving.reset();
+            const bool active = cur && cur->receiver && !cur->sequence && ObserveEdit(view->pid, view->bindings, view->gesture);
+            HANDLE wait[] = {view->process.h, view->link.answer.h, s.wake};
+            WaitForMultipleObjects(3, wait, FALSE, busy ? 5 : active ? 12 : 50);
+            Listen();
+            if (!view->Alive()) {
+                DWORD code = 1;
+                if (!GetExitCodeProcess(view->process.h, &code)) code = GetLastError();
+                if (cur && !Known(code) && view->order.file > 1 && !again) {   // it may be what an earlier file left behind: once more on its own
+                    again = true;
+                    view.reset();
+                    if (const DWORD err = Open(cur)) Finish(err);
+                    continue;
+                }
+                if (cur) Finish(Ended(*view, cur, code));
+                view.reset();
+            } else if (cur && cur->test && GetTickCount64() - began > 45000) {
+                view.reset();
+                Finish(ERROR_TIMEOUT);
+            }
+        }
+    }
+};
+
+void Session::Serve() { Work{*this}.Loop(); }
+
+DWORD Run(const Active& r) {
+    Session s(0);
+    s.Offer(r);
+    s.Serve();
+    return r->result;
+}
+
+// ---- the viewer's side
+namespace {
+struct Told {
+    const Orders* orders = nullptr;
+    Signs* signs = nullptr;
+    HANDLE call = nullptr, answer = nullptr;
+    LONG file = 1;
+    bool resting = false;
+    bool Open() {
+        wchar_t text[80]{};
+        unsigned long long h[4]{};
+        if (!GetEnvironmentVariableW(L"PLUTO_LINK", text, _countof(text)) || swscanf_s(text, L"%llx %llx %llx %llx", &h[0], &h[1], &h[2], &h[3]) != 4) return false;
+        orders = static_cast<const Orders*>(MapViewOfFile(HANDLE(h[0]), FILE_MAP_READ, 0, 0, 0));
+        signs = static_cast<Signs*>(MapViewOfFile(HANDLE(h[1]), FILE_MAP_WRITE, 0, 0, 0));
+        call = HANDLE(h[2]);
+        answer = HANDLE(h[3]);
+        return orders && signs;
+    }
+    Order Read() const {
+        for (;;) {
+            const LONG a = orders->turn;
+            MemoryBarrier();
+            Order o = orders->order;
+            MemoryBarrier();
+            if (!(a & 1) && a == orders->turn) return o;
+            Sleep(0);
+        }
+    }
+    void Say(volatile LONG& what, LONG value) { InterlockedExchange(&what, value); SetEvent(answer); }
+} told;
+
+void Apply(PreviewHost& host, const Order& o) {   // what comes with a file, before it is opened
+    if (o.made || o.saved) SetEnvironmentVariableW(L"PLUTO_FILE_TIMES", Format(L"%llu %llu", o.made, o.saved).c_str());
+    else SetEnvironmentVariableW(L"PLUTO_FILE_TIMES", nullptr);
+    if (*o.engine) SetIsolatedEngineDir(o.engine);
+    host.SetPosition(o.index, o.count);
+    PreviewHost::Stance at;
+    at.on = o.over;
+    at.full = o.full;
+    at.zoomed = o.zoomed;
+    at.sized = o.sized;
+    at.rect = o.rect;
+    host.TakeOverFrom(at);
+}
+
+void Obey(PreviewHost& host, const Order& o) {
+    if (o.file <= told.file) { host.SetPosition(o.index, o.count); return; }
+    if (const int at = host.CurrentPlace(); at >= 0) {
+        InterlockedExchange(&told.signs->place, at);
+        InterlockedExchange(&told.signs->bookOn, host.book.on);
+        told.Say(told.signs->placeFile, told.file);
+    }
+    told.file = o.file;
+    told.resting = o.rest != FALSE;
+    if (o.rest) host.Hide();
+    else {
+        Apply(host, o);
+        host.Show({o.path}, 0, nullptr, !o.passive);
+        host.book.on = o.bookOn != FALSE;
+        host.book.seen = false;
+        host.book.at = o.bookAt;
+    }
+    told.Say(told.signs->file, o.file);
+}
+} // namespace
+
 int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     if (!Restricted() || !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR))
         return ERROR_ACCESS_DENIED;
@@ -498,26 +829,24 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         Handle other(CreateFileW(L"private.txt", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
         if (other.valid() || GetLastError() != ERROR_ACCESS_DENIED) return 43;
     }
+    if (!told.Open()) return ERROR_INVALID_PARAMETER;
+    const Order first = told.Read();
     // The read-only engine lives outside the document directory. Only this
-    // isolated process ever changes its library root, before starting threads.
+    // isolated process ever changes its library root.
     wchar_t dir[32768];
     DWORD length = GetCurrentDirectoryW(_countof(dir), dir);
     if (!length || length >= _countof(dir)) return ERROR_BAD_PATHNAME;
-    wchar_t engine[32768];
-    DWORD count = GetEnvironmentVariableW(L"PLUTO_ENGINE_ROOT", engine, _countof(engine));
-    if (count >= _countof(engine)) return ERROR_BAD_PATHNAME;
-    SetIsolatedEngineDir(count ? engine : dir);
+    SetIsolatedEngineDir(dir);
     wchar_t binding[2048]{};
-    count = GetEnvironmentVariableW(L"PLUTO_EDIT_KEYS", binding, _countof(binding));
+    DWORD count = GetEnvironmentVariableW(L"PLUTO_EDIT_KEYS", binding, _countof(binding));
     if (count && count < _countof(binding)) keys::SetIsolatedEditKeys(binding);
     RestrictPreviewCategories(!GetEnvironmentVariableW(L"PLUTO_OFFICE_OFF", nullptr, 0));
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
     static PreviewHost host;
-    host.readOnlyPreview = true;
-    wchar_t book[32]{};
-    int on = 0;
-    if (GetEnvironmentVariableW(L"PLUTO_BOOK", book, _countof(book)) && swscanf_s(book, L"%d %d", &on, &host.book.at) == 2) host.book.on = on == 1;
+    host.readOnlyPreview = host.steadyIntents = true;
+    host.book.on = first.bookOn != FALSE;
+    host.book.at = first.bookAt;
     static const auto leave = [](places::End end, DWORD plain) {
         const int at = host.book.seen ? host.book.at : host.CurrentPlace();
         PostQuitMessage(int(at < 0 ? plain : places::Pack(end, host.book.on, at)));
@@ -525,8 +854,13 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     using Intent = PreviewHost::Intent;
     host.onIntent = [](Intent request) {
         switch (request) {
-        case Intent::Previous: leave(places::End::Previous, kPrevious); break;
-        case Intent::Next: leave(places::End::Next, kNext); break;
+        case Intent::Previous:
+        case Intent::Next: {   // the coordinator answers with the next file. Its own window may have to come to the front for it
+            volatile LONG& n = request == Intent::Next ? told.signs->next : told.signs->previous;
+            AllowSetForegroundWindow(ASFW_ANY);
+            told.Say(n, n + 1);
+            break;
+        }
         case Intent::Edit: {
             // Let the coordinator finish observing a release before this
             // top-level window vanishes. Do not block dispatch or teardown.
@@ -547,13 +881,25 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         }
     };
     if (!host.Create(inst, test)) return 45;
-    host.onVisibility = [](bool shown) { if (!shown) leave(places::End::Closed, 0); };
+    host.onVisibility = [](bool shown) {
+        if (shown) told.Say(told.signs->shown, told.file);
+        else if (!told.resting) leave(places::End::Closed, 0);
+    };
+    host.onReady = [] {
+        InterlockedExchange(&told.signs->sized, host.UserSized());
+        InterlockedExchange(&told.signs->ready, told.file);
+        told.Say(told.signs->shown, told.file);
+    };
     if (test) host.onReady = [] {
         const auto& name = host.CurrentPreviewerName();
         if (name.empty() || name == L"core.info" || name == L"files.info") PostQuitMessage(46);
         else leave(places::End::Closed, 0);
     };
+    Apply(host, first);
     host.Show({input}, 0, nullptr, !passive && !test);
+    std::thread([] {
+        while (WaitForSingleObject(told.call, INFINITE) == WAIT_OBJECT_0) host.Post([o = told.Read()] { Obey(host, o); });
+    }).detach();
     int code = RunLoop();
     host.Destroy();
     OleUninitialize();

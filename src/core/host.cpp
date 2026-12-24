@@ -490,7 +490,7 @@ void PreviewHost::Show(const std::vector<std::wstring>& items, int index, HWND e
     if (gridMode_ || !grid_.empty()) { gridMode_ = false; GridRelease(); grid_.clear(); }   // a single file: no grid session
     KillTimer(hwnd_, TIMER_IDLE_TRIM);
     KillTimer(hwnd_, TIMER_GPU_DROP);
-    mayStartFull_ = !visible_ && !pendingShow_;
+    mayStartFull_ = !visible_ && !pendingShow_ && !from_.on;
     startFull_ = false;
     OpenCurrent(false);
     if (activate && visible_ && IsIconic(hwnd_) && !ForegroundGestureActive()) {   // minimized: Space brings it back
@@ -499,9 +499,9 @@ void PreviewHost::Show(const std::vector<std::wstring>& items, int index, HWND e
     }
     if (!visible_ && !pendingShow_) {
         pendingShow_ = true;
-        SetTimer(hwnd_, TIMER_SHOW, kShowWaitMs, nullptr);
+        SetTimer(hwnd_, TIMER_SHOW, from_.on ? kLoadingTextMs : kShowWaitMs, nullptr);
         // If the previewer already knows its size / is ready synchronously, show right away.
-        if (contentSize_.cx || CurrentReady()) ShowNow();
+        if ((contentSize_.cx && !from_.on) || CurrentReady()) ShowNow();
     }
 }
 
@@ -549,6 +549,9 @@ void PreviewHost::Hide() {
     grid_.clear();
     grid_.shrink_to_fit();
     fullscreen_ = refit_ = mayStartFull_ = startFull_ = false;
+    from_ = {};
+    hold_ = {};
+    KillTimer(hwnd_, kTimerHold);
     ++session_;
     ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
@@ -636,6 +639,9 @@ void PreviewHost::ShowNow() {
     pendingShow_ = false;
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);   // hidden while minimized: open normal-sized
     if (IsZoomed(hwnd_)) SetWindowLongPtrW(hwnd_, GWL_STYLE, GetWindowLongPtrW(hwnd_, GWL_STYLE) & ~LONG_PTR(WS_MAXIMIZE));   // or closed while maximized
+    const Stance from = from_;
+    userSized_ = userSized_ || from.sized;
+    if (from.on) startFull_ = from.full;
     RECT r = FitRect();
     if (startFull_) {   // "Open videos in full screen"
         startFull_ = false;
@@ -646,12 +652,22 @@ void PreviewHost::ShowNow() {
         r = mi.rcMonitor;
     }
     UINT flags = SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_NOACTIVATE;
+    BOOL cloak = TRUE;
+    if (from.on) DwmSetWindowAttribute(hwnd_, DWMWA_CLOAK, &cloak, sizeof cloak);
     // Not on top: NOTOPMOST still puts it above the other normal windows (Explorer) when it opens.
     SetWindowPos(hwnd_, testMode_ ? HWND_TOP : onTop_ || fullscreen_ ? HWND_TOPMOST : HWND_NOTOPMOST, r.left, r.top, r.right - r.left,
                  r.bottom - r.top, flags);
     visible_ = true;
-    if (!testMode_ && activateOnShow_) ActivatePreview(hwnd_, explorer_);
+    from_ = {};
+    if (!from.on && !testMode_ && activateOnShow_) ActivatePreview(hwnd_, explorer_);
     UpdateContentVisibility();
+    if (from.on) {   // drawn before anyone sees it, over the window it takes over from
+        if (from.zoomed) ShowWindow(hwnd_, activateOnShow_ ? SW_MAXIMIZE : SW_SHOWNOACTIVATE);
+        RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        BOOL off = FALSE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_CLOAK, &off, sizeof off);
+        if (!testMode_ && activateOnShow_) ActivatePreview(hwnd_, from.window);
+    }
     RepositionOverlays();
     PokeOverlays();
     if (onVisibility) onVisibility(true);
@@ -745,13 +761,16 @@ void PreviewHost::ToggleKeepSize() {
 
 RECT PreviewHost::FitRect(bool again) {
     RECT cur{};
+    const bool open = visible_ || from_.on;   // on screen already, as this window or as the one it takes over from
     if (fullscreen_) cur = preFullscreen_;
     else if (visible_) GetWindowRect(hwnd_, &cur);
+    else if (from_.on) cur = from_.rect;
     HMONITOR mon = nullptr;
     POINT spot{};
     // "Where I left it": the remembered centre (on whichever monitor it is, or the nearest one if that monitor is gone).
-    bool useSpot = !visible_ && RememberPos() && RememberedSpot(&spot);
+    bool useSpot = !open && RememberPos() && RememberedSpot(&spot);
     if (visible_) mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    else if (from_.on) mon = MonitorFromRect(&cur, MONITOR_DEFAULTTONEAREST);
     else if (useSpot) mon = MonitorFromPoint(spot, MONITOR_DEFAULTTONEAREST);
     else if (explorer_ && IsWindow(explorer_)) mon = MonitorFromWindow(explorer_, MONITOR_DEFAULTTONEAREST);
     else { POINT p; GetCursorPos(&p); mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); }
@@ -772,7 +791,7 @@ RECT PreviewHost::FitRect(bool again) {
 
     SIZE kept{};
     const bool keep = keepSize_ && KeptSize(&kept);
-    if (visible_ && (userSized_ || (keep && !again))) return cur;
+    if (open && !from_.full && (userSized_ || (keep && !again))) return cur;
     if (keep) {
         maxW = workW; maxH = workH;
         w = std::max(int(kept.cx * s + .5f), int(360 * s)) + panel;
@@ -793,7 +812,7 @@ RECT PreviewHost::FitRect(bool again) {
     w = std::min(w, maxW); h = std::min(h, maxH);
 
     int cx, cy;
-    if (visible_) { cx = (cur.left + cur.right) / 2; cy = (cur.top + cur.bottom) / 2; }
+    if (open) { cx = (cur.left + cur.right) / 2; cy = (cur.top + cur.bottom) / 2; }
     else if (useSpot) { cx = spot.x; cy = spot.y; }
     else { cx = work.left + workW / 2; cy = work.top + workH / 2; }
     RECT r{cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h};
@@ -845,6 +864,7 @@ void PreviewHost::CloseCurrent() {
 
 void PreviewHost::OpenCurrent(bool deferPreviewer) {
     ui::Flyout::CloseAll();   // dropdowns belong to the file that is going away
+    HoldPicture();
     CloseCurrent();
     KillTimer(hwnd_, TIMER_NAV);
     KillTimer(hwnd_, TIMER_THUMB);
@@ -878,11 +898,12 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
     fileTypeName_.clear();
     if (!metadata_.Started()) metadata_.Start(2, false, L"pluto-selection");
     const bool simulateSlowRead = testMode_ && !testSlowMetadataName_.empty() && initial.name == testSlowMetadataName_;
-    metadata_.Push([this, gen, initial, grid, deferPreviewer, simulateSlowRead]() mutable {
+    previewIssue_ = refused_;
+    metadata_.Push([this, gen, initial, grid, deferPreviewer, simulateSlowRead, refused = refused_ != PreviewIssue::None]() mutable {
         if (gen != selectionGen_) return;
         if (simulateSlowRead) Sleep(900); // an uncancellable provider call on a worker
         const auto path = initial.path;
-        if (!grid && needsIsolation && needsIsolation(path)) {
+        if (!grid && !refused && needsIsolation && needsIsolation(path)) {
             Post([this, gen, path] {
                 if (gen != selectionGen_) return;
                 selectionPending_ = false;
@@ -891,7 +912,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             return;
         }
         MakeFileInfo(path, initial);
-        if (!grid && gen == selectionGen_) ProbeAmbiguousType(initial);
+        if (!grid && !refused && gen == selectionGen_) ProbeAmbiguousType(initial);
         Post([this, gen, f = std::move(initial), grid, deferPreviewer]() mutable {
             if (gen != selectionGen_) return;
             selectionPending_ = false;
@@ -912,7 +933,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
 
 void PreviewHost::OpenResolved(bool deferPreviewer) {
     if (live_.reloading && !file_.attrs && RetryReload()) return;   // just being replaced
-    const bool metadataOnly = !file_.attrs || OnlineOnly(file_);
+    const bool metadataOnly = !file_.attrs || OnlineOnly(file_) || KeptClosed(previewIssue_);
     cands_ = FindPreviewers(file_, metadataOnly);
     candIdx_ = 0;
     contentSize_ = {};
@@ -939,7 +960,7 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     SetTimer(hwnd_, TIMER_LOADING, kLoadingTextMs, nullptr);
     InvalidateRect(title_, nullptr, FALSE);
     InvalidateRect(canvas_, nullptr, FALSE);
-    if (deferPreviewer) SetTimer(hwnd_, TIMER_NAV, 40, nullptr);
+    if (deferPreviewer && !(hold_.on && PictureNext())) SetTimer(hwnd_, TIMER_NAV, 40, nullptr);   // pictures: Navigate keeps the pace
     else StartCandidate();
 }
 
@@ -990,7 +1011,7 @@ void PreviewHost::FetchPlaceholder() {
             if (gen != thumbGen_ || CurrentReady() || !IsVisible()) return;
             phWic_ = bmp;
             phBmp_.Reset();
-            if (phDecided_) { phShow_ = true; Invalidate(); }
+            if (phDecided_) { phShow_ = true; ReleasePicture(); Invalidate(); }
         });
     });
     SetTimer(hwnd_, TIMER_THUMB, kThumbDecideMs, nullptr);
@@ -1060,12 +1081,14 @@ void PreviewHost::ResumeSelection(int delta) {
 
 void PreviewHost::Navigate(int delta, bool repeat) {
     if (readOnlyPreview && onIntent) {
-        if (!repeat) onIntent(delta < 0 ? Intent::Previous : Intent::Next);
+        if (!repeat || steadyIntents) onIntent(delta < 0 ? Intent::Previous : Intent::Next);
         return;
     }
     if (items_.size() < 2) return;
     int ni = std::clamp(index_ + delta, 0, (int)items_.size() - 1);
     if (ni == index_) return;
+    // The key is held down: go on when the picture is on screen, so that one after the other is seen. A slow one isn't waited for long.
+    if (repeat && hold_.on && NowMs() - openT0_ < 100) return;
     // Keep key repeat on the host if the old viewer destroys its focused
     // child window. A selection following Explorer must never take focus.
     if (GetForegroundWindow() == hwnd_ && IsChild(hwnd_, GetFocus())) SetFocus(hwnd_);
@@ -1154,10 +1177,12 @@ void PreviewHost::SetContentSize(int w, int h) {
     if (w <= 0 || h <= 0) return;
     if (contentSize_.cx == w && contentSize_.cy == h) return;
     contentSize_ = {w, h};
-    if (pendingShow_) ShowNow();
+    if (pendingShow_) { if (!from_.on) ShowNow(); }   // taking over: when it can be drawn
     else if (live_.reloading) return;      // the same file, saved again: the window stays as it is
     else if (fullscreen_) refit_ = true;   // another file or size: fitted when the window comes back
     else if (visible_ && !userSized_ && !IsZoomed(hwnd_)) {
+        if (hold_.on && PictureNext()) { hold_.fit = true; return; }   // window and picture change together
+        ReleasePicture();
         RECT r = FitRect();
         SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
@@ -1191,7 +1216,7 @@ float PreviewHost::TitleMinWidthDip() {
             (!wcscmp(cands_[candIdx_]->category, L"Video") || !wcscmp(cands_[candIdx_]->category, L"Audio")))
             w += measure(L" · Paused", Caption, DWRITE_FONT_WEIGHT_NORMAL);
     }
-    if (items_.size() > 1) w += S3 + measure(Format(L"%d of %d", index_ + 1, (int)items_.size()), Caption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * S2 + 2;
+    if (const auto [at, of] = Position(); of > 1) w += S3 + measure(Format(L"%d of %d", at, of), Caption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * S2 + 2;
     std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
     if (!readOnlyPreview) w += S3 + std::min(measure(openText, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3, 280.f) + (HasOpenDropdown() ? kOpenChevronDip : 0.f);
     auto button = [&](const std::wstring& t) { return S2 + measure(t, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3 + ui::Tok::Icon + S2 + 2; };
@@ -1240,6 +1265,10 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     phWic_.Reset(); phBmp_.Reset();
     UpdateContentVisibility();
     RebuildInfo();
+    if (hold_.on && !pendingShow_) {
+        if (!p->DrawsWithD2D()) ReleasePicture();
+        else Post([this, serial = serial_] { if (serial == serial_) ReleasePicture(true); });   // the previewer may still be finishing SetReady
+    }
     if (pendingShow_) ShowNow();
     RunPendingAction();   // a quick action waiting for this previewer (Load full scene)
     if (!live_.reloading) {
@@ -2018,8 +2047,8 @@ void PreviewHost::PaintTitle() {
         p.Glyph(TitleIcon(file_), handle, 14.f, tt.textDim);
         left = handle.right + ui::Tok::S1;
     }
-    if (items_.size() > 1) {
-        std::wstring pos = Format(L"%d of %d", index_ + 1, (int)items_.size());
+    if (const auto [at, of] = Position(); of > 1) {
+        std::wstring pos = Format(L"%d of %d", at, of);
         if (right - p.BadgeWidth(pos) - ui::Tok::S3 >= reserveName) {
             right -= p.BadgeWidth(pos);
             p.Badge(D2D1::Point2F(right, mid), pos);
@@ -2432,6 +2461,7 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
             ApplyOnTop();
             if (visible_ && onVisibility) onVisibility(true);
         }
+        ReleasePicture();
         Layout();
         return 0;
     case WM_GETMINMAXINFO: {
@@ -2528,7 +2558,8 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         if (w == TIMER_SHOW) { ShowNow(); return 0; }
         if (w == kTimerLive) { LiveTick(); return 0; }
         if (w == TIMER_PREV) { if (cur_) { try { cur_->OnTimer(); } catch (...) {} } return 0; }
-        if (w == TIMER_LOADING) { KillTimer(h, TIMER_LOADING); Invalidate(); return 0; }
+        if (w == TIMER_LOADING) { KillTimer(h, TIMER_LOADING); ReleasePicture(); Invalidate(); return 0; }
+        if (w == kTimerHold) { KillTimer(h, kTimerHold); InvalidateRect(title_, nullptr, FALSE); return 0; }
         if (w == TIMER_NAV) {
             // Killing a timer does not remove an already queued WM_TIMER.
             if (!selectionPending_ && !cur_ && IsVisible()) StartCandidate();
@@ -2539,7 +2570,7 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         if (w == TIMER_THUMB) {
             KillTimer(h, TIMER_THUMB);
             phDecided_ = true;
-            if (phWic_ && !(cur_ && cur_->IsReady())) { phShow_ = true; Invalidate(); }
+            if (phWic_ && !(cur_ && cur_->IsReady())) { phShow_ = true; ReleasePicture(); Invalidate(); }
             else phWic_.Reset();
             return 0;
         }
@@ -2677,7 +2708,7 @@ LRESULT PreviewHost::OnTitle(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_PAINT: {
         PAINTSTRUCT ps; BeginPaint(h, &ps);
-        PaintTitle();
+        if (!hold_.on || NowMs() - hold_.since > 70) PaintTitle();
         EndPaint(h, &ps);
         return 0;
     }
@@ -2742,7 +2773,7 @@ LRESULT PreviewHost::OnCanvas(UINT m, WPARAM w, LPARAM l) {
         return SendMessageW(hwnd_, m, w, l);
     case WM_PAINT: {
         PAINTSTRUCT ps; BeginPaint(h, &ps);
-        PaintCanvas();
+        if (!hold_.on) PaintCanvas();   // else: the picture on screen stays
         EndPaint(h, &ps);
         return 0;
     }

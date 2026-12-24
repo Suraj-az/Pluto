@@ -42,10 +42,13 @@ bool MpvApi::Load(std::wstring& err) {
     bool& ok = g_ok;
     std::wstring& lastErr = g_lastErr;
     std::lock_guard<std::mutex> lk(g_mx);
-    if (tried) { err = lastErr; return ok; }
+    static std::wstring triedIn;   // the protected viewer gets the library with the first file that needs it
+    const std::wstring dir = PreviewEngineDir();
+    if (tried && (ok || dir == triedIn)) { err = lastErr; return ok; }
     tried = true;
+    triedIn = dir;
 
-    std::wstring path = PreviewEngineDir() + L"\\libmpv-2.dll";
+    std::wstring path = dir + L"\\libmpv-2.dll";
     double t0 = NowMs();
     // ALTERED_SEARCH_PATH: resolve the DLL's own dependencies next to it, not in the CWD.
     dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
