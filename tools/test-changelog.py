@@ -11,6 +11,7 @@ import re
 import sys
 
 RELEASED = [
+    ('1.7.0', '25 December 2026', 20, 'e4baa3776ba780f1'),
     ('1.6.0', '24 December 2026', 13, '7f71427dede8fe37'),
     ('1.5.0', '24 December 2026', 10, '6dd4e7dae8ebd4fe'),
     ('1.4.0', '23 December 2026', 11, 'b3bc50fe282cf59e'),
