@@ -160,9 +160,16 @@ void IndexLines(TextBuf& b, size_t keep, uint32_t lineStart, uint32_t logical) {
             b.maxLen = std::max(b.maxLen, len);
         } else {
             chunked = true;
-            for (uint32_t a = lineStart; a < end; a += kMaxChunk) {
+            for (uint32_t a = lineStart; a < end;) {
                 if (a != lineStart) chunkLines.push_back((uint32_t)b.starts.size());
                 b.starts.push_back(a);
+                a += kMaxChunk;
+                if (a >= end) break;
+                // Not in the middle of a word when there is a gap near, and never inside a character.
+                uint32_t gap = a;
+                while (gap > a - 256 && IsWordChar(s[gap - 1])) --gap;
+                if (gap > a - 256) a = gap;
+                else if (IS_LOW_SURROGATE(s[a])) --a;
             }
             b.maxLen = std::max(b.maxLen, kMaxChunk);
         }
@@ -354,8 +361,9 @@ bool PrettyJson(const std::wstring& in, std::wstring& out) {
     out.clear();
     out.reserve(n + n / 3);
     int depth = 0;
-    auto newline = [&] { out += L'\n'; out.append(size_t(depth) * 2, L' '); };
+    auto newline = [&] { out += L'\n'; out.append(size_t(std::min(depth, 60)) * 2, L' '); };   // deeper ones stay in line
     for (; i < n; ++i) {
+        if (out.size() > (48u << 20)) return false;   // mostly indentation: better as it is
         wchar_t c = in[i];
         switch (c) {
         case L'"': {
@@ -367,6 +375,7 @@ bool PrettyJson(const std::wstring& in, std::wstring& out) {
             break;
         }
         case L'{': case L'[': {
+
             // keep empty containers compact
             size_t j = i + 1;
             while (j < n && iswspace(in[j])) ++j;
