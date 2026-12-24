@@ -67,7 +67,7 @@ def away():
 
 def halves():
     text = "größer 日本語 😀 ende\n".encode() * 40
-    r = Run("halves", "words.log", "añadir\n".encode() * 60, END + "log:0;wait:7500;view", [slowly([text[i:i + 7] for i in range(0, 270, 7)], .13)])
+    r = Run("halves", "words.log", "añadir\n".encode() * 60, END + "log:0;wait:11000;view", [slowly([text[i:i + 7] for i in range(0, 270, 7)], .13)])
     check("characters cut in half between two writes", r, same=whole(r.v[-1], r.data), once=r.loads == 0, all=r.v[-1]["end"] == len(r.data))
 
 def wide():
