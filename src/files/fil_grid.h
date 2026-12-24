@@ -655,6 +655,8 @@ protected:
         if (const double m = MaxX(); m > 0 && w > 60) {
             const float len = std::max(28.f, float(w * w / (m + w))), x = left + 4 + float(sx_ / m) * (w - 20 - len);
             hthumb_ = D2D1::RectF(x, Bottom() - 12, x + len, Bottom());
+            br_->SetColor(th.bg);   // its own strip: the line never runs through the last row's text
+            dc->FillRectangle(D2D1::RectF(0, Bottom() - 12, W_, Bottom()), br_.Get());
             ui::DrawScrollThumb(dc, br_.Get(), th, hthumb_, hotBar_ == 2 || drag_ == Drag::HBar, true);
         }
     }
