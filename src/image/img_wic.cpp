@@ -23,8 +23,11 @@
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <cwctype>
 
 namespace glimpse::img {
@@ -333,6 +336,108 @@ ComPtr<IWICBitmap> RawBitmap(IWICImagingFactory* f, const std::wstring& path, UI
     return bmp;
 }
 
+// ---------------------------------------------------------------- pictures already read
+// The one the user will probably look at next, and the last ones on screen for the way back. Only while the preview is open.
+struct ReadPicture {
+    std::wstring path;
+    uint64_t size = 0;
+    FILETIME modified{};
+    UINT boxW = 0, boxH = 0, w = 0, h = 0;   // w, h: as it is seen
+    bool alpha = false, seeThrough = false, raw = false;
+    ComPtr<IWICBitmap> bmp;
+};
+class Shelf {
+public:
+    static Shelf& Get() { static Shelf s; return s; }
+    // Waits for one that is just being read: that is always sooner than starting again.
+    bool Take(const FileInfo& f, UINT boxW, UINT boxH, const std::function<bool()>& stop, ReadPicture& out) {
+        std::unique_lock lock(mx_);
+        while (busy_ == f.path && !stop()) cv_.wait_for(lock, std::chrono::milliseconds(20));
+        for (auto& p : pics_)
+            if (p.path == f.path && p.size == f.size && !CompareFileTime(&p.modified, &f.modified) && p.boxW == boxW && p.boxH == boxH) { out = p; return true; }
+        return false;
+    }
+    bool Has(const FileInfo& f) {
+        std::lock_guard lock(mx_);
+        return std::any_of(pics_.begin(), pics_.end(), [&](auto& p) { return p.path == f.path && p.size == f.size && !CompareFileTime(&p.modified, &f.modified); });
+    }
+    unsigned Begin(const std::wstring& path) { std::lock_guard lock(mx_); busy_ = path; return epoch_; }
+    void End() { std::lock_guard lock(mx_); busy_.clear(); cv_.notify_all(); }
+    unsigned Now() { std::lock_guard lock(mx_); return epoch_; }
+    void Put(ReadPicture&& p, unsigned epoch) {
+        std::lock_guard lock(mx_);
+        if (epoch != epoch_) return;   // the preview was closed meanwhile
+        std::erase_if(pics_, [&](auto& o) { return o.path == p.path; });
+        pics_.push_back(std::move(p));
+        const auto bytes = [&] {
+            uint64_t n = 0;
+            for (auto& o : pics_) if (UINT w = 0, h = 0; SUCCEEDED(o.bmp->GetSize(&w, &h))) n += uint64_t(w) * h * 4;
+            return n;
+        };
+        while (pics_.size() > 3 || (pics_.size() > 1 && bytes() > (96u << 20))) pics_.erase(pics_.begin());
+    }
+    void Clear() { std::lock_guard lock(mx_); ++epoch_; pics_.clear(); }
+private:
+    std::mutex mx_;
+    std::condition_variable cv_;
+    std::vector<ReadPicture> pics_;
+    std::wstring busy_;
+    unsigned epoch_ = 0;
+};
+
+// One picture, nothing that moves and nothing with a choice: exactly what StillPreviewer::DecodeInitial makes of it.
+bool ReadOne(const FileInfo& f, IWICImagingFactory* wic, UINT boxW, UINT boxH, const std::function<bool()>& stop, ReadPicture& r) {
+    if (!(IsRaw(f.ext) || ExtIn(f.ext, {L"jpg", L"jpeg", L"jpe", L"jfif", L"jfi", L"jif", L"pjp", L"pjpeg", L"insp", L"png", L"bmp", L"dib", L"tif", L"tiff", L"webp",
+                                        L"heic", L"heif", L"avif", L"jxr", L"wdp", L"hdp", L"jxl"})) ||
+        (f.ext == L"png" && IsAnimatedPng(f.path)) || (f.ext == L"webp" && IsAnimatedWebp(f.path)) || IsPictureSequence(f.path, f.ext)) return false;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> fr;
+    GUID kind{};
+    UINT count = 0, w = 0, h = 0, tw = 0, th = 0;
+    WICPixelFormatGUID pf{};
+    if (stop() || FAILED(wic->CreateDecoderFromFilename(f.path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) ||
+        (IsRaw(f.ext) && (FAILED(dec->GetContainerFormat(&kind)) || kind == GUID_ContainerFormatTiff)) || FAILED(dec->GetFrameCount(&count)) ||
+        (count != 1 && !IsRaw(f.ext)) || FAILED(dec->GetFrame(0, &fr)) || FAILED(fr->GetSize(&w, &h)) || !w || !h || FAILED(fr->GetPixelFormat(&pf))) return false;
+    const UINT orient = ReadOrientation(fr.Get());
+    const bool swap = orient >= 5;
+    r.w = swap ? h : w;
+    r.h = swap ? w : h;
+    FitInto(r.w, r.h, boxW, boxH, tw, th);
+    const UINT uw = swap ? th : tw, uh = swap ? tw : th;
+    ComPtr<IWICBitmapSource> src = fr;
+    if (IsRaw(f.ext)) {
+        ComPtr<IWICBitmapSource> pv;
+        UINT pw = 0, ph = 0;
+        if (FAILED(dec->GetPreview(&pv)) || FAILED(pv->GetSize(&pw, &ph)) || pw < uw * 9 / 10 || std::abs(double(pw) / ph - double(w) / h) >= 0.01) return false;
+        src = pv;   // (developing the sensor's values takes too long for a guess)
+        r.raw = true;
+    }
+    auto ctx = NonSrgbProfile(wic, fr.Get());
+    if (FAILED(BuildBitmap(wic, src.Get(), uw, uh, orient, ctx.Get(), stop, &r.bmp, nullptr)) || stop()) return false;
+    r.path = f.path;
+    r.size = f.size;
+    r.modified = f.modified;
+    r.boxW = boxW;
+    r.boxH = boxH;
+    r.alpha = FormatHasAlpha(wic, pf);
+    r.seeThrough = AnyTransparent(r.bmp.Get());
+    return true;
+}
+
+void ReadStillAhead(const FileInfo* f, IWICImagingFactory* wic, SIZE box, const std::function<bool()>& stop) {
+    auto& shelf = Shelf::Get();
+    if (!f) { shelf.Clear(); return; }
+    if (shelf.Has(*f)) return;
+    const double t0 = NowMs();
+    const unsigned epoch = shelf.Begin(f->path);
+    struct Done { Shelf& s; ~Done() { s.End(); } } done{shelf};
+    ReadPicture r;
+    if (ReadOne(*f, wic, std::max<LONG>(box.cx, 640), std::max<LONG>(box.cy, 480), stop, r)) {
+        LogDebug(L"image.wic %s: read ahead in %.1f ms", f->name.c_str(), NowMs() - t0);
+        shelf.Put(std::move(r), epoch);
+    }
+}
+
 // ---------------------------------------------------------------- previewer
 class StillPreviewer final : public ZoomView {
 public:
@@ -573,6 +678,15 @@ private:
         double t0 = NowMs();
         IWICImagingFactory* f = host.WIC();
         const std::wstring& ext = file_.ext;
+        const unsigned epoch = Shelf::Get().Now();
+        if (ReadPicture p; Shelf::Get().Take(file_, boxW_, boxH_, [this] { return Cancelled(); }, p)) {
+            PostInfo(p.w, p.h, p.alpha, L"");
+            rawPreview_ = p.raw;
+            r.bmp = p.bmp;
+            r.hr = S_OK;
+            Log(L"image.wic %s: %ux%u, was read before, %.1f ms", file_.name.c_str(), p.w, p.h, NowMs() - t0);
+            return;
+        }
 #ifdef GLIMPSE_WITH_FILES
         if ((ext == L"kra" || ext == L"ora" || ext == L"xcf") && DecodeLayered(r)) return;
         if (fil::IsSaved(ext) || fil::IsSavedOffice(ext)) {
@@ -699,6 +813,8 @@ private:
         Log(L"image.wic %s: %ux%u orient %u -> %ux%u%s%s%s, header %.1f ms, decode %.1f ms", file_.name.c_str(), w, h,
             orient, bw, bh, dct ? L" (dct)" : L"", ctx ? L" (icc)" : L"", rawPreview_ ? L" (raw preview)" : L"",
             tHeader - t0, NowMs() - tHeader);
+        if (count == 1 && extra.empty() && !IsRaw(ext) && !PreviewIsolated() && !Cancelled())
+            Shelf::Get().Put({file_.path, file_.size, file_.modified, boxW_, boxH_, ow, oh, alpha, false, false, r.bmp}, epoch);
     }
 
     void InitialDone(Result& r) {
@@ -1432,7 +1548,7 @@ void RegisterImagePreviewers() {
                   L"they are installed, and FFmpeg otherwise. Camera RAW shows the embedded full-size preview when there is one, PSD / PSB "
                   L"the composite, read directly, with the layer list in Info and Show layer in the menu. Animated GIF, APNG, animated WebP and Windows' animated cursors play with pause and a frame counter. Mac icons show their largest picture. "
                   L"Wheel zooms, drag pans, double-click toggles fit / 100%; right-click to copy the image, rotate it or "
-                  L"set it as the desktop background."});
+                  L"set it as the desktop background.", &img::ReadStillAhead});
 #ifdef GLIMPSE_WITH_FILES
     AddPreviewer({L"image.saved", kPrioMediaAlt, &img::MatchSaved, &img::CreateStillPreviewer, L"Design files",
                   L"kra ora xcf sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn",

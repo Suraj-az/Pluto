@@ -196,6 +196,12 @@ private:
     void HoldPicture();
     void ReleasePicture(bool now = false);   // now: draw at once instead of with the next WM_PAINT
     bool PictureNext() const;                // the file being opened is a picture
+    void ReadAhead();                        // the next picture in the direction the user goes
+    void ForgetAhead();
+    TaskQueue ahead_;
+    std::shared_ptr<std::atomic<bool>> aheadStop_;
+    std::wstring aheadPath_, cameFrom_;
+    int dir_ = 1;
     Stance from_;
     int place_ = 0, places_ = 0;
     void Navigate(int delta, bool repeat);

@@ -38,6 +38,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $vba = Join-Path $root 'build\office-example-vba.bin'
 $jpeg = Get-ChildItem $TestData -Recurse -Filter *.jpg -File | Select-Object -First 1
+$pdf, $film = 'sample.pdf', 'h264.mp4' | ForEach-Object { "$(Get-ChildItem $TestData -Recurse -Filter $_ -File | Select-Object -First 1 -ExpandProperty FullName)" }
 
 # name, interpreter (py | ps), arguments
 $suites = @(
@@ -69,6 +70,10 @@ $suites = @(
     @('file-drag',           'py', @('tools\test-file-drag.py', '--pluto', $exe)),
     @('features',            'py', @('tools\test-features.py', $exe, $TestData, "$out\features")),
     @('quick-jobs',          'ps', @('src\menu\tools\test-jobs.ps1', '-Build', $binRel, '-TestData', $TestData, '-Out', "$out\jobs-quick")),
+    @('views',               'py', @('src\docs\tools\test-views.py', $exe, "$out\views")),
+    @('archives',            'py', @('src\files\tools\test-archives.py', $exe, "$out\archives")),
+    @('media-lists',         'py', @('tools\test-media-lists.py', $exe, "$out\media-lists")),
+    @('navigation',          'py', @('tools\test-navigation.py', $exe, "$out\navigation", $pdf, $film)),
     @('reading-views',       'py', @('tools\test-reading-views.py', $exe, "$out\reading")),
     @('comics',              'py', @('src\files\tools\test-comics.py', $exe, "$out\comics")),
     @('books',               'py', @('tools\test-books.py', $exe, "$out\books")),
@@ -146,7 +151,7 @@ if ($Ci) {
 
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 # Builds come first: other suites need them. Suites that time something get the PC to themselves at the end.
-$alone = 'harness-build', 'idle', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
+$alone = 'harness-build', 'idle', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
 $suites = @($suites | Where-Object { $n = $_[0]; -not $Only.Count -or ($Only | Where-Object { $n -like "*$_*" }) })
 if ($Lanes -gt 1) {
     $suites = @($suites | Where-Object { $_[0] -like '*build*' }) + @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -notin $alone }) +

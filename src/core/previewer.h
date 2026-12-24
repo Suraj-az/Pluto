@@ -324,6 +324,9 @@ struct PreviewerDesc {
     const wchar_t* category = nullptr;                 // "Video", "Audio", "Images", "PDF", "Text & code", ...
     const wchar_t* exts = nullptr;                     // space-separated extensions it handles ("mp4 mov mkv")
     const wchar_t* about = nullptr;                    // one paragraph: engine, codecs, notable features
+    // Reads a file the user will probably look at next, to fit in the box, so that it is there at once. Any thread; optional.
+    // No file: forget what was read ahead.
+    void (*ahead)(const FileInfo* f, IWICImagingFactory* wic, SIZE box, const std::function<bool()>& stop) = nullptr;
 };
 
 // All registered previewers (for the Guide).

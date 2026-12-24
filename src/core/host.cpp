@@ -483,6 +483,7 @@ std::wstring PreviewHost::CurrentPath() const {
 void PreviewHost::Show(const std::vector<std::wstring>& items, int index, HWND explorer, bool activate) {
     if (items.empty()) return;
     activateOnShow_ = activate;
+    if (std::wstring was = visible_ && !items_.empty() ? CurrentPath() : std::wstring(); was != items[std::clamp(index, 0, int(items.size()) - 1)]) cameFrom_ = std::move(was);
     items_ = items;
     index_ = std::clamp(index, 0, (int)items_.size() - 1);
     explorer_ = explorer;
@@ -518,6 +519,7 @@ void PreviewHost::UpdateItems(const std::vector<std::wstring>& items, int index)
     items_ = items;
     index_ = index;
     InvalidateRect(title_, nullptr, FALSE);
+    ReadAhead();
 }
 
 void PreviewHost::Raise() {
@@ -552,6 +554,7 @@ void PreviewHost::Hide() {
     from_ = {};
     hold_ = {};
     KillTimer(hwnd_, kTimerHold);
+    ForgetAhead();
     ++session_;
     ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
@@ -866,6 +869,7 @@ void PreviewHost::OpenCurrent(bool deferPreviewer) {
     ui::Flyout::CloseAll();   // dropdowns belong to the file that is going away
     HoldPicture();
     CloseCurrent();
+    if (aheadStop_ && CurrentPath() != aheadPath_) *aheadStop_ = true;   // another one than expected
     KillTimer(hwnd_, TIMER_NAV);
     KillTimer(hwnd_, TIMER_THUMB);
     phShow_ = false;
@@ -1092,6 +1096,8 @@ void PreviewHost::Navigate(int delta, bool repeat) {
     // Keep key repeat on the host if the old viewer destroys its focused
     // child window. A selection following Explorer must never take focus.
     if (GetForegroundWindow() == hwnd_ && IsChild(hwnd_, GetFocus())) SetFocus(hwnd_);
+    cameFrom_ = CurrentPath();
+    dir_ = delta < 0 ? -1 : 1;
     index_ = ni;
     OpenCurrent(repeat);
     // Trial only. Use just the extension already present in the selection.
@@ -1278,6 +1284,7 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     ReloadDone();
     ui::Announce(hwnd_, status_.empty() ? DisplayName() : DisplayName() + L", " + status_);
     if (onReady) onReady();
+    ReadAhead();
     // Do not enumerate shell handlers or load all their icons for files
     // skipped during navigation. The dropdown also starts this on demand.
     if (!readOnlyPreview && !selectionPending_ && cur_ && cur_.get() == p) EnumOpenAppsAsync();

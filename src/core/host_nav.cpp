@@ -1,6 +1,7 @@
 // Pluto - moving from file to file without a blink: the picture on screen stays until the next one can be drawn, window and picture
 // change together, and a window that takes over from another one appears finished, in its place.
 #include "host.h"
+#include "ready.h"
 #include "registry.h"
 #include "util.h"
 
@@ -53,6 +54,42 @@ void PreviewHost::TakeOverFrom(const Stance& s) {
     if (visible_) return;
     from_ = s;
     if (s.rect.right <= s.rect.left || s.rect.bottom <= s.rect.top) from_ = {};
+}
+
+void PreviewHost::ReadAhead() {
+    if (!visible_ || readOnlyPreview || gridMode_ || !grid_.empty() || !subStack_.empty() || live_.reloading || items_.size() < 2 || !CurrentReady()) return;
+    // Following File Explorer there is only the file before to tell the direction.
+    for (int d : {1, -1})
+        if (const int i = index_ + d; !cameFrom_.empty() && i >= 0 && i < int(items_.size()) && !_wcsicmp(items_[i].c_str(), cameFrom_.c_str())) dir_ = -d;
+    int next = index_ + dir_;
+    if (next < 0 || next >= int(items_.size())) next = index_ - dir_;
+    const std::wstring path = items_[next];
+    if (aheadStop_ && aheadPath_ == path && !*aheadStop_) return;
+    if (aheadStop_) *aheadStop_ = true;
+    aheadPath_ = path;
+    aheadStop_ = std::make_shared<std::atomic<bool>>(false);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+    const SIZE box{mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top};
+    if (!ahead_.Started()) ahead_.Start(1, false, L"pluto-ahead");
+    ahead_.Push([this, path, box, stop = aheadStop_, gen = selectionGen_.load()] {
+        // Only what costs nothing to look at: not from a slow or sleeping drive, on battery, or when memory is short. A marked file isn't opened here at all.
+        if (gen != selectionGen_ || *stop || path.size() < 4 || path[1] != L':' || GetDriveTypeW(path.substr(0, 3).c_str()) != DRIVE_FIXED ||
+            !MemoryNow().roomy || OnConstrainedPower() || (needsIsolation && needsIsolation(path))) return;
+        FileInfo f;
+        if (!MakeFileInfo(path, f) || f.isDir || OnlineOnly(f) || (f.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return;
+        const auto c = FindPreviewers(f, false);
+        if (!c.empty() && c.front()->ahead) c.front()->ahead(&f, WIC(), box, [stop] { return stop->load(); });
+    }, true);
+}
+
+void PreviewHost::ForgetAhead() {
+    if (aheadStop_) *aheadStop_ = true;
+    aheadStop_.reset();
+    aheadPath_.clear();
+    cameFrom_.clear();
+    dir_ = 1;
+    for (auto& d : AllPreviewers()) if (d.ahead) d.ahead(nullptr, nullptr, {}, {});
 }
 
 void PreviewHost::ShowRefused(PreviewIssue why) {
