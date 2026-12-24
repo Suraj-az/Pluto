@@ -637,4 +637,3 @@
     }
 
 public:
-    static bool Knows(const std::wstring& name) { return Functions().count(name) != 0; }

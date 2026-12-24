@@ -40,7 +40,6 @@ public:
     bool Stale(int sheet, int r, int c) const { return stale_.count(At(sheet, r, c)) != 0; }
     const std::unordered_set<uint64_t>& AllStale() const { return stale_; }
     void SetStale(std::unordered_set<uint64_t> s) { stale_ = std::move(s); }
-    size_t Formulas() const { return nodes_.size(); }
     // For tests: evaluates one cell afresh. 1 = same as the file's value, 0 = different, -1 = not calculated by Pluto.
     int Compare(int sheet, int r, int c, std::wstring* got = nullptr);
 

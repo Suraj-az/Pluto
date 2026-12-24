@@ -114,23 +114,6 @@ bool IsWebVtt(const std::wstring& text) {
     return s != std::wstring::npos && text.compare(s, 6, L"WEBVTT") == 0;
 }
 
-bool ShiftTimingLine(const std::wstring& line, double seconds, std::wstring& out) {
-    cues::Cue c;
-    int64_t ms;
-    c.parsed = cues::ParseTiming(line, c);
-    if (!c.Valid() || !Offset(seconds, ms) || c.a.ms + ms < 0 || c.b.ms + ms > cues::lastMs) return false;
-    out = cues::Rewrite(line, c, c.a.ms + ms, c.b.ms + ms);
-    return true;
-}
-
-std::wstring ShiftSubtitleText(const std::wstring& text, double seconds, int* count) {
-    int changed = 0;
-    std::wstring out;
-    bool ok = Shift(text, IsWebVtt(text), seconds, out, changed, nullptr);
-    if (count) *count = changed;
-    return ok ? std::move(out) : text;
-}
-
 bool cues::Convert(const std::vector<std::wstring>& lines, bool toVtt, Conversion& r, Job* job, std::wstring& err) {
     Index index;
     if (!Scan(lines, !toVtt, index, job)) return false;
@@ -173,14 +156,6 @@ bool cues::Convert(const std::vector<std::wstring>& lines, bool toVtt, Conversio
         r.output += L"\n";
     }
     return true;
-}
-
-std::wstring ConvertSubtitleText(const std::wstring& text, bool toVtt, int* count) {
-    cues::Conversion r;
-    std::wstring err;
-    bool ok = cues::Convert(Lines(text), toVtt, r, nullptr, err);
-    if (count) *count = ok ? int(r.count) : 0;
-    return ok ? std::move(r.output) : std::wstring{};
 }
 
 bool SubtitlesShift(const std::wstring& in, double seconds, const std::wstring& out, Job& job, std::wstring& err) {

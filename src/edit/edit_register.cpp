@@ -28,7 +28,7 @@ void RegisterEditors() {
     edit::RegisterSheetEditor();
     edit::RegisterModelEditor();
     edit::RegisterFontEditor();
-    // Last: GLIMPSE_EDIT_TEST="<file>|<script>|<out dir>" opens an editor right away and runs the script.
+    // Last: PLUTO_EDIT_TEST="<file>|<script>|<out dir>" opens an editor right away and runs the script.
     edit::StartTestFromEnvironment();
 }
 } // namespace glimpse
