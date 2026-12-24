@@ -11,7 +11,7 @@
     std::vector<Hdr> hdr_;                            // parallel to ed_.tr.tracks
     std::vector<D2D1_RECT_F> rowR_;                   // parallel: the row on the time axis
     ui::Button addTrackB_;
-    float hdrW_ = 0, rowH_ = 28;
+    float rowH_ = 28;
     D2D1_RECT_F allTracks_{};
     OverlayFeeder feeder_;
     struct OvBmp { ComPtr<ID2D1Bitmap1> bmp; uint64_t serial = 0; bool opaque = false; std::wstring path; LayerPixels pixels{}; };
@@ -378,7 +378,6 @@
     // Called from Layout() once the timeline rectangle is known. trackTop..bottom is the space for all rows.
     void LayoutTracks(float x0, float x1, float trackTop, float bottom, bool vid) {
         int n = (int)ed_.tr.tracks.size();
-        hdrW_ = n ? kHdrW : 0;
         rowH_ = preferredRow_;
         float avail = bottom - trackTop, extra = n * (rowH_ + 2), mainAvail = std::max(48.f, avail - extra);
         rowR_.assign(n, {});
@@ -431,9 +430,10 @@
         if (hdr_.size() != ed_.tr.tracks.size() || rowR_.size() != ed_.tr.tracks.size()) return;
         const D2D1_COLOR_F bgC = th.canvas, dimC = WithAlphaC(th.panel, 0.78f);   // a Painter has ONE brush: fetch per fill
         double d = Dur();
-        // names of the main rows
-        if (film_.bottom > film_.top) p.Text(L"V1", {kPad, film_.top, kPad + 26, film_.bottom}, ui::Tok::Caption, th.textDim, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        if (wave_.bottom > wave_.top && src_.hasAudio) p.Text(L"A1", {kPad, wave_.top, kPad + 26, wave_.bottom}, ui::Tok::Caption, th.textDim, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        // names of the main rows (without rows of their own there is no column for them)
+        const bool named = !hdr_.empty();
+        if (named && film_.bottom > film_.top) p.Text(L"V1", {kPad, film_.top, kPad + 26, film_.bottom}, ui::Tok::Caption, th.textDim, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        if (named && wave_.bottom > wave_.top && src_.hasAudio) p.Text(L"A1", {kPad, wave_.top, kPad + 26, wave_.bottom}, ui::Tok::Caption, th.textDim, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         for (size_t i = 0; i < ed_.tr.tracks.size(); ++i) {
             const Track& t = ed_.tr.tracks[i];
             const D2D1_RECT_F& r = rowR_[i];
@@ -986,7 +986,7 @@
                            {L"Y", it.py * 100.0, 0, 100, 0, L"%", [this](double v) { EditItem(L"Move clip", [v](TrackItem& i) { i.py = float(v / 100); }); }, 1},
                            {L"Width", it.pw * 100.0, 5, 100, 0, L"%", [this](double v) { EditItem(L"Resize clip", [v](TrackItem& i) { i.pw = float(v / 100); }); }, 1}});
                 p.Label(L"Drag the box to move it or use its corner to resize.");
-                p.Buttons({{0, L"Center", [this] { EditItem(L"Center clip", [this](TrackItem& s) {
+                p.Buttons({{0, L"Centre", [this] { EditItem(L"Centre clip", [this](TrackItem& s) {
                     float aspect = (outRect_.right - outRect_.left) / std::max(1.f, outRect_.bottom - outRect_.top);
                     s.px = (1 - s.pw) / 2; s.py = std::max(0.f, (1 - s.pw * aspect * s.Pixels().Height() / s.Pixels().Width()) / 2);
                 }); }}, {0, L"Reset", [this] { EditItem(L"Reset clip", [](TrackItem& s) {

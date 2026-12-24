@@ -316,7 +316,7 @@
             float span = allTracks_.bottom - allTracks_.top;
             float ratio = span / (span + maxScroll_);
             float top = allTracks_.top + rowScroll_ * ratio;
-            p.FillRound({tl_.right - 7, top, tl_.right - 4, top + span * ratio}, 1.5f, p.theme.textDisabled);
+            p.ScrollThumb({tl_.right - 12, top, tl_.right, top + span * ratio}, false);
         }
     }
     void WorkspaceMenu() {

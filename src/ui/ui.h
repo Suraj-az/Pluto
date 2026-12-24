@@ -32,7 +32,7 @@ constexpr wchar_t Play = 0xE768, Pause = 0xE769, Back10 = 0xED3C, Fwd10 = 0xED3D
     // editors, sequences, 3D
     Edit = 0xE70F, Video = 0xE714, Save = 0xE74E, SaveAs = 0xE792, Undo = 0xE7A7, Redo = 0xE7A6, Crop = 0xE7A8,
     Pen = 0xEE56, Highlight = 0xE7E6, Cut = 0xE8C6, Delete = 0xE74D, Add = 0xE710, Remove = 0xE738,
-    FlipH = 0xE7F7, Shape = 0xF158, Cube = 0xF158, Grid = 0xE80A, Export = 0xEDE1, Frame = 0xE91B, Text = 0xE8C1,
+    Shape = 0xF158, Cube = 0xF158, Grid = 0xE80A, Export = 0xEDE1, Frame = 0xE91B, Text = 0xE8C1,
     // status (InfoBar)
     StatusInfo = 0xE946, StatusSuccess = 0xE930, StatusCaution = 0xE7BA, StatusCritical = 0xE783;
 // Not in Segoe Fluent Icons (its 0xE782 is a plain tall rectangle): Painter::Glyph draws the four-pane Windows mark itself,
