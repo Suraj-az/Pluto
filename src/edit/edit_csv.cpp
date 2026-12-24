@@ -432,6 +432,23 @@ protected:
         case WM_LBUTTONUP:
             dragging_ = false;
             return true;
+        case WM_RBUTTONUP: {
+            const bool typing = editing_ && field_.Hit(pt);
+            if (!typing) {
+                Commit();
+                const Cell c = CellAt(pt), a = Sel0(), b = Sel1();
+                if (c.row < 0) return true;
+                const bool row = pt.x < kRowNumW;
+                if (c.row < a.row || c.row > b.row || (row ? a.col > 0 || b.col < (int)cols_ - 1 : c.col < a.col || c.col > b.col)) {   // beside the selection
+                    anchor_ = row ? Cell{c.row, 0} : c;
+                    active_ = row ? Cell{c.row, (int)cols_ - 1} : c;
+                    RebuildPanel();
+                }
+                Invalidate();
+            }
+            if (const UINT vk = doc::EditMenu(Hwnd(), !typing || field_.HasSel(), true)) OnKey(vk, true, false);
+            return true;
+        }
         }
         return false;
     }

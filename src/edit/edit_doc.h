@@ -42,6 +42,8 @@ bool BreaksMoved(const TextLayout& layout, const std::vector<std::wstring>& line
 bool WriteFileBytes(const std::wstring& path, const std::string& bytes, std::wstring& err);
 bool CopyToClipboard(HWND owner, const std::wstring& text);
 std::wstring ClipboardText(HWND owner);
+// The right-click menu of a text or a cell: 'X', 'C', 'V' or 'A' for the caller's own Ctrl + key, 0 = nothing chosen.
+UINT EditMenu(HWND owner, bool canCopy, bool canChange);
 bool IsWordChar(wchar_t c);
 // One character back or on: a character outside the basic plane is two units and must never be cut in half.
 inline size_t PrevChar(const std::wstring& s, size_t i) { return i > 1 && IS_LOW_SURROGATE(s[i - 1]) && IS_HIGH_SURROGATE(s[i - 2]) ? i - 2 : i ? i - 1 : 0; }

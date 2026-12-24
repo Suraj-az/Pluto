@@ -1,5 +1,6 @@
 // Pluto - Quick Edit document editors: text file I/O, TextField, TextArea (see edit_doc.h).
 #include "edit/edit_doc.h"
+#include "core/menu.h"
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -17,6 +18,18 @@ const wchar_t* EncName(Enc e) {
     case Enc::Ansi: return L"ANSI";
     }
     return L"";
+}
+
+UINT EditMenu(HWND owner, bool canCopy, bool canChange) {
+    Menu m;
+    m.Add('X', L"Cut", L"Ctrl+X", canCopy && canChange);
+    m.Add('C', L"Copy", L"Ctrl+C", canCopy);
+    m.Add('V', L"Paste", L"Ctrl+V", canChange);
+    m.Separator();
+    m.Add('A', L"Select all", L"Ctrl+A");
+    POINT at;
+    GetCursorPos(&at);
+    return m.Show(owner, at);
 }
 
 wchar_t Fold(wchar_t c) {
@@ -975,6 +988,21 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     case WM_LBUTTONUP:
         selecting_ = vbarDrag_ = false;
         return true;
+    case WM_RBUTTONUP: {
+        if ((barMode_ && ui::InRect(barRect_, pt)) || (vthumb_.right > 0 && pt.x >= viewW_ - 14)) return true;
+        barFocus_ = 0;
+        findF_.focused = replF_.focused = false;
+        const TPos p = HitTest(pt), a = std::min(anchor_, caret_), b = std::max(anchor_, caret_);
+        if (a == b || p < a || b < p) {   // beside the selection: the cursor goes there first
+            caret_ = anchor_ = p;
+            desiredX_ = -1;
+            CloseGroup();
+            if (onViewChanged) onViewChanged();
+        }
+        win->Invalidate();
+        if (const UINT vk = EditMenu(win->Hwnd(), anchor_ != caret_, !readOnly)) Key(vk, true, false);
+        return true;
+    }
     }
     return false;
 }

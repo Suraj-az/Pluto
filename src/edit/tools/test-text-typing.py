@@ -88,5 +88,12 @@ def coloured(work, log):
 code = b"def work(name):\n    return \"text\"  # note\n" * 60
 go("colours", code, ["wait:350", "waitjob", "snap:before.png", "type:x", "snap:during.png", "key:enter", "snap:lines.png"], "py", check=coloured)
 
+# The right-click menu does what the keys do. A click beside the selection moves there first.
+menu = ["rclick:0.5,0.5", "menu:Select all", "rclick:0.5,0.5", "menu:Copy", "rclick:0.5,0.5", "expect:dirty=0", "menu:Cut", "rclick:0.5,0.5", "expect:dirty=1",
+        "menu:Paste", "rclick:0.5,0.5", "menu:Paste", "rclick:0.5,0.5"]
+go("menu-text", b"one\ntwo\n", [*menu, *save("menu-text", "copy.txt")], "txt", "Cut|Copy|Paste|Select all", check=same("copy.txt", b"one\ntwo\none\ntwo\n"))
+go("menu-cells", b"a,b\r\n1,2\r\n3,4\r\n", ["x:cell:1,0", "skey:right", "ckey:x", "x:cell:2,0", "menu:Paste", "rclick:0.05,0.09", "waitjob", "press:Paste block", "menu:Select all", "rclick:0.05,0.09", "snap:cells.png",
+   *save("menu-cells", "copy.csv")], "csv", "Cut|Copy|Paste|Select all", check=lambda work, log: b"1,2" in (work/"copy.csv").read_bytes() or exit("not pasted"))
+
 for job in jobs: job.result()
-print("PASS characters, open cells, line endings, limits, numbers and colours")
+print("PASS characters, open cells, line endings, limits, numbers, colours and the menu")
