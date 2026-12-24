@@ -341,7 +341,7 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
         if (x0==x1 || y0==y1) continue;
         size_t need=size_t(dx)*dy*p.bpp;
         int bytes=I(block+len-4);
-        if (need>(24u<<20) || bytes<=0 || size_t(bytes)>need) return false;
+        if (need>(256u<<20) || bytes<=0 || size_t(bytes)>need) return false;
         raw.resize(need); data.resize(bytes);
         if (!file.Read(off+len,data.data(),bytes)) return false;
         if (p.compression==4 && data.size()!=need) {
