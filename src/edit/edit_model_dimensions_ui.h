@@ -44,7 +44,7 @@
     }
     void Resize(double next) {
         if (!cur_ || !FitsSize(next) || !FitsSize(next * units[fileUnit_].metres)) {
-            Note(L"This size would lose precision. Try a different size or center the model first.", true);
+            Note(L"This size would lose precision. Try a different size or centre the model first.", true);
             return;
         }
         if (std::abs(next - sizeScale_) <= sizeScale_ * 1e-12) return;
