@@ -591,7 +591,7 @@ inline constexpr wchar_t kSquareLayer[] = L"scale='if(eq(sar,1),iw,round(iw*sar/
 std::string ConcatPiece(const Source& s, const Clip& c, const Keyframes* kf);   // kf: the piece begins on one of these
 std::wstring SquarePixels(const Source& s);
 double SeekLead(const std::wstring& path, double at);
-std::wstring CutLead(double lead, bool audio);   // "trim=...,setpts=...," ("" without a lead)
+std::wstring CutLead(double lead, bool audio, double end = 0);   // "trim=...,setpts=...," ("" without a lead or an end)
 // Returns the lead.
 double SourceInput(const Source& s, double a, double d, std::vector<std::wstring>& args, std::string& listText,
                  const std::wstring& listPath, double fps);

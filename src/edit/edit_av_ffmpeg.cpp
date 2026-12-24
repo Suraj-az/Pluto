@@ -1137,11 +1137,12 @@ double detail::SeekLead(const std::wstring& path, double at) {
     for (const wchar_t* x : {L"ts", L"m2ts", L"mts", L"m2t", L"mpg", L"mpeg", L"mpe", L"vob"}) if (e == x) return std::clamp(at, 0.0, 12.0);
     return 0;
 }
-std::wstring detail::CutLead(double lead, bool audio) {
-    if (lead <= 0) return L"";
+std::wstring detail::CutLead(double lead, bool audio, double end) {
+    if (lead <= 0 && end <= 0) return L"";
     // (half a millisecond early: the frame at the cut must not fall to a rounded time stamp)
-    return audio ? L"atrim=start=" + Fmt(lead, 6) + L",asetpts=PTS-" + Fmt(lead, 6) + L"/TB,"
-                 : L"trim=start=" + Fmt(std::max(0.0, lead - 0.0005), 6) + L",setpts=PTS-" + Fmt(lead, 6) + L"/TB,";
+    const double early = audio ? 0 : 0.0005;
+    return (audio ? L"atrim=start=" : L"trim=start=") + Fmt(std::max(0.0, lead - early), 6) + (end > 0 ? L":end=" + Fmt(end - early, 6) : L"") +
+           (audio ? L",asetpts=PTS-" : L",setpts=PTS-") + Fmt(lead, 6) + L"/TB,";
 }
 
 double detail::SourceInput(const Source& s, double a, double d, std::vector<std::wstring>& args, std::string& listText,
@@ -1511,12 +1512,15 @@ bool BuildPlan(const Sources& ss, const Edits& eIn, const Target& tIn, const Set
         MetadataArgs(st, true, hasV, hasA, a);
     } else {
         size_t n = e.clips.size();
-        std::vector<double> leads;
+        std::vector<double> leads, ends;
         bool sequential = s.vcodec == "webp_anim" || s.vcodec == "apng";
         for (auto& g : e.clips) {
             plan.outDuration += g.out - g.in;
             double from = sequential ? 0 : g.in;
             leads.push_back(SourceInput(s, from, g.out - from, a, plan.listText, listPath, fps));
+            // ffmpeg counts -t from the first picture or sample it gets: where one begins late, the piece would end late as well.
+            const bool late = (s.vLate > 0 || s.aLate > 0) && !s.seq && !sequential && g.out < s.duration - 1e-6;
+            ends.push_back(late ? leads.back() + g.out - from : 0);
         }
         double cutTotal = plan.outDuration;   // length of the cut-together clip, before speed
         plan.outDuration /= (e.speed > 0 ? e.speed : 1);
@@ -1529,16 +1533,17 @@ bool BuildPlan(const Sources& ss, const Edits& eIn, const Target& tIn, const Set
                 g += input(i) + L"trim=start=" + Fmt(e.clips[i].in, 6) + L",setpts=PTS-STARTPTS" + label(i) + L";";
             vIn = label(0);
         }
-        auto sound = [&](size_t i) { return leads[i] > 0 ? Format(L"[snd%zu]", i) : Format(L"[%zu:a:0]", i); };
+        auto cut = [&](size_t i) { return leads[i] > 0 || ends[i] > 0; };
+        auto sound = [&](size_t i) { return cut(i) ? Format(L"[snd%zu]", i) : Format(L"[%zu:a:0]", i); };
         for (size_t i = 0; i < n; ++i) {
-            if (leads[i] <= 0) continue;
-            if (hasV) g += input(i) + CutLead(leads[i], false) + L"null" + label(i) + L";";
-            if (mainA) g += Format(L"[%zu:a:0]", i) + CutLead(leads[i], true) + L"anull" + sound(i) + L";";
+            if (!cut(i)) continue;
+            if (hasV) g += input(i) + CutLead(leads[i], false, ends[i]) + L"null" + label(i) + L";";
+            if (mainA) g += Format(L"[%zu:a:0]", i) + CutLead(leads[i], true, ends[i]) + L"anull" + sound(i) + L";";
         }
-        if (leads[0] > 0) { vIn = label(0); aIn = sound(0); }
+        if (cut(0)) { vIn = label(0); aIn = sound(0); }
         if (n > 1) {
             for (size_t i = 0; i < n; ++i) {
-                if (hasV) g += sequential || leads[i] > 0 ? label(i) : input(i);
+                if (hasV) g += sequential || cut(i) ? label(i) : input(i);
                 if (mainA) g += sound(i);
             }
             g += Format(L"concat=n=%zu:v=%d:a=%d", n, hasV ? 1 : 0, mainA ? 1 : 0);

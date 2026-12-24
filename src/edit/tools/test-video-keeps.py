@@ -55,6 +55,14 @@ for name, source, steps in (("alone", late, ["x:trim 0 0.5 6"]), ("joined", late
     out, _ = export("late " + name, source, steps, 1, "mp4")
     check(f"late sound {name}", not loud(out, .1, .9) and loud(out, 1.1, 2), lab.stream(out, "audio")["duration"])
 
+# A piece ends where it was cut, also when its sound or its picture begins late.
+later = lab.media / "later.mp4"
+lab.ff("-itsoffset", "1", "-i", film, "-f", "lavfi", "-i", "sine=duration=7", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", later)
+for name, source, want, length in (("sound", late, {*range(60), *range(120, 180)}, 4), ("picture", later, {*range(30), *range(90, 180)}, 5)):
+    out, _ = export("cut late " + name, source, ["x:seek 2", "key:s", "x:seek 4", "key:s", "x:select 1", "key:delete"], 1, "mp4")
+    got, took = {m.number for m in lab.marks(out)}, float(lab.probe(out)["format"]["duration"])
+    check(f"cut with late {name}", got == want and abs(took - length) < .1, sorted(got ^ want), took)
+
 # Pixels that aren't square: a circle stays a circle.
 wide = lab.media / "wide.mp4"
 lab.ff("-f", "lavfi", "-i", "color=red:s=720x576:r=25:d=2", "-vf", "setsar=64/45", "-pix_fmt", "yuv420p", wide)

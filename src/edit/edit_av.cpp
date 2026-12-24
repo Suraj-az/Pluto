@@ -1119,7 +1119,8 @@ private:
         double f = Fps();
         // The picture of a broadcast file begins a little after its sound, so its frames don't change on whole multiples.
         const double first = !ed_.multi && src_.vLate > 0 && t > 0 && detail::SeekLead(srcPath_, 1) > 0 ? std::fmod(src_.vLate, 1 / f) : 0;
-        return std::max(0.0, std::round((t - first) * f) / f + first);
+        if (first <= 0) return std::max(0.0, std::round(t * f) / f);
+        return std::ceil((t - first - 0.005) * f) / f + first;   // the frame a seek there shows (see PlayerTime)
     }
 
     // Sequence mode: I / O trim the clip under the playhead to it (start / end), the rest ripples.
