@@ -41,7 +41,7 @@ class MediaPreviewer;
 enum Tag : uint8_t {
     kTagNone = 0,
     kTagLoadfile,
-    kTagVideoTrack, kTagAudioTrack, kTagDuration, kTagContainerFps, kTagMetadata,   // FILE_LOADED batch
+    kTagVideoTrack, kTagAudioTrack, kTagDuration, kTagContainerFps, kTagMetadata, kTagFormat,   // FILE_LOADED batch
     kTagDw, kTagDh, kTagRotate, kTagPixfmt, kTagHwPixfmt, kTagProfile,              // VIDEO_RECONFIG batch
     kTagReadyMark,                                                                  // after PLAYBACK_RESTART
     kTagShotRaw, kTagShotFile,                                                      // Copy frame / Save frame

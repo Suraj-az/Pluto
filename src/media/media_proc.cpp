@@ -1,4 +1,5 @@
 #include "media_proc.h"
+#include <algorithm>
 
 namespace glimpse::media {
 
@@ -42,8 +43,24 @@ std::string ConcatPath(const std::wstring& p) {
     return o + "'";
 }
 
+// FFmpeg tells some lists of other files by their text, whatever the file is called, and opens what they name. Sound, video and pictures never start like one.
+static bool NamesOtherFiles(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    char b[4096];
+    DWORD n = 0, i = 0;
+    ReadFile(h, b, sizeof b, &n, nullptr);
+    CloseHandle(h);
+    if (n >= 3 && !memcmp(b, "\xEF\xBB\xBF", 3)) i = 3;
+    while (i < n && strchr(" \t\r\n", b[i]) && b[i]) ++i;
+    return i < n ? b[i] == '<' || (n - i >= 8 && !memcmp(b + i, "ffconcat", 8)) : n == sizeof b;
+}
+
 bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& args, bool wantIn, bool wantErr, bool urgent) {
     if (exe.empty()) return false;
+    if (std::find(args.begin(), args.end(), L"concat") == args.end())   // Pluto's own list of a sequence's frames
+        for (auto& a : args)
+            if (a.size() > 2 && (a[1] == L':' || a[1] == L'\\') && NamesOtherFiles(a)) { Log(L"media: %s is a list of other files", a.c_str()); return false; }
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE outR = nullptr, outW = nullptr, inR = nullptr, inW = nullptr, errR = nullptr, errW = nullptr;
     auto closeAll = [&] {

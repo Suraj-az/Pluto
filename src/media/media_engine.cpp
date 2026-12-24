@@ -465,6 +465,7 @@ mpv_handle* Engine::CreateCore(const InitOpts& o, std::string& err) {
     set("demuxer-max-back-bytes", "16MiB");
     set("cache", "no");
     set("audio-display", "embedded-first");
+    set("access-references", "no");          // plays this file, not another one or an address it names
     set("sub-auto", "fuzzy");
     set("background-color", o.bg);
     set("volume", std::to_string((int)o.volume));
