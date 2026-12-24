@@ -192,6 +192,19 @@ void PreviewHost::DescribeCanvas(std::vector<ui::Node>& out) const {
         n.value = status_;
         n.rect = rc;
         out.push_back(std::move(n));
+        std::vector<std::wstring> lines;
+        if (cur_ && cur_->IsReady()) cur_->SayContent(lines);
+        int id = 1000;
+        for (auto& line : lines) {
+            if (line.find_first_not_of(L" \t\r\n") == std::wstring::npos) continue;
+            ui::Node t;
+            t.id = id++;
+            t.role = ui::NodeRole::Text;
+            t.name = std::move(line);
+            t.rect = rc;
+            out.push_back(std::move(t));
+            if (id >= 1300) break;
+        }
         return;
     }
     const GridMetrics m = GridLayout(rc.right / scale_);

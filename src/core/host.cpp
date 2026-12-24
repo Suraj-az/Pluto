@@ -1,6 +1,7 @@
 #include "ui/ui_accessible.h"
 #include "host.h"
 #include "core/isolated_edit.h"
+#include "core/quick_actions.h"
 #include "file_drag.h"
 #include "core/crash_context.h"
 #include "ui/flyout.h"
@@ -58,6 +59,17 @@ D2D1_COLOR_F Rgb(uint32_t rgb, float a = 1.f) {
 }
 COLORREF ToColorRef(const D2D1_COLOR_F& c) {
     return RGB(int(c.r * 255 + .5f), int(c.g * 255 + .5f), int(c.b * 255 + .5f));
+}
+// The kind of file in the title bar, with the Guide's icons.
+wchar_t TitleIcon(const FileInfo& f) {
+    if (f.isDir) return ui::Icon::Folder;
+    switch (qa::KindOfName(f.name.c_str())) {
+    case qa::kVideo: return ui::Icon::Video;
+    case qa::kAudio: return ui::Icon::Audio;
+    case qa::kImage: return ui::Icon::Picture;
+    case qa::kModel: case qa::kBlend: return ui::Icon::Cube;
+    default: return ui::Icon::Document;
+    }
 }
 std::wstring FriendlyAppFor(const FileInfo& f) {
     static std::map<std::wstring, std::wstring> cache;
@@ -2003,7 +2015,7 @@ void PreviewHost::PaintTitle() {
     if (!gridMode_ && !CurrentPath().empty() && right - left >= 68.f) {
         D2D1_RECT_F handle{left, 0, left + 24.f, H};
         fileHandleRect_ = readOnlyPreview ? RECT{} : toPx(handle);
-        p.Glyph(ui::Icon::Document, handle, 14.f, tt.textDim);
+        p.Glyph(TitleIcon(file_), handle, 14.f, tt.textDim);
         left = handle.right + ui::Tok::S1;
     }
     if (items_.size() > 1) {

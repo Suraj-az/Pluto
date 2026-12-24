@@ -46,7 +46,8 @@ struct Item {
 wchar_t IconOf(const std::wstring& text) {
     static const struct { const wchar_t* t; wchar_t g; bool prefix; } k[] = {
         // quick actions (core/quick_actions.h has the same glyphs for Explorer's menu); before the general words below
-        {L"Quick actions", 0xE945, true}, {L"Convert to", 0xE8AB, false}, {L"Compress", 0xE73F, false}, {L"Resize", 0xE740, false},
+        {L"Quick actions", 0xE945, true}, {L"Quick Edit", 0xE70F, false}, {L"Play image sequence", 0xE768, false},
+        {L"Pick a colour", 0xEF3C, false}, {L"Measure", 0xED5E, false}, {L"Convert to", 0xE8AB, false}, {L"Compress", 0xE73F, false}, {L"Resize", 0xE740, false},
         {L"Trim", 0xE78A, false}, {L"Save a frame", 0xE722, false}, {L"Save a snapshot", 0xE722, true}, {L"Remove audio", 0xE74F, false},
         {L"Remove location", 0xE7B7, true}, {L"Make a Reel", 0xE8EA, true}, {L"Make a waveform video", 0xE9D9, false},
         {L"Make a slideshow", 0xE786, false}, {L"Normalise loudness", 0xE767, false}, {L"Merge", 0xEA3C, true},

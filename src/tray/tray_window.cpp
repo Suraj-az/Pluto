@@ -711,7 +711,7 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
                     if (!b.capturing) { r = {px, cy - 14, px + partW[i], cy + 14}; px += partW[i] + 6; lastChip = r; }
                     break;
                 case Block::PartChipX:
-                    if (!b.capturing) r = {lastChip.right - 25, lastChip.top + 2, lastChip.right - 1, lastChip.bottom - 2};   // 24 px: easy to hit
+                    if (!b.capturing) r = {lastChip.right - 24.5f, lastChip.top + 2, lastChip.right - 0.5f, lastChip.bottom - 2};   // 24 px: easy to hit
                     break;
                 case Block::PartAdd: r = {px, cy - 14, px + 30, cy + 14}; px += 36; break;
                 case Block::PartLabel: px += 2; r = {px, cy - 16, px + partW[i], cy + 16}; px += partW[i] + 6; break;

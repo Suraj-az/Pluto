@@ -87,17 +87,27 @@ public:
         std::wstring path = f.path;
         struct Result { bool thumbnail = false; std::wstring type; ComPtr<IWICBitmap> bmp; };
         auto res = std::make_shared<Result>();
+        // The name of the type and, for a file that couldn't be shown, its icon. Asking for a picture of a damaged file can take seconds.
+        auto first = std::make_shared<Result>();
+        AsyncSta(
+            [first, path, px, icon = explained_] {
+                first->type = ShellTypeName(path);
+                if (icon) GetShellImage(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &first->bmp);
+            },
+            [this, first] {
+                type_ = first->type;
+                if (!wic_) { wic_ = first->bmp; bmp_.Reset(); }
+                host.Invalidate();
+            });
         AsyncSta(
             [res, path, px] {
-                res->type = ShellTypeName(path);
                 // Full thumbnail extraction is fine here: nothing better is coming.
                 res->thumbnail = SUCCEEDED(GetShellImage(path, px, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &res->bmp)) && res->bmp;
                 if (!res->thumbnail)
                     GetShellImage(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &res->bmp);
             },
             [this, res] {
-                type_ = res->type;
-                if (!wic_) { wic_ = res->bmp; bmp_.Reset(); }
+                if (!wic_ || (res->thumbnail && !reader_)) { wic_ = res->bmp; bmp_.Reset(); }
                 looked_ = true;
                 if (res->thumbnail && (!explained_ || host.FallbackIssue() == PreviewIssue::NotShown) && !reader_) {
                     explained_ = false;   // Windows knows a picture of it: that is an answer too
@@ -155,10 +165,12 @@ public:
         // Facts first, then a smaller icon; what still doesn't fit is reached with the wheel.
         const float spare = available - titleHeight - bodyHeight - (rowsWanted > 0 ? ui::Tok::S4 : 0.f);
         float imgH = rowsWanted > 0 ? std::clamp(spare - rowsWanted, std::min(56.f, std::max(0.f, spare * .4f)), 128.f) : std::min(150.f, spare);
+        if (imgH < 32.f) imgH = 0;   // too small to tell anything
+        const float imgGap = imgH > 0 ? ui::Tok::S4 : 0.f;
         const float rowsH = rowsWanted > 0 ? std::max(0.f, std::min(rowsWanted, spare - imgH)) : 0.f;
-        float blockH = imgH + ui::Tok::S4 + titleHeight + ui::Tok::S2 + bodyHeight + (rowsH > 0 ? ui::Tok::S4 + rowsH : 0.f) + ui::Tok::S5 + ui::Tok::Btn;
+        float blockH = imgH + imgGap + titleHeight + ui::Tok::S2 + bodyHeight + (rowsH > 0 ? ui::Tok::S4 + rowsH : 0.f) + ui::Tok::S5 + ui::Tok::Btn;
         float y = rc.top + std::max(ui::Tok::S3, (rc.bottom - rc.top - blockH) / 2);
-        if (bmp_) {
+        if (bmp_ && imgH > 0) {
             D2D1_SIZE_F s = bmp_->GetSize();
             float k = std::min(imgH / s.height, (W - 40) / s.width);
             if (s.width / host.Scale() < imgH) k = std::min(k, 1.0f);   // small icons: don't blow up
@@ -166,7 +178,7 @@ public:
             dc->DrawBitmap(bmp_.Get(), D2D1::RectF(cx - w / 2, y + (imgH - h) / 2, cx + w / 2, y + (imgH + h) / 2), 1.f,
                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         }
-        y += imgH + ui::Tok::S4;
+        y += imgH + imgGap;
         br_->SetColor(th.text);
         dc->PushAxisAlignedClip(D2D1::RectF(rc.left, y, rc.right, y + titleHeight), D2D1_ANTIALIAS_MODE_ALIASED);
         if (title) dc->DrawTextLayout(D2D1::Point2F(rc.left + 24, y), title.Get(), br_.Get());
