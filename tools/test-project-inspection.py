@@ -26,7 +26,7 @@ def archive(entries):
     return result.getvalue()
 
 
-def fixtures():
+def fixtures(drive=""):
     size = bytearray(144)
     struct.pack_into(">II", size, 4, 1, 24)
     struct.pack_into(">HH", size, 140, 1920, 1080)
@@ -39,7 +39,12 @@ def fixtures():
     definition = json.dumps({"authorApp": "aefx", "capsuleName": "South Template"})
     text = lambda font: {"type": 6, "uiName": {"strDB": [{"localeString": "en_US", "str": "Headline"}]}, "fonteditinfo": {"fontEditValue": font}}
     fonts = json.dumps({"authorApp": "aefx", "capsuleName": "Fonts", "clientControls": [text("ArialMT"), text("PlutoNoSuchFont-Bold")]})
+    # Footage at another computer's address: the copy in "(Footage)" is found without asking that computer.
+    saved = json.dumps({"fullpath": r"\\localhost\C$\Windows\win.ini", "ascendcount_base": 1, "ascendcount_target": 1}).encode()
+    pin = chunk(b"LIST", b"Pin " + chunk(b"LIST", b"Als2" + chunk(b"alas", saved)))
+    far = chunk(b"RIFX", b"Egg!" + chunk(b"LIST", b"Fold" + chunk(b"LIST", b"Item" + chunk(b"idta", b"\0\7") + chunk(b"Utf8", b"East") + pin)))
     return {
+        "elsewhere.aep": (far, ["Referenced files = 1", "Missing = 0", "Locations = " + drive]),
         "timeline.prproj": (gzip.compress(pr, mtime=0), ["West Sequence", "Sequences = 1"]),
         "composition.aep": (aep, ["North Comp", "Compositions = 1", "1920"]),
         "composition.aepx": (xml, ["North Comp", "Compositions = 1", "1920"]),
@@ -64,7 +69,9 @@ def main():
     args = parser.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
-    for name, (content, expected) in fixtures().items():
+    (root / "(Footage)").mkdir()
+    (root / "(Footage)" / "win.ini").write_text("copy")
+    for name, (content, expected) in fixtures(root.drive).items():
         path = root / name
         path.write_bytes(content)
         print(name, hashlib.sha256(content).hexdigest(), expected, flush=True)

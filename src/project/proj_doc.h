@@ -87,6 +87,8 @@ std::wstring FpsText(double fps);                     // "23.976 fps", "25 fps",
 std::wstring DurationText(double seconds, double fps, bool dropFrame = false); // "0:01:23:12" style timecode when fps known, else 1:23.4
 std::wstring BaseNameOf(const std::wstring& path);
 std::wstring DirOf(const std::wstring& path);
+std::wstring RootOf(const std::wstring& path);         // "C:\" or "\\server\share\"; empty for relative and odd paths
+bool OnLocalDrive(const std::wstring& path);          // a fixed drive: looking there asks no other computer
 // Adobe marketing year for a major version: Premiere 13 -> "CC 2019", 24 -> "2024"; AE 16 -> "CC 2019", 18 -> "2021".
 std::wstring AdobeYear(int major, bool afterEffects);
 

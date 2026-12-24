@@ -78,8 +78,6 @@ std::wstring AdobeYear(int major, bool ae) {
     return {};
 }
 
-namespace {
-// "C:\" / "\\server\share\" of a path; empty for relative / odd paths.
 std::wstring RootOf(const std::wstring& p) {
     if (p.size() >= 3 && p[1] == L':' && (p[2] == L'\\' || p[2] == L'/')) return p.substr(0, 3);
     if (p.rfind(L"\\\\", 0) == 0) {
@@ -90,6 +88,13 @@ std::wstring RootOf(const std::wstring& p) {
     }
     return {};
 }
+
+bool OnLocalDrive(const std::wstring& p) {
+    std::wstring root = RootOf(p);
+    return root.size() == 3 && root[1] == L':' && GetDriveTypeW(root.c_str()) == DRIVE_FIXED;
+}
+
+namespace {
 MediaRef::State Probe(const std::wstring& p) {
     WIN32_FILE_ATTRIBUTE_DATA a;
     std::wstring q = p;
@@ -111,7 +116,7 @@ void CheckMedia(std::vector<MediaRef>& media, const Cancelled& cancelled, double
         std::wstring root = ToLower(RootOf(path));
         if (root.size() != 3 || root[1] != L':') return MediaRef::Unknown;
         auto [it, added] = localRoots.emplace(root, false);
-        if (added) it->second = GetDriveTypeW(root.c_str()) == DRIVE_FIXED;
+        if (added) it->second = OnLocalDrive(root);
         if (!it->second) return MediaRef::Unknown;
         ++attempts;
         return Probe(path);

@@ -233,7 +233,7 @@ public:
     void BuildMenu(Menu& m) override {
         const Row* r = SelRow();
         bool hasPath = r && !r->path.empty();
-        bool exists = hasPath && Exists(*r);
+        bool exists = hasPath && Exists(*r, false);
         if (hasPath) {
             m.Add(kMiPreview, L"Preview " + BaseNameOf(r->path), nullptr, exists);
             m.Add(kMiReveal, exists ? L"Show in Explorer" : L"Open nearest folder");
@@ -519,12 +519,14 @@ private:
         return r >= 0 && size_t(r) < rows.size() ? &rows[size_t(r)] : nullptr;
     }
     const Row* SelRow() const { return RowOf(selSec_, selRow_); }
-    bool Exists(const Row& r) const {
+    // askOthers: false for the menu. A path on another computer counts as there, and is looked at once a command is chosen.
+    bool Exists(const Row& r, bool askOthers = true) const {
         if (r.media >= 0 && size_t(r.media) < doc_.media.size()) {
             const MediaRef& m = doc_.media[size_t(r.media)];
             if (m.state == MediaRef::Found) return true;
             if (m.state == MediaRef::Missing) return false;
         }
+        if (!askOthers && !OnLocalDrive(r.path)) return !RootOf(r.path).empty();
         return GetFileAttributesW(r.path.c_str()) != INVALID_FILE_ATTRIBUTES;
     }
     std::wstring ExistingPath(const Row& r) const {
