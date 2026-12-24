@@ -562,7 +562,7 @@ private:
     void DocumentWorkflow(PageBuilder& b, const std::wstring& cat) {
         if (cat == L"Text & code") {
             b.Step(1, WithKey(L"doc.find", L"Find a passage"), L"Choose Edit to change the text. Use line and column to go to an error. "
-                   L"Turn on line numbers or syntax colours as needed.");
+                   L"Turn on line numbers or syntax colours as needed. Right-click for Cut, Copy, Paste and Select all.");
             b.Step(2, L"Review replacements", L"Open Replace. Check case and whole-word options. Review the proposed changes and clear any matches to keep.");
             b.Step(3, L"Keep the file readable", L"Review Encoding and Line endings before changing them. If characters cannot be represented, "
                    L"keep the original encoding or save a separate UTF-8 copy.");
@@ -599,7 +599,7 @@ private:
                    L"Protection or an unsupported document structure can prevent editing.");
         } else if (cat == L"Archives") {
             b.Step(1, L"Locate the member", L"Open a folder in the archive. Double-click a file to preview it. For a long list use Edit, then Browse and search.");
-            b.Step(2, L"Take just what you need", L"Copy the selected row or drag it to a folder. To unpack several items, check the selection, "
+            b.Step(2, L"Take just what you need", L"Copy the selected row or drag it to a folder. With the keyboard, press F6 to reach the list and use the arrow keys. To unpack several items, check the selection, "
                    L"destination and name conflicts before extraction. Encrypted or unsupported members may need another app.");
             b.Step(3, L"Keep changes separate", L"Review added, removed and renamed entries and undo unwanted changes before saving. "
                    L"For a read-only format, choose a supported output type. Check the new archive before removing the old one.");
@@ -849,7 +849,7 @@ private:
         b.Section(L"Preview did not open");
         b.Step(1, L"Check the tray", L"Look for Pluto near the clock and resume if paused. Click a file once, leave any rename box and press " + TriggerKey() + L".");
         b.Step(2, L"Try a local picture", L"If that works, check the other file’s category in File types. Download an online-only file first. "
-               L"Some password-protected or damaged files show only details.");
+               L"Some password-protected or damaged files show only details, with the reason. If a file on another computer does not open, copy it to this PC first.");
         b.Step(3, WithKey(L"view.center", L"Bring the window back"), L"Restore a minimised preview first. Check placement in Preview window after disconnecting a monitor.");
         Setting(b, detail::kSetTypes, L"File types", L"Check that the category is enabled.");
         Jump(b, DepsPage(), 0xEA86, L"Check components or report a problem", L"Repair a missing part or collect a local diagnostic report.");
@@ -885,7 +885,7 @@ private:
                    L"or choose Always use Pluto for one group. Off disables Pluto for that group. Windows policy and other apps can limit coverage. "
                    L"If a new picture does not appear, press F5 in the folder. Windows keeps older pictures and icons in its own cache.");
         b.TextCard(0xE790, L"Appearance", L"Use Transparency effects for subtle window backgrounds. Choose Animations to adjust transitions and switches. "
-                   L"With a Windows contrast theme Pluto uses its colours and solid backgrounds. Pictures and pages keep their own colours.");
+                   L"With a Windows contrast theme Pluto uses its colours and solid backgrounds. Pictures and pages keep their own colours. Settings and Guide use the text size you set in Windows.");
         b.Keys({{Caps(keys::Get(L"fun.confetti")), L"Confetti. Press again to add a burst. A Ctrl+Alt+Shift binding works outside Pluto."}});
         Setting(b, detail::kSetNew, L"Changelog", L"See changes by version. The installed label identifies the copy you are running.");
     }
