@@ -126,7 +126,7 @@
         if (!checkedSize_.empty()) return checkedSize_;
         if (!inspectionError_.empty()) return inspectionError_;
         if (!estBytes_) return L"Estimating size…";
-        return (Encoders()[SaveEncoder()].quality && FitBytes() ? L"Estimate before fitting · " : L"Estimated size · ") + SizeText(estBytes_);
+        return (Encoders()[SaveEncoder()].quality && FitBytes() ? L"Estimate before fitting · " : L"Estimated size · ") + FormatSize(estBytes_);
     }
     void CheckSize() {
         if (!Ready() || JobRunning()) { Note(L"Wait for the current operation to finish"); return; }

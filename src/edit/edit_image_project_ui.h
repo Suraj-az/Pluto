@@ -4,7 +4,7 @@
     bool recoveryOn_ = false, ownsBackup_ = false, recovered_ = false;
     bool separateOutput_ = false;
     bool EditsInProject() const override { return !project_.path.empty(); }
-    bool NewCopyOnly() const override { return animated_ || EditsInProject(); }
+    bool NewCopyOnly() const override { return animated_ || pages_ > 1 || EditsInProject(); }
     bool NeedsRenderedCopy() const override { return EditsInProject() ? !separateOutput_ : Dirty(); }
     bool CanRename() const override { return !EditsInProject() && EditorWindow::CanRename(); }
 
