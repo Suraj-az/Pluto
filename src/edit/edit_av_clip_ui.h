@@ -431,7 +431,7 @@
             a.push_back(png);
             ProcResult r = RunProcess(FfmpegExe(), a, nullptr, [&job] { return job.Cancelled(); });
             DeleteFileW(lp.c_str());
-            if (!r.Ok()) { if (!r.cancelled) err = ReadableError(r.errTail); return false; }
+            if (!r.Ok()) { if (!r.cancelled) err = FfmpegProblem(r); return false; }
             res->path = png;
             res->ok = ProbeClipFile(png, res->s, res->err, [&job] { return job.Cancelled(); });
             if (!res->ok) err = res->err;

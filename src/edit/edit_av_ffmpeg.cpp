@@ -156,7 +156,8 @@ ProcResult RunProcess(const std::wstring& exe, const std::vector<std::wstring>& 
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         CloseHandle(outR); CloseHandle(errR);
-        r.errTail = WideToUtf8(Format(L"could not start %s (error %lu)", exe.c_str(), createErr));
+        Log(L"edit.av: could not start %s (error %lu)", exe.c_str(), createErr);
+        r.errTail = "FFmpeg couldn't be started";
         return r;
     }
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -233,6 +234,22 @@ std::wstring ReadableError(const std::string& tail) {
     return out.empty() ? L"ffmpeg failed" : out;
 }
 
+// What went wrong in plain words; ffmpeg's own lines go to the log.
+std::wstring FfmpegProblem(const ProcResult& r) {
+    if (!r.started) return Utf8ToWide(r.errTail.c_str());   // our own sentence
+    Log(L"edit.av: ffmpeg: %s", ReadableError(r.errTail).c_str());
+    static const struct { const char* seen; const wchar_t* text; } known[] = {
+        {"No space left on device", L"the disk is full"},
+        {"Permission denied", L"Windows doesn't allow writing there"},
+        {"moov atom not found", L"the file is damaged or incomplete"},
+        {"Invalid data found", L"the file is damaged or in a format Pluto can't read"},
+        {"No such file or directory", L"a file it needs isn't there any more"},
+        {"Cannot allocate memory", L"there isn't enough memory"},
+    };
+    for (auto& k : known) if (r.errTail.find(k.seen) != std::string::npos) return k.text;
+    return L"FFmpeg couldn't finish. The details are in Pluto's log.";
+}
+
 // ================================================================================================ probing
 static bool IntraOnlyCodec(const std::string& c) {
     static const char* k[] = {"prores", "dnxhd", "mjpeg", "png", "rawvideo", "utvideo", "huffyuv", "ffvhuff", "v210", "dpx",
@@ -281,7 +298,7 @@ static bool ProbeFile(const std::wstring& path, Source& s, std::wstring& err, co
          L"stream_side_data=rotation:stream_tags=timecode:format_tags=timecode",
          L"-of", L"flat", path},
         [&](const char* d, size_t n) { out.append(d, n); return out.size() < (1 << 20); }, cancelled, true);
-    if (!r.Ok()) { err = r.started ? ReadableError(r.errTail) : Utf8ToWide(r.errTail.c_str()); return false; }
+    if (!r.Ok()) { err = FfmpegProblem(r); return false; }
     std::map<int, std::map<std::string, std::string>> st;
     std::map<std::string, std::string> fm;
     ParseFlat(out, st, fm);
@@ -1688,7 +1705,7 @@ static bool MeasurePrepared(const Sources& ss, const Edits& e, const Settings& s
     }, [&job] { return job.Cancelled(); });
     DeleteFileW(listPath.c_str());
     for (auto& [lp, lt] : plan.moreLists) DeleteFileW(lp.c_str());
-    if (!r.Ok()) { err = r.cancelled ? L"cancelled" : ReadableError(r.errTail); return false; }
+    if (!r.Ok()) { err = r.cancelled ? L"cancelled" : FfmpegProblem(r); return false; }
     if (job.Cancelled()) return false;
     if (!revision.empty() && revision != AudioRevision(ss,e,job)) {
         err = L"The recording changed during measurement. Check the source and try again.";
@@ -1925,7 +1942,7 @@ bool RunExport(const Sources& ssIn, const Edits& eIn, const Target& t, const Set
             Log(L"edit.av: export done in %.0f ms (%s, %.2f s out)", ms, plan.copy.lossless ? L"stream copy" : L"re-encode", plan.outDuration);
             break;
         }
-        err = r.started ? ReadableError(r.errTail) : Utf8ToWide(r.errTail.c_str());
+        err = FfmpegProblem(r);
         Log(L"edit.av: ffmpeg failed (exit %lu): %s", r.exitCode, err.c_str());
         if (!plan.usesGpu) break;
         Log(L"edit.av: GPU encode failed - retrying with the software encoder");

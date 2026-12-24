@@ -82,7 +82,8 @@ struct ProcResult {
 // thread; return false from it to stop the process. cancelled() is polled every ~30 ms.
 ProcResult RunProcess(const std::wstring& exe, const std::vector<std::wstring>& args,
                       const std::function<bool(const char*, size_t)>& onOut, const std::function<bool()>& cancelled, bool urgent = false);
-std::wstring ReadableError(const std::string& errTail);   // last meaningful ffmpeg error line(s)
+std::wstring ReadableError(const std::string& errTail);   // last meaningful ffmpeg error line(s): for the log
+std::wstring FfmpegProblem(const ProcResult& r);          // the same for the person: a plain sentence
 
 // ------------------------------------------------------------------------------------------------ edits
 // Transition INTO a clip from the one before it. The sequence keeps its length: a transition of length L is centred on the

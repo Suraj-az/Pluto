@@ -208,7 +208,7 @@ static bool RenderPiece(const Source& s, double a, double d, bool reverse, doubl
     }
     ProcResult r = RunProcess(FfmpegExe(), args, nullptr, cancelled);
     DeleteFileW(lp.c_str());
-    if (!r.Ok()) { DeleteFileW(outFile.c_str()); if (!r.cancelled) err = ReadableError(r.errTail); return false; }
+    if (!r.Ok()) { DeleteFileW(outFile.c_str()); if (!r.cancelled) err = FfmpegProblem(r); return false; }
     return true;
 }
 
@@ -249,7 +249,7 @@ bool RenderClip(const Source& s, const Clip& c, const ClipRenderSpec& spec, cons
                                               L"-i", lp, L"-map", L"0", L"-c", L"copy", L"-f", spec.preview ? L"mp4" : L"matroska", outFile};
             ProcResult r = RunProcess(FfmpegExe(), args, nullptr, cancelled);
             ok = r.Ok();
-            if (!ok && !r.cancelled) err = ReadableError(r.errTail);
+            if (!ok && !r.cancelled) err = FfmpegProblem(r);
         }
         DeleteFileW(lp.c_str());
     }

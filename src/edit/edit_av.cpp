@@ -863,7 +863,7 @@ private:
                 if (!RunExport(ss, e, tg, st, {}, tmp, job, err)) return false;
             } else {
                 ProcResult r = RunProcess(FfmpegExe(), FrameArgs(s, e, t, tmp), nullptr, [&job] { return job.Cancelled(); }, true);
-                if (!r.Ok()) { if (!r.cancelled) err = ReadableError(r.errTail); return false; }
+                if (!r.Ok()) { if (!r.cancelled) err = FfmpegProblem(r); return false; }
             }
             return PublishExport(stage, outPath, check.approved, job, err);
         }, [this, outPath, t](bool ok, bool cancelled, const std::wstring& err) {
