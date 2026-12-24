@@ -229,6 +229,7 @@ void ZipReader::Close() {
     if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
     h_ = INVALID_HANDLE_VALUE;
     entries_.clear();
+    comment_.clear();
 }
 
 bool ZipReader::ReadAt(uint64_t off, void* buf, size_t n) const {
@@ -255,6 +256,7 @@ bool ZipReader::Open(const std::wstring& path, std::wstring& err) {
     const uint8_t* e = &t[(size_t)eocd];
     uint64_t count = U16(e + 10), cdSize = U32(e + 12), cdOff = U32(e + 16);
     uint64_t eocdPos = size_ - tail + (uint64_t)eocd;
+    comment_.assign(reinterpret_cast<const char*>(e + 22), std::min<size_t>(U16(e + 20), tail - (size_t)eocd - 22));
     // ZIP64 can be used even when every legacy field fits. Its central
     // directory ends before the ZIP64 end record, not the classic trailer.
     uint64_t cdEnd = eocdPos;
@@ -365,7 +367,7 @@ bool ZipReader::ExtractToMemory(const ZEntry& e, std::string& out, std::wstring&
             return false;
         }
 #else
-        err = L"deflate needs the files module";
+        err = L"the file couldn't be compressed";
         return false;
 #endif
     } else { err = Format(L"compression method %u isn't supported (%s)", e.method, e.name.c_str()); return false; }
@@ -507,7 +509,7 @@ bool ZipWriter::AddData(const std::wstring& name, const std::string& data, bool 
 }
 
 bool ZipWriter::AddFile(const std::wstring& name, const std::wstring& path, bool compress, std::wstring& err,
-                        const std::function<bool()>& cancelled) {
+                        const std::function<bool()>& cancelled, const ZEntry* like) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (f == INVALID_HANDLE_VALUE) { err = L"can't read " + path; return false; }
     LARGE_INTEGER sz{};
@@ -521,6 +523,11 @@ bool ZipWriter::AddFile(const std::wstring& name, const std::wstring& path, bool
     z.usize = (uint64_t)sz.QuadPart;
     z.method = compress && z.usize > 0 ? 8 : 0;
     ToDos(&ft, z.dosTime, z.dosDate);
+    if (like) {
+        z.comment = like->comment;
+        const bool link = (like->verMade >> 8) == 3 && ((like->extAttr >> 16) & 0170000) == 0120000;
+        if (!link) { z.verMade = like->verMade; z.extAttr = like->extAttr; }   // the new content is a file, not a link
+    }
     if (!WriteLocal(z)) { CloseHandle(f); err = L"write failed"; return false; }
     uint64_t dataStart = pos_;
     std::vector<uint8_t> buf(1 << 20);
@@ -570,7 +577,7 @@ bool ZipWriter::AddFile(const std::wstring& name, const std::wstring& path, bool
     return true;
 }
 
-bool ZipWriter::Finish(std::wstring& err) {
+bool ZipWriter::Finish(std::wstring& err, const std::string& comment) {
     if (finished_) return true;
     uint64_t cdStart = pos_;
     for (auto& z : written_) {
@@ -619,7 +626,8 @@ bool ZipWriter::Finish(std::wstring& err) {
     P16(e, n >= 0xFFFF ? 0xFFFF : (uint16_t)n); P16(e, n >= 0xFFFF ? 0xFFFF : (uint16_t)n);
     P32(e, cdSize >= 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)cdSize);
     P32(e, cdStart >= 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)cdStart);
-    P16(e, 0);
+    P16(e, (uint16_t)comment.size());
+    e += comment;
     if (!Write(e.data(), e.size())) { err = L"write failed"; return false; }
     finished_ = true;
     CloseHandle(h_);

@@ -36,6 +36,7 @@ public:
     bool Open(const std::wstring& path, std::wstring& err);
     void Close();
     const std::vector<ZEntry>& Entries() const { return entries_; }
+    const std::string& Comment() const { return comment_; }   // of the whole archive (raw)
     // Writes the entry's data to outPath (stored or deflate; anything else fails). Sets the file time from the
     // entry. Entries over maxBytes uncompressed are refused (memory: compressed + uncompressed size).
     bool ExtractTo(const ZEntry& e, const std::wstring& outPath, std::wstring& err, uint64_t maxBytes = 1ull << 30);
@@ -47,6 +48,7 @@ public:
 private:
     HANDLE h_ = INVALID_HANDLE_VALUE;
     uint64_t size_ = 0, base_ = 0;
+    std::string comment_;
     std::vector<ZEntry> entries_;
 };
 
@@ -58,10 +60,11 @@ public:
     bool AddRaw(const ZipReader& src, const ZEntry& e, std::wstring& err, const std::wstring* newName = nullptr);
     // New entry from memory / from a file. compress=false stores (for already-compressed data, "mimetype" ...).
     bool AddData(const std::wstring& name, const std::string& data, bool compress, const FILETIME* mtime, std::wstring& err);
+    // like: the entry this one replaces, for its permissions, attributes and comment.
     bool AddFile(const std::wstring& name, const std::wstring& path, bool compress, std::wstring& err,
-                 const std::function<bool()>& cancelled = nullptr);
+                 const std::function<bool()>& cancelled = nullptr, const ZEntry* like = nullptr);
     bool AddDir(const std::wstring& name, const FILETIME* mtime, std::wstring& err);   // name ends with '/'
-    bool Finish(std::wstring& err);
+    bool Finish(std::wstring& err, const std::string& comment = {});
 private:
     bool Write(const void* p, size_t n);
     bool WriteLocal(ZEntry& e);

@@ -14,6 +14,7 @@ struct Item {
     uint64_t size = 0;
     int64_t mtime = 0;   // Unix time, 0 = none
     bool dir = false, file = false;   // neither: a link
+    unsigned perm = 0;                // Unix permissions, 0644 say
 };
 struct Range { uint64_t off = 0, len = 0; };   // only this part of the file is the archive; len 0: all of it
 // The first max entries. false: nothing readable, err says why.

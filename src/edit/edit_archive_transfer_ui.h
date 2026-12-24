@@ -147,13 +147,15 @@
         auto count = selected.size();
         RunJob(drag ? L"Preparing files for dragging" : L"Copying selected items",
             [result, selection = std::move(selected), rows = catalog_, root = content_, index = index_, zr = zr_,
-             hwnd = Hwnd(), drag, sequence, simulate](Job& job, std::wstring& error) {
+             hwnd = Hwnd(), drag, sequence, simulate, mark = mark_](Job& job, std::wstring& error) {
                 if (!result->Collect(*rows, selection, root, index, job, error)) return false;
                 size_t done = 0, total = 0;
                 for (auto& entry : result->entries) if (!entry.dir) ++total;
                 auto write = [&](const filedrag::DragEntry& entry, const std::wstring& dest, std::wstring& err) {
                     job.Progress(float(done++) / std::max<size_t>(1, total), entry.rel);
-                    return Transfer::Write(entry, dest, zr.get(), job, err);
+                    if (!Transfer::Write(entry, dest, zr.get(), job, err)) return false;
+                    WriteZoneMark(dest, mark);
+                    return true;
                 };
                 if (drag || simulate) {
                     if (!result->Snapshot(write, job, error)) { result->Release(); return false; }
