@@ -20,6 +20,8 @@
 using namespace glimpse;
 using namespace glimpse::tray;
 
+namespace glimpse::tray::detail { bool AppWindowTestMode() { return true; } }   // tray_window.cpp isn't part of this program
+
 static const wchar_t* kMutex = L"Local\\PlutoTrayHarness";
 static int g_fail = 0;
 

@@ -238,6 +238,9 @@ void Exercise(const std::wstring& dir) {
     Check(error.find(L"original file changed") != std::wstring::npos, "wrong change warning");
     error.clear();
     puts("PASS identical bytes under a replacement file identity blocked");
+}
+
+void OpenProgram(const std::wstring& dir) {
     // The details card of a downloaded program. This test itself is the program: started, it only leaves a file (wmain).
     const auto program = dir + L"\\card.exe", mark = dir + L"\\card.started";
     auto press = [](HWND view, const wchar_t* label) {
@@ -247,7 +250,7 @@ void Exercise(const std::wstring& dir) {
     };
     auto started = [&] { return GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES; };
     Show({program}, 0);
-    doc = Isolated();
+    HWND doc = Isolated();
     HWND dialog{};
     for (int approve = 0; approve < 2; ++approve) {
         press(doc, L"Open");
@@ -286,6 +289,10 @@ int wmain(int argc, wchar_t** argv) {
     RegisterClassW(&wc);
     HWND sink = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     std::wstring line = L"\"" + std::wstring(argv[1]) + L"\" --worker " + std::to_wstring((UINT_PTR)sink);
+    if (argc == 3) {   // the keys are posted: an ordinary worker waits for a real key press. A test worker starts no programs, so --open has its own run
+        line += L" --test";
+        SetEnvironmentVariableW(L"PLUTO_TEST_PROTECTED", L"1");
+    }
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -303,6 +310,7 @@ int wmain(int argc, wchar_t** argv) {
         Await([] { return worker && preview; }, "worker hello");
         if (argc >= 4 && (!wcscmp(argv[3], L"--measure") || !wcscmp(argv[3], L"--extended")))
             Measure(argv[2], argc == 5 ? _wtoi(argv[4]) : 5, !wcscmp(argv[3], L"--extended"));
+        else if (argc == 4 && !wcscmp(argv[3], L"--open")) OpenProgram(argv[2]);
         else Exercise(argv[2]);
     } catch (const std::exception& e) {
         fprintf(stderr, "FAIL %s (notice %ls)\n", e.what(), error.c_str());

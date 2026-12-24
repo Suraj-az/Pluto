@@ -393,7 +393,8 @@ private:
     std::wstring fileTypeName_;              // "JPEG image" (shell, read on the STA)
     std::atomic<UINT> infoGen_{0};
     void CopyText(const std::wstring& text, const wchar_t* done = L"Copied");
-    bool Missing() const { return !gridMode_ && !selectionPending_ && !file_.attrs; }   // the file is gone or unreachable
+    bool isolated_ = false;   // a protected viewer shows this file: nothing about it was read here
+    bool Missing() const { return !gridMode_ && !selectionPending_ && !isolated_ && !file_.attrs; }   // the file is gone or unreachable
     bool SaveInnerCopy(std::wstring& path);
 
     // N11 grid view (host_grid.cpp). The grid session lives in grid_ from ShowGrid until Hide; opening a cell switches

@@ -20,7 +20,7 @@ level = lambda x: 20 * np.log10(np.sqrt(np.mean(np.square(x))) + 1e-12)
 def session(source, name, steps):
     """On a busy PC the first step can come before the sound is read. Pluto then says to wait, so wait and start over."""
     for wait in (0, 2000, 8000):
-        if wait: shutil.rmtree(root / name)
+        if wait: shutil.rmtree(root / name); (root / "heard.pcm").unlink(missing_ok=True)   # what "together" recorded too early
         log = one_session(source, name, ([f"wait:{wait}"] if wait else []) + steps)
         if "Still reading the sound" not in log: break
     return log

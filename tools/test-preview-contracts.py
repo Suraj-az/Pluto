@@ -59,8 +59,8 @@ def main():
             raise AssertionError(result)
         print("PASS 512-item grid, selection and capture")
 
-        burst = ";".join(["nav:1"] * 32)
-        script = ("slow_metadata:item001.txt;nav:1;wait:50;nav:1;wait:400;selection_status;"
+        burst = ";".join(["key:right"] * 32)   # pressed again and again: every press counts. A held key (nav:) takes its time, see test-navigation.py
+        script = ("slow_metadata:item001.txt;key:right;wait:50;key:right;wait:400;selection_status;"
                   "wait:600;selection_status;" + burst + ";wait:400;selection_status")
         result = run("--snap", names[0], root / "nav.png", *names[1:35], "--script", script)
         resolved = re.findall(r"resolved=(item\d+\.txt) ready=(\d)", result)

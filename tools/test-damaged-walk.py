@@ -37,7 +37,7 @@ def walk(n, types, patience=1500):
     kind, home = n % 3, out / f"walk{n:02}{'' if patience == 1500 else ' again'}"; folder, temp = home / "files", home / "temp"; folder.mkdir(parents=True); temp.mkdir(); colour = [(200, 40, 40), (40, 160, 60), (50, 80, 210)][kind]
     for i, ext in enumerate(types): (folder / f"{i:03} damaged{ext}").write_bytes(damage(good[ext].read_bytes(), kind))
     Image.new("RGB", (640, 400), colour).save(folder / "999 healthy.png"); before = {p.name: sha256(p.read_bytes()).digest() for p in folder.iterdir()}
-    files = sorted(folder.iterdir()); steps = ["size:900,640", "wait:300", *["nav:1;wait:60"] * len(types), f"wait:{patience}", f"snap:{home / 'last.png'}"]; env = dict(os.environ, TEMP=str(temp), TMP=str(temp), PLUTO_TEST_NOLAUNCH="1", PLUTO_TEST_DUMP_INFO="1")
+    files = sorted(folder.iterdir()); steps = ["size:900,640", "wait:300", *["key:right;wait:60"] * len(types), f"wait:{patience}", f"snap:{home / 'last.png'}"]; env = dict(os.environ, TEMP=str(temp), TMP=str(temp), PLUTO_TEST_NOLAUNCH="1", PLUTO_TEST_DUMP_INFO="1")
     p = psutil.Popen([str(exe), "--snap", str(files[0]), str(home / "end.png"), *map(str, files[1:]), "--log", "--out", str(home / "log.txt"), "--wait", "300", "--timeout", "95000", "--script", ";".join(steps)], env=env, cwd=home, stdout=open(home / "steps.txt", "wb"), stderr=subprocess.DEVNULL)
     peak, children, end = 0, {}, time.time() + 100
     while p.poll() is None and time.time() < end:

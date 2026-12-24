@@ -40,6 +40,8 @@ $md.SetQuery('/app1/ifd/gps/{ushort=1}', 'N'); $md.SetQuery('/app1/ifd/gps/{usho
 $enc = New-Object Windows.Media.Imaging.JpegBitmapEncoder; $enc.QualityLevel = 90
 $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($srcBmp, $null, $md, $null))
 $fs = [IO.File]::Create((Join-Path $in 'gps.jpg')); $enc.Save($fs); $fs.Close()
+# A transparent picture that isn't packed: compressing it is worth it (alpha.png is as small as it gets).
+& (Join-Path (Split-Path $probe) 'ffmpeg.exe') -v error -i (Join-Path $in 'alpha.png') -compression_level 0 -pred none (Join-Path $in 'clear.png')
 $inputs = Get-ChildItem $in -File | ForEach-Object { "$($_.Name)|$((Get-FileHash $_.FullName -Algorithm SHA256).Hash)" }
 $env:PLUTO_JOB_TEST = '1'
 $env:PLUTO_JOB_SANDBOX = Join-Path $Out 'sandbox'
@@ -147,11 +149,12 @@ $first = $o; $firstHash = (Get-FileHash $first).Hash
 Run-Job 'image.half' @('photo.jpg');  $o = One 'jpg';  Check ($o -ne $first -and $o -match '\(resized 2\)' -and (Get-FileHash $first).Hash -eq $firstHash) "second run -> new name, first kept ($o)"
 Run-Job 'image.1080' @('photo.jpg');  $m = Meta (One 'jpg'); Check ($m.W -eq 1080 -and $m.H -eq 720) "resize 1080 px -> $($m.W)x$($m.H)"
 Run-Job 'image.2048' @('photo.jpg');  $m = Meta (One 'jpg'); Check ($m.W -eq 2048) "resize 2048 px -> $($m.W)x$($m.H)"
-Run-Job 'image.compress' @('photo.jpg', 'image.png', 'alpha.png')
-Check ($script:outs.Count -eq 3) "compress 3 pictures -> $($script:outs.Count) files"
+Run-Job 'image.compress' @('photo.jpg', 'image.png', 'clear.png', 'alpha.png')
+Check ($script:outs.Count -eq 3) "compress 4 pictures, one is small already -> $($script:outs.Count) files"
+Check ((Get-Content $report -Raw) -match 'info: alpha\.png\tAlready small') "the small one is named, without a larger copy"
 foreach ($c in $script:outs) { "      $([IO.Path]::GetFileName($c)): $((Get-Item $c).Length) bytes" | Add-Report }
 $cj = @($script:outs | Where-Object { $_ -match '^.*\\photo \(compressed\)' })[0]; if ($cj) { Check ((Get-Item $cj).Length -lt (Get-Item "$in\photo.jpg").Length) "compressed JPEG is smaller" }
-$ca = @($script:outs | Where-Object { $_ -match 'alpha \(compressed\)' })[0]; Check ($ca -like '*.png') "transparent PNG stays PNG ($ca)"
+$ca = @($script:outs | Where-Object { $_ -match 'clear \(compressed\)' })[0]; Check ($ca -like '*.png' -and (Get-Item $ca).Length -lt (Get-Item "$in\clear.png").Length) "transparent PNG stays PNG and is smaller ($ca)"
 Run-Job 'image.strip' @('gps.jpg');   $m = Meta (One 'jpg'); Check (-not $m.Gps -and -not $m.Make) "location + camera removed (gps $($m.Gps), make '$($m.Make)')"
 Check ((Meta "$in\gps.jpg").Gps) "the original still has its GPS (never overwritten)"
 Run-Job 'image.left' @('gps.jpg');    $o = One 'jpg'; Check ((Meta $o).Orient -eq 8 -and (Get-Item $o).Length -eq (Get-Item "$in\gps.jpg").Length) "JPEG rotated left losslessly (orientation $((Meta $o).Orient))"

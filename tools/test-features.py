@@ -288,8 +288,8 @@ def main():
           'expect "layer: Blue square": PASS' in text and blue > 700 and red == 0, f"{text}\nred {red} blue {blue}")
 
     # A layer larger than any document, and blocks that end inside their own length field: listed as empty, the picture as before.
-    data = psd.read_bytes(); at = data.index(struct.pack(">4i", 16, 32, 48, 64))
-    (out / "wide.psd").write_bytes(data[:at] + struct.pack(">4i", 0, 0, 1, 2 ** 31 - 1) + data[at + 16:])
+    raw = psd.read_bytes(); at = raw.index(struct.pack(">4i", 16, 32, 48, 64))
+    (out / "wide.psd").write_bytes(raw[:at] + struct.pack(">4i", 0, 0, 1, 2 ** 31 - 1) + raw[at + 16:])
     text, png = snap("psd-wide-layer", out / "wide.psd", "when_ready:info;info")
     red, blue = colours(png)
     check("psd layer larger than any document", "Blue square = Empty" in text and red > 2000 and blue > 700, f"{text}\nred {red} blue {blue}")

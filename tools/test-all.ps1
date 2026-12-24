@@ -124,7 +124,7 @@ $suites += ,@('harness-build',       'ps', @('src\tray\tools\build-appwin-harnes
 foreach ($kind in 'pdf', 'csv', 'text', 'office', 'large', 'model', 'font', 'image', 'audio', 'subtitle', 'archive', 'rename', 'animation', 'output', 'save', 'video',
                  'shortcut') {
     foreach ($t in Get-ChildItem (Join-Path $root "src\edit\tools\test-$kind-*.py")) {
-        if ($t.BaseName -in 'test-office-preservation', 'test-office-reference') { continue }   # listed above; needs another program
+        if ($t.BaseName -eq 'test-office-reference' -or $t.BaseName.Substring(5) -in @($suites | ForEach-Object { $_[0] })) { continue }   # needs another program; listed above
         $suites += ,@($t.BaseName.Substring(5), 'py', @("src\edit\tools\$($t.Name)", $exe, "$out\$($t.BaseName)"))
     }
 }
@@ -136,6 +136,8 @@ $suites += ,@('guide-search',        'ps', @('src\tray\tools\run-harness.ps1', '
 $suites += ,@('guide-pages',         'ps', @('src\tray\tools\run-harness.ps1', '-Harness', $harness, '-Out', "$out\guide-pages", '-Mode', 'guide'))
 $suites += ,@('inner-files',         'py', @('tools\test-inner-files.py', $exe, "$out\inner-files"))
 $suites += ,@('window-reader',       'py', @('src\tray\tools\test-window-reader.py', $harness, "$out\window-reader"))
+$suites += ,@('preview-routing',     'ps', @('tools\test-preview-routing.ps1', '-Build', $binRel, '-Fixtures', $TestData))
+$suites += ,@('preview-interaction', 'py', @('tools\test-preview-interaction.py', $exe, $TestData, "$out\interaction"))
 $suites += ,@('display',             'py', @('tools\test-display.py', $exe, $harness, $TestData, "$out\display"))
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 

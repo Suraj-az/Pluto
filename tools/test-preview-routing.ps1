@@ -14,17 +14,18 @@ foreach ($name in 'Pluto.exe','pdfium.dll','libmpv-2.dll') {
     Copy-Item -LiteralPath (Join-Path $Build $name) -Destination $dir
 }
 $suffix = ''
+function Find-Sample([string]$name) { (Get-ChildItem -LiteralPath $Fixtures -Recurse -File -Filter $name | Select-Object -First 1).FullName }
 if ($Measure -or $Extended) {
     $suffix = if ($Extended) { " --extended $Rounds" } else { " --measure $Rounds" }
     $video = Join-Path $dir 'h264.mp4'
-    Copy-Item -LiteralPath (Join-Path $Fixtures 'h264.mp4') -Destination $video
+    Copy-Item -LiteralPath (Find-Sample 'h264.mp4') -Destination $video
     Set-Content -LiteralPath $video -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
 }
 foreach ($name in 'sample.pdf','alpha.png','cube_ascii.fbx') {
-    Copy-Item -LiteralPath (Join-Path $Fixtures $name) -Destination $dir
+    Copy-Item -LiteralPath (Find-Sample $name) -Destination $dir
 }
 if ($Extended) {
-    Copy-Item -LiteralPath (Join-Path $Fixtures 'code_sample.cpp') -Destination $dir
+    Copy-Item -LiteralPath (Find-Sample 'code_sample.cpp') -Destination $dir
     foreach ($name in 'alpha.png','cube_ascii.fbx','code_sample.cpp') {
         Set-Content -LiteralPath (Join-Path $dir $name) -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
     }
@@ -36,14 +37,16 @@ Copy-Item -LiteralPath $test -Destination $card
 Set-Content -LiteralPath $card -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
 Set-Content -LiteralPath $pdf -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3' -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $dir 'pluto.ini') -Value '[Pluto]','log=0','on_top=0','onboarded=1' -Encoding Ascii
-$p = Start-Process $test -ArgumentList ('"' + $dir + '\Pluto.exe" "' + $dir + '"' + $suffix) -NoNewWindow -PassThru
-$null = $p.Handle
 $timeout = if ($Extended) { 30000 + 12000 * $Rounds } elseif ($Measure) { 30000 + 6000 * $Rounds } else { 60000 }
-if (!$p.WaitForExit($timeout)) {
-    Stop-Process -InputObject $p
-    throw 'Worker test timed out'
+foreach ($part in $(if ($suffix) { $suffix } else { '', ' --open' })) {
+    $p = Start-Process $test -ArgumentList ('"' + $dir + '\Pluto.exe" "' + $dir + '"' + $part) -NoNewWindow -PassThru
+    $null = $p.Handle
+    if (!$p.WaitForExit($timeout)) {
+        Stop-Process -InputObject $p
+        throw 'Worker test timed out'
+    }
+    if ($p.ExitCode) { throw "Worker test failed ($($p.ExitCode))" }
 }
-if ($p.ExitCode) { throw "Worker test failed ($($p.ExitCode))" }
 if ((Get-FileHash -LiteralPath $pdf).Hash -ne $hash -or
     !(Get-Content -LiteralPath $pdf -Stream Zone.Identifier | Select-String -SimpleMatch 'ZoneId=3')) {
     throw 'Input file or download marker changed'

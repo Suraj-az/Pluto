@@ -34,14 +34,14 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
-        {L"1.7.0", L"24 December 2026", {
+        {L"1.7.0", L"25 December 2026", {
             L"The arrow keys move from file to file without a blink. Downloaded files no longer reload the whole preview, the picture stays until the next one is ready, and the next picture is read ahead",
             L"Previews of downloaded files follow your settings: theme, accent colour, volume, autoplay and changed shortcuts",
             L"Unsaved edits are safer. Windows waits when you sign out or restart, and text you are still typing counts when you save or close",
             L"Files opened from inside an archive stay available: edit one and choose where to save it, copy it or open it in another app",
             L"WebP and AVIF pictures and photos from many cameras save again in the picture editor, with the right colours",
             L"Lossless video cuts keep the right part for camera and broadcast files (M2TS, TS, MKV), and added music plays to the end",
-            L"Crafted files can no longer crash the preview, start a program or make Pluto open another file or a web address",
+            L"Closes several ways a crafted file could crash the preview, start a program or make Pluto open another file or a web address",
             L"When a file can't be shown, the card says why: empty, damaged, too large, on a network location or not supported",
             L"Find scrolls to the result inside long code, paragraphs and tables, and the current result is easy to see in the dark theme",
             L"Drop-down lists in Settings and the editors open over their control, like the ones in Windows Settings",

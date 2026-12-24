@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     text, _ = snap("missing", [frame], play)
     assert "No sequence found" in text and "play sequence:" not in text, text
     text, _ = snap("unnumbered", [image], play)
-    assert "Choose a numbered frame" in text, text
+    assert "|Play image sequence" not in text and "|Quick Edit|" in text, text   # offered for numbered frames only
+    text, _ = snap("unnumbered-key", [image], "action:sequence_play")
+    assert "Choose a numbered frame" in text, text   # the shortcut says why
     for n in (1, 4):
         shutil.copyfile(image, folder / f"shot_{n:04}_beauty.png")
     shutil.copyfile(image, folder / "shot_0003_depth.png")

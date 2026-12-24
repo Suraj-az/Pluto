@@ -187,8 +187,8 @@ def main():
         print("PASS mixed navigation after wheel interaction")
         # Lose the first 900 ms metadata request. Reversals must never replace
         # the selected file after its final viewer has become ready.
-        burst = ["slow_metadata:" + files[1].name, "nav:1", "wait:100", "nav:1"]
-        burst += ["nav:1", "nav:-1"] * 18
+        burst = ["slow_metadata:" + files[1].name, "key:right", "wait:100", "key:right"]
+        burst += ["key:right", "key:left"] * 18
         burst += ["wait:1600", "selection_status", "wait:650", "selection_status"]
         stress = root / "burst.txt"
         subprocess.run([exe, "--snap", files[0], root / "burst.png", *files[1:], "--out", stress,

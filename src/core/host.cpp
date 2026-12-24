@@ -898,6 +898,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
     if (initial.name.empty()) initial.name = initial.path;
     file_ = initial;
     selectionPending_ = true;
+    isolated_ = false;
     openWith_.clear();
     fileTypeName_.clear();
     if (!metadata_.Started()) metadata_.Start(2, false, L"pluto-selection");
@@ -911,6 +912,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             Post([this, gen, path] {
                 if (gen != selectionGen_) return;
                 selectionPending_ = false;
+                isolated_ = true;
                 if (onIsolate) onIsolate(path, !activateOnShow_, false);
             });
             return;
