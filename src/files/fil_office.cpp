@@ -6,6 +6,7 @@
 #include "fil_slides.h"
 #include "fil_zip.h"
 #include "core/menu.h"
+#include "project/proj_io.h"
 #include <objidl.h>
 
 namespace glimpse {
@@ -13,26 +14,7 @@ using namespace fil::doc;
 
 // ---------------------------------------------------------------- 2.2 document properties (info panel)
 namespace {
-std::wstring XmlDecode(std::string_view s) {
-    std::string o;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] != '&') { o += s[i]; continue; }
-        size_t e = s.find(';', i);
-        if (e == std::string_view::npos || e - i > 8) { o += '&'; continue; }
-        std::string_view ent = s.substr(i + 1, e - i - 1);
-        if (ent == "amp") o += '&'; else if (ent == "lt") o += '<'; else if (ent == "gt") o += '>';
-        else if (ent == "quot") o += '"'; else if (ent == "apos") o += '\'';
-        else if (!ent.empty() && ent[0] == '#') {
-            unsigned cp = ent.size() > 1 && ent[1] == 'x' ? (unsigned)strtoul(std::string(ent.substr(2)).c_str(), nullptr, 16)
-                                                          : (unsigned)strtoul(std::string(ent.substr(1)).c_str(), nullptr, 10);
-            if (cp < 0x80) o += char(cp);
-            else if (cp < 0x800) { o += char(0xC0 | (cp >> 6)); o += char(0x80 | (cp & 0x3F)); }
-            else { o += char(0xE0 | (cp >> 12)); o += char(0x80 | ((cp >> 6) & 0x3F)); o += char(0x80 | (cp & 0x3F)); }
-        }
-        i = e;
-    }
-    return Utf8ToWide(o.c_str());
-}
+std::wstring XmlDecode(std::string_view s) { return Utf8ToWide(proj::XmlDecode(s).c_str()); }
 // Text of the first <tag ...>text</tag> (tag with its prefix, e.g. "dc:creator").
 std::wstring TagValue(const std::string& x, const char* tag) {
     std::string open = std::string("<") + tag;
