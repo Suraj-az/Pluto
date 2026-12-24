@@ -84,7 +84,7 @@ check("add", "result.zip", {})
 session("case", data, ["x:select root.txt", "x:rename Root.txt", "waitjob", *save("case", "result.zip")], "zip")
 check("case", "result.zip", {"root.txt": None, "Root.txt": b"start"})
 
-log = session("collision", data, ["x:select root.txt", "x:rename one", "waitjob", "x:review",
+log = session("collision", data, ["x:select root.txt", "x:rename one", "waitjob", "key:esc", "x:review",
     *save("collision", "same.zip")], "zip")
 assert "changes=0" in log and "already in use" in log, log[-1500:]
 check("collision", "same.zip", {})

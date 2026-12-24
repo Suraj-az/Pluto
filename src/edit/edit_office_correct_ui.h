@@ -76,7 +76,7 @@
     void CorrectionPanel(Panel& p) {
         const auto& row = outline_.rows[current_];
         p.Section(PassageLabel(row) + Format(L" · Passage %zu", current_ + 1));
-        p.Label(L"Edit the text above the original passage. Enter applies one undoable correction. Escape cancels.");
+        p.Label(L"Edit the text above the original passage. Enter applies one undoable correction. Esc cancels.");
         p.Label(L"New text takes the formatting of the first affected run.");
         p.Buttons({{0, L"Apply correction", [this] { ApplyCorrection(); }, true},
                    {0, L"Cancel", [this] { EndCorrection(); }}});

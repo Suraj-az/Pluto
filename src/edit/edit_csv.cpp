@@ -57,7 +57,8 @@ wchar_t DetectDelimiter(const std::wstring& t, bool tsv) {
 
 // Full RFC-4180-ish parse ('\n' line breaks; quoted fields may contain delimiters, quotes and line breaks).
 bool ParseCsv(const std::wstring& t, wchar_t d, std::vector<Row>& rows, uint32_t& nextId,
-              Job* job = nullptr, bool literal = false, size_t sample = 0, std::wstring* problem = nullptr) {
+              Job* job = nullptr, bool literal = false, size_t sample = 0, std::wstring* problem = nullptr,
+              bool loose = false) {   // loose: a pasted 5" pipe is text, only quotes around a whole field count
     size_t i = 0, n = t.size();
     auto fail = [&](const wchar_t* reason) {
         if (problem) *problem = Format(L"Line %zu · %s", 1 + size_t(std::count(t.begin(), t.begin() + i, L'\n')), reason);
@@ -73,8 +74,15 @@ bool ParseCsv(const std::wstring& t, wchar_t d, std::vector<Row>& rows, uint32_t
         wchar_t c = t[i];
         if (fields >= 2000000 || row.cells.size() >= 4096) return fail(L"Grid limit reached.");
         if (afterQuote && c != d && c != L'\n') return fail(L"Unexpected character after a closing quote.");
-        if (!literal && c == L'"' && !atStart) return fail(L"Quote in an unquoted field.");
-        if (!literal && c == L'"') {
+        bool plain = literal;
+        if (loose && c == L'"' && !atStart) plain = true;
+        else if (loose && c == L'"') {
+            size_t k = i + 1;
+            while (k < n && (t[k] != L'"' || (k + 1 < n && t[k + 1] == L'"'))) k += t[k] == L'"' ? 2 : 1;
+            plain = k >= n || (k + 1 < n && t[k + 1] != d && t[k + 1] != L'\n');
+        }
+        if (!plain && c == L'"' && !atStart) return fail(L"Quote in an unquoted field.");
+        if (!plain && c == L'"') {
             row.quoted.resize(row.cells.size() + 1);
             row.quoted.back() = true;
             ++i;
@@ -128,7 +136,9 @@ bool FormulaLike(const std::wstring& value) {
 #include "edit_csv_stream.h"
 
 // Number with optional thousands separators / unit ("1.2 GB", "700 MB", "$1,234", "-3.5%"); false otherwise.
-bool ParseNumber(const std::wstring& in, double* out) {
+// comma: the decimal sign, and points separate thousands.
+bool ParseNumber(const std::wstring& in, double* out, bool comma) {
+    const wchar_t point = comma ? L',' : L'.', group = comma ? L'.' : L',';
     size_t i = 0, n = in.size();
     while (i < n && iswspace(in[i])) ++i;
     bool neg = false;
@@ -139,8 +149,8 @@ bool ParseNumber(const std::wstring& in, double* out) {
     for (; i < n; ++i) {
         wchar_t c = in[i];
         if (iswdigit(c)) { num += c; ++digits; }
-        else if (c == L'.') num += c;
-        else if (c == L',' && digits) continue;
+        else if (c == point) num += L'.';
+        else if (c == group && digits) continue;
         else break;
     }
     if (!digits) return false;
@@ -203,7 +213,7 @@ protected:
                 return true;
             },
             [this, L, t0](bool ok, bool, const std::wstring& e) {
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; ContentReady(); return; }
+                if (!ok) { OpenFailed(e); failed_ = true; ContentReady(); return; }
                 enc_ = L->f.enc;
                 crlf_ = L->f.crlf;
                 finalNewline_ = L->f.hadFinalNewline;
@@ -253,7 +263,7 @@ protected:
             return;
         }
         p.Label(Format(L"Complete file · %s · %s · %s", EncName(enc_), layout_->Name(), DelimName(delim_)));
-        if (!layout_->mixed.empty()) p.Toggle(L"Normalize mixed endings on save", normalizeEndings_, [this](bool on) {
+        if (!layout_->mixed.empty()) p.Toggle(L"Normalise mixed endings on save", normalizeEndings_, [this](bool on) {
             normalizeEndings_ = on;
             PushUndo(L"Line endings", [this, on] { normalizeEndings_ = !on; }, [this, on] { normalizeEndings_ = on; });
         });
@@ -422,6 +432,23 @@ protected:
         case WM_LBUTTONUP:
             dragging_ = false;
             return true;
+        case WM_RBUTTONUP: {
+            const bool typing = editing_ && field_.Hit(pt);
+            if (!typing) {
+                Commit();
+                const Cell c = CellAt(pt), a = Sel0(), b = Sel1();
+                if (c.row < 0) return true;
+                const bool row = pt.x < kRowNumW;
+                if (c.row < a.row || c.row > b.row || (row ? a.col > 0 || b.col < (int)cols_ - 1 : c.col < a.col || c.col > b.col)) {   // beside the selection
+                    anchor_ = row ? Cell{c.row, 0} : c;
+                    active_ = row ? Cell{c.row, (int)cols_ - 1} : c;
+                    RebuildPanel();
+                }
+                Invalidate();
+            }
+            if (const UINT vk = doc::EditMenu(Hwnd(), !typing || field_.HasSel(), true)) OnKey(vk, true, false);
+            return true;
+        }
         }
         return false;
     }
@@ -445,8 +472,14 @@ protected:
             case VK_TAB: Commit(); Move(0, shift ? -1 : 1, false); return true;
             case VK_UP: case VK_DOWN: Commit(); Move(vk == VK_UP ? -1 : 1, 0, false); return true;
             }
+            if (ctrl && (vk == 'Z' || vk == 'Y')) {   // only this cell: back to what it held
+                field_.Set(CellText(edit_.row, edit_.col));
+                field_.anchor = field_.caret;
+                Invalidate();
+                return true;
+            }
             bool changed = false;
-            if (field_.Key(vk, ctrl, shift, Hwnd(), &changed)) { Invalidate(); return true; }
+            if (field_.Key(vk, ctrl, shift, Hwnd(), &changed)) { NoteCut(); Invalidate(); return true; }
             return !ctrl;   // printable keys: the character arrives as WM_CHAR
         }
         switch (vk) {
@@ -479,6 +512,7 @@ protected:
         if (!editing_) { std::wstring s(1, ch); BeginEdit(&s); return true; }
         bool changed = false;
         field_.Char(ch, &changed);
+        NoteCut();
         Invalidate();
         return true;
     }
@@ -515,6 +549,7 @@ protected:
         if (import_) return L"Finish or cancel the import review first.";
         return nullptr;
     }
+    bool CommitTyping() override { Commit(); return true; }
     SaveWork PrepareSave(const SaveRequest& r, std::wstring& err) override {
         if (!loaded_ || failed_ || rawOnly_ || import_ || clean_ || paste_) { err = L"nothing to save"; return {}; }
         if (editing_) Commit();
@@ -527,6 +562,11 @@ protected:
         else if (r.option == 3) d = L'|';
         else if (!r.overwrite && (Ext() == L"tsv" || Ext() == L"tab") && d == L'\t' && r.format == 0) d = L',';   // .csv from a TSV: commas
         if (textMode_ && d != delim_) { err = L"switch to table view to change the delimiter"; return {}; }
+        if (LinesMoved()) {
+            if (!AskOneEnding(crlf_)) { err = L"Not saved. This file needs one line ending."; return {}; }
+            normalizeEndings_ = true;
+            RebuildPanel();
+        }
         savingDelimiter_ = d;
         auto text = textMode_ ? text_ : nullptr;
         rawSavedSame_ = std::make_shared<bool>(false);
@@ -794,6 +834,22 @@ private:
         else field_.Set(CellText(edit_.row, edit_.col));                       // F2 / double-click: all selected
         Reveal();
     }
+    void NoteCut() {
+        if (!field_.cut) return;
+        field_.cut = false;
+        Note(L"A cell holds 100,000 characters here. The rest was left out. Use View as text for more.", true);
+    }
+    // Mixed line endings go by line number: do the lines still have theirs?
+    bool LinesMoved() const {
+        if (normalizeEndings_ || layout_->mixed.empty()) return false;
+        if (textMode_) return BreaksMoved(*layout_, text_->Lines());
+        size_t breaks = rows_.size() - (finalNewline_ ? 0 : 1);
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            if (rows_[i].id != i + 1) return true;
+            for (const auto& s : rows_[i].cells) breaks += std::count(s.begin(), s.end(), L'\n');
+        }
+        return linesMoved_ || breaks != layout_->mixed.size();
+    }
     void Commit() {
         if (!editing_) return;
         editing_ = false;
@@ -985,20 +1041,28 @@ private:
         const int from = FirstData();
         if (ViewCount() <= from + 1) return;
         auto result = std::make_shared<SortOrder>();
-        RunJob(L"Sorting rows", [table = table_, view = view_, col, from, asc, result](Job& job, std::wstring&) {
+        RunJob(L"Sorting rows", [table = table_, view = view_, col, from, asc, result, d = delim_](Job& job, std::wstring&) {
             const auto& rows = *table;
             auto slot = [&](uint32_t i) { return view ? (*view)[i].slot : i; };
             size_t count = view ? view->size() : rows.size();
             std::vector<uint32_t> order(count - from);
             std::iota(order.begin(), order.end(), uint32_t(from));
             std::vector<double> numbers(count);
+            // Where semicolons separate the fields, 1,5 is one and a half, unless the column writes 1,234.5 or 1,234,567.
+            bool comma = d == L';';
+            if (comma) for (auto r : order) {
+                const auto& s = rows[slot(r)].cells[col];
+                const size_t at = s.find(L',');
+                if (at != s.npos && s.find_first_of(L",.", at + 1) != s.npos) { comma = false; break; }
+            }
+            if (comma) comma = std::any_of(order.begin(), order.end(), [&](uint32_t r) { return rows[slot(r)].cells[col].find(L',') != std::wstring::npos; });
             bool numeric = true, any = false;
             for (auto r : order) {
                 if (!(r % 256) && job.Cancelled()) return false;
                 const auto& s = rows[slot(r)].cells[col];
                 if (s.empty()) continue;
                 any = true;
-                if (!ParseNumber(s, &numbers[r])) { numeric = false; break; }
+                if (!ParseNumber(s, &numbers[r], comma)) { numeric = false; break; }
             }
             result->numeric = numeric = numeric && any;
             // Sort only indexes. Cancel by unwinding this worker-local array, never by
@@ -1031,7 +1095,7 @@ private:
             return !job.Cancelled();
         }, [this, result, col, asc](bool ok, bool cancelled, const std::wstring& err) {
             if (!ok) { if (!cancelled) Note(err.empty() ? L"Couldn't sort the table." : err, true); return; }
-            if (result->swaps.empty()) { Note(L"Already sorted"); return; }
+            if (result->swaps.empty()) { NoteInfo(L"Already sorted"); return; }
             const auto name = ColName(col);
             RecordStructure(Format(L"Sort by %s", name.c_str()),
                      [this, result] { ApplyOrder(*result, true); },
@@ -1085,12 +1149,12 @@ private:
             std::vector<Row> rows;
             size_t cols = 1, bytes = 0;
             uint32_t next = 1;
-            bool newline = false, normalize = false, unchanged = false;
+            bool newline = false, normalize = false, unchanged = false, moved = false;
             Cell anchor{}, active{};
         };
         auto grid = std::make_shared<Grid>();
         grid->normalize = normalizeEndings_;
-        RunJob(L"Reading table", [grid, area = text_, base = textBase_, table = table_, d = delim_, literal = literal_](Job& job, std::wstring& err) {
+        RunJob(L"Reading table", [grid, area = text_, base = textBase_, table = table_, d = delim_, literal = literal_, layout = layout_](Job& job, std::wstring& err) {
             std::wstring raw = area->GetText();
             if (job.Cancelled()) return false;
             if (base && raw == *base) { grid->unchanged = true; return true; }
@@ -1100,6 +1164,7 @@ private:
                 return false;
             }
             grid->newline = !raw.empty() && raw.back() == L'\n';
+            grid->moved = BreaksMoved(*layout, area->Lines());
             if (rows.empty()) rows.push_back({grid->next++, {L""}});
             for (const auto& r : rows) grid->cols = std::max(grid->cols, r.cells.size());
             for (auto& r : rows) {
@@ -1149,6 +1214,7 @@ private:
                 std::swap(nextId_, grid->next);
                 std::swap(finalNewline_, grid->newline);
                 std::swap(normalizeEndings_, grid->normalize);
+                std::swap(linesMoved_, grid->moved);
                 std::swap(anchor_, grid->anchor);
                 std::swap(active_, grid->active);
                 MeasureColumns();
@@ -1184,7 +1250,7 @@ private:
     wchar_t delim_ = L',';
     Enc enc_ = Enc::Utf8;
     std::shared_ptr<TextLayout> layout_;
-    bool normalizeEndings_ = false, crlf_ = true;
+    bool normalizeEndings_ = false, crlf_ = true, linesMoved_ = false;
     Cell anchor_, active_, edit_;
     bool editing_ = false, dragging_ = false, rowDrag_ = false, textMode_ = false;
     TextField field_;
@@ -1209,7 +1275,7 @@ bool MatchCsv(const FileInfo& f) { return f.content != FileInfo::Content::Transp
 
 void RegisterCsvEditor() {
     RegisterEditor({L"edit.csv", L"Markdown & CSV", L"csv tsv tab",
-                    L"Review import, filter, clean, deduplicate and export visible rows. Keep leading zeroes, edit cells in place, add / delete / move rows, add / delete columns, sort by a column, "
+                    L"Review import, filter, clean, deduplicate and export visible rows. Keep leading zeros, edit cells in place, add / delete / move rows, add / delete columns, sort by a column, "
                     L"copy / paste cells (tab-separated, works with Excel), View as text; keeps delimiter, quoting, encoding "
                     L"and line endings (Save as can switch to comma / semicolon / tab / pipe).",
                     MatchCsv, [](const EditorContext& c) { return Launch(std::make_unique<CsvEditor>(), c); }});

@@ -10,6 +10,7 @@
     };
     std::shared_ptr<Conversion> conversion_;
     std::wstring originalBreaks_;
+    std::wstring Opened() const { return originalBreaks_ == L"No line breaks" ? L"Opened without line breaks" : L"Opened with " + originalBreaks_; }
 
     static std::wstring BreakSummary(const TextLayout& layout, size_t count) {
         if (layout.mixed.empty()) return count ? Format(L"%zu %s", count, layout.Name()) : L"No line breaks";
@@ -74,7 +75,7 @@
         auto c = conversion_;
         p.Section(L"Current save settings");
         p.Label(EncodingSummary(enc_) + L" · " + (keepEndings_ ? layout_->Name() : crlf_ ? L"CRLF" : L"LF"), false);
-        p.Label(L"Opened with " + originalBreaks_);
+        p.Label(Opened());
         p.Section(L"Proposed settings");
         p.Label(EncodingSummary(c->enc) + L" · " + (c->keep ? layout_->Name() : c->crlf ? L"CRLF" : L"LF"), false);
         if (c->error.empty()) {

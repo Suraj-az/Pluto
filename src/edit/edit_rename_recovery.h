@@ -132,7 +132,7 @@ struct RenameRecovery {
         }
         auto text = Utf8ToWide(bytes.data(), bytes.size());
         if (text.empty() || WideToUtf8(text) != bytes || !Parse(text, job)) {
-            error = L"Unrecognized or incomplete rename report. Review the report manually. No names changed.";
+            error = L"Unrecognised or incomplete rename report. Review the report manually. No names changed.";
             return false;
         }
         std::map<std::wstring, std::wstring> names;

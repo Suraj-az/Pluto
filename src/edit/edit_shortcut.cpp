@@ -185,7 +185,7 @@ bool SaveLnk(const std::wstring& src, const std::wstring& out, const Link& l, co
             return false;
         }
     }
-    if (FAILED(hr = pf->Save(out.c_str(), TRUE))) { err = Format(L"couldn't write the shortcut (0x%08X)", hr); return false; }
+    if (FAILED(hr = pf->Save(out.c_str(), TRUE))) { Log(L"edit.shortcut: save 0x%08X", hr); err = L"Windows couldn't write the shortcut"; return false; }
     // SetPath can change related fields. Verify the staged link before
     // publication and refuse any silent change to the stored properties.
     Link actual;
@@ -247,7 +247,7 @@ protected:
         bool url = IsUrl();
         RunJob(L"Opening", [l, path, url](Job&, std::wstring& e) { return url ? LoadUrl(path, *l, e) : LoadLnk(path, *l, e); },
             [this, l](bool ok, bool, const std::wstring& e) {
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; }
+                if (!ok) { OpenFailed(e); failed_ = true; }
                 original_ = l_ = *l;
                 loaded_ = true;
                 SyncFields();
@@ -312,7 +312,7 @@ protected:
         }
         warn_.clear();
         if (IsUrl()) {
-            if (!l_.url.empty() && !PathIsURLW(l_.url.c_str())) warn_ = L"That doesn't look like a web address (https://...)";
+            if (!l_.url.empty() && !PathIsURLW(l_.url.c_str())) warn_ = L"That doesn't look like a web address (https://…)";
             return;
         }
         if (l_.target.empty()) warn_ = original_.target.empty() ? L"No file path stored. Shell item left unchanged." : L"No target is specified";
@@ -377,8 +377,8 @@ protected:
             p.Toggle(L"Run as administrator", l_.runAs, [this](bool on) { Change(L"Run as administrator", [on](Link& l) { l.runAs = on; }); });
         }
         if (!warn_.empty()) p.Label(warn_, false);
-        p.Label(IsUrl() ? L"Save writes the new address into the shortcut; other settings in the file are kept."
-                        : L"Environment variables such as %USERPROFILE% are allowed. Save keeps the shortcut's other settings "
+        p.Label(IsUrl() ? L"Replace original writes the new address into the shortcut. Other settings in the file are kept."
+                        : L"Environment variables such as %USERPROFILE% are allowed. The shortcut keeps its other settings "
                           L"(hotkey, compatibility flags).");
     }
 
@@ -414,7 +414,7 @@ protected:
 
     D2D1_RECT_F FieldRect(int i) const {
         float w = std::min(viewW_ - kPad * 2, 820.f);
-        float y = 48.f + i * kGap;
+        float y = 34.f + i * kGap;
         return D2D1::RectF(kPad, y, kPad + w, y + kFieldH);
     }
 

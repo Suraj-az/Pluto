@@ -98,7 +98,7 @@
             std::vector<std::wstring> published;
             bool cleanupFailed = false;
         };
-        bool Write(bool skipNames, zipw::ZipReader* zr, Job& job, Result& out, std::wstring& e) {
+        bool Write(bool skipNames, zipw::ZipReader* zr, const std::string& mark, Job& job, Result& out, std::wstring& e) {
             extract::DirectoryChain destinationPins;
             uint64_t available = 0;
             if (!CheckFolder(destinationPins, available, e, false)) return false;
@@ -154,6 +154,12 @@
             if (!extract::InspectStage(stage.path, remaining, entries, 0) || entries != totals.entries || remaining) {
                 e = L"The temporary contents could not be verified."; return false;
             }
+            // Only now: the check above refuses files with extra streams.
+            if (!mark.empty()) for (const auto& r : roots) {
+                if (skipNames && r.conflict) continue;
+                for (size_t i = r.first; i < r.first + r.count; ++i)
+                    if (!list.entries[i].dir) WriteZoneMark(extract::Join(stage.path, list.entries[i].rel), mark);
+            }
             if (!availableNames() || !job.BeginCommit()) return false;
             // One exclusive move per top-level item. Never overwrite or
             // silently change a reviewed path. Report any committed prefix.
@@ -204,11 +210,11 @@
         auto plan = extraction_;
         if (!plan || JobRunning()) return;
         auto result = std::make_shared<Extraction::Result>();
-        RunJob(L"Extracting files", [plan, result, zr = zr_, skip = skipNames_](Job& job, std::wstring& e) {
-            return plan->Write(skip, zr.get(), job, *result, e);
+        RunJob(L"Extracting files", [plan, result, zr = zr_, skip = skipNames_, mark = mark_](Job& job, std::wstring& e) {
+            return plan->Write(skip, zr.get(), mark, job, *result, e);
         }, [this, result](bool ok, bool cancelled, const std::wstring& e) {
-            auto message = Format(L"%zu files in %zu items extracted · %zu skipped", result->files,
-                                  result->published.size(), result->skipped);
+            auto message = Format(L"%zu file%s in %zu item%s extracted · %zu skipped", result->files, S(result->files),
+                                  result->published.size(), S(result->published.size()), result->skipped);
             if (!ok) message += cancelled ? L" · Cancelled" : L" · " + e;
             if (result->cleanupFailed) message += L" · Temporary folder needs cleanup.";
             extracted_ = result;
@@ -222,11 +228,11 @@
         p.Section(L"Review extraction");
         p.Label(L"Output · Unpacked files and folders");
         p.Label(L"To · " + a.destination, false);
-        p.Label(Format(L"%zu files · %s needed · %s available", totals.files, FormatBytes(totals.bytes).c_str(),
-                       FormatBytes(a.free).c_str()));
+        p.Label(Format(L"%zu file%s · %s needed · %s available", totals.files, S(totals.files), FormatSize(totals.bytes).c_str(),
+                       FormatSize(a.free).c_str()));
         p.Dropdown(L"Name conflicts", {L"Keep both (number copies)", L"Skip existing items"}, int(skipNames_),
                    [this](int i) { skipNames_ = i == 1; RebuildPanel(); });
-        p.Label(Format(L"%zu top-level items · %zu %s", totals.roots,
+        p.Label(Format(L"%zu top-level item%s · %zu %s", totals.roots, S(totals.roots),
                        skipNames_ ? a.roots.size() - totals.roots : a.renamed, skipNames_ ? L"skipped" : L"renamed"));
         p.Buttons({{ui::Icon::Export, L"Extract now", [this] { ConfirmExtraction(); }, true,
                     totals.roots > 0 && totals.bytes <= a.free},
@@ -244,7 +250,7 @@
     void ExtractResult(Panel& p) {
         if (!extracted_ || extracted_->published.empty()) return;
         const auto& output = extracted_->published;
-        p.Section(Format(L"Extracted %zu files", extracted_->files));
+        p.Section(Format(L"Extracted %zu file%s", extracted_->files, S(extracted_->files)));
         if (output.size() > 1)
             p.Numbers({{L"Saved item", double(outputRow_ + 1), 1, double(output.size()), 0, L"",
                         [this](double n) { outputRow_ = size_t(n - 1); RebuildPanel(); }}});

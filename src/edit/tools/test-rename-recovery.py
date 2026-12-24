@@ -143,7 +143,7 @@ for kind in ("changed", "replaced", "missing", "malformed", "truncated"):
     log = session(folder, "inspect", ["x:recovery", "snap:blocked.png"])
     assert snapshot(folder) == staged and not (folder.parent/"outside.txt").exists()
     if kind in ("malformed", "truncated"):
-        assert "no recovery Unrecognized or incomplete rename report" in log, log[-1100:]
+        assert "no recovery Unrecognised or incomplete rename report" in log, log[-1100:]
     else:
         assert "blocked=1" in log and ("File changed" if kind == "changed" else "Missing, replaced or locked") in log
 

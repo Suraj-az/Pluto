@@ -8,6 +8,8 @@
         uint64_t revision = 0;
         double elapsed = 0;
         std::vector<std::vector<docs::Token>> tokens;
+        std::vector<size_t> sizes;   // of these lines, and of all lines, when the colours were last moved along
+        size_t lines = 0;
     };
     static constexpr wchar_t kSyntaxOwner[] = L"PlutoTextSyntaxOwner";
     static constexpr UINT_PTR kSyntaxTimer = 0x7096;
@@ -19,7 +21,8 @@
     uint64_t queuedRevision_ = 0;
 
     bool DecorateLine(int line, IDWriteTextLayout* layout, ID2D1DeviceContext* dc) {
-        if (!syntax_ || syntax_->revision != revision_ || line < syntax_->first || line >= syntax_->end) return false;
+        // After an edit the old colours stay, moved along by MoveSyntax, until the new ones are there.
+        if (!syntax_ || line < syntax_->first || line >= syntax_->end) return false;
         for (const auto& token : syntax_->tokens[line - syntax_->first]) {
             if (token.kind == docs::TK_Text || token.kind >= docs::TK_Count) continue;
             auto& ink = inks_[token.kind];
@@ -27,6 +30,38 @@
             if (ink) layout->SetDrawingEffect(ink.Get(), {token.start, token.len});
         }
         return true;
+    }
+
+    void MoveSyntax() {
+        if (!syntax_) return;
+        SyntaxRows& s = *syntax_;
+        const auto& lines = area_.Lines();
+        const TPos at = area_.EditEnd();
+        const int added = int(lines.size()) - int(s.lines), row = at.line - s.first;
+        s.lines = lines.size();
+        if (added > 0 && row - added >= 0 && row - added < int(s.tokens.size())) {
+            s.tokens.insert(s.tokens.begin() + (row - added + 1), added, {});
+            s.sizes.insert(s.sizes.begin() + (row - added + 1), added, 0);
+        } else if (added < 0 && row >= 0 && row < int(s.tokens.size())) {
+            const int n = std::min(-added, int(s.tokens.size()) - row - 1);
+            s.tokens.erase(s.tokens.begin() + row + 1, s.tokens.begin() + row + 1 + n);
+            s.sizes.erase(s.sizes.begin() + row + 1, s.sizes.begin() + row + 1 + n);
+        } else if (added && row < 0) s.first = std::max(0, s.first + added);
+        s.tokens.resize(size_t(std::clamp(int(lines.size()) - s.first, 0, int(s.tokens.size()))));
+        s.sizes.resize(s.tokens.size());
+        s.end = s.first + int(s.tokens.size());
+        for (int i = 0; i < int(s.tokens.size()); ++i) {
+            const size_t size = lines[s.first + i].size();
+            const int64_t grown = int64_t(size) - int64_t(s.sizes[i]);
+            if (grown && !added && i == row) for (auto& t : s.tokens[i]) {
+                const int64_t from = int64_t(at.col) - std::max<int64_t>(grown, 0), end = int64_t(t.start) + t.len;
+                int64_t a = t.start, b = end;
+                if (a >= from) a = std::max<int64_t>(a + grown, from);
+                if (end > from) b = std::max<int64_t>(end + grown, from);
+                t.start = uint32_t(a); t.len = uint32_t(std::max<int64_t>(b - a, 0));
+            }
+            s.sizes[i] = size;
+        }
     }
 
     void InitSyntax() {
@@ -116,6 +151,8 @@
             if (!ok && !cancelled) colors_ = false;
             if (!ok || cancelled || !colors_ || !language_ || rows->revision != revision_) return;
             syntax_ = rows;
+            rows->lines = area_.LineCount();
+            for (int i = rows->first; i < rows->end; ++i) rows->sizes.push_back(area_.Lines()[i].size());
             area_.ResetStyles(); Invalidate();
         }, JobFlags::Quiet);
     }
@@ -134,6 +171,7 @@
     }
 #else
     void InitSyntax() {}
+    void MoveSyntax() {}
     void QueueSyntax() {}
     void StopSyntax() {}
     void DropInks() {}

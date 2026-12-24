@@ -1,7 +1,9 @@
 // Pluto - Quick Edit document editors: text file I/O, TextField, TextArea (see edit_doc.h).
 #include "edit/edit_doc.h"
+#include "core/menu.h"
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <windowsx.h>
 
 namespace glimpse::edit::doc {
@@ -16,6 +18,18 @@ const wchar_t* EncName(Enc e) {
     case Enc::Ansi: return L"ANSI";
     }
     return L"";
+}
+
+UINT EditMenu(HWND owner, bool canCopy, bool canChange) {
+    Menu m;
+    m.Add('X', L"Cut", L"Ctrl+X", canCopy && canChange);
+    m.Add('C', L"Copy", L"Ctrl+C", canCopy);
+    m.Add('V', L"Paste", L"Ctrl+V", canChange);
+    m.Separator();
+    m.Add('A', L"Select all", L"Ctrl+A");
+    POINT at;
+    GetCursorPos(&at);
+    return m.Show(owner, at);
 }
 
 wchar_t Fold(wchar_t c) {
@@ -83,7 +97,7 @@ std::wstring ClipboardText(HWND owner) {
 bool ReadTextFile(const std::wstring& path, TextFile& out, std::wstring& err, uint64_t limit) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (f == INVALID_HANDLE_VALUE) { err = Format(L"can't open the file (error %u)", GetLastError()); return false; }
+    if (f == INVALID_HANDLE_VALUE) { err = SysErrorText(GetLastError()); return false; }
     LARGE_INTEGER sz{};
     if (!GetFileSizeEx(f, &sz) || uint64_t(sz.QuadPart) > limit) {
         CloseHandle(f); err = Format(L"the complete file could not be loaded (limit %llu MB)", limit >> 20); return false;
@@ -166,6 +180,12 @@ bool ReadTextFile(const std::wstring& path, TextFile& out, std::wstring& err, ui
     }
     out.crlf = crlf >= lf || (crlf == 0 && lf == 0);
     out.hadFinalNewline = !t.empty() && t.back() == L'\n';
+    if (!out.layout.mixed.empty()) for (size_t a = 0;;) {
+        const size_t b = std::min(t.find(L'\n', a), t.size());
+        out.layout.lines.push_back(std::hash<std::wstring_view>{}(std::wstring_view(t).substr(a, b - a)));
+        if (b == t.size()) break;
+        a = b + 1;
+    }
     out.text.swap(t);
     return true;
 }
@@ -213,7 +233,7 @@ bool EncodeText(const std::wstring& lf, Enc enc, bool crlf, std::string& out, st
             err = L"could not convert to the Windows code page";
             return false;
         }
-        if (lossy) { err = L"some characters can't be stored as ANSI - choose UTF-8"; return false; }
+        if (lossy) { err = L"some characters can't be stored as ANSI. Choose UTF-8"; return false; }
         return true;
     }
     }
@@ -242,9 +262,23 @@ bool EncodeOriginal(const std::wstring& text, Enc enc, bool crlf, const TextLayo
     return true;
 }
 
+bool BreaksMoved(const TextLayout& layout, const std::vector<std::wstring>& lines) {
+    if (layout.mixed.empty()) return false;
+    if (lines.size() != layout.lines.size()) return true;
+    std::unordered_set<size_t> gone;   // lines that are no longer where they were
+    std::vector<size_t> now(lines.size());
+    for (size_t i = 0; i < lines.size(); ++i) {
+        now[i] = std::hash<std::wstring_view>{}(lines[i]);
+        if (now[i] != layout.lines[i]) gone.insert(layout.lines[i]);
+    }
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (now[i] != layout.lines[i] && !lines[i].empty() && gone.contains(now[i])) return true;
+    return false;
+}
+
 bool WriteFileBytes(const std::wstring& path, const std::string& bytes, std::wstring& err) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) { err = Format(L"can't write the file (error %u)", GetLastError()); return false; }
+    if (f == INVALID_HANDLE_VALUE) { err = SysErrorText(GetLastError()); return false; }
     size_t pos = 0;
     bool ok = true;
     while (pos < bytes.size()) {
@@ -263,10 +297,15 @@ void TextField::Insert(const std::wstring& s) {
     std::wstring t;
     for (wchar_t c : s) {
         if (c == L'\r' || c == L'\n' || c == L'\t') c = L' ';
-        if (c < 0x20 || (digitsOnly && !iswdigit(c))) continue;
+        if (number && c == L',') c = L'.';
+        if (c < 0x20 || (digitsOnly && !iswdigit(c)) || (number && !(c >= L'0' && c <= L'9') && c != L'.' && c != L'-')) continue;
         t += c;
     }
-    if (text.size() + t.size() > maxLen) t.resize(maxLen > text.size() ? maxLen - text.size() : 0);
+    if (text.size() + t.size() > maxLen) {
+        t.resize(maxLen > text.size() ? maxLen - text.size() : 0);
+        if (!t.empty() && IS_HIGH_SURROGATE(t.back())) t.pop_back();
+        cut = true;
+    }
     text.insert(caret, t);
     caret += t.size();
     anchor = caret;
@@ -286,17 +325,17 @@ bool TextField::Key(UINT vk, bool ctrl, bool shift, HWND owner, bool* changed) {
     auto wordL = [&](size_t i) { while (i > 0 && !IsWordChar(text[i - 1])) --i; while (i > 0 && IsWordChar(text[i - 1])) --i; return i; };
     auto wordR = [&](size_t i) { while (i < text.size() && IsWordChar(text[i])) ++i; while (i < text.size() && !IsWordChar(text[i])) ++i; return i; };
     switch (vk) {
-    case VK_LEFT: if (HasSel() && !shift) { move(std::min(anchor, caret)); return true; } move(ctrl ? wordL(caret) : caret ? caret - 1 : 0); return true;
-    case VK_RIGHT: if (HasSel() && !shift) { move(std::max(anchor, caret)); return true; } move(ctrl ? wordR(caret) : std::min(text.size(), caret + 1)); return true;
+    case VK_LEFT: if (HasSel() && !shift) { move(std::min(anchor, caret)); return true; } move(ctrl ? wordL(caret) : PrevChar(text, caret)); return true;
+    case VK_RIGHT: if (HasSel() && !shift) { move(std::max(anchor, caret)); return true; } move(ctrl ? wordR(caret) : NextChar(text, caret)); return true;
     case VK_HOME: move(0); return true;
     case VK_END: move(text.size()); return true;
     case VK_BACK:
-        if (!DeleteSel() && caret > 0) { size_t to = ctrl ? wordL(caret) : caret - 1; text.erase(to, caret - to); caret = anchor = to; }
+        if (!DeleteSel() && caret > 0) { size_t to = ctrl ? wordL(caret) : PrevChar(text, caret); text.erase(to, caret - to); caret = anchor = to; }
         *changed = true; return true;
     case VK_DELETE:
         if (shift && HasSel() && !CopyToClipboard(owner, text.substr(std::min(anchor, caret),
             std::max(anchor, caret) - std::min(anchor, caret)))) return true;
-        if (!DeleteSel() && caret < text.size()) { size_t to = ctrl ? wordR(caret) : caret + 1; text.erase(caret, to - caret); }
+        if (!DeleteSel() && caret < text.size()) { size_t to = ctrl ? wordR(caret) : NextChar(text, caret); text.erase(caret, to - caret); }
         *changed = true; return true;
     }
     if (ctrl) {
@@ -319,10 +358,11 @@ bool TextField::Char(wchar_t ch, bool* changed) {
     return true;
 }
 
-void TextField::Draw(ui::Painter& p, ID2D1RenderTarget* rt, IDWriteFactory* dw, const D2D1_RECT_F& r, const std::wstring& placeholder) {
+void TextField::Draw(ui::Painter& p, ID2D1RenderTarget* rt, IDWriteFactory* dw, const D2D1_RECT_F& r, const std::wstring& placeholder, float unit) {
     const Theme& th = p.theme;
+    rect_ = r;
     p.TextField(r, false, focused);
-    D2D1_RECT_F in{r.left + ui::Tok::S3, r.top, r.right - ui::Tok::S3, r.bottom};
+    D2D1_RECT_F in{r.left + ui::Tok::S3, r.top, r.right - std::max(ui::Tok::S3, unit), r.bottom};
     float w = std::max(1.f, in.right - in.left);
     if (text.empty() && !placeholder.empty()) p.Text(placeholder, in, ui::Tok::Body, ui::WithAlpha(th.textDim, focused ? 0.7f : 1.f));
     if (!fmt_) {
@@ -448,6 +488,7 @@ TPos TextArea::RawReplace(TPos a, TPos b, const std::wstring& s, std::wstring* r
     }
     size_t oldCount = lines_.size();
     TPos end{a.line + (int)parts.size() - 1, (int)((parts.size() == 1 ? head.size() : 0) + parts.back().size())};
+    editEnd_ = end;
     parts.front() = head + parts.front();
     parts.back() += tail;
     int removeCount = b.line - a.line + 1;
@@ -540,22 +581,22 @@ void TextArea::InsertText(const std::wstring& s, int kind, const wchar_t* label)
 
 TPos TextArea::Left(TPos p, bool word) const {
     if (p.col == 0) return p.line > 0 ? TPos{p.line - 1, (int)lines_[p.line - 1].size()} : p;
-    if (!word) return {p.line, p.col - 1};
     const std::wstring& l = lines_[p.line];
+    if (!word) return {p.line, (int)PrevChar(l, p.col)};
     int i = p.col;
     while (i > 0 && iswspace(l[i - 1])) --i;
     if (i > 0 && IsWordChar(l[i - 1])) while (i > 0 && IsWordChar(l[i - 1])) --i;
-    else if (i > 0) --i;
+    else if (i > 0) i = (int)PrevChar(l, i);
     return {p.line, i};
 }
 
 TPos TextArea::Right(TPos p, bool word) const {
     const std::wstring& l = lines_[p.line];
     if (p.col >= (int)l.size()) return p.line + 1 < (int)lines_.size() ? TPos{p.line + 1, 0} : p;
-    if (!word) return {p.line, p.col + 1};
+    if (!word) return {p.line, (int)NextChar(l, p.col)};
     int i = p.col, n = (int)l.size();
     if (IsWordChar(l[i])) while (i < n && IsWordChar(l[i])) ++i;
-    else ++i;
+    else i = (int)NextChar(l, i);
     while (i < n && iswspace(l[i])) ++i;
     return {p.line, i};
 }
@@ -947,6 +988,21 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     case WM_LBUTTONUP:
         selecting_ = vbarDrag_ = false;
         return true;
+    case WM_RBUTTONUP: {
+        if ((barMode_ && ui::InRect(barRect_, pt)) || (vthumb_.right > 0 && pt.x >= viewW_ - 14)) return true;
+        barFocus_ = 0;
+        findF_.focused = replF_.focused = false;
+        const TPos p = HitTest(pt), a = std::min(anchor_, caret_), b = std::max(anchor_, caret_);
+        if (a == b || p < a || b < p) {   // beside the selection: the cursor goes there first
+            caret_ = anchor_ = p;
+            desiredX_ = -1;
+            CloseGroup();
+            if (onViewChanged) onViewChanged();
+        }
+        win->Invalidate();
+        if (const UINT vk = EditMenu(win->Hwnd(), anchor_ != caret_, !readOnly)) Key(vk, true, false);
+        return true;
+    }
     }
     return false;
 }
@@ -1165,7 +1221,7 @@ bool TextArea::FindNext(int dir, bool wrapAround) {
     TPos from = dir > 0 ? std::max(caret_, anchor_) : std::min(caret_, anchor_);
     TPos a, b;
     if (!FindFrom(from, dir, &a, &b, wrapAround)) {
-        win->Note(findF_.text.empty() ? L"" : L"“" + findF_.text + L"” not found");
+        win->NoteInfo(findF_.text.empty() ? L"" : L"“" + findF_.text + L"” not found");
         BarChanged();
         return false;
     }

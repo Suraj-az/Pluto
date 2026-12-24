@@ -9,7 +9,7 @@
     bool existingText_ = false;
 
     bool NewCopyOnly() const override { return originalRisks_!=0; }
-    void PrepareForClose() override { FinishText(); }
+    bool CommitTyping() override { FinishText(); return true; }
     void EndFill() {
         fill_ = Fill::None;
         writingMark_ = 0;

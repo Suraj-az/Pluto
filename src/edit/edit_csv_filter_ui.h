@@ -98,7 +98,7 @@
             return true;
         }, [this, found](bool ok, bool, const std::wstring&) {
             if (!ok) return;
-            if (found->row < 0) { Note(L"No matching cells."); return; }
+            if (found->row < 0) { NoteInfo(L"No matching cells."); return; }
             active_ = anchor_ = *found;
             Reveal();
         });

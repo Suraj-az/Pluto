@@ -63,7 +63,7 @@ protected:
                 return true;
             },
             [this, file, t0, endings, where, offer](bool ok, bool, const std::wstring& e) {
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; area_.readOnly = true; ContentReady(); return; }
+                if (!ok) { OpenFailed(e); failed_ = true; area_.readOnly = true; ContentReady(); return; }
                 area_.readOnly = file->bytes > kReadOnlyBytes;
                 originalBreaks_ = std::move(*endings);
                 layout_ = std::make_shared<TextLayout>(std::move(file->layout));
@@ -124,7 +124,7 @@ protected:
         if (offer_ && !offer_->record.Valid() && !offer_->busy) RecoveryPanel(p);
         p.Section(L"File");
         p.Label(area_.readOnly ? L"Complete file · read-only" : L"Editing the complete file");
-        p.Label(EncodingSummary(enc_) + L" · Opened with " + originalBreaks_);
+        p.Label(EncodingSummary(enc_) + L" · " + Opened());
         p.Dropdown(L"Encoding", {L"UTF-8", L"UTF-8 with BOM", L"UTF-16 LE", L"UTF-16 BE", L"ANSI"}, (int)enc_,
                    [this](int i) { PreviewConversion((Enc)i, crlf_, keepEndings_); });
         p.Dropdown(L"Line endings", {std::wstring(L"Original · ") + layout_->Name(), L"Windows (CRLF)", L"Unix (LF)"}, keepEndings_ ? 0 : crlf_ ? 1 : 2, [this](int i) { PreviewConversion(enc_, i == 0 ? originalCrlf_ : i == 1, i == 0); });
@@ -201,7 +201,7 @@ protected:
         if (draftView_) return L"Read-only draft · Recover as copy keeps your current file";
         if (jsonPreview_) return L"Read-only JSON preview · Apply to edit";
         TPos c = area_.Caret();
-        return Format(L"Ln %d, Col %d  ·  %s lines  ·  %s  ·  %s", c.line + 1, c.col + 1, Count(area_.LineCount()).c_str(),
+        return Format(L"Ln %d, Col %d  ·  %s line%s  ·  %s  ·  %s", c.line + 1, c.col + 1, Count(area_.LineCount()).c_str(), area_.LineCount() == 1 ? L"" : L"s",
                       EncName(enc_), keepEndings_ ? layout_->Name() : crlf_ ? L"CRLF" : L"LF");
     }
 
@@ -242,6 +242,11 @@ protected:
         converted_.reset();
         retainSource_ = false;
         if (Subtitles() && r.format == 1) return ConvertCopy(r, err);
+        if (keepEndings_ && BreaksMoved(*layout_, area_.Lines())) {
+            if (!AskOneEnding(crlf_)) { err = L"Not saved. This file needs one line ending."; return {}; }
+            keepEndings_ = false;
+            RebuildPanel();
+        }
         auto text = std::make_shared<std::wstring>(area_.GetText());
         Enc enc = enc_;
         bool crlf = crlf_;

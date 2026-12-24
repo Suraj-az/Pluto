@@ -93,7 +93,7 @@ bool ParseWoff(const std::string& d, Font& f, std::wstring& err) {
                 return false;
             }
 #else
-            err = L"WOFF needs the files module";
+            err = L"this WOFF font couldn't be unpacked";
             return false;
 #endif
         }
@@ -526,7 +526,7 @@ protected:
                 return !job.Cancelled();
             },
             [this, font, coverage](bool ok, bool, const std::wstring& e) {
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; }
+                if (!ok) { OpenFailed(e); failed_ = true; }
                 else {
                     font_ = std::move(*font);
                     auto it = font_.tables.find(Tag("name"));
@@ -714,7 +714,7 @@ protected:
         dc->PopAxisAlignedClip();
         if (maxScroll_ > 0 && view > 24.f) {
             float h = std::max(20.f, view * view / height), t = top + (view - h) * sampleScroll_ / maxScroll_;
-            p.FillRound(D2D1::RectF(rc.right - 7, t, rc.right - 4, t + h), 1.5f, th.textDim);
+            p.ScrollThumb({rc.right - 12, t + 2, rc.right, t + h - 2}, false);
         }
     }
     void BuildLayouts(float width) {
@@ -780,6 +780,10 @@ protected:
         auto f = std::make_shared<Font>(Edited());
         if (FormatForExt(ExtOf(r.path)) != r.format) { err = L"Choose the extension shown for the selected font format."; return {}; }
         if (!Changes().empty() && f->tables[Tag("name")].empty()) { err = L"Cannot preserve the font name records."; return {}; }
+        // Programs list a font by its family name (the first field).
+        if (vals_[0].empty() && !orig_[0].empty() &&
+            Ask(L"Save without a family name?", L"Programs list a font by its family name. Without one the font may not install or may not be listed.",
+                {L"&Save anyway"}, L"", nullptr, 0, FileName()) != 0) { err = L"Not saved. Enter a family name first."; return {}; }
         bool woff = r.format == 1;
         return [f, woff](const std::wstring& tmp, Job&, std::wstring& e) {
             std::string bytes = woff ? BuildWoff(*f) : BuildSfnt(*f);

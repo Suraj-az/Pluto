@@ -85,12 +85,7 @@ bool ParsePageRanges(const std::wstring& text, int pages, std::vector<std::pair<
 bool SubtitlesShift(const std::wstring& in, double seconds, const std::wstring& out, Job& job, std::wstring& err);
 // SRT <-> WebVTT; the direction comes from out's extension (.vtt or .srt). UTF-8 output.
 bool SubtitlesConvert(const std::wstring& in, const std::wstring& out, Job& job, std::wstring& err);
-// The text functions behind both (also the text editor's Subtitles panel). '\n' line breaks.
 bool IsWebVtt(const std::wstring& text);
-std::wstring ShiftSubtitleText(const std::wstring& text, double seconds, int* cues = nullptr);
-std::wstring ConvertSubtitleText(const std::wstring& text, bool toVtt, int* cues = nullptr);
-// One timing line shifted ("00:00:01,000 --> 00:00:02,500 ..."): false when the line is not a timing line.
-bool ShiftTimingLine(const std::wstring& line, double seconds, std::wstring& out);
 
 // ================================================================================================ tests
 // Editor test step "quick:<action> <args>" (see edit_quick.cpp) - runs a quick action on a worker and reports the result.

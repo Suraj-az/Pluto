@@ -57,7 +57,7 @@ protected:
         RunJob(L"Opening workbook", [m, path = Path()](Job& j, std::wstring& e) { return m->Load(path, j, e); },
             [this, m](bool ok, bool, const std::wstring& e) {
                 loaded_ = true;
-                if (!ok) { failed_ = true; Note(L"Couldn't open " + FileName() + L": " + e, true); RebuildPanel(); ContentReady(); Invalidate(); return; }
+                if (!ok) { failed_ = true; OpenFailed(e); RebuildPanel(); ContentReady(); Invalidate(); return; }
                 m_ = m;
                 m_->changed = [this](int sheet) { Refresh(sheet); };
                 views_.assign(m_->Sheets().size(), {});
@@ -480,6 +480,7 @@ protected:
         if (ctrl && (vk == 'Z' || vk == 'Y')) { field_.Set(was_); field_.anchor = field_.caret; Invalidate(); return true; }
         bool changed = false;
         field_.Key(vk, ctrl, shift, Hwnd(), &changed);
+        if (field_.cut) { field_.cut = false; Note(kCellFull, true); }
         if (changed) typed_ = typed_ || field_.text != was_;
         pickAt_ = std::wstring::npos;
         Invalidate();
@@ -699,6 +700,7 @@ protected:
         const RangeOf q = Sel();
         std::vector<Want> wants;
         int h = 0, w = 0;
+        bool cut = false;
         if (!clip_.cells.empty() && t == clip_.text) {   // our own cells: formulas and looks come along
             h = clip_.at.r1 - clip_.at.r0 + 1; w = clip_.at.c1 - clip_.at.c0 + 1;
             const int th = (q.r1 - q.r0 + 1) % h ? h : q.r1 - q.r0 + 1, tw = (q.c1 - q.c0 + 1) % w ? w : q.c1 - q.c0 + 1;
@@ -723,6 +725,7 @@ protected:
                 const auto& row = grid[one ? 0 : size_t(r - to.r0)];
                 const size_t k = one ? 0 : size_t(c - to.c0);
                 if (k >= row.size()) continue;
+                cut = cut || row[k].size() > 32767;
                 const Cell* x = book_->sheet.At(r, c);
                 Typed v = ReadTyped(row[k], x ? StyleOf(*x).format : L"", book_->date1904);
                 if (!v.formula.empty() && (!Spills(v.formula).empty() || !m_->Check(sheet_, r, c, v.formula).empty())) { v = {}; v.kind = Cell::Text; v.text = row[k]; }
@@ -732,7 +735,9 @@ protected:
         }
         const bool keep = clip_.on;
         if (Take(m_->Change(wants), L"Paste")) { anc_ = Within({q.r0, q.c0}); act_ = Within({q.r0 + h - 1, q.c0 + w - 1}); mode_ = Mode::Cells; clip_.on = keep; Changed(); }
+        if (cut) Note(kCellFull, true);
     }
+    static constexpr wchar_t kCellFull[] = L"A cell holds 32,767 characters. The rest was left out.";
     static std::vector<std::vector<std::wstring>> Split(const std::wstring& t) {   // tabs and lines; quotes around cells with either
         std::vector<std::vector<std::wstring>> v{{L""}};
         for (size_t i = 0; i < t.size(); ++i) {
@@ -826,7 +831,7 @@ protected:
         Invalidate();
     }
     void StepHit(int d) {
-        if (hits_.empty()) { if (!find_.text.empty()) Note(L"Nothing found."); return; }
+        if (hits_.empty()) { if (!find_.text.empty()) NoteInfo(L"Nothing found."); return; }
         const int n = int(hits_.size());
         const Hit h = hits_[size_t(hit_)];
         if (h.sheet == sheet_ && h.r == act_.r && h.c == act_.c) hit_ = ((hit_ + d) % n + n) % n;
@@ -1031,7 +1036,8 @@ protected:
         if (failed_) return L"Could not open this workbook.";
         return m_ && m_->File().readOnly ? (m_->File().damaged ? L"Damaged document. Repair it in Excel first." : L"Protected document. Use Excel to edit.") : nullptr;
     }
-    void PrepareForClose() override { if (editing_) { if (!Finish()) Cancel(); } }
+    bool CommitTyping() override { return Finish(); }   // a formula that isn't finished stays open
+    bool RetainSourceAfterCopy(const SaveRequest& r) const override { return r.format != 0; }   // CSV and text hold only a part
     std::wstring Words(int i, wchar_t sep) const {
         const Book& b = *m_->Sheets()[size_t(i)];
         std::wstring o;

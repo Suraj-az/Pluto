@@ -260,6 +260,8 @@ DWORD EditSaveStage::Publish(const std::wstring& destination, const EditFileRevi
 
 DWORD EditSaveStage::PublishMain(const std::wstring& destination, const EditFileRevision& expected, Job& job,
                                  EditFileRevision& published) {
+    // On the disk before it takes the original's place: a power cut can't leave an empty file under the name.
+    if (Handle staged(CreateFileW(file_.c_str(), GENERIC_WRITE, kShareAll, nullptr, OPEN_EXISTING, 0, nullptr)); staged) FlushFileBuffers(staged.Get());
     const auto encoded = ReadEditFileRevision(file_);
     if (!encoded.Valid()) return encoded.error;
     keep_ = true;    // An encoded copy can be recovered if the destination cannot be committed.

@@ -3,6 +3,7 @@
     uint64_t revision_ = 0;
     void TextChanged() {
         ++revision_;
+        MoveSyntax();
         if (lease_) ScheduleRecovery(1200);
         MarkdownChanged();
         if (cueView_) { StopCue(); cueView_.reset(); Post([this] { RebuildPanel(); }); }

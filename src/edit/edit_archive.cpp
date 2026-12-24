@@ -14,6 +14,7 @@
 #include "edit/edit_av.h"
 #include "core/file_drag.h"
 #include "core/menu.h"
+#include "core/zone_mark.h"
 #include "files/fil_extract.h"
 #include "files/fil_libarchive.h"
 #include "edit/edit_zip.h"
@@ -152,7 +153,7 @@ void MakeDirs(const std::wstring& path) {
 
 // What we extracted from the original zip: entry index + the file's size and time right after extraction,
 // so Save can tell an untouched file (copied raw) from a changed one (compressed again).
-struct Orig { size_t idx = 0; uint64_t size = 0; FILETIME mt{}; bool dir = false; EditFileRevision revision; };
+struct Orig { size_t idx = 0; uint64_t size = 0; FILETIME mt{}; bool dir = false; EditFileRevision revision; uint64_t folder = 0; };
 using OrigMap = std::map<std::wstring, Orig>;   // key: lower-case relative path
 
 bool FileStat(const std::wstring& p, uint64_t& size, FILETIME& mt) {
@@ -162,6 +163,16 @@ bool FileStat(const std::wstring& p, uint64_t& size, FILETIME& mt) {
     mt = a.ftLastWriteTime;
     return true;
 }
+
+// Tells a renamed folder from a new one. 0: unknown.
+uint64_t FolderId(const std::wstring& p) {
+    HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION i{};
+    const bool ok = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &i);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return ok ? uint64_t(i.nFileIndexHigh) << 32 | i.nFileIndexLow : 0;
+}
+const wchar_t* S(size_t n) { return n == 1 ? L"" : L"s"; }
 
 bool ExtractZip(zipw::ZipReader& zr, const std::wstring& dest, OrigMap& orig, Job& j, std::wstring& e) {
     auto& es = zr.Entries();
@@ -175,6 +186,7 @@ bool ExtractZip(zipw::ZipReader& zr, const std::wstring& dest, OrigMap& orig, Jo
         if (es[i].dir()) {
             MakeDirs(abs);
             o.dir = true;
+            o.folder = FolderId(abs);
         } else {
             if ((i & 15) == 0) j.Progress(float(i) / es.size(), rel);
             MakeDirs(DirOf(abs));
@@ -231,10 +243,32 @@ bool WriteZip(const std::wstring& out, const std::wstring& content, zipw::ZipRea
             j.Progress(0.9f * float(i) / es.size(), rel);
             bool same = size == it->second.size && CompareFileTime(&mt, &it->second.mt) == 0 &&
                         it->second.revision.SameFile(ReadEditFileRevision(abs));
-            if (same ? !w.AddRaw(*zr, es[i], e) : !w.AddFile(es[i].name, abs, !zipw::LooksCompressed(rel), e, cancelled)) return false;
+            if (same ? !w.AddRaw(*zr, es[i], e) : !w.AddFile(es[i].name, abs, !zipw::LooksCompressed(rel), e, cancelled, &es[i])) return false;
             remember(key);
         }
     }
+    // Renamed or moved, but otherwise untouched: still the original entry with its permissions and comment, under the new name.
+    std::map<std::array<BYTE, 16>, const Orig*> files;
+    std::map<uint64_t, const Orig*> folders;
+    if (zr) for (auto& [key, o] : orig) {
+        if (done.count(key)) continue;
+        if (o.folder) folders.emplace(o.folder, &o);
+        else if (o.revision.Valid()) files.emplace(o.revision.id, &o);
+    }
+    auto moved = [&](const std::wstring& abs, bool dir) -> const zipw::ZEntry* {
+        if (dir) {
+            auto it = folders.empty() ? folders.end() : folders.find(FolderId(abs));
+            return it == folders.end() ? nullptr : &zr->Entries()[it->second->idx];
+        }
+        if (files.empty()) return nullptr;
+        const auto now = ReadEditFileRevision(abs);
+        auto it = files.find(now.id);
+        uint64_t size = 0;
+        FILETIME mt{};
+        if (it == files.end() || !now.SameFile(it->second->revision) || !FileStat(abs, size, mt) ||
+            size != it->second->size || CompareFileTime(&mt, &it->second->mt) != 0) return nullptr;
+        return &zr->Entries()[it->second->idx];
+    };
     // everything else, folders before their contents
     std::function<bool(const std::wstring&)> walk = [&](const std::wstring& rel) -> bool {
         std::wstring dir = rel.empty() ? content : content + L"\\" + rel;
@@ -262,11 +296,14 @@ bool WriteZip(const std::wstring& out, const std::wstring& content, zipw::ZipRea
             std::replace(zname.begin(), zname.end(), L'\\', L'/');
             auto key = ToLower(r);
             if (!done.count(key) && !(isDir && covered.count(key))) {
-                if (isDir) {
+                if (isDir) zname += L'/';
+                if (auto* was = moved(content + L"\\" + r, isDir)) {
+                    if (!w.AddRaw(*zr, *was, e, &zname)) return false;
+                } else if (isDir) {
                     FILETIME mt{};
                     uint64_t s = 0;
                     FileStat(content + L"\\" + r, s, mt);
-                    if (!w.AddDir(zname + L"/", &mt, e)) return false;
+                    if (!w.AddDir(zname, &mt, e)) return false;
                 } else if (!w.AddFile(zname, content + L"\\" + r, !zipw::LooksCompressed(r), e, cancelled)) return false;
             }
             if (isDir && !walk(r)) return false;
@@ -275,7 +312,7 @@ bool WriteZip(const std::wstring& out, const std::wstring& content, zipw::ZipRea
         return true;
     };
     if (!walk(L"")) return false;
-    return w.Finish(e);
+    return w.Finish(e, zr ? zr->Comment() : std::string());
 }
 
 struct Node {
@@ -368,7 +405,10 @@ struct ZipIndex {
         }
         const auto& entries = zr.Entries();
         for (size_t i = 0; i < entries.size(); ++i)
-            if (entries[i].dir()) prepared[ToLower(SafeRel(entries[i].name))] = Orig{i, 0, {}, true};
+            if (entries[i].dir()) {
+                const auto rel = SafeRel(entries[i].name);
+                prepared[ToLower(rel)] = Orig{i, 0, {}, true, {}, FolderId(root + L"\\" + rel)};
+            }
         editReady = true;
         return true;
     }
@@ -420,6 +460,7 @@ struct ZipIndex {
                 info.revision = ReadEditFileRevision(dest);
                 ++stagedFiles;
             }
+            else info.folder = FolderId(root + L"\\" + rel);
             prepared.emplace(std::move(key), info);
         }
         return !job.Cancelled();
@@ -504,6 +545,8 @@ protected:
             std::vector<Node> nodes;
             size_t files = 0;
             uint64_t bytes = 0;
+            std::wstring lost;
+            std::string mark;
             ~Initial() {
                 if (lease != INVALID_HANDLE_VALUE) {
                     filedrag::ReleaseWorkspace(work, lease);
@@ -520,6 +563,7 @@ protected:
         RunJob(L"Opening " + FileName(),
             [arc, state, zr, orig, index, zipFamily](Job& j, std::wstring& e) {
                 filedrag::SweepDragTemp();
+                state->mark = ReadZoneMark(arc);
                 state->work = filedrag::NewWorkspace(state->lease);
                 state->dest = state->work + L"\\content";
                 state->trash = state->work + L"\\trash";
@@ -549,6 +593,21 @@ protected:
                     CreateDirectoryW(dest.c_str(), nullptr);
                 }
                 if (!Exists(TarExe())) { e = L"Windows tar.exe is required for this format."; return false; }
+                // Repacking goes through a Windows folder. Find out first what that can't hold.
+                size_t links = 0, modes = 0;
+                {
+                    libarc::Walk walk;
+                    std::wstring why;
+                    libarc::Item item;
+                    int step = walk.Open(arc, why) ? 1 : -1;
+                    while (step > 0 && !j.Cancelled() && (step = walk.Next(item)) > 0) {
+                        const std::wstring ext = ExtOf(item.path);
+                        const bool program = ext == L"exe" || ext == L"com" || ext == L"bat" || ext == L"cmd";   // these get the right back by name
+                        if (!item.dir && !item.file) ++links;
+                        else if ((item.perm & 07000) || (item.perm & 0444) != 0444 || (item.dir ? (item.perm & 0111) != 0111 : (item.perm & 0111) && !program)) ++modes;
+                    }
+                    if (step < 0) state->lost = L"links and permissions that Pluto can't check";
+                }
                 j.Progress(0.f, L"Unpacking with tar.exe");
                 av::ProcResult r = av::RunProcess(TarExe(), {L"-xf", arc, L"-C", dest}, nullptr, [&j] { return j.Cancelled(); });
                 if (r.cancelled) { e = L"cancelled"; return false; }
@@ -557,10 +616,13 @@ protected:
                     std::wstring lib;
                     DeleteTree(dest);
                     if (!CreateDirectoryW(dest.c_str(), nullptr) || !libarc::Extract(arc, dest, nullptr, [&j] { return j.Cancelled(); }, lib)) {
-                        e = L"tar: " + Trim(Utf8(r.errTail));
+                        Log(L"edit.archive: tar.exe: %s", Trim(Utf8(r.errTail)).c_str());
+                        e = L"it is damaged or of a kind that Windows can't unpack";
                         return false;
                     }
-                }
+                } else links = 0;   // tar.exe unpacked them
+                if (links) state->lost = Format(L"%zu link%s", links, S(links));
+                if (modes) state->lost += (links ? L" and " : L"") + Format(L"the Unix permissions of %zu item%s", modes, S(modes));
                 uint64_t remaining = extract::kTotalBytes;
                 size_t entries = 0;
                 if (!extract::InspectStage(dest, remaining, entries, 0)) { e = L"unsupported archive contents"; return false; }
@@ -569,12 +631,14 @@ protected:
             [this, state, zr, orig, index](bool ok, bool, const std::wstring& e) {
                 if (!ok) {
                     failure_ = e.empty() ? L"Opening cancelled." : e;
-                    Note(L"Couldn't open " + FileName() + L": " + failure_, true);
+                    OpenFailed(failure_);
                     failed_ = true;
                 }
                 if (ok && !zr->Entries().empty()) { zr_ = zr; orig_ = std::move(*orig); }
                 if (ok && !index->children.empty()) index_ = index;
                 loaded_ = true;
+                lost_ = state->lost;
+                mark_ = state->mark;
                 if (ok) {
                     work_ = std::move(state->work); content_ = std::move(state->dest); trash_ = std::move(state->trash);
                     lease_ = state->lease; state->lease = INVALID_HANDLE_VALUE;
@@ -740,17 +804,19 @@ protected:
     void CommitRename() {
         if (renaming_.empty()) return;
         std::wstring rel = renaming_, name = field_.text;
+        while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
+        const std::wstring from = Abs(rel), to = DirOf(from) + L"\\" + name;
+        if (!name.empty() && name != NameOf(rel)) {
+            // A name that can't be used stays in the field, to be corrected or given up with Esc.
+            std::wstring why;
+            if (std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < 32 || wcschr(L"\\/:*?\"<>|", c); })) why = L"A name can't contain \\ / : * ? \" < > |";
+            else if (!extract::SafeComponent(name)) why = L"Choose a valid Windows name.";
+            else if (Deferred(ParentRel(rel)).contains(ToLower(to)) || (ToLower(from) != ToLower(to) && Exists(to))) why = L"That name is already in use. Choose another name.";
+            if (!why.empty()) { Note(why, true); return; }
+        }
         renaming_.clear();
         field_.focused = false;
-        while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
         if (name.empty() || name == NameOf(rel)) { Invalidate(); return; }
-        if (std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < 32 || wcschr(L"\\/:*?\"<>|", c); })) {
-            Note(L"A name can't contain \\ / : * ? \" < > |", true);
-            return;
-        }
-        std::wstring from = Abs(rel), to = DirOf(from) + L"\\" + name;
-        if (!extract::SafeComponent(name)) { Note(L"Choose a valid Windows name.", true); return; }
-        if (Deferred(ParentRel(rel)).contains(ToLower(to))) { Note(L"There is already an item named " + name, true); return; }
         ApplyMoves(L"Rename " + NameOf(rel), std::make_shared<Moves>(Moves{{from, to}}), changes_.size(), false);
     }
 
@@ -822,22 +888,17 @@ protected:
         p.Section(L"Extract");
         p.Buttons({{ui::Icon::Export, L"Selected…", [this] { std::wstring d = PickFolder(L"Extract to"); if (!d.empty()) Extract(false, d); }, false, !sel_.empty()},
                    {ui::Icon::Export, L"All…", [this] { std::wstring d = PickFolder(L"Extract everything to"); if (!d.empty()) Extract(true, d); }}});
-        std::wstring info = Format(L"%zu files, %s unpacked.", totalFiles_, FormatBytes(totalBytes_).c_str());
+        std::wstring info = Format(L"%zu file%s, %s unpacked.", totalFiles_, S(totalFiles_), FormatSize(totalBytes_).c_str());
         int index = FormatIndexFor(ArcExt(Path()));
+        if (!lost_.empty()) p.Label(L"Copy only · This archive holds " + lost_ + L". A copy saved on Windows leaves them out.", false);
         if (index < 0) p.Label(L"Read-only source · Extract files or save a converted copy.", false);
         else if (index == 0) p.Label(NewCopyOnly() ? L"ZIP package · Copy only" : L"Editable ZIP · Unchanged entries keep their compression.");
         else p.Label(std::wstring(L"Repack with Windows tar · ") + kFormats[index].label);
-        info += NewCopyOnly() ? L" Editing may invalidate package signatures. Save creates a new copy." :
-                index < 0 ? L" Save As creates a separate ZIP by default. Choose another output format in the dialog."
-                          : std::wstring(L" Save repacks this file as ") + kFormats[index].label + L". Use Save As to keep the original.";
+        info += index > 0 && NewCopyOnly() ? L"" : NewCopyOnly() ? L" Editing may invalidate package signatures. Save a copy makes a new file." :
+                index < 0 ? L" Save a copy makes a separate ZIP by default. Choose another output format in the dialog."
+                          : std::wstring(L" Replace original repacks this file as ") + kFormats[index].label + L". Save a copy keeps the original.";
         p.Label(info);
         p.Label(L"Del deletes, F2 renames, double-click opens a file (a temporary copy).");
-    }
-    static std::wstring FormatBytes(uint64_t b) {
-        if (b < 1024) return Format(L"%llu bytes", (unsigned long long)b);
-        if (b < (1ull << 20)) return Format(L"%.1f KB", b / 1024.0);
-        if (b < (1ull << 30)) return Format(L"%.1f MB", b / 1048576.0);
-        return Format(L"%.2f GB", b / 1073741824.0);
     }
 
     // ------------------------------------------------------------------ canvas
@@ -869,11 +930,11 @@ protected:
             } else {
                 p.Text(browser_ && browser_->deep ? n.rel : n.name, D2D1::RectF(x, y, viewW_ - 150, y + kRowH), ui::Tok::Body, th.text);
             }
-            if (!n.dir) p.Text(FormatBytes(n.size), D2D1::RectF(viewW_ - 140, y, viewW_ - kPad - 8, y + kRowH), 12.f, th.textDim, 2);
+            if (!n.dir) p.Text(FormatSize(n.size), D2D1::RectF(viewW_ - 140, y, viewW_ - kPad - 8, y + kRowH), 12.f, th.textDim, 2);
         }
         dc->PopAxisAlignedClip();
         DrawListScroll(p, kHeadH, Shown().size() * kRowH);
-        if (Shown().empty()) p.Text(failed_ ? L"The archive couldn't be opened" : browser_ ? (browser_->query.empty() ? L"This folder is empty" : L"No matching items") : L"The archive is empty - add files from the panel",
+        if (Shown().empty()) p.Text(failed_ ? L"The archive couldn't be opened" : browser_ ? (browser_->query.empty() ? L"This folder is empty" : L"No matching items") : L"The archive is empty. Add files from the panel.",
                                    D2D1::RectF(0, kHeadH + 30, viewW_, kHeadH + 60), ui::Tok::Body, th.textDim, 1);
     }
     void DrawListScroll(ui::Painter& p, float top, float content) {
@@ -895,7 +956,7 @@ protected:
         if (!renaming_.empty() && (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK)) {
             if (field_.Hit(pt)) { field_.MouseAt(pt, true, (wp & MK_SHIFT) != 0); Invalidate(); return true; }
             CommitRename();
-            if (JobRunning()) return true;
+            if (JobRunning() || !renaming_.empty()) return true;
         }
         if (msg == WM_RBUTTONUP && renaming_.empty()) {
             auto i = RowAt(pt);
@@ -938,7 +999,7 @@ protected:
             if (Shown()[i].dir) Browse(Shown()[i].rel);
             else if (!TestMode()) {
                 const auto rel = Shown()[i].rel;
-                auto open = [this, rel] { ShellExecuteW(Hwnd(), nullptr, Abs(rel).c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+                auto open = [this, rel] { WriteZoneMark(Abs(rel), mark_); ShellExecuteW(Hwnd(), nullptr, Abs(rel).c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
                 if (index_) PrepareMembers({rel}, open);
                 else open();
             }
@@ -1026,7 +1087,7 @@ protected:
 
     std::wstring StatusText() override {
         if (!loaded_) return {};
-        return Format(L"%zu files  ·  %s  ·  %zu selected", totalFiles_, FormatBytes(totalBytes_).c_str(), sel_.size());
+        return Format(L"%zu file%s  ·  %s  ·  %zu selected", totalFiles_, S(totalFiles_), FormatSize(totalBytes_).c_str(), sel_.size());
     }
 
     // ------------------------------------------------------------------ saving
@@ -1043,13 +1104,14 @@ protected:
         std::wstring stem = n.substr(0, n.size() - std::min(n.size(), ext.size() + 1));
         return stem + (FormatIndexFor(ext) >= 0 ? L" (edited)." + ext : L".zip");
     }
-    bool NewCopyOnly() const override { return FormatIndexFor(ArcExt(Path())) == 0 && Ext() != L"zip"; }
+    bool NewCopyOnly() const override { return !lost_.empty() || (FormatIndexFor(ArcExt(Path())) == 0 && Ext() != L"zip"); }
     const wchar_t* SaveBlockedReason() const override {
         if (extraction_) return L"Finish reviewing the extraction first.";
         return failed_ ? L"Reopen the archive before saving." : nullptr;
     }
+    bool CommitTyping() override { CommitRename(); return renaming_.empty(); }
     SaveWork PrepareSave(const SaveRequest& r, std::wstring& err) override {
-        if (r.overwrite && NewCopyOnly()) { err = L"Save the edited package as a new copy."; return {}; }
+        if (r.overwrite && NewCopyOnly()) { err = L"Save the edited archive as a new copy."; return {}; }
         auto unchanged = [path = Path(), revision = OpenedRevision()](std::wstring& e) {
             if (revision.Valid() && revision.Matches(ReadEditFileRevision(path))) return true;
             e = L"The archive changed outside Pluto. Reopen it before saving.";
@@ -1057,7 +1119,7 @@ protected:
         };
         if (!loaded_ || failed_) { err = L"nothing to save"; return {}; }
         if (r.format < 0 || r.format >= (int)std::size(kFormats)) { err = L"unknown format"; return {}; }
-        if (!renaming_.empty()) { err = L"Finish renaming with Enter or cancel with Escape before saving."; return {}; }
+        if (!renaming_.empty()) { err = L"Finish renaming with Enter or cancel with Esc before saving."; return {}; }
         if (FormatIndexFor(ArcExt(r.path)) != r.format) { err = L"Choose an extension that matches the selected archive format."; return {}; }
         const ArcFormat& f = kFormats[r.format];
         std::vector<std::wstring> top;
@@ -1091,11 +1153,27 @@ protected:
             if (!filter.empty()) a.push_back(filter);
             if (fmt == L"zip") a.insert(a.end(), {L"--options", L"zip:compression=deflate"});
             a.insert(a.end(), {L"-f", tmp, L"-C", content});
+            // tar.exe takes an argument like @types for another archive, but not a line in a list of names.
+            std::string listed;
+            std::vector<std::wstring> plain;
+            for (const auto& name : top) {
+                if (name[0] != L'@') { plain.push_back(name); continue; }
+                BOOL lossy = FALSE;
+                std::string bytes(name.size() * 4, '\0');   // read in the ANSI code page, like its arguments
+                bytes.resize(WideCharToMultiByte(AnsiCodePage(), WC_NO_BEST_FIT_CHARS, name.data(), int(name.size()), bytes.data(), int(bytes.size()), nullptr, &lossy));
+                if (lossy) { e = L"Windows' tar.exe can't pack the name " + name + L". Save as ZIP instead."; return false; }
+                listed += bytes + "\n";
+            }
+            if (len < 24000 && !listed.empty()) {
+                const std::wstring names = DirOf(content) + L"\\names.txt";
+                if (!doc::WriteFileBytes(names, listed, e)) return false;
+                a.insert(a.end(), {L"-T", names});
+            }
             a.push_back(L"--");
-            if (len < 24000) a.insert(a.end(), top.begin(), top.end());
+            if (len < 24000) a.insert(a.end(), plain.begin(), plain.end());
             else a.push_back(L".");   // command line would be too long
             av::ProcResult r = av::RunProcess(TarExe(), a, nullptr, [&j] { return j.Cancelled(); });
-            if (!r.Ok()) { e = r.cancelled ? L"cancelled" : L"tar: " + Trim(Utf8(r.errTail)); return false; }
+            if (!r.Ok()) { Log(L"edit.archive: tar.exe: %s", Trim(Utf8(r.errTail)).c_str()); e = r.cancelled ? L"cancelled" : L"Windows' tar.exe couldn't pack this archive"; return false; }
             return unchanged(e);
         };
     }
@@ -1200,7 +1278,8 @@ private:
     uint64_t totalBytes_ = 0;
     bool loaded_ = false, failed_ = false;
     float viewW_ = 800, viewH_ = 600, scroll_ = 0;
-    std::wstring renaming_, failure_;
+    std::wstring renaming_, failure_, lost_;   // lost_: what repacking can't keep
+    std::string mark_;                         // the archive came from the internet
     TextField field_;
 };
 

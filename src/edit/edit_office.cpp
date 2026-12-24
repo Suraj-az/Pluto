@@ -208,7 +208,7 @@ protected:
                 return IndexPassages(*parts, *outline, j);
             },
             [this, zr, parts, meta, policy, outline](bool ok, bool, const std::wstring& e) {
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; }
+                if (!ok) { OpenFailed(e); failed_ = true; }
                 else {
                     policy_ = *policy;
                     zr_ = zr;
@@ -316,11 +316,11 @@ protected:
     D2D1_RECT_F FieldRect(int i) const {
         float w = (viewW_ - kPad * 4) / 3;
         if (i < kNumProps) {
-            float x = kPad + (i % 3) * (w + kPad), y = 52.f + (i / 3) * 58.f;
+            float x = kPad + (i % 3) * (w + kPad), y = 34.f + (i / 3) * 58.f;
             return D2D1::RectF(x, y, x + w, y + kFieldH);
         }
         float w2 = (viewW_ - kPad * 3) / 2;
-        float x = kPad + (i - kNumProps) * (w2 + kPad), y = 52.f;
+        float x = kPad + (i - kNumProps) * (w2 + kPad), y = 34.f;
         return D2D1::RectF(x, y, x + w2, y + kFieldH);
     }
     float ListTop() const { return FieldRect(kNumProps).bottom + 24.f; }
@@ -499,6 +499,7 @@ protected:
         return {{up + L" document (same type)", e}, {L"Plain text", L"txt"}};
     }
     bool NewCopyOnly() const override { return policy_.CopyOnly(); }
+    bool RetainSourceAfterCopy(const SaveRequest& r) const override { return r.format == 1; }   // plain text holds only a part
     const wchar_t* SaveBlockedReason() const override {
         if (correcting_) return L"Apply or cancel the correction before saving.";
         if (failed_) return L"Could not open this package.";

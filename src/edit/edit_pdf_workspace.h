@@ -54,10 +54,10 @@
                 }
             }
         }
-        Note(L"No matching markup in this edit.");
+        NoteInfo(L"No matching markup in this edit.");
     }
     void WorkspacePanel(Panel& p) {
-        if (!SaveBlockedReason()) p.Dropdown(L"Task", {L"Organize",L"Fill and mark",L"Find pages",L"Export"}, int(workspace_),
+        if (!SaveBlockedReason()) p.Dropdown(L"Task", {L"Organise",L"Fill and mark",L"Find pages",L"Export"}, int(workspace_),
             [this](int i) { WorkspaceChanged(i); });
         p.Numbers({{L"Go to page",double(current_+1),1,double(model_.size()),0,L"",
             [this](double v) { Show(std::clamp(int(v)-1,0,int(model_.size())-1),true); }}});

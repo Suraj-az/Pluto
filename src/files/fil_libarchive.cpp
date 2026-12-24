@@ -28,6 +28,7 @@ struct Api {
     int64_t (*size)(archive_entry*) = nullptr;
     int64_t (*mtime)(archive_entry*) = nullptr;
     unsigned short (*type)(archive_entry*) = nullptr;
+    unsigned short (*perm)(archive_entry*) = nullptr;
     const wchar_t* (*hard)(archive_entry*) = nullptr;
     bool ok = false;
 };
@@ -57,6 +58,7 @@ const Api& Get() {
         load(a.size, "archive_entry_size");
         load(a.mtime, "archive_entry_mtime");
         load(a.type, "archive_entry_filetype");
+        load(a.perm, "archive_entry_perm");
         load(a.hard, "archive_entry_hardlink_w");
         a.ok = ok;
         return a;
@@ -152,6 +154,7 @@ int Walk::Next(Item& i) {
     i.file = r.IsFile();
     i.size = i.dir ? 0 : uint64_t(std::max<int64_t>(0, r.api.size(r.e)));
     i.mtime = r.api.mtime(r.e);
+    i.perm = r.api.perm(r.e);
     return 1;
 }
 bool Walk::Read(std::string& out, size_t max, const std::function<bool()>& cancelled, bool* cut) {

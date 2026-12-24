@@ -155,7 +155,7 @@
         auto cancel=[&] { return stopped.load() || job.Cancelled(); };
         if (!glimpse::img::ReadText(wic.Get(),bmp.Get(),0,ref.width,ref.height,cancel,words,err,2048)) return false;
         if (cancel()) return false;
-        if (words.empty()) { result.note=L"No words recognized. Try rotating the page."; return true; }
+        if (words.empty()) { result.note=L"No words recognised. Try rotating the page."; return true; }
         std::vector<size_t> positions;
         int line=words.front().line;
         for (auto& word : words) {
@@ -198,7 +198,7 @@
         for (auto& p : model_) {
             if (!scan || p.id==scanId_) pages.push_back({p.id,p.src,p.index,p.rot,p.DW(),p.DH()});
         }
-        findNote_=scan ? L"Recognizing this page…" : L"Searching the document…";
+        findNote_=scan ? L"Recognising this page…" : L"Searching the document…";
         RebuildPanel();
         Invalidate();
         RunJob(L"Finding text", [eng=eng_,token,result,pages=std::move(pages),needle,scan](Job& job,std::wstring& err) {
