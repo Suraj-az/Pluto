@@ -64,7 +64,7 @@ LRESULT CALLBACK ReplyProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 out.index = r.index;
                 const wchar_t* p = reinterpret_cast<const wchar_t*>(static_cast<const unsigned char*>(cds->lpData) + sizeof r);
                 const wchar_t* end = reinterpret_cast<const wchar_t*>(static_cast<const unsigned char*>(cds->lpData) + cds->cbData);
-                out.items.reserve(r.count > 0 ? (size_t)r.count : 0);
+                out.items.reserve(r.count > 0 ? std::min((size_t)r.count, size_t(end - p)) : 0);   // no more than the message can hold
                 for (int i = 0; i < r.count && p < end; ++i) {
                     size_t n = wcsnlen(p, (size_t)(end - p));
                     out.items.emplace_back(p, n);

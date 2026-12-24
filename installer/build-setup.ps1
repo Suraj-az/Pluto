@@ -103,7 +103,7 @@ if ($LASTEXITCODE) { throw 'rc failed (setup.rc)' }
 $exe = Join-Path $Out 'PlutoSetup.exe'
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib comctl32.lib ' +
         'cabinet.lib d2d1.lib d3d11.lib dcomp.lib dxguid.lib dwrite.lib windowscodecs.lib dwmapi.lib version.lib'
-$link = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\PlutoSetup.pdb", '/PDBALTPATH:PlutoSetup.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT', '/LARGEADDRESSAWARE')
+$link = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\PlutoSetup.pdb", '/PDBALTPATH:PlutoSetup.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT', '/DEPENDENTLOADFLAG:0x800', '/LARGEADDRESSAWARE')
 if ($Config -eq 'Release') { $link += @('/OPT:REF', '/OPT:ICF') }
 & link.exe @($link + $objs + @($res) + ($libs -split ' '))
 if ($LASTEXITCODE) { throw 'link failed (setup)' }

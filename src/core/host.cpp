@@ -754,7 +754,7 @@ RECT PreviewHost::FitRect(bool again) {
     GetMonitorInfoW(mon, &mi);
     UINT dx = 96, dy = 96;
     using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-    static auto pGetDpi = (GetDpiForMonitorFn)GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor");
+    static auto pGetDpi = (GetDpiForMonitorFn)GetProcAddress(LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "GetDpiForMonitor");
     if (pGetDpi) pGetDpi(mon, 0, &dx, &dy);
     float s = dx / 96.f;
     if (float t = TestScale(); t > 0) s = t;

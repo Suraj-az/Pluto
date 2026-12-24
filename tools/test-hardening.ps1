@@ -17,9 +17,11 @@ foreach ($file in $files) {
         }
     }
     if ($headers -notmatch '(?mi)^\s*0*[1-9a-f][0-9a-f]*\s+Guard CF function count\s*$') { throw "$file missing CFG targets" }
+    # Windows' own DLLs come from System32, never from the folder the program was started in.
+    if ($headers -notmatch '(?mi)^\s*0*800\s+Dependent Load Flag') { throw "$file may load Windows DLLs from its own folder" }
     $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($image.FullName))
     if ($text -match '[A-Za-z]:\\Users\\') { throw "$file names a folder of the PC it was built on" }
-    Write-Host "PASS $($image.Name) ASLR, DEP, CFG instrumentation and targets, CET compatibility"
+    Write-Host "PASS $($image.Name) ASLR, DEP, CFG instrumentation and targets, CET compatibility, system DLL folder"
 }
 if (Test-Path -LiteralPath (Join-Path $Build 'msvc-env.txt')) {
     throw 'Unexpected environment snapshot. Test a fresh output directory.'

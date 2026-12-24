@@ -111,7 +111,7 @@ $exe = Join-Path $Out 'Pluto.exe'
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib comctl32.lib ' +
         'd2d1.lib d3d11.lib dxgi.lib dwrite.lib windowscodecs.lib dwmapi.lib propsys.lib psapi.lib shcore.lib ' +
         'dbghelp.lib version.lib uxtheme.lib winmm.lib avrt.lib'
-$linkArgs = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\Pluto.pdb", '/PDBALTPATH:Pluto.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT')
+$linkArgs = @('/nologo', "/OUT:$exe", '/SUBSYSTEM:WINDOWS', '/DEBUG', "/PDB:$Out\Pluto.pdb", '/PDBALTPATH:Pluto.pdb', '/MANIFEST:NO', '/DYNAMICBASE', '/NXCOMPAT', '/GUARD:CF', '/CETCOMPAT', '/DEPENDENTLOADFLAG:0x800')
 if ($Config -eq 'Release') { $linkArgs += @('/OPT:REF', '/OPT:ICF') }
 $linkArgs += $objs + $resList + ($libs -split ' ')
 if ($rustLib) { $linkArgs += @($rustLib, 'ntdll.lib', 'userenv.lib', 'ws2_32.lib') }
@@ -126,17 +126,17 @@ if ($Modules -contains 'shell') {
     $o86 = Join-Path $Out 'obj\shellhook\x86'
     New-Item -ItemType Directory -Force $o64, $o86 | Out-Null
     $hkFlags = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W3', '/O1', '/MT', '/GS', '/guard:cf', '/Qspectre', '/sdl', '/DNDEBUG') + $defs[0..5] + @("/I$src")
-    & cl.exe @hkFlags "/Fo$o64\\" "/Fd$o64\vc.pdb" /LD "/Fe$Out\PlutoHook64.dll" "$hk\pluto_hook.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
+    & cl.exe @hkFlags "/Fo$o64\\" "/Fd$o64\vc.pdb" /LD "/Fe$Out\PlutoHook64.dll" "$hk\pluto_hook.cpp" /link /GUARD:CF /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
     if ($LASTEXITCODE) { throw 'PlutoHook64.dll failed' }
     # x86: run the cross compiler through its own vcvars in a child cmd (keeps this session's x64 environment).
     $vcvars32 = Join-Path $env:VCINSTALLDIR 'Auxiliary\Build\vcvarsamd64_x86.bat'
     $f = ($hkFlags | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -join ' '
-    $c1 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /LD /Fe`"$Out\PlutoHook32.dll`" `"$hk\pluto_hook.cpp`" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP"
-    $c2 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /Fe`"$Out\PlutoHook32.exe`" `"$hk\pluto_hook32.cpp`" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /SUBSYSTEM:WINDOWS"
+    $c1 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /LD /Fe`"$Out\PlutoHook32.dll`" `"$hk\pluto_hook.cpp`" /link /GUARD:CF /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP"
+    $c2 = "cl.exe $f /Fo`"$o86\\`" /Fd`"$o86\vc.pdb`" /Fe`"$Out\PlutoHook32.exe`" `"$hk\pluto_hook32.cpp`" /link /GUARD:CF /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /SUBSYSTEM:WINDOWS"
     cmd /d /c "`"$vcvars32`" >nul 2>nul && $c1 >nul && $c2 >nul"
     if ($LASTEXITCODE) { throw 'PlutoHook32 (x86) failed' }
     # Explorer thumbnail handler: the same idea, runs inside Explorer.
-    & cl.exe @hkFlags "/Fo$o64\\" "/Fd$o64\vc-thumbs.pdb" /LD "/Fe$Out\PlutoThumbs64.dll" "$src\thumbs\pluto_thumbs.cpp" /link /GUARD:CF /CETCOMPAT /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
+    & cl.exe @hkFlags "/Fo$o64\\" "/Fd$o64\vc-thumbs.pdb" /LD "/Fe$Out\PlutoThumbs64.dll" "$src\thumbs\pluto_thumbs.cpp" /link /GUARD:CF /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /DLL /NOIMPLIB /NOEXP | Out-Null
     if ($LASTEXITCODE) { throw 'PlutoThumbs64.dll failed' }
     Remove-Item "$Out\PlutoThumbs*.exp", "$Out\PlutoThumbs*.lib", "$Out\PlutoHook*.exp", "$Out\PlutoHook*.lib" -ErrorAction SilentlyContinue
 }
