@@ -234,7 +234,7 @@
         if (o->mode) p.Toggle(L"Match case", o->exact, [o](bool on) { o->exact = on; });
         if (o->mode == 2) {
             p.Toggle(L"Skip blank keys", o->keepBlank, [o](bool on) { o->keepBlank = on; });
-            p.Label(L"Keep the first matching row. A blank key is any empty field in the chosen columns. Spaces, accents and leading zeroes count.");
+            p.Label(L"Keep the first matching row. A blank key is any empty field in the chosen columns. Spaces, accents and leading zeros count.");
         }
         p.Buttons({{0, L"Review changes", [this] { PreviewCleanup(); }, true}, {0, L"Cancel cleanup", back}});
     }

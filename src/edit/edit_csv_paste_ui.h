@@ -32,7 +32,7 @@
                 text = std::move(text)](Job& job, std::wstring& err) {
             std::vector<Row> grid;
             uint32_t id = 1;
-            if (!ParseCsv(text, L'\t', grid, id, &job, false, 0, &err) || grid.empty()) {
+            if (!ParseCsv(text, L'\t', grid, id, &job, false, 0, &err, true) || grid.empty()) {
                 if (err.empty()) err = L"Check the quotes in the pasted table.";
                 return false;
             }
