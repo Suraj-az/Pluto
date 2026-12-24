@@ -13,7 +13,7 @@ public:
     void Close() override {
         ZoomView::Close();
         ++*change_;
-        have_ = {};
+        have_ = failed_ = {};
         pic_.Reset();
     }
 
@@ -31,8 +31,7 @@ protected:
     virtual void Painted() {}      // a new piece is on screen
 
     void SetPiece(Piece&& p) { have_ = std::move(p); pic_.Reset(); }
-    const Piece& Have() const { return have_; }
-    void Repaint() { have_.stale = true; ++*change_; painting_ = false; host.Invalidate(); }   // other layers, another colour
+    void Repaint() { have_.stale = true; failed_ = {}; ++*change_; painting_ = false; host.Invalidate(); }   // other layers, another colour
     void DropDeviceResources() override { pic_.Reset(); }
 
     void DrawPieces(ID2D1DeviceContext* dc, const D2D1_MATRIX_3X2_F& m) {
@@ -54,8 +53,9 @@ protected:
                 v[i + 2] = std::clamp(int(std::ceil(hi[i] * z)), v[i] + 1, all[i]);
             }
         }
-        const bool fits = !have_.stale && have_.zoom == z && have_.x <= v[0] && have_.y <= v[1] && have_.x + have_.w >= v[2] && have_.y + have_.h >= v[3];
-        if (!fits && !painting_) {
+        auto covers = [&](const Piece& q) { return q.zoom == z && q.x <= v[0] && q.y <= v[1] && q.x + q.w >= v[2] && q.y + q.h >= v[3]; };
+        const bool fits = !have_.stale && covers(have_);
+        if (!fits && !painting_ && !covers(failed_)) {
             auto p = std::make_shared<Piece>();
             p->zoom = z;
             const bool whole = uint64_t(all[0]) * all[1] <= 6'000'000 && std::max(all[0], all[1]) <= 8192;
@@ -71,7 +71,7 @@ protected:
                       if (*self->change_ != now) return;
                       self->painting_ = false;
                       if (p->ok) { self->have_ = std::move(*p); self->pic_.Reset(); self->Painted(); }
-                      else { self->have_.zoom = p->zoom; self->have_.stale = false; }   // keeps the old picture instead of trying for ever
+                      else { self->failed_ = std::move(*p); self->failed_.px = {}; }   // keeps the old picture instead of trying for ever
                       self->host.Invalidate();
                   });
         }
@@ -88,7 +88,7 @@ protected:
     }
 
 private:
-    Piece have_;
+    Piece have_, failed_;          // failed_: where nothing could be drawn, without pixels
     ComPtr<ID2D1Bitmap1> pic_;     // have_ on the graphics card
     double picZoom_ = 1;
     bool painting_ = false;

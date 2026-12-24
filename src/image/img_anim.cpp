@@ -225,7 +225,15 @@ public:
         UINT disp = ReadMetaUInt(q.Get(), L"/grctlext/Disposal", 0);
         r.dispose = disp == 2 ? 1 : disp == 3 ? 2 : 0;
         r.blend = true;
-        return DecodeFrame(f_, fr.Get(), r);
+        // A frame can reach over the edge of the picture: browsers show the part inside it.
+        UINT w = 0, h = 0;
+        if (FAILED(hr = fr->GetSize(&w, &h))) return hr;
+        if (r.x >= canvasW || r.y >= canvasH) { r.x = r.y = r.w = r.h = 0; return S_OK; }
+        if (w <= canvasW - r.x && h <= canvasH - r.y) return DecodeFrame(f_, fr.Get(), r);
+        const WICRect in{0, 0, INT(std::min(w, canvasW - r.x)), INT(std::min(h, canvasH - r.y))};
+        ComPtr<IWICBitmapClipper> clip;
+        if (FAILED(hr = f_->CreateBitmapClipper(&clip)) || FAILED(hr = clip->Initialize(fr.Get(), &in))) return hr;
+        return DecodeFrame(f_, clip.Get(), r);
     }
 private:
     IWICImagingFactory* f_;

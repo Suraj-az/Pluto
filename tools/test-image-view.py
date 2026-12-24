@@ -211,5 +211,23 @@ SRGB, P3 = ((.4361, .2225, .0139), (.3851, .7169, .0971), (.1431, .0606, .7141))
 a, b, c = shown("p3", profile(b"Wide", P3)), shown("p3-named", profile(b"Wide, not sRGB", P3)), shown("srgb", profile(b"sRGB IEC61966-2.1", SRGB))
 check(a[0] > 210 and (a == b).all() and np.abs(c - (200, 60, 50)).max() <= 1, "a wide colour profile that mentions sRGB", a, b, c)
 
+# a GIF with frames that reach over the edge, or lie outside: it goes on, with the parts inside
+def gif(w, h, frames):
+    o = b"GIF89a" + struct.pack("<HH", w, h) + bytes(3)
+    for x, y, fw, fh, color, delay in frames:
+        b = io.BytesIO(); Image.new("P", (fw, fh)).save(b, "GIF"); b = b.getvalue()
+        at = b.index(b"," + struct.pack("<4H", 0, 0, fw, fh)) + 10
+        o += b"!\xf9\4\4" + struct.pack("<H", delay) + bytes(2) + b"," + struct.pack("<4H", x, y, fw, fh) + b"\x80" + bytes(color) + bytes(3) + b[at:b.rindex(b";")]
+    return o + b";"
+(fix/"over.gif").write_bytes(gif(300, 200, [(0, 0, 300, 200, (200, 40, 40), 30), (200, 120, 200, 200, (40, 40, 200), 30), (500, 500, 20, 20, (9, 9, 9), 30), (0, 0, 60, 60, GREEN, 900)]))
+t, p, d = run(fix/"over.gif", "wait:2500", "snap:late")
+found = [(np.abs(p["late"] - c).max(axis=2) <= 3).sum() for c in ((200, 40, 40), (40, 40, 200), GREEN)]
+check(found[0] > found[1] > found[2] > 100, "GIF frames over the edge are cut there", found)
+
+# a picture shown by the video player can't be dragged out of the window
+subprocess.run([build/"ffmpeg.exe", "-v", "error", "-f", "lavfi", "-i", "color=0x0AC81E:s=800x600", "-frames:v", "1", "-pix_fmt", "gbrp10le", fix/"still.dpx"], check=True, timeout=60)
+t, p, d = run(fix/"still.dpx", "size:700,520", "wait:900", "key:plus", "key:plus", "wait:300", *["drag:20,60,690,500"]*3, "wait:400", "snap:dragged")
+check((np.abs(p["dragged"] - GREEN).max(axis=2) <= 8).mean() > .7, "a zoomed DPX stays in the window", (np.abs(p["dragged"] - GREEN).max(axis=2) <= 8).mean(), t[-300:])
+
 print("ALL PASSED" if not fails else f"FAILED ({fails})")
 sys.exit(fails)

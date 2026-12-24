@@ -118,6 +118,8 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     std::lock_guard<std::mutex> lk(killMx_);
+    for (HANDLE h : {proc_, in_, out_, err_})   // of an earlier run, which has been read to its end
+        if (h) CloseHandle(h);
     proc_ = pi.hProcess;
     out_ = outR;
     in_ = inW;
