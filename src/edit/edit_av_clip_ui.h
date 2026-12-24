@@ -18,7 +18,6 @@
     bool renderRunning_ = false;
     ComPtr<ID2D1Effect> lookFx_[3], softenFx_, sharpenFx_;
     bool compareLook_ = false;
-    ComPtr<ID2D1Effect> lookChainOut_;
     bool safeOn_ = true;
     ui::Button aspectB_;
     // voice-over
@@ -276,7 +275,7 @@
             adj(L"Highlights", nullptr, c.look.highlights * 100, -100, 100, [](Clip& x, float v) { x.look.highlights = std::round(v) / 100.f; }, L"lhi");
             adj(L"Sharpen", nullptr, c.look.sharpen * 100, 0, 100, [](Clip& x, float v) { x.look.sharpen = std::round(v) / 100.f; }, L"ldetail");
             adj(L"Blur", nullptr, c.look.blur * 100, 0, 100, [](Clip& x, float v) { x.look.blur = std::round(v) / 100.f; }, L"lsoft");
-            if (c.look.On()) p.Toggle(L"Show original colors", compareLook_, [this](bool on) { compareLook_ = on; Invalidate(); });
+            if (c.look.On()) p.Toggle(L"Show original colours", compareLook_, [this](bool on) { compareLook_ = on; Invalidate(); });
             if (c.look.On()) p.Buttons({{0, L"Reset look", [this, k] { compareLook_ = false; SetClipAt(k, L"Reset look", [](Clip& x) { x.look = {}; }); }, false, true, L"Back to the original colours"},
                                         {0, L"Look to all clips", [this, k] { Look l = ed_.clips[k].look; ChangeSeq(L"Look on all clips", [l](Edits& e) { for (auto& x : e.clips) x.look = l; }); }, false, true, L"The same look on every clip"}});
             p.Section(L"Zoom & pan");
@@ -425,9 +424,10 @@
             std::vector<std::wstring> a = {L"-nostdin", L"-hide_banner", L"-loglevel", L"error", L"-y"};
             std::string list;
             std::wstring lp = png + L".txt";
-            detail::SourceInput(s, st, 0, a, list, lp, s.fps > 0 ? s.fps : 25);
+            const double lead = detail::SourceInput(s, st, 0, a, list, lp, s.fps > 0 ? s.fps : 25);
             if (!list.empty()) detail::WriteTextFile(lp, list);
-            for (auto* x : {L"-map", L"0:v:0", L"-frames:v", L"1", L"-update", L"1", L"-f", L"image2"}) a.push_back(x);
+            std::wstring vf = detail::CutLead(lead, false) + (s.anamorphic ? detail::SquarePixels(s) : L"null");
+            for (auto* x : {L"-map", L"0:v:0", L"-vf", vf.c_str(), L"-frames:v", L"1", L"-update", L"1", L"-f", L"image2"}) a.push_back(x);
             a.push_back(png);
             ProcResult r = RunProcess(FfmpegExe(), a, nullptr, [&job] { return job.Cancelled(); });
             DeleteFileW(lp.c_str());

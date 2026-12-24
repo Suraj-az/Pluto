@@ -60,7 +60,7 @@
         if (src <= 0) return sh_;
         return src < (int)media_.size() ? media_[src].sh : nullptr;
     }
-    std::vector<double> SourceKeyframes(int i) const {
+    av::Keyframes SourceKeyframes(int i) const {
         auto sh = SharedOf(i);
         if (!sh) return {};
         std::lock_guard<std::mutex> l(sh->mx);
@@ -195,7 +195,7 @@
                 if (!stop->load()) Post([this] { if (!closed_) ScheduleStem(); });   // ducking follows the new waveform
             }
             if (s.hasVideo && !s.intraOnly && !s.seq && !s.image && !stop->load()) {
-                std::vector<double> kf;
+                av::Keyframes kf;
                 ProbeKeyframes(s, kf, cancelled);
                 if (!stop->load()) { std::lock_guard<std::mutex> l(sh->mx); sh->kf = kf; sh->kfDone = true; }
                 if (!stop->load()) Post([this] { if (!closed_) RebuildPanel(); });
@@ -1674,7 +1674,6 @@
         if (cmd == L"seq") {   // seq <w> <h> <fps> [fit] [bg] [#color]
             int w = (int)num(0), h = (int)num(1);
             double f = num(2), fit = num(3), bg = num(4);
-            std::wstring colw;
             size_t hp = arg.find(L'#');
             uint32_t col = hp != std::wstring::npos ? wcstoul(arg.c_str() + hp + 1, nullptr, 16) : ed_.seq.color;
             Change(L"Sequence", [=](Edits& e) {

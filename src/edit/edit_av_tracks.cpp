@@ -145,18 +145,19 @@ void DeleteStems() {
 bool RenderAudioStem(const Edits& e, double sourceDur, const std::wstring& outWav, const std::function<bool()>& cancelled,
                      const std::wstring& gainWav) {
     std::vector<std::wstring> a = {L"-nostdin", L"-hide_banner", L"-loglevel", L"error", L"-y"};
-    std::wstring g, mix, ducks;
+    std::wstring g, mix;
     int n = 0, nd = 0;
     for (auto& it : e.tr.items) {
         if (it.kind != ItemKind::Audio || it.track < 0 || it.track >= (int)e.tr.tracks.size() || e.tr.tracks[it.track].off) continue;
         if (it.start >= sourceDur) continue;
         double dur = std::min(it.dur, sourceDur - it.start);
         if (dur < 1e-3) continue;
-        if (it.in > 0.0005) { a.push_back(L"-ss"); a.push_back(Fmt(it.in, 6)); }
-        a.push_back(L"-t"); a.push_back(Fmt(dur, 6));
+        const double lead = detail::SeekLead(it.path, it.in);
+        if (it.in - lead > 0.0005) { a.push_back(L"-ss"); a.push_back(Fmt(it.in - lead, 6)); }
+        a.push_back(L"-t"); a.push_back(Fmt(dur + lead, 6));
         a.push_back(L"-i"); a.push_back(it.path);
         double lin = std::pow(10.0, it.volDb / 20.0) * e.tr.tracks[it.track].level;
-        std::wstring c = Format(L"[%d:a:0]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo", n);
+        std::wstring c = Format(L"[%d:a:0]", n) + detail::CutLead(lead, true) + L"aresample=async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo";
         if (std::fabs(lin - 1) > 1e-4) c += L",volume=" + Fmt(lin, 4);
         double fi = std::min(it.fadeIn, dur), fo = std::min(it.fadeOut, dur);
         if (fi > 0) c += L",afade=t=in:st=0:d=" + Fmt(fi, 3);
@@ -315,13 +316,13 @@ struct OverlayFeeder::Impl {
         if (cancelled()) return;
         // Start a little early so fps can choose the sample covering the request (including VFR).
         const double time = (idx / 2) / 1000000.0;
-        const double start = std::max(0.0, time - 1.0);
+        const double start = std::max(0.0, time - std::max(1.0, detail::SeekLead(path, time)));
         if (!image && start > 0) { a.push_back(L"-ss"); a.push_back(Fmt(start, 6)); }
         a.insert(a.end(), {L"-threads", L"2", L"-filter_threads", L"1"});
         a.push_back(L"-i"); a.push_back(path);
         for (auto* x : {L"-an", L"-sn", L"-dn", L"-map", L"0:v:0"}) a.push_back(x);
         std::wstring vf;
-        if (!image) vf = L"settb=AVTB,setpts=PTS-" + std::to_wstring(std::llround((time - start) * 1000000)) + L",fps=" + std::to_wstring(it->rate) + L":round=up:start_time=0:eof_action=pass,setpts=PTS-STARTPTS,";
+        if (!image) vf = L"settb=AVTB,setpts=PTS-" + std::to_wstring(std::llround((time - start) * 1000000)) + L",fps=" + std::to_wstring(it->rate) + L":round=up:start_time=0:eof_action=pass,setpts=PTS-STARTPTS," + detail::kSquareLayer + L",";
         auto filters = it->pixels.Filters();
         if (!filters.empty()) vf += filters.substr(1) + L",";
         vf += Format(L"scale=%d:%d:flags=fast_bilinear", w, h);

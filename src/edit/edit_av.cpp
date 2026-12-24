@@ -203,7 +203,7 @@ private:
         std::vector<std::pair<int16_t, int16_t>> fine;
         double fineAt = 0, fineTo = 0, fineRate = 0, askAt = 0, askTo = 0;
         bool fineBusy = false;
-        std::vector<double> kf;
+        av::Keyframes kf;
         bool kfDone = false;
     };
     std::shared_ptr<Shared> sh_ = std::make_shared<Shared>();
@@ -311,6 +311,8 @@ private:
         if (animationPreview_) o += ",hwdec=no";
         else if (IsSeq() && !ed_.multi) o += ",mf-fps=" + WideToUtf8(Fmt(Fps(), 4)) + ",audio=no,hwdec=no";
         else if (AllOnCpu()) o += ",hwdec=no";
+        // Broadcast files open late (SeekLead): decode from earlier, so the frame shown is the one asked for.
+        for (auto& s : srcs_) if (detail::SeekLead(s.path, 1) > 0) { o += ",hr-seek-demuxer-offset=3"; break; }
         return o + StemOpt();
     }
 
@@ -565,7 +567,7 @@ private:
             if (!stop->load()) { ProbeEncoders(cancelled); if (!stop->load()) Post([this] { if (!closed_) RebuildPanel(); }); }
             // Keyframes (for lossless cuts) and the GPU encoder check, after the visible work.
             if (s.hasVideo && !s.intraOnly && !s.seq && !stop->load()) {
-                std::vector<double> kf;
+                av::Keyframes kf;
                 double t1 = NowMs();
                 ProbeKeyframes(s, kf, cancelled);
                 if (!stop->load()) {
@@ -582,7 +584,7 @@ private:
         });
     }
 
-    std::vector<double> Keyframes() const {
+    av::Keyframes Keyframes() const {
         std::lock_guard<std::mutex> l(sh_->mx);
         return sh_->kf;
     }
@@ -800,6 +802,11 @@ private:
             releasing_ = false;
             if (!savedOver_) Reopen(false);
         }
+    }
+
+    // The sound alone, taken from a film: the film and its timeline are still what is being edited.
+    bool RetainSourceAfterCopy(const SaveRequest& r) const override {
+        return AnyVideo() && !TargetFor(r.format, r.option, r.path).Video();
     }
 
     void OnSaved(const SaveRequest& r) override {
@@ -1110,7 +1117,9 @@ private:
         if (!ed_.multi && !animation_.starts.empty())
             return t >= animation_.duration ? animation_.duration : animation_.starts[AnimationIndex(t)];
         double f = Fps();
-        return std::round(t * f) / f;
+        // The picture of a broadcast file begins a little after its sound, so its frames don't change on whole multiples.
+        const double first = !ed_.multi && src_.vLate > 0 && t > 0 && detail::SeekLead(srcPath_, 1) > 0 ? std::fmod(src_.vLate, 1 / f) : 0;
+        return std::max(0.0, std::round((t - first) * f) / f + first);
     }
 
     // Sequence mode: I / O trim the clip under the playhead to it (start / end), the rest ripples.
@@ -2445,8 +2454,8 @@ private:
         p.Buttons({{ui::Icon::RotateLeft, L"", [this] { Rotate(-90); }, false, true, L"Rotate left"},
                    {ui::Icon::Rotate, L"", [this] { Rotate(90); }, false, true, L"Rotate right"},
                    {0, L"180°", [this] { Rotate(180); }, false, true, L"Rotate 180°"}});
-        p.Buttons({{ui::Icon::FlipH, L"", [this] { Change(L"Flip horizontal", [](Edits& e) { e.flipH = !e.flipH; }); }, ed_.flipH, true, L"Flip horizontal"},
-                   {0, L"Flip V", [this] { Change(L"Flip vertical", [](Edits& e) { e.flipV = !e.flipV; }); }, ed_.flipV, true, L"Flip vertical"}});
+        p.Buttons({{0, L"↔  Flip", [this] { Change(L"Flip horizontal", [](Edits& e) { e.flipH = !e.flipH; }); }, ed_.flipH, true, L"Flip horizontal"},
+                   {0, L"↕  Flip", [this] { Change(L"Flip vertical", [](Edits& e) { e.flipV = !e.flipV; }); }, ed_.flipV, true, L"Flip vertical"}});
         if (src_.seq) {
             p.Section(L"Sequence");
             static const double rates[] = {23.976, 24, 25, 29.97, 30, 50, 60};
@@ -2552,7 +2561,7 @@ private:
     // ================================================================================== misc
     void OnDeviceLost() override {
         for (auto& effect : lookFx_) effect.Reset();
-        softenFx_.Reset(); sharpenFx_.Reset(); lookChainOut_.Reset(); blur_.Reset();
+        softenFx_.Reset(); sharpenFx_.Reset(); blur_.Reset();
         for (auto& m : media_) { m.bmp.clear(); m.revUp = ~0ull; }
         ovBmp_.clear(); frame_.Reset(); frameSerial_ = 0;
         thumbBmp_.clear(); thumbRevUp_ = ~0ull;

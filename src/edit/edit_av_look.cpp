@@ -178,20 +178,20 @@ static bool RenderPiece(const Source& s, double a, double d, bool reverse, doubl
     std::vector<std::wstring> args = {L"-nostdin", L"-hide_banner", L"-loglevel", L"error", L"-y"};
     std::string list;
     std::wstring lp = outFile + L".txt";
-    SourceInput(s, a, d, args, list, lp, s.fps > 0 ? s.fps : 25);
+    const double lead = SourceInput(s, a, d, args, list, lp, s.fps > 0 ? s.fps : 25);
     if (!list.empty() && !WriteTextFile(lp, list)) { err = L"couldn't write a temporary file"; return false; }
     bool aud = s.hasAudio && !s.seq;
     if (!aud) AddAll(args, {L"-f", L"lavfi", L"-i", L"anullsrc=r=48000:cl=stereo"});
     double outLen = d / sp;
     std::wstring g;
     if (s.hasVideo) {
-        g = L"[0:v:0]setpts=PTS-STARTPTS";
+        g = L"[0:v:0]" + CutLead(lead, false) + L"setpts=PTS-STARTPTS";
         if (reverse) g += L",reverse";
         if (sp != 1) g += L",setpts=PTS/" + Fmt(sp, 5);
         if (spec.preview) g += L",fps=" + RateText(fps) + Format(L",scale=%d:%d:flags=bilinear,format=yuv420p", pw, ph);
         g += L"[v];";
     }
-    g += std::wstring(aud ? L"[0:a:0]" : L"[1:a:0]") + L"asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
+    g += std::wstring(aud ? L"[0:a:0]" + CutLead(lead, true) + L"aresample=async=1:first_pts=0," : L"[1:a:0]") + L"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
     if (aud && reverse) g += L",areverse";
     if (aud) g += Atempo(sp);
     g += L",apad[a]";
@@ -292,6 +292,8 @@ bool MaterializeReverse(Sources& ss, Edits& e, Job& job, std::vector<std::wstrin
         r.intraOnly = true;
         r.hasAudio = true;
         r.rotation = 0;
+        r.start = r.vLate = r.aLate = 0;
+        r.format = "matroska";
         if (s.seq) r.fps = s.fps > 0 ? s.fps : s.seqFps;
         double len = r.duration;
         ss.push_back(r);
