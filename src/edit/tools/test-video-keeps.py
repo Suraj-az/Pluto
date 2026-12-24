@@ -130,6 +130,8 @@ for i, text in enumerate(("#EXTM3U\n{}\n", "[playlist]\nFile1={}\nNumberOfEntrie
     p.write_text(text.format(f"http://127.0.0.1:{web.server_port}/a.mp4"))
     subprocess.run([lab.exe, "--snap", film, d / "host.png", "--wait", "9000", "--timeout", "20000"], timeout=40,
                    env=dict(os.environ, PLUTO_EDIT_TEST=f"{p}|wait:3500;x:info|{d}", PLUTO_EDITS_DIR=str(d / "recovery"), TEMP=str(d), TMP=str(d)))
+    try: session(f"list {i} joined", film, ["wait:900", f"x:add_clip {p}", "wait:2500", "x:info"])
+    except AssertionError: pass     # (it may be refused, but not opened)
     check(f"list {i} opens nothing else", not asked and "x:info" in (d / "edit-test.txt").read_text(encoding="utf-8-sig"), asked)
 
 print("FAILED: " + ", ".join(failed) if failed else "all passed")
