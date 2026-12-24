@@ -78,23 +78,6 @@ void TLog(const std::wstring& s) {
     if (g_testLog) g_testLog(s);
 }
 
-bool FontExists(IDWriteFactory* dw, const wchar_t* family) {
-    ComPtr<IDWriteFontCollection> fc;
-    if (!dw || FAILED(dw->GetSystemFontCollection(&fc))) return false;
-    UINT32 i; BOOL exists = FALSE;
-    fc->FindFamilyName(family, &i, &exists);
-    return exists != FALSE;
-}
-bool SystemUsesLightTheme() {
-    DWORD v = 0, n = sizeof v;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS)
-        return v != 0;
-    return false;
-}
-COLORREF ToColorRef(const D2D1_COLOR_F& c) {
-    return RGB(int(c.r * 255 + 0.5f), int(c.g * 255 + 0.5f), int(c.b * 255 + 0.5f));
-}
 D2D1_RECT_F Inset(D2D1_RECT_F r, float dx, float dy) { return {r.left + dx, r.top + dy, r.right - dx, r.bottom - dy}; }
 std::wstring Simplify(const std::wstring& s) {   // "Don't save" -> "dontsave" (test answers / labels)
     std::wstring o;
@@ -448,7 +431,6 @@ struct EditorWindow::Impl {
     float panelScroll = 0, panelContentH = 0;
     bool panelDirty = true, rebuildPending = false;
     PanelItem* panelCapture = nullptr;     // item that got the button-down
-    int panelCaptureSub = -1;
     // rename (name used by the next Save; "" = none) and its inline field
     std::wstring renameTo;
     bool renaming = false;
@@ -458,8 +440,18 @@ struct EditorWindow::Impl {
     D2D1_RECT_F nameRect{}, rnRect{};
     // number field focus
     std::wstring focusLabel;               // "Width" (Num label) - survives rebuilds
-    std::wstring editText;
-    bool editSelectAll = false;
+    doc::TextField field;                  // what is typed there
+    bool fieldDrag = false;                // the mouse is selecting in it
+    static std::wstring FieldText(const Panel::Num& f) { return f.isText ? f.text : Format(L"%.*f", f.decimals, f.value); }
+    void FocusField(const Panel::Num& f) {
+        focusLabel = f.label;
+        const std::wstring now = FieldText(f);
+        field.number = !f.isText;
+        field.maxLen = std::max<size_t>(f.isText ? 1000 : 32, now.size());   // looking at a long value must not shorten it
+        field.Set(now);   // all selected
+        field.focused = true;
+        field.cut = fieldDrag = false;
+    }
     // input
     enum class Region { None, Cmd, Tools, Canvas, Panel, Status, Overlay } capture = Region::None;
     D2D1_POINT_2F mouse{-1e6f, -1e6f};
@@ -471,7 +463,7 @@ struct EditorWindow::Impl {
     double tipSince = 0;
     // status
     std::wstring note, hint;
-    bool noteError = false;
+    bool noteError = false, noteInfo = false;
     // job
     std::wstring jobTitle;
     JobFlags jobFlags = JobFlags::Overlay;
@@ -484,6 +476,7 @@ struct EditorWindow::Impl {
     struct Queued { std::wstring title; JobWork work; JobDone done; JobFlags flags; };
     std::deque<Queued> jobQueue;
     bool canReplaceSource = false;
+    std::wstring openFailed;              // the reason, for the window that can't show its file
     std::function<void()> afterJobs;       // Save / Save as asked for while a quiet background job ran
     // state
     bool shown = false, contentReady = false, closing = false, closeAfterSave = false, closeAfterJob = false;
@@ -648,6 +641,22 @@ void EditorWindow::OpenContent() {
     SetTimer(hwnd_, kTimerShow, 150, nullptr);   // show even if the content is still loading
     if (m_->contentReady) ShowNow();
 }
+
+void EditorWindow::OpenFailed(const std::wstring& why) {
+    std::wstring s = why.empty() ? L"It may be damaged or of a kind that Pluto can't edit" : why;
+    s[0] = wchar_t(towupper(s[0]));
+    if (s.back() != L'.') s += L'.';
+    m_->openFailed = s;
+    m_->toolList.clear();
+    m_->toolB.clear();
+    Log(L"edit: couldn't open %s: %s", path_.c_str(), why.c_str());
+    TLog(L"error: Couldn't open " + FileName() + L": " + why);
+    ui::Announce(hwnd_, FileName() + L" can't be opened. " + s);
+    RebuildPanel();
+    Layout();
+    Invalidate();
+}
+const wchar_t* EditorWindow::Blocked() const { return m_->openFailed.empty() ? SaveBlockedReason() : L"This file can't be opened."; }
 
 void EditorWindow::ContentReady() {
     bool first = !m_->contentReady;
@@ -941,7 +950,14 @@ bool EditorWindow::Draw(ID2D1Image* target, bool present) {
             dc->FillRectangle(cv, b.Get());
         }
         dc->SetTransform(D2D1::Matrix3x2F::Translation(cv.left, cv.top));
-        try { RenderCanvas(dc, {0, 0, cv.right - cv.left, cv.bottom - cv.top}); } catch (...) {}
+        const D2D1_SIZE_F area{cv.right - cv.left, cv.bottom - cv.top};
+        if (!m_->openFailed.empty()) {
+            ui::Painter p(dc, theme_, g_dev.dw.Get());
+            const float mid = area.height / 2, side = ui::Tok::S4, w = area.width - side;
+            p.Glyph(0xE783 /*Error*/, {side, mid - 76, w, mid - 36}, 32.f, theme_.textDim);
+            p.Text(L"This file can't be opened", {side, mid - 32, w, mid - 4}, ui::Tok::Subtitle, theme_.text, 1, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            p.Text(m_->openFailed, {side, mid, w, mid + 24}, ui::Tok::Body, theme_.textDim, 1);
+        } else try { RenderCanvas(dc, {0, 0, area.width, area.height}); } catch (...) {}
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
         dc->PopAxisAlignedClip();
     }
@@ -1016,12 +1032,13 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     D2D1_COLOR_F line = th.border;
     // ---- command bar
     using namespace ui::Tok;
-    const bool separate = !SaveInPlace() && (!NewCopyOnly() || EditsInProject());
     const bool copies = HasPendingName() || !m_->canReplaceSource;
+    // One button when both would save a copy.
+    const bool separate = !SaveInPlace() && ((!NewCopyOnly() && (!copies || HasDrafts() || ExportTool() >= 0)) || EditsInProject());
     const wchar_t* copy = ExportTool() >= 0 ? L"Export copy" : L"Save a copy…";
     const wchar_t* save = EditsInProject() ? L"Save project" : NewCopyOnly() ? L"Save a copy…" :
         HasDrafts() ? L"Save" : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes" :
-        copies ? L"Choose output…" : L"Replace original";
+        copies ? L"Save a copy…" : L"Replace original";
     m_->saveText = save;
     m_->copyText = copy;
     wchar_t glyph = EditsInProject() ? ui::Icon::Save : separate && HasDrafts() ? ui::Icon::ChevronDown : 0;
@@ -1053,7 +1070,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     float x = 48;
     p.Glyph(Icon(), {S4, 0, S4 + Ctl - S3, kCmdH}, ui::Tok::Icon, th.textDim);
     float maxName = std::max(S4, right - x - S2 - (undo_.Dirty() ? p.BadgeWidth(L"Edited") + S2 : 0));
-    bool canRen = CanRename() && m_->contentReady && !job_;
+    bool canRen = CanRename() && m_->contentReady && !job_ && m_->openFailed.empty();
     std::wstring shown = DisplayName();
     if (m_->renaming) {
         // Inline field: the whole name, stem selected first (see BeginRename).
@@ -1100,7 +1117,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
         p.IconButton(m_->undoB, ui::Icon::Undo, ui::Tok::Icon);
         p.IconButton(m_->redoB, ui::Icon::Redo, ui::Tok::Icon);
     } else p.TextButton(m_->commandsB, L"More", ui::BtnKind::Subtle, ui::Icon::ChevronDown);
-    m_->saveB.enabled = m_->contentReady && !job_ && !SaveBlockedReason();
+    m_->saveB.enabled = m_->contentReady && !job_ && !Blocked();
     m_->saveAsB.enabled = m_->saveB.enabled && separate;
     if (separate) p.TextButton(m_->saveAsB, copy, ui::BtnKind::Primary);
     if (!compact || !separate) p.TextButton(m_->saveB, save, separate ? ui::BtnKind::Secondary : ui::BtnKind::Primary, glyph);
@@ -1138,7 +1155,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     // ---- status bar
     dc->FillRectangle({0, m_->status.top, m_->status.right, m_->status.top + 1}, p.Brush(line));
     right = m_->statusB.empty() ? m_->status.right - 14 : m_->statusB.front().rect.left - 8;
-    std::wstring st = StatusText();
+    std::wstring st = m_->openFailed.empty() ? StatusText() : std::wstring();
     float stw = st.empty() ? 0.f : std::min(p.MeasureText(st, ui::Tok::Caption) + 4, std::max(0.f, right - 32));
     if (!m_->note.empty() && right - stw < 256) stw = 0;
     if (stw > 0) p.Text(st, {right - stw, m_->status.top, right, m_->status.bottom}, ui::Tok::Caption, th.textDim, 2);
@@ -1159,7 +1176,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
             p.Glyph(0xE783 /*Error*/, {lx, m_->status.top, lx + 16, m_->status.bottom}, 12.f, red);
             p.Text(m_->note, {lx + 22, m_->status.top, lr, m_->status.bottom}, ui::Tok::Caption, red);
         } else {
-            p.Glyph(ui::Icon::Check, {lx, m_->status.top, lx + 16, m_->status.bottom}, 12.f, th.accent);
+            p.Glyph(m_->noteInfo ? ui::Icon::Info : ui::Icon::Check, {lx, m_->status.top, lx + 16, m_->status.bottom}, 12.f, m_->noteInfo ? th.textDim : th.accent);
             p.Text(m_->note, {lx + 22, m_->status.top, lr, m_->status.bottom}, ui::Tok::Caption, th.text);
         }
     } else if (!m_->hint.empty()) {
@@ -1536,32 +1553,16 @@ void EditorWindow::DrawPanel(ui::Painter& p) {
                 D2D1_RECT_F r = it.sub[k];
                 p.Text(n.label, {r.left, r.top - 20, r.right, r.top - 2}, ui::Tok::Caption, th.textDim);
                 bool focus = m_->focusLabel == n.label;
-                p.TextField(r, false, focus);
-                std::wstring t = focus ? m_->editText : n.isText ? n.text : Format(n.decimals ? L"%.*f" : L"%.*f", n.decimals, n.value);
                 float uw = n.unit.empty() ? 0.f : p.MeasureText(n.unit, ui::Tok::Text) + 10;
-                D2D1_RECT_F tr{r.left + 10, r.top, r.right - uw - 4, r.bottom};
-                if (n.isText) {
-                    tr.right = r.right - 10;
-                    if (t.empty() && !focus) { p.Text(n.placeholder, tr, ui::Tok::Body, th.textDisabled); continue; }
-                    float full = p.MeasureText(t, ui::Tok::Body);
-                    if (full > tr.right - tr.left) {   // long text: show its end while typing, the start otherwise
-                        dc->PushAxisAlignedClip(tr, D2D1_ANTIALIAS_MODE_ALIASED);
-                        if (focus && m_->editSelectAll) p.FillRound(tr, 0, th.selection);
-                        float x = focus ? tr.right - full - 2 : tr.left;
-                        p.Text(t, {x, tr.top, x + full + 4, tr.bottom}, ui::Tok::Body, th.text);
-                        dc->PopAxisAlignedClip();
-                        if (focus && !m_->editSelectAll) dc->FillRectangle({tr.right - 1, r.top + 8, tr.right, r.bottom - 8}, p.Brush(th.text));
-                        continue;
-                    }
-                }
-                if (focus && m_->editSelectAll && !t.empty()) {
-                    float tw = std::min(p.MeasureText(t, ui::Tok::Body), tr.right - tr.left);
-                    p.FillRound({tr.left - 1, r.top + 7, tr.left + tw + 1, r.bottom - 7}, 0, th.selection);
-                }
-                float tw = p.Text(t, tr, ui::Tok::Body, th.text);
-                if (focus && !m_->editSelectAll) {
-                    float cx = std::min(tr.left + tw + 1, tr.right);
-                    dc->FillRectangle({cx, r.top + 8, cx + 1.f, r.bottom - 8}, p.Brush(th.text));
+                if (focus) m_->field.Draw(p, dc, DWrite(), r, L"", uw + 4);
+                else {
+                    p.TextField(r, false, false);
+                    D2D1_RECT_F tr{r.left + ui::Tok::S3, r.top, r.right - (n.isText ? ui::Tok::S3 : uw + 4), r.bottom};
+                    const std::wstring t = Impl::FieldText(n);
+                    if (n.isText && t.empty()) { p.Text(n.placeholder, tr, ui::Tok::Body, th.textDisabled); continue; }
+                    dc->PushAxisAlignedClip(tr, D2D1_ANTIALIAS_MODE_ALIASED);   // long text: its start
+                    p.Text(t, n.isText ? D2D1_RECT_F{tr.left, tr.top, tr.left + p.MeasureText(t, ui::Tok::Body) + 4, tr.bottom} : tr, ui::Tok::Body, th.text);
+                    dc->PopAxisAlignedClip();
                 }
                 if (!n.unit.empty()) p.Text(n.unit, {r.right - uw, r.top, r.right - 8, r.bottom}, ui::Tok::Text, th.textDim, 2);
             }
@@ -1683,7 +1684,7 @@ void EditorWindow::RebuildPanel() {
     std::vector<std::wstring> openPickers;
     for (auto& it : m_->pdata.items) if (it->kind == PanelItem::Swatches && it->pickerOpen) openPickers.push_back(it->label);
     Panel np;
-    try { BuildPanel(np); } catch (...) {}
+    if (m_->openFailed.empty()) try { BuildPanel(np); } catch (...) {}
     for (auto& it : np.items)
         if (it->kind == PanelItem::Swatches && std::find(openPickers.begin(), openPickers.end(), it->label) != openPickers.end())
             it->pickerOpen = true;
@@ -1739,10 +1740,15 @@ void EditorWindow::SetStatusButtons(std::vector<StatusButton> b) {
 void EditorWindow::Note(const std::wstring& text, bool error) {
     m_->note = text;
     m_->noteError = error;
+    m_->noteInfo = false;
     if (hwnd_) SetTimer(hwnd_, kTimerNote, error ? 9000 : 4500, nullptr);
     TLog((error ? L"error: " : L"note: ") + text);
     ui::Announce(hwnd_, text);
     Invalidate();
+}
+void EditorWindow::NoteInfo(const std::wstring& text) {
+    Note(text);
+    m_->noteInfo = true;
 }
 void EditorWindow::SetHint(const std::wstring& text) {
     if (m_->hint == text) return;
@@ -1982,22 +1988,31 @@ bool EditorWindow::PickSavePath(SaveRequest& r) {
 }
 
 // ---- save / close --------------------------------------------------------------------------------
+bool EditorWindow::CommitTyped() {
+    if (!m_->contentReady || m_->closing || (job_ && m_->jobFlags != JobFlags::Quiet)) return true;
+    if (m_->renaming) CommitRename(true);
+    LeaveField();
+    return (job_ && m_->jobFlags != JobFlags::Quiet) || CommitTyping();
+}
+
 void EditorWindow::Save() {
     if (!m_->contentReady) return;
-    if (auto reason = SaveBlockedReason()) { m_->closeAfterSave = false; Note(reason,true); return; }
-    if (job_) { if (m_->jobFlags == JobFlags::Quiet) m_->afterJobs = [this] { Save(); }; return; }
+    const bool busy = job_ && m_->jobFlags != JobFlags::Quiet;
+    if (!CommitTyped()) { m_->closeAfterSave = false; return; }
+    if (auto reason = Blocked()) { m_->closeAfterSave = false; Note(reason,true); return; }
+    if (job_) { if (!busy) m_->afterJobs = [this] { Save(); }; return; }   // also a job that the typed value just started
     if (EditsInProject()) { SaveDraft(); return; }
     if (CopyCommand()) { RunCopyCommand(); return; }
     if (NewCopyOnly()) { SaveAs(); return; }
     if (HasPendingName() && !SaveInPlace()) { SaveAs(); return; }   // renamed: Save = Save as with that name
     int fmt = FormatForExt(Ext());
     if (fmt < 0) {
-        Note(L"Pluto can't write " + ToLower(Ext()) + L" files - choose a format to save a copy");
+        Note(L"Pluto can't write " + ToLower(Ext()) + L" files. Choose a format to save a copy.");
         SaveAs();
         return;
     }
     if (!undo_.Dirty()) {
-        Note(L"No changes to save");
+        NoteInfo(L"No changes to save");
         if (m_->closeAfterSave) { m_->closeAfterSave = false; DoClose(); }
         return;
     }
@@ -2048,9 +2063,11 @@ void EditorWindow::ReviewSavedCopy(CopyReviewAction review) {
 
 void EditorWindow::SaveAs(CopyReviewAction review) {
     if (!m_->contentReady) return;
-    if (auto reason = SaveBlockedReason()) { m_->closeAfterSave = false; Note(reason,true); return; }
+    const bool busy = job_ && m_->jobFlags != JobFlags::Quiet;
+    if (!CommitTyped()) { m_->closeAfterSave = false; return; }
+    if (auto reason = Blocked()) { m_->closeAfterSave = false; Note(reason,true); return; }
     if (SaveInPlace()) { Save(); return; }
-    if (job_) { if (m_->jobFlags == JobFlags::Quiet) m_->afterJobs = [this, review] { SaveAs(review); }; return; }
+    if (job_) { if (!busy) m_->afterJobs = [this, review] { SaveAs(review); }; return; }
     SaveRequest r;
     r.review = review;
     if (!PickSavePath(r)) { m_->closeAfterSave = false; return; }
@@ -2109,10 +2126,11 @@ void EditorWindow::StartSave(const SaveRequest& r, const EditFileRevision& expec
     try { work = PrepareSave(r, err); } catch (...) { err = L"unexpected error"; }
     if (!work) { Note(err.empty() ? L"Nothing to save" : err, true); m_->closeAfterSave = false; return; }
     auto published = std::make_shared<EditFileRevision>();
+    auto kept = std::make_shared<std::wstring>();   // where a failed save left the edited copy
     double t0 = NowMs();
     TLog(L"save started: " + r.path + Format(L" (format %d, option %d)", r.format, r.option));
     RunJob(L"Saving " + NameOf(r.path),
-        [work, r, expected, inPlace, published](Job& job, std::wstring& e) {
+        [work, r, expected, inPlace, published, kept](Job& job, std::wstring& e) {
             if (inPlace) return work({}, job, e);
             auto explain = [&](DWORD why) {
                 if (why == ERROR_REVISION_MISMATCH)
@@ -2139,10 +2157,10 @@ void EditorWindow::StartSave(const SaveRequest& r, const EditFileRevision& expec
             if (result == ERROR_SUCCESS) return true;
             e = explain(result);
             if (!stage.CompanionError().empty()) e = stage.CompanionError() + L" " + e;
-            if (auto recovery = stage.Recovery(); !recovery.empty()) e += L" Recovery files: " + recovery;
+            *kept = stage.Recovery();
             return false;
         },
-        [this, r, published, inPlace, t0](bool ok, bool cancelled, const std::wstring& e) {
+        [this, r, published, kept, inPlace, t0](bool ok, bool cancelled, const std::wstring& e) {
             double ms = NowMs() - t0;
             if (ok) {
                 if (!r.overwrite && RetainSourceAfterCopy(r)) {
@@ -2180,21 +2198,43 @@ void EditorWindow::StartSave(const SaveRequest& r, const EditFileRevision& expec
                     std::wstring failure = L"Couldn't save: " + (e.empty() ? std::wstring(L"unknown error") : e);
                     Note(failure, true);
                     TLog(failure);
+                    if (!kept->empty()) SaveKept(e, *kept);
                 }
             }
         }, JobFlags::DocumentSave);
+}
+
+// The edited copy is safe, but under a name nobody would find: say where, for as long as it takes to read.
+void EditorWindow::SaveKept(const std::wstring& why, const std::wstring& folder) {
+    TLog(L"dialog: \"Couldn't save\" Recovery files: " + folder);
+    if (g_testMode) return;
+    ui::DialogOptions d;
+    d.owner = hwnd_;
+    d.title = L"Couldn't save";
+    d.fileName = FileName();
+    d.body = (why.empty() ? L"" : wchar_t(towupper(why[0])) + why.substr(1) + (why.back() == L'.' ? L"" : L".") + L"\n\n") +
+             L"Your edited copy is kept in this folder:\n" + folder;
+    d.buttons = {L"&Open folder", L"&Close"};
+    d.cancel = 1;
+    d.dark = theme_.dark ? 1 : 0;
+    d.icon = ui::DialogIcon::Error;
+    if (ui::ShowDialog(d) == 0) ShellExecuteW(hwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void EditorWindow::RequestClose() {
     // WM_CLOSE can still be sent to a disabled owner from the taskbar. Never
     // stack another save prompt or discard changes underneath a modal window.
     if (m_->closing || !IsWindowEnabled(hwnd_)) return;
+    if (!job_) {
+        if (!CommitTyped()) return;
+        if (job_) { m_->closeAfterJob = true; return; }   // the typed value started it: let it finish, then ask
+    }
     if (!job_) PrepareForClose();
     if (job_) {
         // Only the document save handler consumes closeAfterSave. A frame,
         // subtitles or a draft may also have a title beginning with "Saving".
         if (m_->jobFlags == JobFlags::DocumentSave) {
-            Note(L"Saving - the editor closes when it's done");
+            Note(L"Saving. The editor closes when it's done.");
             m_->closeAfterSave = true;
             return;
         }
@@ -2210,17 +2250,35 @@ void EditorWindow::RequestClose() {
         if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
     } else if (undo_.Dirty() && m_->contentReady && HasDrafts()) {
         int a = Ask(L"Save your edit?", L"A draft keeps the clips, cuts and titles so you can continue later. The video itself stays as it is.",
-                    {L"&Save draft", SaveReplaces() ? L"&Replace original" : L"&Choose output…", L"Do&n't save"}, L"", nullptr, 2, FileName());
+                    {L"&Save draft", SaveReplaces() ? L"&Replace original" : L"Save a &copy…", L"Do&n't save"}, L"", nullptr, 2, FileName());
         if (a < 0) return;
         if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
         if (a == 1) { m_->closeAfterSave = true; Save(); return; }
     } else if (undo_.Dirty() && m_->contentReady) {
         int a = Ask(L"Save changes?", L"Your edits will be lost if you don't save them.",
-                    {L"&Save", L"Do&n't save"}, L"", nullptr, 1, FileName());
+                    {SaveInPlace() ? L"&Save" : SaveReplaces() ? L"&Replace original" : L"Save a &copy…", L"Do&n't save"}, L"", nullptr, 1, FileName());
         if (a < 0) return;
         if (a == 0) { m_->closeAfterSave = true; Save(); return; }
     }
     DoClose();
+}
+
+// Windows asks every window before it signs out or restarts. A reason beside the name tells the user why it waits.
+bool EditorWindow::HoldsWindows() {
+    if (m_->closing || !hwnd_ || !m_->contentReady) return false;
+    const bool saving = job_ && m_->jobFlags == JobFlags::DocumentSave;
+    const bool idle = !job_;
+    const bool unfinished = !CommitTyped() || (idle && job_);   // a typed name or value that is being applied
+    if (!saving && !unfinished && !undo_.Dirty()) return false;
+    ShutdownBlockReasonCreate(hwnd_, ((saving ? L"Saving " : L"Unsaved changes in ") + FileName()).c_str());
+    return true;
+}
+
+bool EditorWindow::AskOneEnding(bool& crlf) {
+    const int a = Ask(L"Use one line ending?", L"This file mixes line endings, and lines were added, removed or moved. Saving gives every line the same ending.",
+                      {L"&Windows (CRLF)", L"&Unix (LF)"}, L"", nullptr, -1, FileName());
+    if (a >= 0) crlf = a == 0;
+    return a >= 0;
 }
 
 // ---- rename ---------------------------------------------------------------------------------------
@@ -2250,7 +2308,7 @@ void EditorWindow::ArmFileRows(std::vector<std::wstring> files) {
 void EditorWindow::AcceptFileDrops() { if (hwnd_) DragAcceptFiles(hwnd_, TRUE); }
 
 void EditorWindow::BeginRename() {
-    if (m_->renaming || !CanRename() || !m_->contentReady || job_ || m_->closing) return;
+    if (m_->renaming || !m_->openFailed.empty() || !CanRename() || !m_->contentReady || job_ || m_->closing) return;
     m_->renaming = true;
     m_->rnText = DisplayName();
     size_t d = m_->rnText.find_last_of(L'.');
@@ -2310,12 +2368,12 @@ bool EditorWindow::RenameKey(UINT vk, bool ctrl, bool shift) {
     switch (vk) {
     case VK_RETURN: case VK_TAB: CommitRename(true); return true;
     case VK_ESCAPE: CommitRename(false); return true;
-    case VK_LEFT: if (!shift && m_->rnAnchor != m_->rnCaret) move(std::min(m_->rnAnchor, m_->rnCaret)); else move(m_->rnCaret - 1); break;
-    case VK_RIGHT: if (!shift && m_->rnAnchor != m_->rnCaret) move(std::max(m_->rnAnchor, m_->rnCaret)); else move(m_->rnCaret + 1); break;
+    case VK_LEFT: if (!shift && m_->rnAnchor != m_->rnCaret) move(std::min(m_->rnAnchor, m_->rnCaret)); else move((int)doc::PrevChar(t, m_->rnCaret)); break;
+    case VK_RIGHT: if (!shift && m_->rnAnchor != m_->rnCaret) move(std::max(m_->rnAnchor, m_->rnCaret)); else move((int)doc::NextChar(t, m_->rnCaret)); break;
     case VK_HOME: move(0); break;
     case VK_END: move(n); break;
-    case VK_BACK: if (!delSel() && m_->rnCaret > 0) { t.erase(m_->rnCaret - 1, 1); m_->rnCaret = --m_->rnAnchor; } break;
-    case VK_DELETE: if (!delSel() && m_->rnCaret < n) t.erase(m_->rnCaret, 1); break;
+    case VK_BACK: if (!delSel() && m_->rnCaret > 0) { const int to = (int)doc::PrevChar(t, m_->rnCaret); t.erase(to, m_->rnCaret - to); m_->rnCaret = m_->rnAnchor = to; } break;
+    case VK_DELETE: if (!delSel() && m_->rnCaret < n) t.erase(m_->rnCaret, doc::NextChar(t, m_->rnCaret) - m_->rnCaret); break;
     default:
         if (ctrl && vk == 'A') { m_->rnAnchor = 0; m_->rnCaret = n; }
         else if (ctrl && vk == 'V' && OpenClipboard(hwnd_)) {
@@ -2479,8 +2537,8 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
         std::wstring ks = keys::First(L"edit.save"), ka = keys::First(L"edit.save_as");
         bool sa = track(m_->saveAsB, ExportTool() >= 0 ? std::wstring(tool_ == ExportTool() ? L"Export with these settings" : L"Choose export settings for a new copy") : L"Choose the name, folder and format for a copy" + (ka.empty() ? L"" : L" (" + ka + L")"), 0);
         const std::wstring saveTip = EditsInProject() ? std::wstring(L"Save the editable image project") : HasDrafts() ? std::wstring(L"Save or open a draft, or replace the original") : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes to " + FileName()
-            : HasPendingName() ? L"Choose output for " + m_->renameTo
-            : m_->canReplaceSource ? L"Replace " + FileName() : std::wstring(L"Choose a writable output format");
+            : HasPendingName() ? L"Save a copy named " + m_->renameTo
+            : m_->canReplaceSource ? L"Replace " + FileName() : std::wstring(L"Choose the name, folder and format for a copy");
         bool sv = track(m_->saveB, saveTip + (ks.empty() || HasDrafts() ? L"" : L" (" + ks + L")"), 0);
         if (track(m_->commandsB, L"More commands", 0)) {
             m_->capture = R::None;
@@ -2654,12 +2712,15 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
                     break;
                 }
                 case PanelItem::Numbers:
+                    if (mm == WM_MOUSEMOVE && (w & MK_LBUTTON) && m_->fieldDrag) m_->field.MouseAt(pp, false, true);
+                    if (mm == WM_LBUTTONUP) m_->fieldDrag = false;
                     if (mm == WM_LBUTTONDOWN || mm == WM_LBUTTONDBLCLK)
                         for (size_t k = 0; k < it.nums.size() && k < it.sub.size(); ++k)
                             if (ui::InRect(it.sub[k], pp)) {
-                                m_->focusLabel = it.nums[k].label;
-                                m_->editText = it.nums[k].isText ? it.nums[k].text : Format(L"%.*f", it.nums[k].decimals, it.nums[k].value);
-                                m_->editSelectAll = true;
+                                // The first click selects everything, the next one puts the cursor there.
+                                if (m_->focusLabel != it.nums[k].label) m_->FocusField(it.nums[k]);
+                                else if (mm == WM_LBUTTONDBLCLK) m_->field.SelectAll();
+                                else { m_->field.MouseAt(pp, true, (w & MK_SHIFT) != 0); m_->fieldDrag = true; }
                                 SetFocus(hwnd_);
                                 stop = true;
                             }
@@ -2675,7 +2736,8 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
         }
     }
     // ---- canvas
-    if (reg == R::Canvas || (msg == WM_MOUSELEAVE && m_->canvasHover)) {
+    if (!m_->openFailed.empty()) {}   // no content to work on
+    else if (reg == R::Canvas || (msg == WM_MOUSELEAVE && m_->canvasHover)) {
         D2D1_POINT_2F cp{pt.x - m_->canvas.left, pt.y - m_->canvas.top};
         m_->canvasHover = msg != WM_MOUSELEAVE && ui::InRect(m_->canvas, pt);
         try { CanvasMouse(msg, cp, w); } catch (...) {}
@@ -2720,70 +2782,46 @@ bool EditorWindow::Key(UINT vk, bool ctrl, bool shift, bool scriptedHistory) {
                 v = std::clamp(v, num->vmin, num->vmax);
                 auto f = num->onCommit;
                 num->value = v;
-                m_->editText = Format(L"%.*f", num->decimals, v);
+                m_->field.Set(Impl::FieldText(*num));
                 if (f) f(v);
             };
+            auto typed = [&] {
+                wchar_t* end = nullptr;
+                const double v = wcstod(m_->field.text.c_str(), &end);
+                return end == m_->field.text.c_str() ? std::nan("") : v;
+            };
+            switch (vk) {
+            case VK_RETURN: case VK_TAB:
+                m_->focusLabel.clear();
+                if (num->isText) {
+                    auto f = num->onText;
+                    std::wstring v = m_->field.text;
+                    num->text = v;
+                    if (f) f(v);
+                } else if (const double v = typed(); !std::isnan(v)) commit(v);
+                Invalidate();
+                return true;
+            case VK_ESCAPE: m_->focusLabel.clear(); Invalidate(); return true;
+            case VK_UP: case VK_DOWN:
+                if (num->isText) break;
+                commit((std::isnan(typed()) ? num->value : typed()) + (vk == VK_UP ? num->step : -num->step) * (shift ? 10 : 1));
+                Invalidate();
+                return true;
+            }
             // Copy, cut and paste belong to the field while it has the keyboard, never to what is selected behind it.
             // AltGr (Ctrl + Alt) types characters on many keyboards.
-            if (ctrl && !shift && GetKeyState(VK_MENU) >= 0 && (vk == 'C' || vk == 'X' || vk == 'V' || vk == 'A')) {
-                if (vk == 'A') m_->editSelectAll = true;
-                else if (vk == 'V') {
-                    std::wstring add = doc::ClipboardText(hwnd_), keep;
-                    for (wchar_t ch : add) {
-                        if (num->isText) keep += ch < 32 ? L' ' : ch;
-                        else if ((ch >= L'0' && ch <= L'9') || ch == L'.' || ch == L',' || ch == L'-') keep += ch == L',' ? L'.' : ch;
-                    }
-                    if (!keep.empty()) {
-                        if (m_->editSelectAll) m_->editText.clear();
-                        m_->editSelectAll = false;
-                        m_->editText += keep.substr(0, num->isText ? 1000 : 32);
-                    }
-                } else if (!m_->editText.empty() && doc::CopyToClipboard(hwnd_, m_->editText) && vk == 'X') { m_->editText.clear(); m_->editSelectAll = false; }
+            const bool letter = vk >= 'A' && vk <= 'Z';
+            bool changed = false;
+            if (!(ctrl && (GetKeyState(VK_MENU) < 0 || (shift && letter))) && m_->field.Key(vk, ctrl, shift, hwnd_, &changed)) {
+                if (std::exchange(m_->field.cut, false)) Note(L"The pasted text was too long and was shortened.", true);
                 Invalidate();
                 return true;
             }
-            if (num->isText) {
-                switch (vk) {
-                case VK_RETURN: case VK_TAB: {
-                    auto f = num->onText;
-                    std::wstring v = m_->editText;
-                    num->text = v;
-                    m_->focusLabel.clear();
-                    if (f) f(v);
-                    Invalidate();
-                    return true;
-                }
-                case VK_ESCAPE: m_->focusLabel.clear(); Invalidate(); return true;
-                case VK_BACK:
-                    if (m_->editSelectAll) m_->editText.clear(); else if (!m_->editText.empty()) m_->editText.pop_back();
-                    m_->editSelectAll = false; Invalidate(); return true;
-                default:
-                    if (!ctrl) return true;   // characters arrive as WM_CHAR
-                }
-            }
-            switch (vk) {
-            case VK_RETURN: case VK_TAB: {
-                wchar_t* end = nullptr;
-                double v = wcstod(m_->editText.c_str(), &end);
-                std::wstring keep = m_->focusLabel;
-                m_->focusLabel.clear();
-                if (end != m_->editText.c_str()) commit(v);
-                Invalidate();
-                return true;
-            }
-            case VK_ESCAPE: m_->focusLabel.clear(); Invalidate(); return true;
-            case VK_UP: case VK_DOWN: commit(num->value + (vk == VK_UP ? num->step : -num->step) * (shift ? 10 : 1));
-                m_->editSelectAll = true; Invalidate(); return true;
-            case VK_BACK:
-                if (m_->editSelectAll) m_->editText.clear(); else if (!m_->editText.empty()) m_->editText.pop_back();
-                m_->editSelectAll = false; Invalidate(); return true;
-            default:
-                if (!ctrl) return true;   // digits arrive as WM_CHAR; swallow other keys while typing
-            }
+            if (!ctrl) return true;   // characters arrive as WM_CHAR; swallow other keys while typing
         }
     }
     // ---- editor first (it returns true only for keys it really used)
-    try { if (OnKey(vk, ctrl, shift)) { Invalidate(); return true; } } catch (...) {}
+    if (m_->openFailed.empty()) try { if (OnKey(vk, ctrl, shift)) { Invalidate(); return true; } } catch (...) {}
     // ---- shell shortcuts
     if (!m_->canvasOnly && !m_->toolList.empty() && keys::Is(L"menu", vk, ctrl, shift)) {
         ShowTools();
@@ -2873,7 +2911,7 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
             D2D1_POINT_2F pt{p.x / scale_, p.y / scale_};
             HCURSOR c = nullptr;
             if (job_ && m_->jobFlags != JobFlags::Quiet) c = LoadCursorW(nullptr, IDC_APPSTARTING);
-            else if (ui::InRect(m_->canvas, pt)) { try { c = CanvasCursor({pt.x - m_->canvas.left, pt.y - m_->canvas.top}); } catch (...) {} }
+            else if (m_->openFailed.empty() && ui::InRect(m_->canvas, pt)) { try { c = CanvasCursor({pt.x - m_->canvas.left, pt.y - m_->canvas.top}); } catch (...) {} }
             else if (m_->hasPanel && ui::InRect(m_->panel, pt)) {
                 EnsurePanelLayout();
                 for (auto& it : m_->pdata.items) for (auto& r : it->sub) if (it->kind == PanelItem::Numbers && ui::InRect(r, pt)) c = LoadCursorW(nullptr, IDC_IBEAM);
@@ -2946,27 +2984,15 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
         if (job_ && m_->jobFlags != JobFlags::Quiet) return 0;
         if (m_->renaming) { RenameChar(ch); return 0; }
         if (!m_->focusLabel.empty() && !m_->inspectorHidden) {
-            bool text = false;
-            for (auto& it : m_->pdata.items) for (auto& n : it->nums) if (n.label == m_->focusLabel && n.isText) text = true;
-            if (text) {
-                if (ch >= 32 && m_->editText.size() < 1000) {
-                    if (m_->editSelectAll) m_->editText.clear();
-                    m_->editSelectAll = false;
-                    m_->editText += ch;
-                    Invalidate();
-                }
-                return 0;
-            }
-            if ((ch >= L'0' && ch <= L'9') || ch == L'.' || ch == L',' || ch == L'-') {
-                if (m_->editSelectAll) m_->editText.clear();
-                m_->editSelectAll = false;
-                m_->editText += ch == L',' ? L'.' : ch;
-                Invalidate();
-            }
+            const bool digit = (ch >= L'0' && ch <= L'9') || ch == L'.' || ch == L',' || ch == L'-';
+            bool changed = false;
+            if (digit || !m_->field.number) m_->field.Char(ch, &changed);   // another key must not delete the selection
+            m_->field.cut = false;
+            Invalidate();
             return 0;
         }
         if (m_->keyAt) return 0;   // the key belonged to a button
-        if (ch >= 32 || ch == L'\r' || ch == L'\t') { try { if (OnChar(ch)) Invalidate(); } catch (...) {} }
+        if (m_->openFailed.empty() && (ch >= 32 || ch == L'\r' || ch == L'\t')) { try { if (OnChar(ch)) Invalidate(); } catch (...) {} }
         return 0;
     }
     case WM_TIMER:
@@ -3043,6 +3069,10 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_CLOSE:
         RequestClose();
+        return 0;
+    case WM_QUERYENDSESSION: return HoldsWindows() ? FALSE : TRUE;
+    case WM_ENDSESSION:
+        if (!w) ShutdownBlockReasonDestroy(h);   // the user stayed
         return 0;
     case WM_NCDESTROY: {
         LRESULT r = DefWindowProcW(h, msg, w, l);
@@ -3453,9 +3483,7 @@ public:
             for (auto& up : w->m_->pdata.items)
                 for (auto& nm : up->nums)
                     if (Simplify(nm.label) == Simplify(arg)) {
-                        w->m_->focusLabel = nm.label;
-                        w->m_->editText = nm.isText ? nm.text : Format(L"%.*f", nm.decimals, nm.value);
-                        w->m_->editSelectAll = true;
+                        w->m_->FocusField(nm);
                         Pump(w);
                         return 40;
                     }
@@ -3659,7 +3687,14 @@ public:
             else if (arg == L"dirty=0") pass = !w->Dirty();
             else if (arg.starts_with(L"windows=")) pass = int(g_windows.size()) == _wtoi(arg.c_str() + 8);
             else if (arg.starts_with(L"inspector=")) pass = w->m_->hasPanel == (arg.substr(10) == L"1");
-            else if (arg.starts_with(L"field=")) pass = w->m_->focusLabel + L"=" + w->m_->editText == arg.substr(6);
+            else if (arg.starts_with(L"field=")) pass = w->m_->focusLabel + L"=" + w->m_->field.text == arg.substr(6);
+            else if (arg.starts_with(L"signout=")) {   // 1: Windows may go on
+                const bool goes = w->WndProc(WM_QUERYENDSESSION, 0, 0) != 0;
+                DWORD n = 0;
+                const bool reason = ShutdownBlockReasonQuery(w->hwnd_, nullptr, &n) && n > 1;
+                pass = goes == (arg.substr(8) == L"1") && reason != goes;
+                w->WndProc(WM_ENDSESSION, FALSE, 0);
+            }
             else if (arg.starts_with(L"tool=")) {
                 pass = false;
                 for (const auto& t : w->m_->toolList)

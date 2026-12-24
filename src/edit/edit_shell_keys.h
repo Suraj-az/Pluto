@@ -138,7 +138,7 @@ void EditorWindow::Describe(std::vector<ui::Node>& out) {
                     const Panel::Num& f = it.nums[k];
                     ui::Node& n = part(int(k), NodeRole::Edit, f.unit.empty() ? f.label : f.label + L", " + f.unit, it.sub[k]);
                     const bool typing = m_->focusLabel == f.label;
-                    n.value = typing ? m_->editText : f.isText ? f.text : Format(L"%.*f", f.decimals, f.value);
+                    n.value = typing ? m_->field.text : Impl::FieldText(f);
                     n.focused = typing || m_->keyAt == n.id;
                     n.help = f.placeholder;
                 }
@@ -176,7 +176,7 @@ void EditorWindow::LeaveField() {
     if (m_->focusLabel.empty()) return;
     for (auto& it : m_->pdata.items)
         for (auto& f : it->nums)
-            if (f.label == m_->focusLabel && m_->editText == (f.isText ? f.text : Format(L"%.*f", f.decimals, f.value))) {
+            if (f.label == m_->focusLabel && m_->field.text == Impl::FieldText(f)) {
                 m_->focusLabel.clear();
                 Invalidate();
                 return;
@@ -192,9 +192,7 @@ void EditorWindow::KeyboardAt(int id) {
         const size_t i = size_t(m_->keyAt - kIdPanel) / kParts, k = size_t(m_->keyAt - kIdPanel) % kParts;
         if (i < m_->pdata.items.size() && k < m_->pdata.items[i]->nums.size()) {
             const Panel::Num& f = m_->pdata.items[i]->nums[k];
-            m_->focusLabel = f.label;
-            m_->editText = f.isText ? f.text : Format(L"%.*f", f.decimals, f.value);
-            m_->editSelectAll = true;
+            m_->FocusField(f);
         }
     }
     Invalidate();
@@ -245,8 +243,8 @@ void EditorWindow::ActOn(int id, ui::NodeAct act, double number, const std::wstr
         Invalidate();
     } else if (act == ui::NodeAct::SetText && k < it.nums.size()) {
         KeyboardAt(id);
-        m_->editText = text;
-        m_->editSelectAll = false;
+        m_->field.maxLen = std::max(m_->field.maxLen, text.size());
+        m_->field.Set(text);
         Key(VK_RETURN, false, false);
     }
 }

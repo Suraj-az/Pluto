@@ -16,6 +16,7 @@ const wchar_t* EncName(Enc e);
 struct TextLayout {
     char first = 0; // W = CRLF, U = LF, M = CR
     std::string mixed;
+    std::vector<size_t> lines;   // mixed only: a hash of every line as it was read
     bool bomless16 = false;
     const wchar_t* Name() const {
         if (!mixed.empty()) return L"Mixed";
@@ -36,10 +37,15 @@ bool ReadTextFile(const std::wstring& path, TextFile& out, std::wstring& err, ui
 bool EncodeText(const std::wstring& lfText, Enc enc, bool crlf, std::string& out, std::wstring& err);
 bool EncodeOriginal(const std::wstring& text, Enc enc, bool crlf, const TextLayout& layout,
                     bool keepEndings, std::string& out, std::wstring& err);
+// Each line keeps its own ending by its number. True when lines were added, removed or moved, so the numbers no longer match.
+bool BreaksMoved(const TextLayout& layout, const std::vector<std::wstring>& lines);
 bool WriteFileBytes(const std::wstring& path, const std::string& bytes, std::wstring& err);
 bool CopyToClipboard(HWND owner, const std::wstring& text);
 std::wstring ClipboardText(HWND owner);
 bool IsWordChar(wchar_t c);
+// One character back or on: a character outside the basic plane is two units and must never be cut in half.
+inline size_t PrevChar(const std::wstring& s, size_t i) { return i > 1 && IS_LOW_SURROGATE(s[i - 1]) && IS_HIGH_SURROGATE(s[i - 2]) ? i - 2 : i ? i - 1 : 0; }
+inline size_t NextChar(const std::wstring& s, size_t i) { return i + 1 < s.size() && IS_HIGH_SURROGATE(s[i]) && IS_LOW_SURROGATE(s[i + 1]) ? i + 2 : std::min(s.size(), i + 1); }
 wchar_t Fold(wchar_t c);
 
 // ---------------------------------------------------------------------------------------------- TextField
@@ -47,14 +53,15 @@ class TextField {
 public:
     std::wstring text;
     size_t caret = 0, anchor = 0;
-    bool focused = false, digitsOnly = false;
+    bool focused = false, digitsOnly = false, number = false;   // number: digits, point and minus, a comma becomes a point
+    bool cut = false;            // set when typed or pasted text did not fit; the owner says so and clears it
     size_t maxLen = 500;
     void Set(const std::wstring& s) { text = s.substr(0, maxLen); caret = text.size(); anchor = 0; }
     void SelectAll() { anchor = 0; caret = text.size(); }
     bool HasSel() const { return anchor != caret; }
     bool Key(UINT vk, bool ctrl, bool shift, HWND owner, bool* changed);   // editing keys
     bool Char(wchar_t ch, bool* changed);
-    void Draw(ui::Painter& p, ID2D1RenderTarget* rt, IDWriteFactory* dw, const D2D1_RECT_F& r, const std::wstring& placeholder);
+    void Draw(ui::Painter& p, ID2D1RenderTarget* rt, IDWriteFactory* dw, const D2D1_RECT_F& r, const std::wstring& placeholder, float unit = 0);   // unit: room kept free on the right
     void MouseAt(D2D1_POINT_2F p, bool down, bool shift);
     bool Hit(D2D1_POINT_2F p) const { return ui::InRect(rect_, p); }
 private:
@@ -93,6 +100,7 @@ public:
     std::wstring LineText(int line, size_t most = 4000) const { return line >= 0 && line < (int)lines_.size() ? lines_[line].substr(0, most) : std::wstring(); }
     size_t CharCount() const;
     TPos Caret() const { return caret_; }
+    TPos EditEnd() const { return editEnd_; }   // where the last change ended, already right in onChanged
     const std::vector<std::wstring>& Lines() const { return lines_; }
 
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc);
@@ -107,7 +115,6 @@ public:
     // commands
     void OpenBar(int mode);                     // 1 find, 2 find + replace, 3 go to line
     void CloseBar();
-    bool BarOpen() const { return barMode_ != 0; }
     bool FindNext(int dir, bool wrapAround = true);
     int ReplaceAll();
     void ReviewReplaceAll();
@@ -166,7 +173,7 @@ private:
     void BarChanged();
 
     std::vector<std::wstring> lines_{std::wstring()};
-    TPos caret_, anchor_;
+    TPos caret_, anchor_, editEnd_;
     float desiredX_ = -1;
     std::shared_ptr<Group> group_;
     bool applying_ = false;

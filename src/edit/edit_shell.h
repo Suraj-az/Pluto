@@ -70,8 +70,8 @@
 //     true only for keys you really used (Esc to cancel a crop, typing into a text box, ...).
 //
 // SCRIPTED TESTS (no core switch needed)
-//   Set env GLIMPSE_EDIT_TEST="<file>|<script>|<out dir>" and run any test mode, e.g.
-//       $env:GLIMPSE_EDIT_TEST = 'C:\in\photo.jpg|tool:Crop;drag:0.1,0.1,0.6,0.6;key:Enter;saveas:out.png;snap:a.png|C:\tmp'
+//   Set env PLUTO_EDIT_TEST="<file>|<script>|<out dir>" and run any test mode, e.g.
+//       $env:PLUTO_EDIT_TEST = 'C:\in\photo.jpg|tool:Crop;drag:0.1,0.1,0.6,0.6;key:Enter;saveas:out.png;snap:a.png|C:\tmp'
 //       Start-Process Pluto.exe '--snap C:\in\photo.jpg C:\tmp\host.png --wait 600000 --timeout 600000'
 //   RegisterEditors() sees the variable, opens the matching editor right away, runs the steps, writes
 //   <out dir>\edit-test.txt and quits. <script> may be "@C:\path\steps.txt" (one step per line, # comments).
@@ -112,9 +112,9 @@ class EditSaveStage;
 
 // Open an editor window for ctx (UI thread). Takes ownership; the window deletes the editor when it closes.
 bool Launch(std::unique_ptr<EditorWindow> editor, const EditorContext& ctx);
-// RegisterEditors() calls this last: runs GLIMPSE_EDIT_TEST if it is set (see above).
+// RegisterEditors() calls this last: runs PLUTO_EDIT_TEST if it is set (see above).
 void StartTestFromEnvironment();
-bool TestMode();   // GLIMPSE_EDIT_TEST or GLIMPSE_TEST_OPEN_EDITOR set: no focus stealing, no real dialogs
+bool TestMode();   // PLUTO_EDIT_TEST or PLUTO_TEST_OPEN_EDITOR set: no focus stealing, no real dialogs
 
 // ---------------------------------------------------------------------------------------------- tools
 // A tool title or file name is literal text. Only authored menu labels use '&' for mnemonics.
@@ -280,6 +280,7 @@ public:
     // ---- services for subclasses (UI thread unless noted)
     int Ask(const std::wstring& title, const std::wstring& text, const std::vector<std::wstring>& buttons,
             const std::wstring& verify, bool* verified, int testDefault, const std::wstring& fileName = {});
+    bool AskOneEnding(bool& crlf);           // a file with mixed line endings whose lines moved; false: cancelled
 
     HWND Hwnd() const { return hwnd_; }
     const std::wstring& Path() const { return path_; }        // current file (changes after Save as)
@@ -299,6 +300,7 @@ public:
     void Invalidate();                       // repaint on the next vsync (any thread)
     void RequestAnimationFrame();            // call from RenderCanvas to get another frame (animations)
     void Post(std::function<void()> fn);     // any thread -> UI thread (dropped if the window is gone)
+    void OpenFailed(const std::wstring& why);   // the file can't be read: says so instead of the content and the panel, and Save stays off
     void ContentReady();                     // first content is drawable: shows the window (else after 150 ms)
     void SetTool(int id);                    // selects (calls OnToolChanged); -1 none
     int CurrentTool() const { return tool_; }
@@ -311,6 +313,7 @@ public:
     virtual const wchar_t* InspectorAction() const { return nullptr; }
     virtual void OnViewInterrupted() {}
     void Note(const std::wstring& text, bool error = false);   // status bar message (fades after a while)
+    void NoteInfo(const std::wstring& text);                   // the same for what isn't done or found: no tick
     void SetHint(const std::wstring& text);  // persistent dim text on the left of the status bar
     void PushUndo(const std::wstring& label, std::function<void()> undo, std::function<void()> redo,
                   const std::wstring& mergeKey = {}, size_t retainedBytes = 0);
@@ -411,6 +414,9 @@ protected:
     void ScheduleRecovery(UINT delayMs);
     virtual void OnRecoveryTimer() {}
     virtual JobWork CloseCleanup() { return {}; }
+    // Text still being typed into the canvas (a cell, a note) becomes an edit, before every save, close and sign-out.
+    // False: it can't be accepted. The editor said why, and the save or close stops there.
+    virtual bool CommitTyping() { return true; }
     // An editor may start a final job before the unsaved-changes question.
     virtual void PrepareForClose() {}
     virtual void ShowSaveMenu(POINT screen) { (void)screen; }
@@ -460,6 +466,10 @@ private:
     void ShowInPanel(int id);
     void KeyboardAt(int id);
     void PressAt(int id);
+    bool CommitTyped();                // the panel field, the new name and CommitTyping()
+    bool HoldsWindows();
+    void SaveKept(const std::wstring& why, const std::wstring& folder);
+    const wchar_t* Blocked() const;          // why Save is off               // Windows wants to sign out or restart: true while that would lose work
     void LeaveField();                 // what was typed counts; a value only looked at stays exactly as it is
     bool ControlKey(UINT vk, bool ctrl, bool shift);
     void DrawKeyboardFocus(ui::Painter& p);
