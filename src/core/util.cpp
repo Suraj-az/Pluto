@@ -201,7 +201,7 @@ std::wstring FormatSize(uint64_t b) {
 
 std::wstring FormatDuration(double sec) {
     if (sec < 0 || sec != sec) sec = 0;
-    long long t = (long long)(sec + 0.5);
+    long long t = (long long)(sec + 0.001);   // whole seconds passed, as the player's clock counts them
     long long h = t / 3600, m = (t / 60) % 60, s = t % 60;
     return h ? Format(L"%lld:%02lld:%02lld", h, m, s) : Format(L"%lld:%02lld", m, s);
 }

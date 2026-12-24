@@ -360,7 +360,8 @@ DWORD Run(const Active& r) {
     // A private copy is never a directory traversal or a network operation.
     const bool local = path.size() > 3 && path[1] == L':' && path[2] == L'\\' &&
                        path.find(L':', 2) == std::wstring::npos && path.find(L'"') == std::wstring::npos;
-    if (!local || GetDriveTypeW(path.substr(0, 3).c_str()) == DRIVE_REMOTE) return ERROR_NOT_SUPPORTED;
+    if (path.starts_with(L"\\\\") || (local && GetDriveTypeW(path.substr(0, 3).c_str()) == DRIVE_REMOTE)) return ERROR_BAD_NETPATH;
+    if (!local) return ERROR_NOT_SUPPORTED;
     Handle source(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                               FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (!source.valid()) return GetLastError();
@@ -373,6 +374,15 @@ DWORD Run(const Active& r) {
     Staging stage;
     if (!stage.Init()) return ERROR_ACCESS_DENIED;
     if (r->test && !stage.MakePrivateProbe()) return 47;
+    // The private folder's path is longer than many originals'. A long name is shortened, its extension stays.
+    const auto room = MAX_PATH - 1 - (stage.dir + L"\\input\\").size();
+    if (name.size() > room) {
+        const auto dot = name.find_last_of(L'.');
+        const auto tail = dot == std::wstring::npos || name.size() - dot > 16 ? std::wstring() : name.substr(dot);
+        name.resize(room - tail.size() - 1);
+        if (IS_HIGH_SURROGATE(name.back())) name.pop_back();
+        name += L"…" + tail;
+    }
     stage.input = stage.dir + L"\\input\\" + name;
     DWORD err = 0;
     if (r->sequence) {

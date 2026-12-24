@@ -205,6 +205,7 @@ private:
     }
     void Jump(float y) { pos_ = target_ = std::clamp(y, 0.f, MaxScroll()); animating_ = false; last_ = 0; }
     void SetTarget(float y) {
+        if (!AnimationsEnabled()) { Jump(y); return; }
         target_ = std::clamp(y, 0.f, MaxScroll());
         if (std::fabs(target_ - pos_) > 0.5f) animating_ = true;
     }

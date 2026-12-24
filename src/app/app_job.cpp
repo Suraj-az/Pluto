@@ -257,7 +257,8 @@ private:
             return;
         }
         // Later size changes keep the bottom edge where it is.
-        SetWindowPos(hwnd, nullptr, cur.left, cur.bottom - pxH_, pxW_, pxH_, SWP_NOZORDER | SWP_NOACTIVATE);
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+        SetWindowPos(hwnd, nullptr, cur.left, std::max(mi.rcWork.top, cur.bottom - pxH_), pxW_, pxH_, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     void ApplyLook() {
         glass_ = ui::ApplyWindowLook(hwnd, th_, -1, false);

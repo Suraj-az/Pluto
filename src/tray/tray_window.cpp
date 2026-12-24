@@ -713,7 +713,7 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
                     if (!b.capturing) { r = {px, cy - 14, px + partW[i], cy + 14}; px += partW[i] + 6; lastChip = r; }
                     break;
                 case Block::PartChipX:
-                    if (!b.capturing) r = {lastChip.right - 22, lastChip.top + 3, lastChip.right - 3, lastChip.bottom - 3};
+                    if (!b.capturing) r = {lastChip.right - 25, lastChip.top + 2, lastChip.right - 1, lastChip.bottom - 2};   // 24 px: easy to hit
                     break;
                 case Block::PartAdd: r = {px, cy - 14, px + 30, cy + 14}; px += 36; break;
                 case Block::PartLabel: px += 2; r = {px, cy - 16, px + partW[i], cy + 16}; px += partW[i] + 6; break;
@@ -1443,7 +1443,7 @@ void AppWindow::ShowBlock(const std::wstring& title) {
 
 void AppWindow::ScrollTo(float y, bool animate) {
     scrollTarget_ = std::clamp(y, 0.f, MaxScroll());
-    if (!animate) scroll_ = scrollTarget_;
+    if (!animate || !ui::AnimationsEnabled()) scroll_ = scrollTarget_;
     Kick();
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }

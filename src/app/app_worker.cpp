@@ -154,6 +154,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (result) {
             LogError(L"Isolated preview unavailable (%lu)", result);
             if (g_host->onNotice) g_host->onNotice(L"Couldn't preview this file",
+                result == ERROR_BAD_NETPATH ? L"Files on a network location can't be shown in the protected viewer. Copy the file to this PC first." :
                 result == ERROR_FILE_INVALID ? L"The original file changed. Preview it again before editing." :
                 result == ERROR_NOT_CAPABLE && request->sequence ? L"These frames need an external converter. Try a PNG, JPEG, BMP, TIFF or WebP sequence." :
                 result == ERROR_FILE_TOO_LARGE && request->sequence ? L"Choose a sequence of up to 10,000 frames and 1 GB in total." :
