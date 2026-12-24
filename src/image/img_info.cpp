@@ -481,7 +481,7 @@ void ReadImageInfo(IWICImagingFactory* f, const std::wstring& path, const std::w
     }
 
     // ---- Color
-    InfoSection col{L"Color", {}};
+    InfoSection col{L"Colour", {}};
     UINT n = 0;
     if (SUCCEEDED(fr->GetColorContexts(0, nullptr, &n)) && n > 0 && n <= 8) {
         std::vector<ComPtr<IWICColorContext>> cc(n);
@@ -495,7 +495,7 @@ void ReadImageInfo(IWICImagingFactory* f, const std::wstring& path, const std::w
                 if (t == WICColorContextExifColorSpace) {
                     UINT cs = 0;
                     raw[i]->GetExifColorSpace(&cs);
-                    col.rows.push_back({L"Color space", cs == 1 ? L"sRGB" : cs == 2 ? L"Adobe RGB" : L"Uncalibrated"});
+                    col.rows.push_back({L"Colour space", cs == 1 ? L"sRGB" : cs == 2 ? L"Adobe RGB" : L"Uncalibrated"});
                     continue;
                 }
                 UINT sz = 0;
@@ -504,7 +504,7 @@ void ReadImageInfo(IWICImagingFactory* f, const std::wstring& path, const std::w
                 if (FAILED(raw[i]->GetProfileBytes(sz, b.data(), &sz))) continue;
                 std::wstring desc = IccDescription(b);
                 col.rows.push_back({L"ICC profile", desc.empty() ? L"(unnamed)" : desc});
-                col.rows.push_back({L"Profile color space", IccSpace(b)});
+                col.rows.push_back({L"Profile colour space", IccSpace(b)});
                 col.rows.push_back({L"Profile version", Format(L"%u.%u", b[8], b[9] >> 4)});
                 col.rows.push_back({L"Profile size", FormatSize(sz)});
             }
@@ -512,9 +512,9 @@ void ReadImageInfo(IWICImagingFactory* f, const std::wstring& path, const std::w
     }
     if (col.rows.empty() && (m.Tag(1, 40961, v) || m.Policy(L"System.Image.ColorSpace", v))) {
         double cs = 0;
-        if (AsDouble(v.v, cs)) col.rows.push_back({L"Color space", cs == 1 ? L"sRGB (EXIF)" : L"Uncalibrated (EXIF)"});
+        if (AsDouble(v.v, cs)) col.rows.push_back({L"Colour space", cs == 1 ? L"sRGB (EXIF)" : L"Uncalibrated (EXIF)"});
     }
-    if (col.rows.empty()) col.rows.push_back({L"Color profile", L"None embedded (shown as sRGB)"});
+    if (col.rows.empty()) col.rows.push_back({L"Colour profile", L"None embedded (shown as sRGB)"});
     out.push_back(std::move(col));
 
     // ---- 2.2 advanced: decoder, pixel format, orientation, embedded thumbnail; then every metadata item

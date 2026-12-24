@@ -712,7 +712,7 @@ private:
                    L"Use a snapshot for a single view or export a range for motion.");
             Setting(b, detail::kSetPerf, L"3D preview quality", L"Balance edge smoothing and movement for the next model.");
         } else if (cat == L"PDF") {
-            b.Step(1, L"Assemble pages", L"In Edit choose Organize and open Page overview. Select and reorder pages, rotate them or insert pages. "
+            b.Step(1, L"Assemble pages", L"In Edit choose Organise and open Page overview. Select and reorder pages, rotate them or insert pages. "
                    L"Use Create ordered PDF to combine pictures and documents.");
             b.Step(2, L"Fill and mark up", L"Place text or a handwritten mark. Select markup to align or move it. A handwritten mark is visual only. "
                    L"Rebuilding a PDF can invalidate digital signatures and remove accessibility information.");

@@ -468,7 +468,7 @@ std::shared_ptr<ProbeResult> RunProbe(const std::wstring& path, const std::funct
         if (!nb.empty() && atoll(nb.c_str()) > 0) AddRow(vs, L"Frames", W(nb));
         r->sections.push_back(std::move(vs));
 
-        InfoSection cs{L"Color", {}};
+        InfoSection cs{L"Colour", {}};
         std::string cm = v.S("color_space"), cp = v.S("color_primaries"), ct = v.S("color_transfer"), cr = v.S("color_range");
         if (!cm.empty() && cm != "unknown") AddRow(cs, L"Matrix", MatrixName(cm));
         if (!cp.empty() && cp != "unknown") AddRow(cs, L"Primaries", PrimariesName(cp));

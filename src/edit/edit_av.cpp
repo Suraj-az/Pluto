@@ -453,7 +453,7 @@ private:
     void OnProbed(bool ok, const Source& s, const std::wstring& e) {
         if (!ok) {
             failed_ = true;
-            Note(L"Can't read this file: " + e, true);
+            OpenFailed(e);
             Ready();
             RebuildPanel();
             return;
@@ -472,7 +472,7 @@ private:
             loadedUrl_ = Url();
             std::wstring why;
             if (!player_.Start(loadedUrl_, LoadOpts(IsSeq() ? firstSequenceFrame_ / src_.fps : 0), why)) {
-                failed_ = true; probed_ = false; Note(why, true); Ready(); RebuildPanel(); return;
+                failed_ = true; probed_ = false; OpenFailed(why); Ready(); RebuildPanel(); return;
             }
             if (animationPreview_) player_.HoldPreview(animationPreview_);
         }

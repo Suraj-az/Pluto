@@ -618,7 +618,7 @@ public:
         }
 #ifdef GLIMPSE_WITH_IMAGE
         m.Add(kCmdPdfOcr, ocrBusy_ ? L"Cancel page OCR" : L"Recognize text on current page");
-        if (!ocrText_.empty() && CurrentPage() == ocrPage_) m.Add(kCmdPdfCopyOcr, L"Copy recognized page text");
+        if (!ocrText_.empty() && CurrentPage() == ocrPage_) m.Add(kCmdPdfCopyOcr, L"Copy recognised page text");
 #endif
         m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), hasSel_ && !(selA_ == selB_));
         m.Add(kCmdSelectAll, L"Select all on page", keys::First(L"doc.select_all").c_str(), PdfEngine::Get().api.text);
@@ -652,7 +652,7 @@ public:
         case kCmdPdfOcr: if (ocrBusy_) { ClearOcr(); statusPage_ = -1; UpdateStatus(); host.InfoChanged(); } else StartPageOcr(); break;
         case kCmdPdfCopyOcr:
             if (ocrPage_ == CurrentPage() && !ocrText_.empty())
-                host.SetStatus(CopyTextToClipboard(host.Window(), ocrText_) ? L"Recognized page text copied" : L"Clipboard busy; try Copy again");
+                host.SetStatus(CopyTextToClipboard(host.Window(), ocrText_) ? L"Recognised page text copied" : L"Clipboard busy; try Copy again");
             break;
 #endif
         case kCmdCopy: CopySelection(); break;
@@ -1090,7 +1090,7 @@ private:
                     if (text->back() >= 0xD800 && text->back() <= 0xDBFF) text->pop_back();
                 }
                 *note = clipped ? L"Partial OCR result (text limit). Review before copying." :
-                                  L"Page text recognized. Review in Info; OCR may miss or misread words.";
+                                  L"Page text recognised. Review in Info; OCR may miss or misread words.";
             }
         }, [this,token,text,note] { FinishOcr(token,std::move(*note),std::move(*text)); });
     }

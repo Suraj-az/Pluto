@@ -805,7 +805,7 @@ protected:
                 return true;
             },
             [this, scene, r, slots](bool ok, bool, const std::wstring& e) {
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; }
+                if (!ok) { OpenFailed(e); failed_ = true; }
                 else {
                     orig_ = scene;
                     slots_ = std::move(*slots);

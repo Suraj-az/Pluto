@@ -140,7 +140,7 @@ protected:
                     }
                 }
                 if (!ok) {
-                    Note(L"Couldn't open " + FileName() + L": " + e, true);
+                    OpenFailed(e);
                     failed_ = true;
                     ContentReady();
                     return;
@@ -1009,7 +1009,7 @@ protected:
             SelectOnly(0);
             if (scan) {
                 suggestions_ = std::move(result->regions);
-                if (suggestions_.empty()) Note(L"No text found. Check for missed details.");
+                if (suggestions_.empty()) NoteInfo(L"No text found. Check for missed details.");
                 else ZoomSelection();
             } else { review_ = result; Fit(false); }
             RebuildPanel();
@@ -1175,7 +1175,7 @@ protected:
             auto b = CropPixels();
             PixelBox next{x, y, int(std::lround(r.right)) - x, int(std::lround(r.bottom)) - y};
             if (b.x == next.x && b.y == next.y && b.w == next.w && b.h == next.h) {
-                Note(L"No transparent border found"); return;
+                NoteInfo(L"No transparent border found"); return;
             }
             aspect_ = 0;
             PutCrop(next);
@@ -2193,6 +2193,7 @@ protected:
         RebuildPanel();
         Invalidate();
     }
+    bool CommitTyping() override { FinishText(); return true; }
     void FinishText() {
         if (!editId_) return;
         uint32_t id = editId_;

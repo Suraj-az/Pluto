@@ -282,7 +282,7 @@
                    {ui::Icon::Delete,L"Delete markup",[this] { DeleteMarkup(); }}});
         if (!extraMarks_.empty()) {
             p.Section(L"Align selection");
-            p.Buttons({{0,L"Left",[this] { AlignMarks(0); }},{0,L"Center",[this] { AlignMarks(1); }},{0,L"Right",[this] { AlignMarks(2); }}});
+            p.Buttons({{0,L"Left",[this] { AlignMarks(0); }},{0,L"Centre",[this] { AlignMarks(1); }},{0,L"Right",[this] { AlignMarks(2); }}});
             p.Buttons({{0,L"Top",[this] { AlignMarks(3); }},{0,L"Middle",[this] { AlignMarks(4); }},{0,L"Bottom",[this] { AlignMarks(5); }}});
         }
         if (list.size() > extraMarks_.size()+1)
