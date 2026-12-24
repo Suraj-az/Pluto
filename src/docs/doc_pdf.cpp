@@ -1546,7 +1546,6 @@ private:
         return true;
     }
 
-
     void SelectWord(SelPos p) {
         const PageText* t = pages_[p.page].text.get();
         if (!t || t->chars.empty()) return;

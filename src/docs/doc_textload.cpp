@@ -375,7 +375,6 @@ bool PrettyJson(const std::wstring& in, std::wstring& out) {
             break;
         }
         case L'{': case L'[': {
-
             // keep empty containers compact
             size_t j = i + 1;
             while (j < n && iswspace(in[j])) ++j;
