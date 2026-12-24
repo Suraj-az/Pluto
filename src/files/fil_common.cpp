@@ -144,6 +144,16 @@ void DrawListHeader(ID2D1DeviceContext* dc, Ui& ui, const Theme& th, const ListC
     dc->DrawLine(D2D1::Point2F(c.x0, y + kRowH - 0.5f), D2D1::Point2F(c.dateR, y + kRowH - 0.5f), ui.br.Get(), 1.f);
 }
 
+std::wstring SayListRow(const ListRow& r, bool selected) {
+    const size_t dot = r.dir ? std::wstring::npos : r.name.rfind(L'.');
+    std::wstring ext = dot == std::wstring::npos || r.name.size() - dot > 12 ? L"" : r.name.substr(dot + 1);
+    for (auto& c : ext) c = wchar_t(towupper(c));
+    std::wstring t = r.name.substr(0, 500) + (r.dir ? L", folder" : ext.empty() ? L", file" : L", " + ext + L" file");
+    if (r.expanded) t += L", open";
+    for (auto* s : {&r.size, &r.date}) if (!s->empty()) t += L", " + *s;
+    return selected ? t + L", selected" : t;
+}
+
 void DrawListRow(ID2D1DeviceContext* dc, Ui& ui, const Theme& th, const ListCols& c, float y, const ListRow& row,
                  bool hover, bool selected) {
     if (hover || selected) {

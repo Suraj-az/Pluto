@@ -172,8 +172,7 @@ public:
         for (auto& b : tok_) b.Reset();
         brush_.Reset();
         selBrush_.Reset();
-        hitBrush_.Reset();
-        curHitBrush_.Reset();
+        ResetHitBrushes();
     }
 
     void BuildMenu(Menu& m) override {
@@ -291,13 +290,12 @@ protected:
         drawn_.push_back({i, y});
         // find matches
         auto [m0, m1] = MatchesIn(i);
+        std::optional<HitInk> ink;
         for (const FindMatch* m = m0; m && m != m1; ++m) {
-            DWRITE_HIT_TEST_METRICS hm[16];
-            UINT32 cnt = 0;
-            if (SUCCEEDED(e.tl->HitTestTextRange(m->pos, m->len, x, y, hm, 16, &cnt)))
-                for (UINT32 k = 0; k < cnt; ++k)
-                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(hm[k].left - 1, hm[k].top, hm[k].left + hm[k].width + 1, hm[k].top + hm[k].height), 2, 2),
-                                             IsCurrent(m) ? curHitBrush_.Get() : hitBrush_.Get());
+            for (auto& r : RangeBoxes(e.tl.Get(), m->pos, m->len, x, y))
+                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left - 1, r.top, r.left + r.width + 1, r.top + r.height), 2, 2),
+                                         IsCurrent(m) ? curHitBrush_.Get() : hitBrush_.Get());
+            if (IsCurrent(m)) ink.emplace(e.tl.Get(), m->pos, m->len, curInk_.Get());
         }
         // selection
         if (hasSel_ && !(selA_ == selB_)) {
@@ -305,13 +303,9 @@ protected:
             if (i >= a.line && i <= b.line) {
                 uint32_t len = (uint32_t)buf_->Line(i).size();
                 uint32_t s0 = i == a.line ? a.pos : 0, s1 = i == b.line ? b.pos : len;
-                if (s1 > s0) {
-                    DWRITE_HIT_TEST_METRICS hm[32];
-                    UINT32 cnt = 0;
-                    if (SUCCEEDED(e.tl->HitTestTextRange(s0, s1 - s0, x, y, hm, 32, &cnt)))
-                        for (UINT32 k = 0; k < cnt; ++k)
-                            dc->FillRectangle(D2D1::RectF(hm[k].left, hm[k].top, hm[k].left + hm[k].width, hm[k].top + hm[k].height), selBrush_.Get());
-                }
+                if (s1 > s0)
+                    for (auto& r : RangeBoxes(e.tl.Get(), s0, s1 - s0, x, y))
+                        dc->FillRectangle(D2D1::RectF(r.left, r.top, r.left + r.width, r.top + r.height), selBrush_.Get());
                 if (i < b.line) {   // line break of a selected line
                     DWRITE_TEXT_METRICS m{};
                     e.tl->GetMetrics(&m);
@@ -329,6 +323,8 @@ protected:
         }
         dc->DrawTextLayout(D2D1::Point2F(x, y), e.tl.Get(), tok_[TK_Text].Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
+
+    void SayItem(int i, float, std::vector<std::wstring>& lines) const override { Say(lines, buf_->Line(size_t(i))); }
 
     void EndFrame(ID2D1DeviceContext* dc) override {
         if (clipped_) { dc->PopAxisAlignedClip(); clipped_ = false; }
@@ -412,6 +408,13 @@ protected:
         return std::wstring(buf_->Line(a.line).substr(a.pos, b.pos - a.pos));
     }
 
+    std::pair<float, float> MatchSpan(const FindMatch& m) override {
+        if (!wrap_) return ScrollView::MatchSpan(m);
+        float px = 0, py = 0;
+        DWRITE_HIT_TEST_METRICS hm{};
+        Layout(m.item).tl->HitTestTextPosition(m.pos, FALSE, &px, &py, &hm);
+        return {hm.top, hm.top + hm.height};
+    }
     void RevealMatch(const FindMatch& m) override {
         ScrollView::RevealMatch(m);
         if (wrap_ || !buf_) return;

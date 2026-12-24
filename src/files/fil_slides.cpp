@@ -62,6 +62,20 @@ public:
     void RestoreView(const std::vector<double>& v) override { if (v.size() != 3) return; zoom_ = std::clamp(int(v[1]), -4, 14); want_ = v[0]; sx_ = float(v[2]); host.Invalidate(); }
     void BuildInfo(std::vector<InfoSection>& out) override { if (deck_) out.insert(out.end(), deck_->info.begin(), deck_->info.end()); }
 
+    void SayContent(std::vector<std::wstring>& lines) const override {
+        if (!deck_ || scale_ <= 0) return;
+        const auto to = [&](int i) { return Y(i) + deck_->h * scale_; };
+        int said = -1;
+        for (size_t l = 0; l < leaves_.size(); ++l) {   // in the order of the slides
+            const int i = leaves_[l].item;
+            if (to(i) < 0) continue;
+            if (Y(i) >= H_) break;
+            if (i != said) docs::Say(lines, (deck_->one[0] == L's' ? L"Slide " : L"Page ") + std::to_wstring(i + 1));
+            SayLeaf(int(l), i != said, lines);
+            said = i;
+        }
+    }
+
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
         if (!deck_ || !deck_->count) return;
         const Theme& th = host.GetTheme();

@@ -26,8 +26,20 @@ struct CsvData {
     std::wstring err;
 };
 
+// "sep=;" as the first line tells Excel the delimiter and isn't data: {delimiter, where the table starts}, or {0, 0}.
+std::pair<wchar_t, size_t> SepLine(const std::wstring& t) {
+    const size_t at = !t.empty() && t[0] == 0xFEFF, q = t.compare(at, 1, L"\"") == 0;
+    if (_wcsnicmp(t.c_str() + at + q, L"sep=", 4) != 0 || t.size() < at + q + 5) return {};
+    const wchar_t d = t[at + q + 4];
+    size_t end = at + q + 5;
+    if (q && end < t.size() && t[end] == L'"') ++end;
+    if (d == L'\r' || d == L'\n' || (end < t.size() && t[end] != L'\r' && t[end] != L'\n')) return {};
+    return {d, std::min(t.size(), t.find_first_not_of(L"\r\n", end))};
+}
+
 wchar_t DetectDelimiter(const std::wstring& t, bool tsv) {
     if (tsv) return L'\t';
+    if (const wchar_t own = SepLine(t).first) return own;
     const wchar_t cand[] = {L',', L';', L'\t', L'|'};
     size_t counts[4] = {};
     bool q = false;
@@ -47,6 +59,7 @@ wchar_t DetectDelimiter(const std::wstring& t, bool tsv) {
 size_t ParseCsv(const std::wstring& t, wchar_t d, size_t maxRecords, std::vector<std::vector<std::wstring>>& rows) {
     size_t i = 0, n = t.size();
     if (n && t[0] == 0xFEFF) ++i;
+    i = std::max(i, SepLine(t).second);
     std::vector<std::wstring> row;
     std::wstring field;
     while (i < n && rows.size() < maxRecords) {
@@ -177,7 +190,7 @@ public:
         order_.clear(); order_.shrink_to_fit();
         HeapCompact(GetProcessHeap(), 0);
     }
-    void OnDeviceLost() override { brush_.Reset(); hitBrush_.Reset(); curHitBrush_.Reset(); }
+    void OnDeviceLost() override { brush_.Reset(); ResetHitBrushes(); }
 
     void BuildMenu(Menu& m) override {
         bool any = Count() > 0;
@@ -347,8 +360,10 @@ protected:
         }
         // find hits
         auto [m0, m1] = MatchesIn(i);
+        int current = -1;
         for (const FindMatch* m = m0; m && m != m1; ++m) {
             if (m->pos + 1 >= colX_.size()) continue;
+            if (IsCurrent(m)) current = int(m->pos);
             dc->FillRectangle(D2D1::RectF(x0 + colX_[m->pos], y, x0 + colX_[m->pos + 1] - 1, y + h - 1),
                               IsCurrent(m) ? curHitBrush_.Get() : hitBrush_.Get());
         }
@@ -362,9 +377,27 @@ protected:
             }
         }
         int key = order_[i];
-        DrawCells(dc, data_->rows[key], cache_, key, x0, y, h, false);
+        DrawCells(dc, data_->rows[key], cache_, key, x0, y, h, false, current);
         brush_->SetColor(th.border);
         dc->FillRectangle(D2D1::RectF(rowNumW_, y + h - 1, std::min(right, viewW_), y + h), brush_.Get());
+    }
+
+    void SayContent(std::vector<std::wstring>& lines) const override {
+        if (!data_ || data_->rows.empty()) return;
+        SayRow(data_->rows[0], lines);
+        ScrollView::SayContent(lines);
+    }
+    void SayItem(int i, float y, std::vector<std::wstring>& lines) const override {
+        if (y > 0 && size_t(i) < order_.size()) SayRow(data_->rows[size_t(order_[size_t(i)])], lines);   // not one under the header
+    }
+    void SayRow(const std::vector<std::wstring>& row, std::vector<std::wstring>& lines) const {   // the columns on screen
+        std::wstring t;
+        for (size_t c = 0; c + 1 < colX_.size() && t.size() < 2000; ++c) {
+            if (colX_[c + 1] <= scrollX_ || colX_[c] >= scrollX_ + viewW_ - rowNumW_) continue;
+            if (!t.empty()) t += L", ";
+            if (c < row.size()) t.append(row[c], 0, 500);
+        }
+        Say(lines, t);
     }
 
     void EndFrame(ID2D1DeviceContext* dc) override {
@@ -618,7 +651,7 @@ private:
         auto& d = *data_;
         const wchar_t* dn = d.delim == L'\t' ? L"Tab" : d.delim == L';' ? L"Semicolon" : d.delim == L'|' ? L"Pipe" : L"Comma";
         InfoSection t{L"Table", {}};
-        t.rows.push_back({L"Rows", FormatCount(d.totalRows) + (d.capped ? L" (estimated)" : L"")});
+        t.rows.push_back({L"Rows", d.buf.truncated ? RowCount() : FormatCount(d.totalRows) + (d.capped ? L" (estimated)" : L"")});
         t.rows.push_back({L"Columns", FormatCount(d.cols)});
         t.rows.push_back({L"Delimiter", dn});
         if (!d.rows.empty()) {
@@ -627,17 +660,23 @@ private:
             if (d.rows[0].size() > 8) hdr += L", …";
             t.rows.push_back({L"Header", hdr});
         }
+        if (d.buf.truncated) t.rows.push_back({L"Read", L"First " + FormatSize(d.buf.bytesRead) + L" of " + FormatSize(d.buf.fileSize)});
         if (d.capped) t.rows.push_back({L"Shown", L"First " + FormatCount(kMaxRows) + L" rows"});
         out.push_back(std::move(t));
         out.push_back(TextInfo(d.buf, d.stats, d.delim == L'\t' ? L"TSV" : L"CSV"));
         out.push_back(TextAdvancedInfo(d.buf, d.stats));
     }
 
+    // A file that was read in part has more rows than were counted.
+    std::wstring RowCount() const {
+        const CsvData& d = *data_;
+        return (d.buf.truncated ? d.capped ? L"More than " : L"First " : L"") + FormatCount(d.totalRows) + (d.totalRows == 1 ? L" row" : L" rows");
+    }
+
     void UpdateStatus() {
         auto& d = data_;
         const wchar_t* dn = d->delim == L'\t' ? L"Tab" : d->delim == L';' ? L"Semicolon" : d->delim == L'|' ? L"Pipe" : L"Comma";
-        std::wstring st = std::wstring(d->delim == L'\t' ? L"TSV" : L"CSV") + L" · " + FormatCount(d->totalRows) +
-                          (d->totalRows == 1 ? L" row" : L" rows") + L" · " + FormatCount(d->cols) +
+        std::wstring st = std::wstring(d->delim == L'\t' ? L"TSV" : L"CSV") + L" · " + RowCount() + L" · " + FormatCount(d->cols) +
                           (d->cols == 1 ? L" column" : L" columns") + L" · " + dn + L" · " + d->buf.encoding;
         if (d->capped) st += L" · showing first " + FormatCount(kMaxRows) + L" rows";
         if (d->buf.truncated) st += L" · read first " + FormatSize(d->buf.bytesRead) + L" of " + FormatSize(d->buf.fileSize);
@@ -684,7 +723,7 @@ private:
     }
 
     void DrawCells(ID2D1DeviceContext* dc, const std::vector<std::wstring>& row, ItemCache<RowLayouts>& cache, int key,
-                   float x0, float y, float h, bool header) {
+                   float x0, float y, float h, bool header, int current = -1) {
         RowLayouts* rl = header ? &headerRow_ : cache.Find(key);
         if (header && !headerValid_) { headerRow_.assign(data_->cols, nullptr); headerValid_ = true; }
         if (!rl) rl = &cache.Put(key, RowLayouts(data_->cols));
@@ -702,7 +741,7 @@ private:
                 float lw = cw - kCellPad * 2 * z - (header ? 12.f * z : 0.f);
                 host.DWrite()->CreateTextLayout(row[c].c_str(), len, f, std::max(1.f, lw), h, &tl);
             }
-            if (tl) dc->DrawTextLayout(D2D1::Point2F(cx + kCellPad * z, y), tl.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            if (tl) dc->DrawTextLayout(D2D1::Point2F(cx + kCellPad * z, y), tl.Get(), int(c) == current ? curInk_.Get() : brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
 

@@ -175,12 +175,13 @@ bool Walk::Read(std::string& out, size_t max, const std::function<bool()>& cance
     return true;
 }
 
-bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err, Range part) {
+bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err, Range part, bool* broken) {
     Walk w;
     if (!w.Open(path, err, part)) return false;
     int step = 0;
     for (Item i; out.size() < max && !cancelled() && (step = w.Next(i)) > 0;)
         if (!i.path.empty() && i.path != L".") out.push_back(i);
+    if (broken) *broken = step < 0;
     if (out.empty()) { err = L"nothing in it"; if (step < 0) err = w.Error(); }
     return !out.empty();
 }

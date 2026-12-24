@@ -174,7 +174,7 @@ public:
             });
     }
     void Close() override { ScrollView::Close(); p_.reset(); rows_.clear(); }
-    void OnDeviceLost() override { brush_.Reset(); hitBrush_.Reset(); curHitBrush_.Reset(); }
+    void OnDeviceLost() override { brush_.Reset(); ResetHitBrushes(); }
 
     bool WantsKey(UINT vk) override {
         if (ScrollView::WantsKey(vk)) return true;
@@ -283,6 +283,15 @@ protected:
             const std::wstring hex = HexOf(s), first = s.name.empty() ? hex.empty() ? s.own : hex : s.name;
             p.Text(first, D2D1::RectF(x + 2, y + kSwatch + 4, x + kTile, y + kSwatch + 22), 12.f, th.text);
             p.Text(s.name.empty() ? s.own : hex.empty() ? s.own : hex, D2D1::RectF(x + 2, y + kSwatch + 21, x + kTile, y + kSwatch + 39), 12.f, th.textDim);
+        }
+    }
+
+    void SayItem(int i, float, std::vector<std::wstring>& lines) const override {
+        const Row& r = rows_[size_t(i)];
+        if (!r.count) Say(lines, r.title);
+        for (int k = r.first; k < r.first + r.count; ++k) {
+            const Swatch& s = p_->colors[size_t(k)];
+            Say(lines, (s.name.empty() ? L"" : s.name + L", ") + Main(s) + (k == sel_ ? L", selected" : L""));
         }
     }
 

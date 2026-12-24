@@ -150,14 +150,15 @@ void ScrollView::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
     int n = Count();
     float y = -topOff_;
     int vis = 0;
+    seen_.clear();
     for (int i = top_; i < n && y < viewH_; ++i) {
         float h = ItemHeight(i);
         float pt = ItemTopPad(i);
         DrawItem(dc, i, y + pt, h);
+        seen_.push_back({i, y + pt});
         y += h + pt + (i == n - 1 ? PadBottom() : 0.f);
         ++vis;
     }
-    visibleCount_ = vis;
     EndFrame(dc);
 
     // overlay scrollbars
@@ -424,6 +425,8 @@ void ScrollView::Research() {
                 // first match at or after the top of the view
                 FindMatch key{FindFrom(), 0, 0};
                 auto it = std::lower_bound(matches_.begin(), matches_.end(), key);
+                // ... also when a tall item starts above it
+                it = std::partition_point(it, matches_.end(), [&](const FindMatch& m) { return m.item == top_ && ItemTopPad(top_) + MatchSpan(m).second <= topOff_; });
                 curMatch_ = it == matches_.end() ? 0 : int(it - matches_.begin());
                 RevealMatch(matches_[curMatch_]);
             }
@@ -473,31 +476,31 @@ std::pair<const FindMatch*, const FindMatch*> ScrollView::MatchesIn(int item) co
     return {&*lo, &*lo + (hi - lo)};
 }
 
-bool ScrollView::ItemFullyVisible(int i) {
+bool ScrollView::SpanVisible(int i, float top, float bottom) {
     if (i < top_) return false;
-    if (i == top_ && topOff_ > ItemTopPad(i) + 0.5f) return false;
     float y = -topOff_;
     // The open find bar covers the top of the view: a match there counts as hidden.
-    float minY = find_ && find_->IsOpen() ? 58.f : 0.f;
+    float minY = find_ && find_->IsOpen() ? 58.f : -0.5f;
     for (int k = top_; k < Count() && y < viewH_; ++k) {
-        float h = ItemH(k);
-        if (k == i) return y + ItemTopPad(k) >= minY && y + h <= viewH_ - 16;   // room for a horizontal scrollbar
-        y += h;
+        if (k == i) return y + ItemTopPad(k) + top >= minY && y + ItemTopPad(k) + bottom <= viewH_ - 16;   // room for a horizontal scrollbar
+        y += ItemH(k);
     }
     return false;
 }
 
 void ScrollView::RevealMatch(const FindMatch& m) {
-    if (ItemFullyVisible(m.item)) return;
-    ScrollToItem(m.item);
-    ScrollBy(-viewH_ / 3);
+    const auto [top, bottom] = MatchSpan(m);
+    if (SpanVisible(m.item, top, bottom)) return;
+    top_ = m.item;
+    topOff_ = ItemTopPad(m.item) + top;
+    ScrollBy(-viewH_ / 3);   // keeps to the end of the document only now, or a match near it would be pushed out again
 }
 
 void ScrollView::EnsureHitBrushes(ID2D1DeviceContext* dc) {
-    bool dark = host.GetTheme().dark;
-    // Edge/Notepad style: all matches yellow, the current one orange.
-    if (!hitBrush_) dc->CreateSolidColorBrush(dark ? Hex(0xE2B714, 0.38f) : Hex(0xFFE24A, 0.75f), &hitBrush_);
-    if (!curHitBrush_) dc->CreateSolidColorBrush(dark ? Hex(0xFF8C1A, 0.75f) : Hex(0xFF9632, 0.85f), &curHitBrush_);
+    const Theme& th = host.GetTheme();
+    if (!hitBrush_) dc->CreateSolidColorBrush(th.findHit, &hitBrush_);
+    if (!curHitBrush_) dc->CreateSolidColorBrush(th.findCurrent, &curHitBrush_);
+    if (!curInk_) dc->CreateSolidColorBrush(ui::OnFindCurrent(th), &curInk_);
 }
 
 void ScrollView::AddFindItem(Menu& m) {

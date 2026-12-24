@@ -62,8 +62,7 @@ public:
         for (auto& b : tok_) b.Reset();
         br_.Reset();
         brush_.Reset();
-        hitBrush_.Reset();
-        curHitBrush_.Reset();
+        ResetHitBrushes();
     }
     void BuildInfo(std::vector<InfoSection>& out) override {
         if (!doc_) return;
@@ -205,7 +204,14 @@ protected:
             ui::Painter p(dc, th, host.DWrite());
             p.Glyph(open_[node] ? L'\xE70D' : L'\xE76C', D2D1::RectF(x - kArrow - 2, y, x - 2, y + h), 9 * Scale(), th.textDim);
         }
+        std::optional<HitInk> ink;
+        if (tl && m0 != m1 && IsCurrent(m0)) ink.emplace(tl, 0, 1u << 30, curInk_.Get());
         if (tl) dc->DrawTextLayout(D2D1::Point2F(x, y), tl, tok_[TK_Text].Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
+    void SayItem(int i, float, std::vector<std::wstring>& lines) const override {
+        if (size_t(i) >= rows_.size()) { Say(lines, L"Stops at " + Where() + L": " + doc_->tree.error); return; }
+        size_t name = 0, value = 0;
+        Say(lines, Words(i, &name, &value) + (user_ && i == sel_ ? L", selected" : L""));
     }
     void EndFrame(ID2D1DeviceContext* dc) override {
         if (!user_ || size_t(sel_) >= rows_.size()) return;

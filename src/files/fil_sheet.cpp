@@ -46,6 +46,7 @@ public:
     void BuildInfo(std::vector<InfoSection>& out) override { if (book_) out.insert(out.end(), book_->info.begin(), book_->info.end()); }
 
     // ---------------------------------------------------------------- drawing
+    void SayContent(std::vector<std::wstring>& lines) const override { SayGrid(lines); }
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
         if (!book_) return;
         DrawGrid(dc, rc);
@@ -353,7 +354,9 @@ private:
                     cur_ = it == matches_.end() ? 0 : int(it - matches_.begin());
                     Show();
                 }
-                find_->SetResult(cur_, int(matches_.size()), false, matches_.size() >= docs::kMaxMatches);
+                // Only this one was searched: the others may have it.
+                const wchar_t* none = book_->names.size() < 2 ? L"No results" : wcscmp(book_->chooser, L"Table") == 0 ? L"Not in this table" : L"Not on this sheet";
+                find_->SetResult(cur_, int(matches_.size()), false, matches_.size() >= docs::kMaxMatches, none);
                 host.Invalidate();
             });
     }

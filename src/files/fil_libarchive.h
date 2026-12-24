@@ -16,8 +16,8 @@ struct Item {
     bool dir = false, file = false;   // neither: a link
 };
 struct Range { uint64_t off = 0, len = 0; };   // only this part of the file is the archive; len 0: all of it
-// The first max entries. false: nothing readable, err says why.
-bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err, Range part = {});
+// The first max entries. false: nothing readable, err says why. broken: it couldn't be read to its end.
+bool List(const std::wstring& path, size_t max, const std::function<bool()>& cancelled, std::vector<Item>& out, std::wstring& err, Range part = {}, bool* broken = nullptr);
 // Everything, or the one entry stored as `only`, below the existing folder dir. Files and folders only: links are left
 // out, a name that Windows or the folder doesn't allow stops it. `only` replaces what an earlier try left behind.
 bool Extract(const std::wstring& path, const std::wstring& dir, const std::wstring* only, const std::function<bool()>& cancelled, std::wstring& err, Range part = {});

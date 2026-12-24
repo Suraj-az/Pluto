@@ -225,7 +225,7 @@ struct Event {
     std::string kind;                                   // VEVENT, VTODO, VJOURNAL, VFREEBUSY
     std::wstring what, where, about, html, organizer, status, link, online, category;
     std::vector<std::wstring> people;
-    size_t peopleCount = 0, files = 0, reminders = 0, changesLeft = 0;
+    size_t peopleCount = 0, files = 0, reminders = 0;
     Time start, end, due, done, instead;
     int64_t length = -1;                                // DURATION, ms
     std::vector<std::string> rules;

@@ -8,7 +8,7 @@ namespace glimpse::fil::sheet {
 namespace {
 
 using namespace opc;
-constexpr size_t kMaxPart = 192u << 20, kMaxStrings = 96u << 20, kMaxSmall = 24u << 20;
+constexpr size_t kMaxPart = 192u << 20, kMaxStrings = 96u << 20;
 // ---------------------------------------------------------------- colours
 // "_x000D_" is how the format writes a character XML can't hold.
 std::wstring Escapes(std::wstring s) {

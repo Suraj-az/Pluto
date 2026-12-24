@@ -14,10 +14,14 @@ struct Link {
 // GitHub-style table. The cells live in Block::text as "cell\tcell\tcell\nrow2..." (so find, selection and Copy
 // work on one flat string - copying a table gives TSV); each cell knows its range in that string.
 struct TableCell { uint32_t start = 0, len = 0; };
+struct LongTable;
 struct TableData {
     size_t cols = 0;
     std::vector<uint8_t> align;                  // per column: 0 left, 1 center, 2 right
     std::vector<std::vector<TableCell>> rows;    // rows[0] = header
+    // The previewer shows a long table as several blocks, so that only the rows on screen are laid out.
+    std::shared_ptr<LongTable> whole;
+    bool goesOn = false, continues = false;      // rows of the same table: in the next block, in the one before (then rows[0] is no header)
 };
 
 struct Block {
@@ -31,6 +35,12 @@ struct Block {
     const LangInfo* lang = nullptr;
     std::vector<Token> toks;    // code blocks: absolute offsets
     std::vector<Link> links;
+};
+
+struct LongTable {               // what the blocks of a long table share: one set of column widths
+    Block sample;                // its first rows and the longest cells, to measure
+    std::vector<float> widths;
+    float width = -1, zoom = 0;  // what they were measured for
 };
 
 std::vector<Block> Parse(const TextBuf& buf, const std::function<bool()>& cancelled);

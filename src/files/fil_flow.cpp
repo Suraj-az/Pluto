@@ -478,7 +478,11 @@ void Flow::Draw(ID2D1DeviceContext* dc, Laid& l, float ox, float oy, const D2D1_
         for (auto& r : p.block->runs) if (r.look.back != kNone) range(p, r.start, r.start + r.len, D2D1::ColorF(r.look.back));
         spans.clear();
         if (marks) marks(*p.block, spans);
-        for (auto& s : spans) range(p, s.from, s.to, s.color);
+        std::optional<docs::HitInk> ink;
+        for (auto& s : spans) {
+            range(p, s.from, s.to, s.color);
+            if (s.current) ink.emplace(p.tl.Get(), s.from + p.lead, s.to - s.from, Brush(dc, ui::OnFindCurrent(th)));
+        }
         if (p.label) dc->DrawTextLayout(D2D1::Point2F(p.labelX + ox, p.y + p.labelY + oy), p.label.Get(), Brush(dc, Ink(p.block->labelLook.color, p.back)), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         dc->DrawTextLayout(D2D1::Point2F(p.x + ox, p.y + oy), p.tl.Get(), Brush(dc, Ink(kNone, p.back)), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }

@@ -88,6 +88,7 @@ void DrawListHeader(ID2D1DeviceContext* dc, Ui& ui, const Theme& th, const ListC
 // chevron for expandable rows (tree), folder / document glyph, name, size, date.
 void DrawListRow(ID2D1DeviceContext* dc, Ui& ui, const Theme& th, const ListCols& c, float y, const ListRow& r,
                  bool hover, bool selected);
+std::wstring SayListRow(const ListRow& r, bool selected);   // the same in words
 // Row index under a y coordinate (rowsTop = y of row 0), -1 if outside.
 inline int RowAt(float y, float rowsTop, size_t count) {
     if (y < rowsTop) return -1;
@@ -115,7 +116,7 @@ RECT ScreenRect(IHost& host, const D2D1_RECT_F& dipRect);
 // ---- actions shared by the previewers in this module
 // Puts text on the clipboard (CF_UNICODETEXT).
 bool CopyText(HWND owner, const std::wstring& text);
-// GLIMPSE_FILES_DRYRUN=1 (tests): shell side effects (open, install, Explorer windows) are only
+// PLUTO_FILES_DRYRUN=1 (tests): shell side effects (open, install, Explorer windows) are only
 // logged. Returns true if the action must be skipped; logs "files: would <what>".
 bool DryRun(const std::wstring& what);
 // Reveal a path in Explorer (selects it in its parent folder); folders can be opened instead.
@@ -132,7 +133,7 @@ void DumpInfoForTest(Previewer& p);
 bool IsOfficeZip(const std::wstring& ext);
 std::vector<InfoSection> ReadOfficeInfo(const std::wstring& path);
 // Folder picker (IFileOpenDialog + FOS_PICKFOLDERS). Empty if cancelled. UI thread (modal).
-// GLIMPSE_TEST_PICK_FOLDER overrides it for tests.
+// PLUTO_TEST_PICK_FOLDER overrides it for tests.
 std::wstring PickFolder(HWND owner, const wchar_t* title);
 
 } // namespace fil

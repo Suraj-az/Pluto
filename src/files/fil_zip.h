@@ -34,7 +34,6 @@ public:
     const std::vector<Entry>& Entries() const { return entries_; }
     uint64_t TotalEntries() const { return total_; }   // as declared by the archive
     const std::wstring& Comment() const { return comment_; }   // archive comment (end record), may be empty
-    uint64_t FileSize() const { return fileSize_; }
     // Case-insensitive exact name lookup (ASCII folding). nullptr if absent.
     const Entry* Find(const wchar_t* name) const;
     // Decompresses an entry (stored / deflate). Output is capped at maxOut bytes (truncated = true).

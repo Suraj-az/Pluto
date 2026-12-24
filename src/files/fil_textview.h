@@ -24,6 +24,17 @@ protected:
     virtual int FirstOnScreen() = 0;   // the first paragraph there
     virtual void Show() = 0;           // brings matches_[cur_] into view
 
+    // A paragraph for SayContent; the cells of a table's row make one line. first: the first one on screen.
+    void SayLeaf(int leaf, bool first, std::vector<std::wstring>& lines) const {
+        if (leaf < 0 || size_t(leaf) >= leaves_.size()) return;
+        const Leaf& l = leaves_[size_t(leaf)];
+        std::wstring t = l.b->text.substr(0, 2000);
+        for (size_t p = 0; (p = t.find(L'\xFFFC', p)) != std::wstring::npos;) t.replace(p, 1, L"[picture]");
+        if (!l.b->label.empty()) t = l.b->label + L" " + t;
+        if (l.sep == Sep::Cell && !first && !lines.empty() && lines.back().size() < 2000) lines.back() += L", " + t;
+        else docs::Say(lines, t);
+    }
+
     // ---------------------------------------------------------------- the paragraphs in reading order
     void Walk(Block& b, int item, Sep sep, std::vector<Table>& tables) {
         if (b.kind == Block::Rule) return;
@@ -65,7 +76,7 @@ protected:
     void Marks(const Block& b, const Theme& th, std::vector<Span>& out) const {
         for (auto it = std::lower_bound(matches_.begin(), matches_.end(), FindMatch{b.leaf, 0, 0}); it != matches_.end() && it->item == b.leaf; ++it) {
             const bool now = cur_ >= 0 && &*it == &matches_[size_t(cur_)];
-            out.push_back({it->pos, it->pos + it->len, now ? ui::WithAlpha(D2D1::ColorF(0xFF9800), 0.75f) : th.findHit});
+            out.push_back({it->pos, it->pos + it->len, now ? th.findCurrent : th.findHit, now});
         }
         const Pos a = std::min(anchor_, focus_), z = std::max(anchor_, focus_);
         if (a == z || b.leaf < a.leaf || b.leaf > z.leaf) return;

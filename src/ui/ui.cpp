@@ -526,6 +526,7 @@ void CompleteTheme(Theme& t) {
     t.selection = WithAlpha(t.accent, d ? 0.24f : 0.16f);
     t.rowAlt = d ? Rgb(0xFFFFFF, 0.03f) : Rgb(0x000000, 0.03f);
     t.findHit = d ? Rgb(0xE2B714, 0.38f) : Rgb(0xFFE24A, 0.75f);
+    t.findCurrent = Rgb(0xFF9800);
     t.smoke = Rgb(0x000000, 0.30f);
     if (!t.monoWeight) t.monoWeight = DWRITE_FONT_WEIGHT_NORMAL;
     if (!t.backdrop) t.page = t.bg;
@@ -568,7 +569,7 @@ Theme MakeTheme(bool dark, IDWriteFactory* dw, bool backdrop) {
         t.controlHover = t.subtleHover = t.panelHi = Mix(win, txt, 0.25f);
         t.controlPressed = t.subtlePressed = Mix(win, txt, 0.4f);
         t.controlDisabled = WithAlpha(win, 0);
-        t.canvas = win; t.selection = WithAlpha(hi, 0.4f); t.rowAlt = WithAlpha(win, 0); t.findHit = WithAlpha(hi, 0.4f);
+        t.canvas = win; t.selection = WithAlpha(hi, 0.4f); t.rowAlt = WithAlpha(win, 0); t.findHit = WithAlpha(hi, 0.4f); t.findCurrent = hi;
         t.focus = txt; t.critical = t.caution = t.success = txt;
         t.backdrop = 0; t.page = win;
     }
