@@ -100,7 +100,7 @@ bool ReadFb2(const std::wstring& path, Book& b, Loose& out, std::wstring& err, c
     std::string html = "<html><body>";
     std::map<std::string, std::wstring> meta;   // of the description
     std::vector<std::string> at;
-    std::wstring person, name;
+    std::wstring name;
     int section = 0, titles = 0, bodies = 0, steps = 0;
     bool described = false, inTitle = false, line = false, notes = false;
     std::string heading;

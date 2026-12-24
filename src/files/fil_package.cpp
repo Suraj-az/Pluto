@@ -83,7 +83,6 @@ bool Msix(zip::Archive& z, Identity& p, const Stop& stop) {
     if (const std::string b = Get(z, L"AppxMetadata/AppxBundleManifest.xml"); !b.empty()) {
         const Found f = Scan(b, stop);
         std::set<std::wstring> archs;
-        std::vector<std::wstring> langs;
         size_t apps = 0, extras = 0;
         for (auto& [tag, a] : f.tags) {
             if (tag == "Identity" && p.name.empty()) { p.name = W(doc::Attr(a, "Name")); p.version = W(doc::Attr(a, "Version")); p.maker = W(doc::Attr(a, "Publisher")); }

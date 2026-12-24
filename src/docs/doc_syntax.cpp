@@ -205,7 +205,6 @@ const LangInfo kLangs[] = {
 };
 
 const LangInfo* L_PlainProse = &kLangs[0];
-const LangInfo* L_PlainMono = &kLangs[1];
 
 using WordSet = std::unordered_set<std::wstring_view>;
 

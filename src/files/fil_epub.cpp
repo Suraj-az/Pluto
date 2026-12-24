@@ -146,7 +146,7 @@ bool Open(opc::Package& z, Book& b, std::wstring& err, bool toc) {
     if (opf.empty() || !z.Read(opf, xml, kPartBytes)) { err = L"no book in it"; return false; }
     ToUtf8(xml);
     std::string at, value, ncx, coverId;
-    std::wstring guide, creators;
+    std::wstring guide;
     InfoSection s;
     s.title = L"Book";
     std::map<std::string, std::wstring> meta;

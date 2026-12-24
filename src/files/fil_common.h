@@ -115,7 +115,7 @@ RECT ScreenRect(IHost& host, const D2D1_RECT_F& dipRect);
 // ---- actions shared by the previewers in this module
 // Puts text on the clipboard (CF_UNICODETEXT).
 bool CopyText(HWND owner, const std::wstring& text);
-// GLIMPSE_FILES_DRYRUN=1 (tests): shell side effects (open, install, Explorer windows) are only
+// PLUTO_FILES_DRYRUN=1 (tests): shell side effects (open, install, Explorer windows) are only
 // logged. Returns true if the action must be skipped; logs "files: would <what>".
 bool DryRun(const std::wstring& what);
 // Reveal a path in Explorer (selects it in its parent folder); folders can be opened instead.
@@ -132,7 +132,7 @@ void DumpInfoForTest(Previewer& p);
 bool IsOfficeZip(const std::wstring& ext);
 std::vector<InfoSection> ReadOfficeInfo(const std::wstring& path);
 // Folder picker (IFileOpenDialog + FOS_PICKFOLDERS). Empty if cancelled. UI thread (modal).
-// GLIMPSE_TEST_PICK_FOLDER overrides it for tests.
+// PLUTO_TEST_PICK_FOLDER overrides it for tests.
 std::wstring PickFolder(HWND owner, const wchar_t* title);
 
 } // namespace fil
