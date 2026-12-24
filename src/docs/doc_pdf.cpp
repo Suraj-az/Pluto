@@ -278,7 +278,8 @@ struct PdfLink {
     D2D1_RECT_F r;
     std::wstring uri;      // URI action / web link in the text
     int page = -1;         // GoTo destination
-    float y = -1;          // destination y (page space), -1 = top
+    float x = 0, y = 0;    // destination in the page's own coordinates (PDF user space)
+    bool spot = false;     // x, y are set
 };
 struct PageText {
     std::wstring chars;
@@ -689,7 +690,10 @@ public:
     void OnSizes(int from, const std::vector<std::pair<float, float>>& sz) {
         for (size_t k = 0; k < sz.size() && from + k < pages_.size(); ++k) {
             Page& p = pages_[from + k];
-            if (p.wPt != sz[k].first || p.hPt != sz[k].second) { p.bmp.Reset(); p.bmpW = 0; p.reqW = 0; }
+            if (p.wPt != sz[k].first || p.hPt != sz[k].second) {
+                p.bmp.Reset(); p.bmpW = 0; p.reqW = 0;
+                p.text.reset(); p.textReq = false;   // its boxes were made for the other size
+            }
             p.wPt = sz[k].first;
             p.hPt = sz[k].second;
             p.sized = true;
@@ -714,13 +718,16 @@ public:
         }
         host.Invalidate();
     }
-    void OnSkipped(int page, int w) {
-        if (page >= 0 && page < (int)pages_.size() && pages_[page].reqW == w) pages_[page].reqW = 0;
+    void OnSkipped(int page, int w, bool failed) {
+        if (page >= 0 && page < (int)pages_.size() && pages_[page].reqW == w) {
+            pages_[page].reqW = 0;
+            if (failed) pages_[page].failW = w;   // or every frame would ask for it again
+        }
         if (page == 0 && !IsReady()) { SetReady(); CreatePill(); }   // render failed: show the placeholder page
         host.Invalidate();
     }
-    void OnText(int page, std::shared_ptr<PageText> t) {
-        if (page < 0 || page >= (int)pages_.size()) return;
+    void OnText(int page, float w, float h, std::shared_ptr<PageText> t) {
+        if (page < 0 || page >= (int)pages_.size() || pages_[page].wPt != w || pages_[page].hPt != h) return;
         pages_[page].text = std::move(t);
         pages_[page].textUsed = ++textClock_;
         // keep only a handful of pages' text (16 bytes per character)
@@ -805,6 +812,7 @@ private:
         std::shared_ptr<std::vector<uint8_t>> px;   // finished render waiting for upload
         int pxW = 0, pxH = 0;
         int reqW = 0;                               // width of the outstanding request
+        int failW = 0;                              // width that could not be rendered
         uint64_t used = 0;
         std::shared_ptr<PageText> text;             // characters + links (visible pages)
         bool textReq = false;
@@ -1085,14 +1093,14 @@ private:
     }
 #endif
     static void RenderJob(std::shared_ptr<PdfSession> s, int page, int w, int h, OcrToken token = {}) {
-        auto skip = [&] {
+        auto skip = [&](bool failed) {
 #ifdef GLIMPSE_WITH_IMAGE
             if (token) { s->ToUi<PdfPreviewer>([token](PdfPreviewer* p) { p->FinishOcr(token,L"Could not render this page for OCR"); }); return; }
 #endif
-            s->ToUi<PdfPreviewer>([page, w](PdfPreviewer* p) { p->OnSkipped(page, w); }); };
+            s->ToUi<PdfPreviewer>([page, w, failed](PdfPreviewer* p) { p->OnSkipped(page, w, failed); }); };
         if (s->cancelled || !s->doc) return;
         auto wanted = [&] { return token ? !token->load() : s->Wanted(page,w); };
-        if (!wanted()) { skip(); return; }
+        if (!wanted()) { skip(false); return; }
         auto& api = PdfEngine::Get().api;
 #ifdef GLIMPSE_WITH_IMAGE
         if (token && (!api.FPDF_GetDocPermissions || !(api.FPDF_GetDocPermissions(s->doc) & (1u << 4)))) {
@@ -1102,11 +1110,11 @@ private:
 #endif
         double t0 = NowMs();
         FPDF_PAGE pg = api.FPDF_LoadPage(s->doc, page);
-        if (!pg) { skip(); return; }
+        if (!pg) { Log(L"pdf page %d could not be loaded", page + 1); skip(true); return; }
         std::shared_ptr<std::vector<uint8_t>> px;
-        try { px = std::make_shared<std::vector<uint8_t>>(size_t(w) * h * 4); } catch (...) { api.FPDF_ClosePage(pg); skip(); return; }
+        try { px = std::make_shared<std::vector<uint8_t>>(size_t(w) * h * 4); } catch (...) { api.FPDF_ClosePage(pg); skip(true); return; }
         FPDF_BITMAP bmp = api.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRx, px->data(), w * 4);
-        if (!bmp) { api.FPDF_ClosePage(pg); skip(); return; }
+        if (!bmp) { api.FPDF_ClosePage(pg); skip(true); return; }
         api.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
         PauseCtx ctx{{1, NeedToPause, nullptr}, s.get(), page, w, 0, token.get()};
         int r = api.FPDF_RenderPageBitmap_Start(bmp, pg, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_LCD_TEXT, &ctx.pause);
@@ -1118,7 +1126,7 @@ private:
         api.FPDF_RenderPage_Close(pg);
         api.FPDFBitmap_Destroy(bmp);
         api.FPDF_ClosePage(pg);
-        if (aborted || r == FPDF_RENDER_FAILED) { if (!s->cancelled) skip(); return; }
+        if (aborted || r == FPDF_RENDER_FAILED) { if (!s->cancelled) skip(!aborted); return; }
 #ifdef GLIMPSE_WITH_IMAGE
         if (token) {
             s->ToUi<PdfPreviewer>([token,w,h,px](PdfPreviewer* p) { p->Recognize(token,w,h,px); });
@@ -1206,8 +1214,8 @@ private:
                     FPDF_BOOL hx = 0, hy = 0, hz = 0;
                     FS_FLOAT x = 0, y = 0, z = 0;
                     if (api.FPDFDest_GetLocationInPage(dest, &hx, &hy, &hz, &x, &y, &z) && hy) {
-                        FS_SIZEF ds{};
-                        if (pl.page >= 0 && api.FPDF_GetPageSizeByIndexF(s->doc, pl.page, &ds)) pl.y = std::max(0.f, ds.height - y);
+                        pl.x = hx ? x : 0; pl.y = y;
+                        pl.spot = true;
                     }
                 }
                 if (!pl.uri.empty() || pl.page >= 0) annots.push_back(std::move(pl));
@@ -1216,7 +1224,22 @@ private:
             api.FPDF_ClosePage(pg);
             Log(L"pdf page %d text: %zu chars, %zu links in %.1f ms", page + 1, t->chars.size(), t->links.size(), NowMs() - t0);
         }
-        s->ToUi<PdfPreviewer>([page, t](PdfPreviewer* p) { p->OnText(page, t); });
+        s->ToUi<PdfPreviewer>([page, wPt, hPt, t](PdfPreviewer* p) { p->OnText(page, wPt, hPt, t); });
+    }
+
+    // Where a link leads: only the page itself knows its rotation and crop.
+    static void LinkJob(std::shared_ptr<PdfSession> s, int page, float x, float y) {
+        if (s->cancelled || !s->doc) return;
+        auto& api = PdfEngine::Get().api;
+        float top = -1;
+        FS_SIZEF sz{};
+        if (api.FPDF_GetPageSizeByIndexF(s->doc, page, &sz))
+            if (FPDF_PAGE pg = api.FPDF_LoadPage(s->doc, page)) {
+                int dx = 0, dy = 0;
+                if (api.FPDF_PageToDevice(pg, 0, 0, std::max(1, int(sz.width)), std::max(1, int(sz.height)), 0, x, y, &dx, &dy)) top = std::clamp(float(dy), 0.f, sz.height);
+                api.FPDF_ClosePage(pg);
+            }
+        s->ToUi<PdfPreviewer>([page, top](PdfPreviewer* p) { p->GoToPage(page, top); });
     }
 
     // Selected text straight from PDFium (pages in the middle of a long selection may not be loaded on our side).
@@ -1523,11 +1546,6 @@ private:
         return true;
     }
 
-    bool InSelection(const SelPos& p) const {
-        if (!hasSel_ || selA_ == selB_) return false;
-        SelPos a = std::min(selA_, selB_), b = std::max(selA_, selB_);
-        return !(p < a) && p < b;
-    }
 
     void SelectWord(SelPos p) {
         const PageText* t = pages_[p.page].text.get();
@@ -1617,7 +1635,8 @@ private:
 
     void FollowLink(const PdfLink& l) {
         if (l.page >= 0) {
-            GoToPage(l.page, l.y);
+            if (l.spot && session_) PdfEngine::Get().Push([s = session_, p = l.page, x = l.x, y = l.y] { LinkJob(s, p, x, y); });
+            else GoToPage(l.page);
             return;
         }
         std::wstring low = ToLower(l.uri);
@@ -1723,7 +1742,7 @@ private:
             double k = std::min({1.0, std::sqrt(kMaxPagePixels / std::max(1.0, w * h)), maxBmp_ / std::max(w, h)});
             int needW = std::max(1, int(std::lround(w * k))), needH = std::max(1, int(std::lround(h * k)));
             bool have = pg.bmpW == needW || (pg.px && pg.pxW == needW);
-            if (have) continue;
+            if (have || pg.failW == needW) continue;
             wanted.push_back({p, needW});
             if (pg.reqW == needW) continue;   // already queued
             pg.reqW = needW;
@@ -1778,7 +1797,7 @@ private:
     void CreatePill() {
         if (pill_) return;
         pill_ = host.CreateOverlay();
-        LayoutPill();
+        LayoutPill(0);
         pill_->Place(ui::Anchor::BottomCenter, kPillShL + pillW_ + 2 * ui::Tok::PillPad + kPillShR,
                      kPillShT + ui::Tok::PillH + kPillShB, ui::Tok::S2);
         pill_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return RenderPill(rt, sz); };
@@ -1793,25 +1812,27 @@ private:
     }
 
     // [<] [Page 3 of 12] [>]  |  [-] [100%] [+] [fit width]   - ui::Row + Tok spacing
-    void LayoutPill() {
+    void LayoutPill(float width) {
         namespace Tok = ui::Tok;
         // Page button wide enough for "Page 888 of 888" with this document's digit count.
         int digits = 1;
         for (size_t n = pages_.size(); n >= 10; n /= 10) ++digits;
-        float pageW = std::max(108.f, 72.f + 2 * 8.f * digits);
+        float w[8] = {Tok::Btn, std::max(108.f, 72.f + 2 * 8.f * digits), Tok::Btn, Tok::Btn, 56, Tok::Btn, Tok::Btn, Tok::Btn};
         int s[8];
         auto build = [&](ui::Row& r) {
-            s[0] = r.Left(Tok::Btn); s[1] = r.Left(pageW); s[2] = r.Left(Tok::Btn);
-            r.SepLeft();
-            s[3] = r.Left(Tok::Btn); s[4] = r.Left(56); s[5] = r.Left(Tok::Btn); s[6] = r.Left(Tok::Btn); s[7] = r.Left(Tok::Btn);
+            for (int k = 0; k < 8; ++k) {
+                if (k == 3 && w[3] > 0) r.SepLeft();
+                s[k] = w[k] > 0 ? r.Left(w[k]) : -1;
+            }
         };
-        ui::Row probe(D2D1::RectF(0, 0, 0, Tok::Btn));
-        build(probe);
-        pillW_ = probe.MinWidth();
-        ui::Row r(D2D1::RectF(kPillShL + Tok::PillPad, kPillShT + Tok::PillPad, kPillShL + Tok::PillPad + pillW_,
-                              kPillShT + Tok::PillPad + Tok::Btn));
-        build(r);
-        r.Layout();
+        if (width <= 0) {
+            ui::Row probe(D2D1::RectF(0, 0, 0, Tok::Btn));
+            build(probe);
+            width = pillW_ = probe.MinWidth();
+        }
+        // In a narrow window: without two pages, fit, the percentage and in the end the zoom buttons.
+        const ui::Row r = FitRow(D2D1::RectF(kPillShL + Tok::PillPad, kPillShT + Tok::PillPad, kPillShL + Tok::PillPad + width,
+                                             kPillShT + Tok::PillPad + Tok::Btn), w, {7, 6, 4, 3, 5}, build);
         ui::Button* b[8] = {&prev_, &pageBtn_, &next_, &zoomOut_, &pctBtn_, &zoomIn_, &fitBtn_, &twoBtn_};
         for (int k = 0; k < 8; ++k) b[k]->rect = r.Rect(s[k]);
         pillSeps_ = r.Separators();
@@ -1823,6 +1844,7 @@ private:
         ui::Painter p(rt, th, host.DWrite());
         D2D1_RECT_F panel{kPillShL, kPillShT, sz.width - kPillShR, kPillShT + Tok::PillH};
         p.Panel(panel, Tok::Radius);
+        LayoutPill(panel.right - panel.left - 2 * Tok::PillPad);
         float cy = (panel.top + panel.bottom) / 2;
         int n = (int)pages_.size(), cur = CurrentPage();
         bool rows = tops_.size() == pages_.size();
@@ -1845,17 +1867,19 @@ private:
             hoverFill(pageBtn_);
             p.Text(Format(L"Page %d of %d", cur + 1, n), pageBtn_.rect, Tok::Text, th.text, 1);
         }
-        p.IconButton(zoomOut_, ui::Icon::ZoomOut, Tok::Icon);
-        hoverFill(pctBtn_);
-        p.Text(Format(L"%d%%", ActualPercent()), pctBtn_.rect, Tok::Text, th.text, 1);
-        p.IconButton(zoomIn_, ui::Icon::ZoomIn, Tok::Icon);
+        if (Shown(zoomOut_)) p.IconButton(zoomOut_, ui::Icon::ZoomOut, Tok::Icon);
+        if (Shown(pctBtn_)) {
+            hoverFill(pctBtn_);
+            p.Text(Format(L"%d%%", ActualPercent()), pctBtn_.rect, Tok::Text, th.text, 1);
+        }
+        if (Shown(zoomIn_)) p.IconButton(zoomIn_, ui::Icon::ZoomIn, Tok::Icon);
         fitBtn_.toggled = !fitPage_ && std::fabs(zoom_ - 1.f) < 1e-3f;
-        p.IconButton(fitBtn_, ui::Icon::FitPage, Tok::Icon);
+        if (Shown(fitBtn_)) p.IconButton(fitBtn_, ui::Icon::FitPage, Tok::Icon);
         // "Two pages": two page outlines side by side (Segoe Fluent Icons has no glyph for it)
         twoBtn_.enabled = n > 1;
         twoBtn_.toggled = twoPages_;
-        p.IconButton(twoBtn_, L' ', Tok::Icon);
-        {
+        if (Shown(twoBtn_)) {
+            p.IconButton(twoBtn_, L' ', Tok::Icon);
             D2D1_COLOR_F c = !twoBtn_.enabled ? th.textDisabled : twoPages_ ? th.accent : th.text;
             float cx = (twoBtn_.rect.left + twoBtn_.rect.right) / 2, cy2 = (twoBtn_.rect.top + twoBtn_.rect.bottom) / 2;
             p.StrokeRound(D2D1::RectF(cx - 7.5f, cy2 - 5.5f, cx - 0.75f, cy2 + 5.5f), 1.5f, c, 1.5f);
