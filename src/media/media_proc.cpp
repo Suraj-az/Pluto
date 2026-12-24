@@ -43,8 +43,7 @@ std::string ConcatPath(const std::wstring& p) {
     return o + "'";
 }
 
-// FFmpeg tells some lists of other files by their text, whatever the file is called, and opens what they name. Sound, video and pictures never start like one.
-static bool NamesOtherFiles(const std::wstring& path) {
+bool NamesOtherFiles(const std::wstring& path) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     char b[4096];

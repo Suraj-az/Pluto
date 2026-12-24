@@ -121,6 +121,27 @@ bool ContainsAscii(const std::vector<BYTE>& b, const char* s) {
     return false;
 }
 
+// Called sRGB, and its red, green, blue and curve are those of sRGB: other profiles mention the name too.
+bool IsSrgb(const std::vector<BYTE>& b) {
+    if (!ContainsAscii(b, "sRGB")) return false;
+    auto u32 = [&](size_t at) { return at + 4 <= b.size() ? uint32_t(b[at]) << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 3] : 0u; };
+    auto tag = [&](const char* name) -> size_t {
+        for (size_t i = 0; i < std::min(u32(128), 100u) && 144 + i * 12 <= b.size(); ++i)
+            if (!memcmp(&b[132 + i * 12], name, 4)) return u32(136 + i * 12);
+        return 0;
+    };
+    static const struct { const char* name; double x, y, z; } want[] = {{"rXYZ", .4361, .2225, .0139}, {"gXYZ", .3851, .7169, .0971}, {"bXYZ", .1431, .0606, .7141}};
+    for (auto& w : want) {
+        const size_t at = tag(w.name);
+        auto off = [&](size_t i, double v) { return std::abs(int32_t(u32(at + 8 + i * 4)) / 65536. - v) > .02; };
+        if (at && (off(0, w.x) || off(1, w.y) || off(2, w.z))) return false;
+    }
+    // A curve without entries is a straight line, one entry is a power. Tables are taken as they are.
+    const size_t t = tag("rTRC");
+    if (t && u32(t) == 'curv' && (u32(t + 8) == 0 || (u32(t + 8) == 1 && std::abs((u32(t + 10) & 0xFFFF) / 256. - 2.2) > .3))) return false;
+    return true;
+}
+
 // The frame's embedded ICC profile if it's something other than sRGB (Display P3, AdobeRGB...).
 ComPtr<IWICColorContext> NonSrgbProfile(IWICImagingFactory* f, IWICBitmapFrameDecode* fr) {
     UINT n = 0;
@@ -140,7 +161,7 @@ ComPtr<IWICColorContext> NonSrgbProfile(IWICImagingFactory* f, IWICBitmapFrameDe
         std::vector<BYTE> b(sz);
         if (FAILED(raw[i]->GetProfileBytes(sz, b.data(), &sz))) continue;
         if (memcmp(&b[16], "GRAY", 4) == 0) return {};      // gray: nothing to gain
-        if (ContainsAscii(b, "sRGB")) return {};
+        if (IsSrgb(b)) return {};
         return v[i];
     }
     return {};

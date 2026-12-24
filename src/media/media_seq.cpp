@@ -37,6 +37,17 @@ struct DecodeSpec {
 
 namespace {
 
+// How a camera held on its side says to turn the picture (EXIF 1 to 8).
+UINT Orientation(IWICBitmapFrameDecode* fr) {
+    ComPtr<IWICMetadataQueryReader> q;
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    UINT o = 1;
+    if (SUCCEEDED(fr->GetMetadataQueryReader(&q)) && SUCCEEDED(q->GetMetadataByName(L"System.Photo.Orientation", &v)) && v.vt == VT_UI2) o = v.uiVal;
+    PropVariantClear(&v);
+    return o >= 1 && o <= 8 ? o : 1;
+}
+
 bool DecodeWic(IWICImagingFactory* f, const std::wstring& path, int w, int h, uint8_t* dst) {
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> fr;
@@ -46,6 +57,9 @@ bool DecodeWic(IWICImagingFactory* f, const std::wstring& path, int w, int h, ui
     UINT sw = 0, sh = 0;
     fr->GetSize(&sw, &sh);
     if (!sw || !sh) return false;
+    const UINT turn = Orientation(fr.Get());
+    const int outW = w, outH = h;
+    if (turn >= 5) std::swap(w, h);
     // Convert first (premultiplied BGRA, so the scaler filters alpha correctly), then scale to display size.
     ComPtr<IWICFormatConverter> conv;
     if (FAILED(f->CreateFormatConverter(&conv)) ||
@@ -58,7 +72,18 @@ bool DecodeWic(IWICImagingFactory* f, const std::wstring& path, int w, int h, ui
             return false;
         src = sc;
     }
-    return SUCCEEDED(src->CopyPixels(nullptr, (UINT)w * 4, (UINT)(w * 4) * (UINT)h, dst));
+    if (turn > 1) {
+        // The rotator reads single pixels: from memory. WIC flips before it rotates.
+        static const int how[] = {WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate180, WICBitmapTransformFlipVertical, WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal,
+                                  WICBitmapTransformRotate90, WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate270};
+        ComPtr<IWICBitmap> mem;
+        ComPtr<IWICBitmapFlipRotator> rot;
+        if (FAILED(f->CreateBitmapFromSource(src.Get(), WICBitmapCacheOnLoad, &mem)) || FAILED(f->CreateBitmapFlipRotator(&rot)) ||
+            FAILED(rot->Initialize(mem.Get(), WICBitmapTransformOptions(how[turn - 2]))))
+            return false;
+        src = rot;
+    }
+    return SUCCEEDED(src->CopyPixels(nullptr, (UINT)outW * 4, (UINT)(outW * 4) * (UINT)outH, dst));
 }
 
 // ffmpeg writes straight alpha; Direct2D wants premultiplied. Opaque frames (the norm) skip the work.
@@ -293,7 +318,8 @@ private:
         std::wstring listPath = dir + Format(L"\\run-%lu-%d.ffconcat", GetCurrentProcessId(), ++counter);
         {
             std::string list = "ffconcat version 1.0\n";
-            for (int i : run) list += "file " + ConcatPath(spec_.files[i]) + "\n";
+            // A frame that is itself a list of files gets a name that isn't there, and counts as damaged.
+            for (int i : run) list += "file " + ConcatPath(spec_.files[i] + (NamesOtherFiles(spec_.files[i]) ? L"?" : L"")) + "\n";
             HANDLE h = CreateFileW(listPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
             if (h != INVALID_HANDLE_VALUE) {
                 DWORD wr = 0;
@@ -485,6 +511,7 @@ void SequencePreviewer::Open(const FileInfo& file) {
                     pr->wic = true;
                     pr->w = (int)w;
                     pr->h = (int)h;
+                    if (Orientation(fr.Get()) >= 5) std::swap(pr->w, pr->h);
                     WICPixelFormatGUID pf{};
                     fr->GetPixelFormat(&pf);
                     ComPtr<IWICComponentInfo> ci;

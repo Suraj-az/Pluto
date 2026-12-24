@@ -56,4 +56,8 @@ private:
 // "C:/dir/it'\''s.exr" form for ffmpeg concat lists.
 std::string ConcatPath(const std::wstring& p);
 
+// FFmpeg tells some lists of other files by their text, whatever the file is called, and opens what they name. Sound,
+// video and pictures never start like one. ChildProc::Start refuses such a file; reads its first bytes.
+bool NamesOtherFiles(const std::wstring& path);
+
 } // namespace glimpse::media

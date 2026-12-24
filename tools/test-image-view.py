@@ -180,5 +180,36 @@ t, p, d = run(words/"screenshot_small.png", "wait:400", "key:plus", "wait:400", 
 same = (np.abs(p["plain"] - p["found"]).max(axis=2) <= 2).mean()
 check(same > .02, "zoomed in: the same pixels stay bright", same)
 
+# frames of a camera held on its side: a sequence turns them as the picture view does
+seq = out/"turned"
+seq.mkdir()
+up = Image.new("RGB", (300, 200), (40, 40, 200))
+ImageDraw.Draw(up).rectangle((0, 0, 299, 49), fill=(200, 40, 40)); ImageDraw.Draw(up).rectangle((0, 50, 79, 199), fill=(40, 200, 40))
+T = Image.Transpose
+for o, back in enumerate((None, T.FLIP_LEFT_RIGHT, T.ROTATE_180, T.FLIP_TOP_BOTTOM, T.TRANSPOSE, T.ROTATE_90, T.TRANSVERSE, T.ROTATE_270), 1):
+    e = Image.Exif(); e[274] = o
+    (up.transpose(back) if back is not None else up).save(seq/f"f{o}.jpg", quality=97, subsampling=0, exif=e)
+(out/"turned.gseq").write_text("#pluto-sequence 1\nfps=24\n" + "\n".join(str(seq/f"f{o}.jpg") for o in range(1, 9)) + "\n", encoding="utf-8")
+t, p, d = run(out/"turned.gseq", "wait:900", "key:space", "wait:300", *["menu:Save frame as PNG", "rclick:50%,40%", "wait:500", "key:period", "wait:250"]*8)
+for o in range(1, 9):
+    f = seq/f"f{o}_frame.png"; saved = Image.open(f).convert("RGB") if f.exists() else None
+    check(saved and saved.size == up.size and np.abs(np.asarray(saved).astype(int) - np.asarray(up)).mean() < 4, f"sequence frame with orientation {o} stands upright", saved and saved.size, t[-300:])
+
+# a colour profile that only mentions sRGB is still followed
+def profile(note, xyz):
+    s15 = lambda *v: struct.pack(f">{len(v)}i", *(round(x*65536) for x in v))
+    parts = {b"desc": b"desc\0\0\0\0" + struct.pack(">I", len(note) + 1) + note + bytes(79), b"wtpt": b"XYZ \0\0\0\0" + s15(.9642, 1, .8249), b"cprt": b"text\0\0\0\0none\0",
+             **{k: b"XYZ \0\0\0\0" + s15(*v) for k, v in zip((b"rXYZ", b"gXYZ", b"bXYZ"), xyz)}, **{k: b"curv\0\0\0\0" + struct.pack(">IH", 1, 563) + b"\0\0" for k in (b"rTRC", b"gTRC", b"bTRC")}}
+    at, tags, body = 132 + 12*len(parts), b"", b""
+    for k, v in parts.items(): v += bytes(-len(v) % 4); tags += k + struct.pack(">II", at + len(body), len(v)); body += v
+    return struct.pack(">I4sI4s4s4s12s4s", at + len(body), b"\0"*4, 0x02100000, b"mntr", b"RGB ", b"XYZ ", bytes(12), b"acsp") + bytes(28) + s15(.9642, 1, .8249) + bytes(48) + struct.pack(">I", len(parts)) + tags + body
+def shown(name, icc):
+    f = fix/f"{name}.png"; Image.new("RGB", (90, 60), (200, 60, 50)).save(f, icc_profile=icc)
+    subprocess.run([exe, "--thumb", f, fix/f"{name}.thumb.png", "--px", "64"], timeout=60, check=True)
+    return np.asarray(Image.open(fix/f"{name}.thumb.png").convert("RGB"))[20, 20].astype(int)
+SRGB, P3 = ((.4361, .2225, .0139), (.3851, .7169, .0971), (.1431, .0606, .7141)), ((.5151, .2412, -.0011), (.2920, .6922, .0419), (.1571, .0666, .7841))
+a, b, c = shown("p3", profile(b"Wide", P3)), shown("p3-named", profile(b"Wide, not sRGB", P3)), shown("srgb", profile(b"sRGB IEC61966-2.1", SRGB))
+check(a[0] > 210 and (a == b).all() and np.abs(c - (200, 60, 50)).max() <= 1, "a wide colour profile that mentions sRGB", a, b, c)
+
 print("ALL PASSED" if not fails else f"FAILED ({fails})")
 sys.exit(fails)
