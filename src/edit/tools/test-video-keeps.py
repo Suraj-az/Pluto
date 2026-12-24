@@ -124,15 +124,19 @@ class Seen(http.server.BaseHTTPRequestHandler):
 
 web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Seen)
 threading.Thread(target=web.serve_forever, daemon=True).start()
-for i, text in enumerate(("#EXTM3U\n{}\n", "[playlist]\nFile1={}\nNumberOfEntries=1\n")):
+stream = ('<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT6S" minBufferTime="PT2S" '
+          'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000" '
+          'codecs="avc1.42c00d" width="64" height="64"><BaseURL>{}</BaseURL></Representation></AdaptationSet></Period></MPD>')
+for i, text in enumerate(("#EXTM3U\n{}\n", "[playlist]\nFile1={}\nNumberOfEntries=1\n", stream, stream)):
     p, d = lab.media / f"list{i}.mp4", lab.out / f"list{i}"
     d.mkdir()
-    p.write_text(text.format(f"http://127.0.0.1:{web.server_port}/a.mp4"))
+    p.write_text(text.format(film if i == 3 else f"http://127.0.0.1:{web.server_port}/a.mp4"))
     subprocess.run([lab.exe, "--snap", film, d / "host.png", "--wait", "9000", "--timeout", "20000"], timeout=40,
                    env=dict(os.environ, PLUTO_EDIT_TEST=f"{p}|wait:3500;x:info|{d}", PLUTO_EDITS_DIR=str(d / "recovery"), TEMP=str(d), TMP=str(d)))
     try: session(f"list {i} joined", film, ["wait:900", f"x:add_clip {p}", "wait:2500", "x:info"])
     except AssertionError: pass     # (it may be refused, but not opened)
-    check(f"list {i} opens nothing else", not asked and "x:info" in (d / "edit-test.txt").read_text(encoding="utf-8-sig"), asked)
+    log = (d / "edit-test.txt").read_text(encoding="utf-8-sig")
+    check(f"list {i} opens nothing else", not asked and "x:info" in log and "probed=0" in log, asked)
 
 print("FAILED: " + ", ".join(failed) if failed else "all passed")
 sys.exit(bool(failed))

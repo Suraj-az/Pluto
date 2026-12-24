@@ -6,6 +6,7 @@
 // stray inherited write end would keep another process's pipe open forever.
 #include "core/deps.h"
 #include "edit/edit_av.h"
+#include "media/media_proc.h"
 #include "core/sequence.h"
 #include <algorithm>
 #include <locale.h>
@@ -121,6 +122,9 @@ ProcResult RunProcess(const std::wstring& exe, const std::vector<std::wstring>& 
                       const std::function<bool(const char*, size_t)>& onOut, const std::function<bool()>& cancelled, bool urgent) {
     ProcResult r;
     if (exe.empty()) { r.errTail = "FFmpeg is missing - open Settings > Dependencies to install it"; return r; }
+    if (std::find(args.begin(), args.end(), L"concat") == args.end())   // Pluto's own list of clips it has looked at one by one
+        for (auto& a : args)
+            if (a.size() > 2 && (a[1] == L':' || a[1] == L'\\') && media::NamesOtherFiles(a)) { r.errTail = "This file only lists other files"; return r; }
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE outR = nullptr, outW = nullptr, errR = nullptr, errW = nullptr;
     if (!CreatePipe(&outR, &outW, &sa, 1 << 16)) return r;
