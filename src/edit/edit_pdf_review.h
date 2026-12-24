@@ -121,7 +121,7 @@
         // up other windows on the PDF engine.
         try { ok=ReadProof(proof,file,job,err); }
         catch (...) { err=L"Couldn't copy the reviewed PDF."; }
-        if (!CloseHandle(file)) { ok=false; err=L"Couldn't finalize the reviewed file."; }
+        if (!CloseHandle(file)) { ok=false; err=L"Couldn't finish the reviewed file."; }
         return ok;
     }
 

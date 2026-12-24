@@ -79,7 +79,7 @@ struct ApiOpt {
     F(FPDFCatalog_IsTagged); F(FPDFDoc_GetAttachmentCount); F(FPDFPage_GetAnnotCount); F(FPDFDoc_GetJavaScriptActionCount);
     F(FPDFPage_CountObjects); F(FPDFPage_GetObject); F(FPDFPageObj_GetType);
     F(FPDF_GetSignatureCount); F(FPDFPageObj_Destroy);
-    F(FPDF_GetMetaText); F(FPDFPage_New); F(FPDFPageObj_NewImageObj); F(FPDFImageObj_LoadJpegFileInline);
+    F(FPDF_GetPageLabel); F(FPDF_GetMetaText); F(FPDFPage_New); F(FPDFPageObj_NewImageObj); F(FPDFImageObj_LoadJpegFileInline);
     F(FPDFImageObj_SetBitmap); F(FPDFImageObj_SetMatrix); F(FPDFPage_Flatten); F(FPDFPage_GetAnnot); F(FPDFPage_CloseAnnot); F(FPDFAnnot_GetSubtype);
     F(FPDFPage_CreateAnnot); F(FPDFAnnot_GetRect); F(FPDFAnnot_SetRect); F(FPDFAnnot_GetLink); F(FPDFAnnot_SetURI); F(FPDFLink_GetAction); F(FPDFAction_GetURIPath);
 #undef F
@@ -92,7 +92,7 @@ bool EnsureApi(std::wstring& err) {   // engine thread
     if (g_api.ok) return true;
     if (!docs::PdfEngineEnsure(err)) return false;
     HMODULE m = GetModuleHandleW(L"pdfium.dll");
-    if (!m) { err = L"pdfium.dll isn't loaded"; return false; }
+    if (!m) { Log(L"edit.pdf: pdfium.dll isn't loaded"); err = L"the PDF engine didn't start"; return false; }
     bool all = true;
     auto get = [&](auto& fn, const char* name) {
         fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(m, name));
@@ -108,7 +108,7 @@ bool EnsureApi(std::wstring& err) {   // engine thread
     G(FPDFText_LoadFont); G(FPDFText_LoadStandardFont); G(FPDFFont_Close); G(FPDFPageObj_CreateTextObj); G(FPDFText_SetText);
     G(FPDFPageObj_Transform); G(FPDFPage_InsertObject); G(FPDFPage_GenerateContent); G(FPDF_SaveAsCopy);
 #undef G
-    if (!all) { err = L"this pdfium.dll can't edit PDFs (missing functions)"; return false; }
+    if (!all) { err = L"this version of the PDF engine can't edit PDFs"; return false; }
     auto opt = [&](auto& fn, const char* name) { fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(m, name)); };
 #define O(name) opt(g_opt.name, #name)
     O(FPDFText_LoadPage); O(FPDFText_ClosePage); O(FPDFText_CountChars); O(FPDFText_GetUnicode);
@@ -117,7 +117,7 @@ bool EnsureApi(std::wstring& err) {   // engine thread
     O(FPDFCatalog_IsTagged); O(FPDFDoc_GetAttachmentCount); O(FPDFPage_GetAnnotCount); O(FPDFDoc_GetJavaScriptActionCount);
     O(FPDFPage_CountObjects); O(FPDFPage_GetObject); O(FPDFPageObj_GetType);
     O(FPDF_GetSignatureCount); O(FPDFPageObj_Destroy);
-    O(FPDF_GetMetaText); O(FPDFPage_New); O(FPDFPageObj_NewImageObj); O(FPDFImageObj_LoadJpegFileInline);
+    O(FPDF_GetPageLabel); O(FPDF_GetMetaText); O(FPDFPage_New); O(FPDFPageObj_NewImageObj); O(FPDFImageObj_LoadJpegFileInline);
     O(FPDFImageObj_SetBitmap); O(FPDFImageObj_SetMatrix); O(FPDFPage_Flatten); O(FPDFPage_GetAnnot); O(FPDFPage_CloseAnnot); O(FPDFAnnot_GetSubtype);
     O(FPDFPage_CreateAnnot); O(FPDFAnnot_GetRect); O(FPDFAnnot_SetRect); O(FPDFAnnot_GetLink); O(FPDFAnnot_SetURI); O(FPDFLink_GetAction); O(FPDFAction_GetURIPath);
 #undef O
@@ -174,7 +174,7 @@ struct FileWriter : FPDF_FILEWRITE {
 // only on explicit review or replacement, never during initial page display.
 enum PdfRisk : unsigned {
     Signatures = 1, Forms = 2, Bookmarks = 4, Tagged = 8, Attachments = 16,
-    Encrypted = 32, Unchecked = 64, Annotations = 128, Scripts = 256
+    Encrypted = 32, Unchecked = 64, Annotations = 128, Scripts = 256, PageLabels = 512
 };
 unsigned DocumentRisks(FPDF_DOCUMENT d) {
     auto& a = g_opt;
@@ -188,6 +188,7 @@ unsigned DocumentRisks(FPDF_DOCUMENT d) {
     if (a.FPDFCatalog_IsTagged && a.FPDFCatalog_IsTagged(d)) risk |= Tagged;
     if (a.FPDFDoc_GetAttachmentCount && a.FPDFDoc_GetAttachmentCount(d)!=0) risk |= Attachments;
     if (a.FPDFDoc_GetJavaScriptActionCount && a.FPDFDoc_GetJavaScriptActionCount(d)!=0) risk |= Scripts;
+    if (a.FPDF_GetPageLabel && a.FPDF_GetPageLabel(d,0,nullptr,0)>2) risk |= PageLabels;   // the first page always has one if any has
     if (a.FPDF_GetSecurityHandlerRevision && a.FPDF_GetSecurityHandlerRevision(d)>=0) risk |= Encrypted;
     return risk;
 }
@@ -195,7 +196,7 @@ std::wstring RiskLabels(unsigned flags) {
     std::wstring labels;
     for (auto [flag,label] : {std::pair{Signatures,L"digital signatures"},{Forms,L"form fields"},
             {Bookmarks,L"bookmarks"},{Tagged,L"accessibility tags"},{Attachments,L"attachments"},
-            {Scripts,L"document actions"},{Encrypted,L"encryption"},{Annotations,L"annotations or links"},
+            {Scripts,L"document actions"},{Encrypted,L"encryption"},{Annotations,L"annotations or links"},{PageLabels,L"page labels"},
             {Unchecked,L"features this PDF engine cannot check"}}) {
         if (flags & flag) { if (!labels.empty()) labels+=L", "; labels+=label; }
     }
@@ -929,7 +930,7 @@ protected:
                 originalRisks_ = risk;
                 if (risk & Encrypted) workspace_ = FindPages;
                 signatureRisk_ = (risk & (Signatures|Unchecked)) != 0;
-                if (!ok) { Note(L"Couldn't open " + FileName() + L": " + e, true); failed_ = true; ContentReady(); return; }
+                if (!ok) { OpenFailed(e); failed_ = true; ContentReady(); return; }
                 meta_ = meta;
                 for (size_t i = 0; i < sizes.size(); ++i) model_.push_back({nextId_++, idx, (int)i, 0, sizes[i].width, sizes[i].height, {}});
                 sel_ = {0};
@@ -1036,7 +1037,7 @@ protected:
         bool styled = a ? a->kind != Kind::Cover : (t >= kText && t <= kArrow);
         if (styled) {
             p.Section(a ? L"Selected markup" : L"Style");
-            p.Swatches(L"Color", {Rgb(0xE81123), Rgb(0xFF8C00), Rgb(0xFFD800), Rgb(0x16C60C), Rgb(0x0078D4), Rgb(0x886CE4), Rgb(0x000000), Rgb(0xFFFFFF)},
+            p.Swatches(L"Colour", {Rgb(0xE81123), Rgb(0xFF8C00), Rgb(0xFFD800), Rgb(0x16C60C), Rgb(0x0078D4), Rgb(0x886CE4), Rgb(0x000000), Rgb(0xFFFFFF)},
                        a ? a->color : ColorFor(k), [this, k](D2D1_COLOR_F c, bool final) { SetStyle(k, &c, nullptr, nullptr, final); });
             if (k == Kind::Text)
                 p.Slider(L"Font size", 6, 72, a ? a->fontSize : fontSize_, [](float v) { return Format(L"%.0f pt", v); },
@@ -1052,7 +1053,10 @@ protected:
                 if (Annot* s = Selected(); s && s->kind == Kind::Cover) { D2D1_COLOR_F c = coverBlack_ ? Rgb(0) : Rgb(0xFFFFFF); SetStyle(Kind::Cover, &c, nullptr, nullptr, true); }
             });
         }
-        p.Label(L"Click to place text. Enter adds a line. Esc finishes typing.");
+        p.Label(t == kText ? L"Click to place text. Enter adds a line. Esc finishes typing." :
+                t == kInk ? L"Drag to draw on the page." :
+                t == kSelect ? L"Click a mark to select it. Drag moves it, Delete removes it." :
+                L"Drag on the page to draw it.");
     }
 
     // ---------------------------------------------------------------- rendering
@@ -1160,7 +1164,7 @@ protected:
         m.Add(kAll, L"Select all pages", keys::First(L"doc.select_all"));
         m.Add(kSplit, L"Split into separate PDFs");
         m.Separator();
-        m.Add(kSaveAs, L"Save as…", keys::First(L"edit.save_as"));
+        m.Add(kSaveAs, L"Save a copy…", keys::First(L"edit.save_as"));
         POINT sp;
         GetCursorPos(&sp);
         if (keepSelection && pt.x == 0 && pt.y == 0) {
@@ -1298,7 +1302,7 @@ protected:
 
     // ---------------------------------------------------------------- saving
     std::wstring ConfirmSaveText() override {
-        return L"Cover boxes leave the original content accessible. Rebuilding a PDF can invalidate digital signatures.";
+        return L"Cover boxes leave the original content accessible. Rebuilding a PDF can invalidate digital signatures. A document language, opening layout or XMP data is not kept.";
     }
     std::vector<SaveFormat> SaveFormats() override { return {{L"PDF copy (visual covers only; edits may invalidate signatures)", L"pdf"}}; }
     int FormatForExt(const std::wstring& ext) override { return failed_ ? -1 : ext == L"pdf" ? 0 : -1; }
