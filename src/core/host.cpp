@@ -1100,7 +1100,9 @@ void PreviewHost::ToggleFullscreen() {
         RECT r = mi.rcMonitor;
         SetWindowPos(hwnd_, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED);
     } else {
-        RECT r = std::exchange(refit_, false) && !IsZoomed(hwnd_) ? FitRect(true) : preFullscreen_;
+        // The monitor it was on may be gone.
+        const bool lost = !MonitorFromRect(&preFullscreen_, MONITOR_DEFAULTTONULL);
+        RECT r = (std::exchange(refit_, false) || lost) && !IsZoomed(hwnd_) ? FitRect(true) : preFullscreen_;
         fullscreen_ = false;
         SetWindowPos(hwnd_, testMode_ ? HWND_TOP : onTop_ ? HWND_TOPMOST : HWND_NOTOPMOST, r.left, r.top, r.right - r.left,
                      r.bottom - r.top, SWP_FRAMECHANGED);
@@ -1196,11 +1198,15 @@ float PreviewHost::TitleMinWidthDip() {
 
 void PreviewHost::Fail(const std::wstring& reason) {
     Log(L"previewer %s failed for %s: %s", curName_.c_str(), file_.path.c_str(), reason.c_str());
+    // One that lists this type couldn't show it: the card says so. Guesses at unknown types stay silent.
+    if (previewIssue_ == PreviewIssue::None && candIdx_ < cands_.size() && cands_[candIdx_]->exts && !file_.ext.empty() && !file_.isDir &&
+        (L" " + std::wstring(cands_[candIdx_]->exts) + L" ").find(L" " + file_.ext + L" ") != std::wstring::npos)
+        previewIssue_ = file_.size ? PreviewIssue::NotShown : PreviewIssue::Empty;
     PostMessageW(hwnd_, WM_HOST_FAIL, serial_, 0);
 }
 
 void PreviewHost::Fail(const std::wstring& reason, PreviewIssue issue) {
-    if (previewIssue_ == PreviewIssue::None) previewIssue_ = issue;
+    if (previewIssue_ == PreviewIssue::None || previewIssue_ == PreviewIssue::NotShown) previewIssue_ = issue;
     Fail(reason);
 }
 
@@ -1217,7 +1223,10 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     readyMs_ = NowMs() - openT0_;
     Opening(false);
     if (curName_ == L"core.info" || curName_ == L"files.info") {
-        if (previewIssue_ != PreviewIssue::None || !file_.attrs || OnlineOnly(file_)) editor_ = nullptr;
+        // A damaged text file can still be repaired as text.
+        const bool text = editor_ && (previewIssue_ == PreviewIssue::NotShown || previewIssue_ == PreviewIssue::Empty) &&
+                          (!wcscmp(editor_->name, L"edit.text") || !wcscmp(editor_->name, L"edit.markdown") || !wcscmp(editor_->name, L"edit.csv"));
+        if ((previewIssue_ != PreviewIssue::None && !text) || !file_.attrs || OnlineOnly(file_)) editor_ = nullptr;
     } else previewIssue_ = PreviewIssue::None;
     Log(L"ready in %.1f ms (%s)", readyMs_, curName_.c_str());
     KillTimer(hwnd_, TIMER_LOADING);
@@ -1311,21 +1320,22 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     }
     m.Separator();
     if (editor_) m.Add(kHmEdit, L"Quick Edit", keys::First(L"quick_edit"));
-    if (!file_.isDir && IsSequenceExt(file_.ext))
+    if (!file_.isDir && LooksLikeFrame(file_.path))
         m.Add(kHmSequence, L"Play image sequence", keys::First(L"sequence_play"));
     if (!readOnlyPreview) {
         AddQuickActions(m);   // the Explorer menu's actions for this file (or the whole grid)
         m.Separator();
         // Shortcut hints are the live bindings (Settings > Shortcuts).
-        m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"));
-        m.Add(kHmOpenWith, L"Open with…", keys::First(L"open_with"));
-        m.Add(kHmShowInFolder, L"Show in folder", keys::First(L"show_in_folder"));
+        const bool here = !Missing();
+        m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"), here);
+        m.Add(kHmOpenWith, L"Open with…", keys::First(L"open_with"), here);
+        m.Add(kHmShowInFolder, L"Show in folder", keys::First(L"show_in_folder"), here);
         m.Separator();
-        if (!selection) m.Add(kHmCopy, L"Copy file", keys::First(L"copy_file"));
+        if (!selection) m.Add(kHmCopy, file_.isDir ? L"Copy folder" : L"Copy file", keys::First(L"copy_file"), here);
         m.Add(kHmCopyPath, L"Copy path", keys::First(L"copy_path"));
     }
     if (cur_ && cur_->IsReady()) m.Add(kHmCopyView, L"Copy view as image", keys::First(L"copy_view"));
-    if (!readOnlyPreview) m.Add(kHmProperties, L"Properties", keys::First(L"properties"));
+    if (!readOnlyPreview) m.Add(kHmProperties, L"Properties", keys::First(L"properties"), !Missing());
     m.Separator();
     if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, L"Minimize");
     m.Add(kHmFullscreen, fullscreen_ ? L"Exit full screen" : L"Full screen", keys::First(L"fullscreen"));
@@ -1348,6 +1358,12 @@ void PreviewHost::ShowContextMenu(POINT pt) {
 
 void PreviewHost::RunHostMenuCommand(UINT id) {
     std::wstring p = CurrentPath();
+    const bool uses = id == kHmOpen || id == kHmOpenWith || id == kHmShowInFolder || id == kHmCopy;
+    if ((uses || id == kHmProperties) && Missing()) { SetStatusNote(L"This file is no longer here"); return; }
+    if ((uses || id == kHmCopyPath) && !gridMode_ && filedrag::InnerCopy(p) && !(id == kHmCopy && cur_ && cur_->IsReady() && cur_->SelectedFilesLabel())) {
+        p = filedrag::KeepCopy(p);
+        if (p.empty()) { SetStatusNote(L"Couldn't copy the file out of the archive"); return; }
+    }
     switch (id) {
     case kHmMinimize: Minimize(); break;
     case kHmEdit: OpenQuickEdit(); break;
@@ -1368,7 +1384,7 @@ void PreviewHost::RunHostMenuCommand(UINT id) {
         SetStatusNote(filedrag::CopyFilePath(hwnd_, p) ? L"File copied" : L"Couldn't copy the file");
         break;
     }
-    case kHmCopyPath: CopyText(p); break;
+    case kHmCopyPath: CopyText(p, L"Path copied"); break;
     case kHmCopyView: SetStatusNote(CopyViewAsImage() ? L"View copied as an image" : L"Could not copy the view"); break;
     case kHmProperties: SHObjectProperties(hwnd_, SHOP_FILEPATH, p.c_str(), nullptr); break;
     case kHmFullscreen: ToggleFullscreen(); break;
@@ -1554,7 +1570,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (a == L"open_with") { RunHostMenuCommand(kHmOpenWith); return true; }
     if (a == L"show_in_folder") { RunHostMenuCommand(kHmShowInFolder); return true; }
     if (a == L"copy_file") { RunHostMenuCommand(kHmCopy); return true; }
-    if (a == L"copy_path") { RunHostMenuCommand(kHmCopyPath); SetStatusNote(L"Path copied"); return true; }
+    if (a == L"copy_path") { RunHostMenuCommand(kHmCopyPath); return true; }
     if (a == L"copy_view") { if (!cur_ || !cur_->IsReady()) return false; RunHostMenuCommand(kHmCopyView); return true; }
     if (a == L"properties") { RunHostMenuCommand(kHmProperties); return true; }
     if (a == L"menu") {
@@ -1600,6 +1616,37 @@ bool PreviewHost::StartEditorProcess(const std::wstring& path) {
     return false;
 }
 
+// The copy of a file from inside an archive doesn't last, so what changes it asks for a place first.
+bool PreviewHost::SaveInnerCopy(std::wstring& path) {
+    std::wstring target;
+    wchar_t test[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"PLUTO_TEST_SAVE_COPY", test, MAX_PATH)) target = test;
+    else {
+        ComPtr<IFileSaveDialog> fd;
+        ComPtr<IShellItem> item;
+        PWSTR picked = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&fd)))) return false;
+        fd->SetTitle(L"Save a copy to work on");
+        fd->SetFileName(file_.name.c_str());
+        if (!file_.ext.empty()) {
+            const std::wstring spec = L"*." + file_.ext, name = file_.ext + L" file";
+            COMDLG_FILTERSPEC type{name.c_str(), spec.c_str()};
+            fd->SetFileTypes(1, &type);
+            fd->SetDefaultExtension(file_.ext.c_str());
+        }
+        if (FAILED(fd->Show(hwnd_)) || FAILED(fd->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &picked))) return false;
+        target = picked;
+        CoTaskMemFree(picked);
+    }
+    if (!CopyFileW(path.c_str(), target.c_str(), FALSE)) {
+        Log(L"copy from an archive: %lu for %s", GetLastError(), target.c_str());
+        SetStatusNote(L"Couldn't save the copy there");
+        return false;
+    }
+    path = target;
+    return true;
+}
+
 bool PreviewHost::OpenQuickEdit() {
     if (!editor_ || file_.path.empty()) return false;
     if (readOnlyPreview) {
@@ -1615,7 +1662,12 @@ bool PreviewHost::OpenQuickEdit() {
         if (IsVisible() && _wcsicmp(saved.c_str(), CurrentPath().c_str()) == 0) OpenCurrent(false);
     };
     if (scriptOut) scriptOut(std::wstring(L"quick edit: ") + ed->name);
-    if (testMode_ && !_wgetenv(L"PLUTO_TEST_OPEN_EDITOR")) return true;   // tests: report only
+    if (testMode_ && !_wgetenv(L"PLUTO_TEST_OPEN_EDITOR") && !_wgetenv(L"PLUTO_TEST_SAVE_COPY")) return true;   // tests: report only
+    if (filedrag::InnerCopy(ctx.path)) {
+        if (!SaveInnerCopy(ctx.path)) return true;
+        if (scriptOut) scriptOut(L"quick edit: copy " + ctx.path);
+        if (testMode_ && !_wgetenv(L"PLUTO_TEST_OPEN_EDITOR")) return true;
+    }
     // Hand the focus to the editor, not back to Explorer.
     handingOff_ = true;
     Hide();
@@ -1934,7 +1986,7 @@ void PreviewHost::PaintTitle() {
             dc->PopAxisAlignedClip();
         }
         p.StrokeRound(rAll, ui::Tok::RadiusSm, tt.controlStroke);
-        p.Text(openText, rOpen, ui::Tok::Body, tt.text, 1);
+        p.Text(openText, rOpen, ui::Tok::Body, Missing() ? tt.textDisabled : tt.text, 1);
         if (chevW > 0) {
             dc->DrawLine(D2D1::Point2F(rChev.left, rChev.top), D2D1::Point2F(rChev.left, rChev.bottom), p.Brush(tt.controlStroke), 1.f / scale_);
             p.Glyph(ui::Icon::ChevronDown, rChev, 10.f, tt.textDim);

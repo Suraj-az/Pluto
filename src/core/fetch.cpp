@@ -130,6 +130,7 @@ bool Get(const Request& q, Reply& reply, const Sink& sink, const Cancelled& canc
     HInet con, req;
     for (int hop = 0;; ++hop) {
         if (cancelled && cancelled()) { err = L"cancelled"; return false; }
+        reply.status = 0;   // a failure of this host must not read as the redirect that led here
         URL_COMPONENTS uc{sizeof uc};
         wchar_t path[4096], extra[4096];
         uc.lpszHostName = host; uc.dwHostNameLength = _countof(host);

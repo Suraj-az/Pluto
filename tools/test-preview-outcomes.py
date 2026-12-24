@@ -35,6 +35,11 @@ def main():
             raise AssertionError(text)
         return text
 
+    broken = {}
+    for ext in ("jpg", "mp4", "docx", "xlsx", "zip", "glb", "ttf", "psd", "sqlite", "json"):
+        for state, bytes_ in (("empty", b""), ("broken", b"\x00\x01not really a file of this kind" * 40)):
+            broken[state, ext] = out / f"{state}.{ext}"
+            broken[state, ext].write_bytes(bytes_)
     cases = [
         ("good", data / "docs/sample.pdf", "Page 1", "docs.pdf"),
         ("password", data / "docs/password.pdf", "Password required", "files.info"),
@@ -48,6 +53,21 @@ def main():
         if "previewer=" + provider not in text or (name != "good" and "quick_edit -> not handled" not in text):
             raise AssertionError(text)
         print("PASS", name, reason)
+
+    for (state, ext), file in broken.items():
+        text = snap(f"{state}-{ext}", file, "wait:300;action:quick_edit")
+        reason = "This file is empty" if state == "empty" else "couldn't show this file"
+        if "previewer=files.info" in text:
+            # Text that isn't valid yet can still be repaired as text.
+            if reason not in text or (ext != "json" and "quick_edit -> not handled" not in text):
+                raise AssertionError(text)
+        elif ext not in ("json",):
+            raise AssertionError(text)
+        print("PASS", state, ext)
+    text = snap("gone", out / "missing.jpg", "wait:300;action:open_default;action:copy_file")
+    if text.count("note: This file is no longer here") != 2:
+        raise AssertionError(text)
+    print("PASS gone")
 
     engines = out / "without-engines"
     engines.mkdir()

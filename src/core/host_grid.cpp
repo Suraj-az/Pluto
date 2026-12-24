@@ -245,6 +245,13 @@ void PreviewHost::GridRequest(int i) {
     std::wstring ext = c.dir ? std::wstring() : ExtOf(c.name);
     auto extract = [this, path, ext, px, stale, deliver]() {
         ComPtr<IWICBitmap> b;
+        FileInfo f;
+        f.attrs = GetFileAttributesW(path.c_str());
+        if (f.attrs != INVALID_FILE_ATTRIBUTES && OnlineOnly(f)) {   // reading it would download it
+            GetShellImage(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &b);
+            deliver(b, false);
+            return;
+        }
         bool icon = FAILED(GetShellImage(path, px, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &b));
         if (icon) GetShellImage(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &b);
         deliver(b, false);
@@ -261,7 +268,9 @@ void PreviewHost::GridRequest(int i) {
         if (stale()) { deliver(nullptr, true); return; }
         ComPtr<IWICBitmap> b;
         if (SUCCEEDED(GetShellImage(path, px, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY | SIIGBF_BIGGERSIZEOK, &b))) { deliver(b, false); return; }
-        if (here) {
+        FileInfo f;
+        f.attrs = GetFileAttributesW(path.c_str());
+        if (here && (f.attrs == INVALID_FILE_ATTRIBUTES || !OnlineOnly(f))) {
             workers_.Push([this, path, ext, stale, deliver, extract] {
                 if (stale()) { deliver(nullptr, true); return; }
                 thumbs::Pixels drawn;

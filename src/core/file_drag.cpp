@@ -673,12 +673,29 @@ std::vector<std::wstring> ReadPaths(HDROP drop) {
     return files;
 }
 
+bool InnerCopy(const std::wstring& path) {
+    wchar_t tmp[MAX_PATH + 1] = {};
+    if (!GetTempPathW(MAX_PATH, tmp)) return false;
+    const std::wstring base = std::wstring(tmp) + L"Pluto\\preview\\";
+    return path.size() > base.size() && !_wcsnicmp(path.c_str(), base.c_str(), base.size());
+}
+
+std::wstring KeepCopy(const std::wstring& path) {
+    SweepDragTemp();
+    const auto dir = NewDragDir();
+    if (dir.empty()) return {};
+    auto kept = extract::Join(dir, BaseName(path));
+    if (CopyFileW(path.c_str(), kept.c_str(), TRUE)) return kept;
+    RemoveDirectoryW(dir.c_str());
+    return {};
+}
+
 bool CopyFilePath(HWND owner, const std::wstring& path) {
     if (path.empty()) return false;
     HGLOBAL files = MakeHDrop({path});
     if (!files) return false;
     bool copied = false;
-    if (OpenClipboard(owner)) {
+    if (OpenClipboardSoon(owner)) {
         copied = EmptyClipboard() && SetClipboardData(CF_HDROP, files);
         CloseClipboard();
     }

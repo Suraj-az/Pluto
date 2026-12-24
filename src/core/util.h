@@ -65,6 +65,8 @@ std::wstring ShellTypeName(const std::wstring& path); // "MP4 File", "Adobe Prem
 
 // Open with the default app / show "Open with" dialog / reveal in Explorer.
 void ShellOpen(const std::wstring& path);
+bool OpenClipboardSoon(HWND owner);   // waits up to 0.2 s for a program that is just using it
+bool ClipboardText(HWND owner, const std::wstring& text);
 void ShellOpenWith(const std::wstring& path);
 
 // RAII COM init for a thread.

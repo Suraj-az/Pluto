@@ -49,15 +49,10 @@ void PreviewHost::InvalidateInfo() {
     if (hwnd_) PostMessageW(hwnd_, WM_APP + 102, 0, 0);
 }
 
-void PreviewHost::CopyText(const std::wstring& text) {
-    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!g) return;
-    memcpy(GlobalLock(g), text.c_str(), bytes);
-    GlobalUnlock(g);
-    if (OpenClipboard(hwnd_)) { EmptyClipboard(); SetClipboardData(CF_UNICODETEXT, g); CloseClipboard(); }
-    else GlobalFree(g);
-    if (scriptOut) scriptOut(L"clipboard: " + text);
+void PreviewHost::CopyText(const std::wstring& text, const wchar_t* done) {
+    const bool copied = ClipboardText(hwnd_, text);
+    if (copied && scriptOut) scriptOut(L"clipboard: " + text);
+    SetStatusNote(copied ? done : L"Couldn't copy. Another program is using the clipboard.");
 }
 
 void PreviewHost::ToggleInfo() {
@@ -368,7 +363,6 @@ void PreviewHost::InfoContextMenu(POINT pt, int hit) {
     else if (id == kMenuHostBase + 902) CopyText(InfoAllText());
     else if (id == kMenuHostBase + 903) ToggleInfo();
     else if (id == kMenuHostBase + 904) ToggleInfoAdvanced();
-    if (id >= kMenuHostBase + 900 && id <= kMenuHostBase + 902) SetStatusNote(L"Copied");
 }
 
 LRESULT PreviewHost::OnInfo(UINT m, WPARAM w, LPARAM l) {
@@ -399,7 +393,7 @@ LRESULT PreviewHost::OnInfo(UINT m, WPARAM w, LPARAM l) {
                 const auto hit = infoHits_[infoSel_];
                 if (hit.sec < 0) { const int at = infoSel_; ToggleInfoAdvanced(); infoSel_ = at; }
                 else if (!info_s_[hit.sec].rows[hit.row].link.empty()) InfoRowClicked(infoSel_);
-                else { CopyText(InfoRowText(infoSel_, false)); SetStatusNote(L"Copied"); }
+                else CopyText(InfoRowText(infoSel_, false));
             }
             return 0;
         }

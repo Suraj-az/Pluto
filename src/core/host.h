@@ -261,7 +261,7 @@ private:
     PreviewIssue previewIssue_ = PreviewIssue::None;
     std::wstring status_, openWith_;
     std::wstring note_;        // short confirmation shown instead of the status ("Path copied"), see SetStatusNote
-    std::wstring pendingAction_;   // RunWhenReady: a previewer action waiting for the previewer to be ready
+    std::wstring pendingAction_, pendingFor_;   // RunWhenReady: a previewer action waiting for this file's previewer to be ready
     void RunPendingAction();
     void AddQuickActions(Menu& m);   // "Quick actions" submenu of the context menu (host_actions.cpp)
     bool RunQuickAction(UINT id);
@@ -369,7 +369,9 @@ private:
     int infoHover_ = -1, infoSel_ = -1;      // hit indices
     std::wstring fileTypeName_;              // "JPEG image" (shell, read on the STA)
     std::atomic<UINT> infoGen_{0};
-    void CopyText(const std::wstring& text);
+    void CopyText(const std::wstring& text, const wchar_t* done = L"Copied");
+    bool Missing() const { return !gridMode_ && !selectionPending_ && !file_.attrs; }   // the file is gone or unreachable
+    bool SaveInnerCopy(std::wstring& path);
 
     // N11 grid view (host_grid.cpp). The grid session lives in grid_ from ShowGrid until Hide; opening a cell switches
     // to the normal single view over the same items (Backspace / Tab return to the grid).

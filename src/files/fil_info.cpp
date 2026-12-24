@@ -98,7 +98,12 @@ public:
             [this, res] {
                 type_ = res->type;
                 if (!wic_) { wic_ = res->bmp; bmp_.Reset(); }
-                if (res->thumbnail && !explained_ && !reader_) { outcome_ = L"Thumbnail preview"; AnnounceOutcome(); }
+                looked_ = true;
+                if (res->thumbnail && (!explained_ || host.FallbackIssue() == PreviewIssue::NotShown) && !reader_) {
+                    explained_ = false;   // Windows knows a picture of it: that is an answer too
+                    outcome_ = L"Thumbnail preview";
+                    AnnounceOutcome();
+                }
                 host.Invalidate();
             });
     }
@@ -118,12 +123,14 @@ public:
 
         std::wstring lines;
         if (!exists_) {
-            lines = L"Windows could not read this file.";
+            lines = L"This file is no longer here, or Windows can't reach it.";
         } else if (offline_) {
             lines = L"Make the file available offline in Explorer to preview it.";
         } else {
             std::wstring type = !type_.empty() ? type_ : file_.isDir ? L"Folder" : (file_.ext.empty() ? L"File" : ToLower(file_.ext) + L" file");
-            lines = reader_ ? (facts_.about.empty() ? L"" : facts_.about + L"\n") + type : !explained_ ? type : outcome_ + L"\n" + type;
+            // Windows may still have a picture of a file Pluto couldn't show: say nothing until that is known.
+            const bool say = explained_ && (looked_ || host.FallbackIssue() != PreviewIssue::NotShown);
+            lines = reader_ ? (facts_.about.empty() ? L"" : facts_.about + L"\n") + type : !say ? type : outcome_ + L"\n" + type;
             if (!file_.isDir) lines += L"  ·  " + FormatSize(file_.size);
             if (!reader_ && rc.bottom - rc.top >= 390.f) {
                 lines += L"\nModified  " + FormatFileTime(file_.modified);
@@ -358,6 +365,7 @@ private:
     FileInfo file_;
     bool exists_ = true, offline_ = false;
     bool explained_ = false;             // outcome_ says why there is no preview
+    bool looked_ = false;                // Windows was asked for a picture
     std::wstring outcome_;
     std::wstring type_;
     ComPtr<IWICBitmap> wic_;

@@ -207,6 +207,7 @@ void Broker::StartWorker() {
     startedAt = NowMs();
     if (!CreateWorker(exe, cmd, pi)) {
         LogError(L"broker: couldn't start the worker (%lu)", GetLastError());
+        visible = gridSession = pendingShow = false;   // the next Space must ask again
         return;
     }
     CloseHandle(pi.hThread);
@@ -260,7 +261,9 @@ void Broker::Lost(DWORD code) {
     if (expectExit) {
         Log(L"broker: worker exited (code %lu)", code);
         expectExit = false;
-        if (restartAfterExit) { restartAfterExit = false; hiddenSince = NowMs(); StartWorker(); }
+        // Space may have been pressed while it was leaving: that file still has to appear.
+        if (pendingShow || previewing) { pending = lastShow; pendingShow = true; restartAfterExit = false; StartWorker(); }
+        else if (restartAfterExit) { restartAfterExit = false; hiddenSince = NowMs(); StartWorker(); }
         return;
     }
     LogError(L"broker: worker exited unexpectedly (code 0x%08lX)%s", code, previewing ? L" while previewing" : L"");

@@ -6,6 +6,7 @@
 #include "ui/ui_action_search.h"
 #include "menu.h"
 #include "quick_actions.h"
+#include "file_drag.h"
 #include "util.h"
 
 namespace glimpse {
@@ -37,6 +38,7 @@ void PreviewHost::RunWhenReady(const std::wstring& action) {
     if (action == L"info") { if (!infoOpen_) ToggleInfo(); return; }
     if (action == L"info.advanced") { RunAction(L"info.advanced", false); return; }
     pendingAction_ = action;
+    pendingFor_ = CurrentPath();
     if (cur_ && cur_->IsReady()) RunPendingAction();
 }
 
@@ -44,6 +46,7 @@ void PreviewHost::RunPendingAction() {
     if (pendingAction_.empty() || !cur_) return;
     std::wstring a = pendingAction_;
     pendingAction_.clear();
+    if (pendingFor_ != CurrentPath()) return;   // its own file never became ready
     // A previewer action: its own key, as if the user pressed it (Alt bindings can't be sent this way; none are by default).
     auto combos = keys::Get(a);
     if (combos.empty()) { Log(L"quick action %s: no key bound", a.c_str()); return; }
@@ -69,7 +72,7 @@ void PreviewHost::AddQuickActions(Menu& m) {
     for (auto& n : nodes) any |= !n.separator;
     if (!any) return;
     std::wstring title = gridMode_ ? Format(L"Quick actions (%zu files)", items.size()) : std::wstring(L"Quick actions");
-    m.Add(kQuickBase - 1, L"Find a quick action...", keys::First(L"quick.search"));
+    m.Add(kQuickBase - 1, L"Find a quick action…", keys::First(L"quick.search"));
     AddNodes(m.Sub(title), nodes);
 }
 
@@ -109,11 +112,13 @@ bool PreviewHost::RunQuickAction(UINT id) {
     if (files.empty()) return true;
     if (scriptOut) scriptOut(Format(L"quick action: %s (%zu files)", a.id, files.size()));
     if (testMode_) return true;   // tests: report only
+    // Results go beside the file, so a copy from inside an archive first gets a place of its own.
+    if (!gridMode_ && filedrag::InnerCopy(files[0]) && !SaveInnerCopy(files[0])) return true;
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring cmd = qa::QuoteArg(exe) + L" --job " + a.id;
     for (auto& f : files) cmd += L" " + qa::QuoteArg(f);
-    if (cmd.size() > 30000) { SetStatusNote(L"Too many files for a quick action from here - use the Explorer menu"); return true; }
+    if (cmd.size() > 30000) { SetStatusNote(L"Too many files for one quick action. Select fewer files."); return true; }
     if (a.run == qa::Run::Edit) {   // an editor takes over, like Quick Edit
         handingOff_ = true;
         Hide();
@@ -125,7 +130,10 @@ bool PreviewHost::RunQuickAction(UINT id) {
         AllowSetForegroundWindow(pi.dwProcessId);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-    } else Log(L"quick action %s: couldn't start Pluto (%lu)", a.id, GetLastError());
+    } else {
+        Log(L"quick action %s: couldn't start Pluto (%lu)", a.id, GetLastError());
+        SetStatusNote(L"Couldn't start the quick action");
+    }
     return true;
 }
 

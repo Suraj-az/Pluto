@@ -292,6 +292,30 @@ std::wstring ShellTypeName(const std::wstring& path) {
     return {};
 }
 
+bool OpenClipboardSoon(HWND owner) {
+    for (int i = 0; i < 25; ++i) {
+        if (OpenClipboard(owner)) return true;
+        Sleep(8);
+    }
+    return false;
+}
+
+bool ClipboardText(HWND owner, const std::wstring& text) {
+    if (GetEnvironmentVariableW(L"PLUTO_TEST_CLIPBOARD", nullptr, 0)) return true;   // tests leave the user's clipboard alone
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!g) return false;
+    memcpy(GlobalLock(g), text.c_str(), bytes);
+    GlobalUnlock(g);
+    bool copied = false;
+    if (OpenClipboardSoon(owner)) {
+        copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, g);
+        CloseClipboard();
+    }
+    if (!copied) GlobalFree(g);
+    return copied;
+}
+
 void ShellOpen(const std::wstring& path) {
     ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }

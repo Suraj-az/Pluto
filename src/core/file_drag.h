@@ -32,6 +32,10 @@ void Files(Ticket ticket, std::vector<std::wstring> paths, bool move = false, IH
 void Virtual(Ticket ticket, IHost& host, std::vector<DragEntry> entries, DragExtract extract, const std::wstring& label);
 std::vector<std::wstring> ReadPaths(HDROP drop);
 bool CopyFilePath(HWND owner, const std::wstring& path);
+// A file opened from inside an archive is a copy that goes when the preview has been closed for a while (InnerCopy).
+// KeepCopy puts a second one where dragged-out files wait, for the clipboard and other programs; "" = failed.
+bool InnerCopy(const std::wstring& path);
+std::wstring KeepCopy(const std::wstring& path);
 // Worker only. Publish the complete selection in a single clipboard transaction.
 bool CopyVirtual(HWND owner, std::vector<DragEntry> entries, DragExtract extract, DWORD sequence,
                  const std::function<bool()>& superseded, std::wstring& error);

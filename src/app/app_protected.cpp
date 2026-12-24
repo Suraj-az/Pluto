@@ -361,7 +361,7 @@ DWORD Run(const Active& r) {
     const bool local = path.size() > 3 && path[1] == L':' && path[2] == L'\\' &&
                        path.find(L':', 2) == std::wstring::npos && path.find(L'"') == std::wstring::npos;
     if (!local || GetDriveTypeW(path.substr(0, 3).c_str()) == DRIVE_REMOTE) return ERROR_NOT_SUPPORTED;
-    Handle source(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+    Handle source(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                               FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (!source.valid()) return GetLastError();
     BY_HANDLE_FILE_INFORMATION info{};
@@ -464,7 +464,7 @@ DWORD Run(const Active& r) {
     if ((result == kEdit || result == kOpen || result == kOpenWith) && !r->cancelled) {
         // The original handle is still open, but another program can rename
         // it and put something else at the same path during the preview.
-        Handle current(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+        Handle current(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                    OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
         BY_HANDLE_FILE_INFORMATION check{};
         if (!current.valid() || !GetFileInformationByHandle(current.h, &check) ||

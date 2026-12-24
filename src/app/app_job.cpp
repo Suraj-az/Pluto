@@ -454,20 +454,13 @@ private:
         for (auto p : items) ILFree(p);
         if (folder) ILFree(folder);
     }
-    void CopyInfo() {
+    bool CopyInfo() {
         std::wstring t;
         for (auto& line : st->res.info) {
             size_t tab = line.find(L'\t');
             t += (t.empty() ? L"" : L"\r\n") + line.substr(0, tab) + L": " + line.substr(tab + 1);
         }
-        if (!OpenClipboard(hwnd)) return;
-        EmptyClipboard();
-        if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * sizeof(wchar_t))) {
-            memcpy(GlobalLock(g), t.c_str(), (t.size() + 1) * sizeof(wchar_t));
-            GlobalUnlock(g);
-            if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g);
-        }
-        CloseClipboard();
+        return ClipboardText(hwnd, t);
     }
     void Press(int id) {
         switch (id) {
@@ -478,7 +471,7 @@ private:
             Relayout();
             break;
         case kFolder: ShowInFolder(); DestroyWindow(hwnd); break;
-        case kCopy: CopyInfo(); btns_[0].text = L"Copied"; InvalidateRect(hwnd, nullptr, FALSE); break;
+        case kCopy: btns_[0].text = CopyInfo() ? L"Copied" : L"Try again"; InvalidateRect(hwnd, nullptr, FALSE); break;
         case kClose: DestroyWindow(hwnd); break;
         }
     }
