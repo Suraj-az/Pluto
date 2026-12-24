@@ -1277,7 +1277,7 @@ void RegisterCsvEditor() {
     RegisterEditor({L"edit.csv", L"Markdown & CSV", L"csv tsv tab",
                     L"Review import, filter, clean, deduplicate and export visible rows. Keep leading zeros, edit cells in place, add / delete / move rows, add / delete columns, sort by a column, "
                     L"copy / paste cells (tab-separated, works with Excel), View as text; keeps delimiter, quoting, encoding "
-                    L"and line endings (Save as can switch to comma / semicolon / tab / pipe).",
+                    L"and line endings (Save a copy can switch to comma / semicolon / tab / pipe).",
                     MatchCsv, [](const EditorContext& c) { return Launch(std::make_unique<CsvEditor>(), c); }});
 }
 

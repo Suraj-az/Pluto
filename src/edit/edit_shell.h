@@ -409,6 +409,7 @@ protected:
     virtual bool HasDrafts() const { return false; }
     // A linked project owns its save point independently of flattened image copies.
     virtual bool EditsInProject() const { return false; }
+    std::wstring SaveName() const;   // what the Save button says now
     virtual bool NeedsRenderedCopy() const { return Dirty(); }
     void ScheduleInspector(UINT delayMs);
     virtual void OnInspectorIdle() {}

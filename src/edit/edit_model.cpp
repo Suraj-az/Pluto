@@ -1012,7 +1012,7 @@ protected:
                            displayUnit_ ? units[displayUnit_].symbol : L"file units"));
         p.Label(Format(L"%llu triangles · %zu vertices · %zu materials", (unsigned long long)cur_->TriangleCount(),
                        cur_->VertexCount(), cur_->materials.size()));
-        p.Label(L"Drag to orbit, right-drag to pan, wheel to zoom, double-click to fit. Save as converts to GLB, glTF, OBJ, STL, "
+        p.Label(L"Drag to orbit, right-drag to pan, wheel to zoom, double-click to fit. Save a copy converts to GLB, glTF, OBJ, STL, "
                 L"PLY or a PNG snapshot. OBJ also writes a material (.mtl) file and may write texture images alongside it. "
                 L"Use a fresh folder for OBJ exports. STL stores geometry only.");
     }

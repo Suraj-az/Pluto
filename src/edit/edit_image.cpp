@@ -1826,8 +1826,8 @@ protected:
         m.Separator();
         constexpr UINT kOptions = 100;
         m.Add(kOptions, L"Save options");
-        m.Add(kSave, EditsInProject() ? L"Save project" : L"Save", keys::First(L"edit.save"));
-        m.Add(kSaveAs, EditsInProject() ? L"Save a copy…" : L"Save as…", keys::First(L"edit.save_as"));
+        if (!NewCopyOnly() || EditsInProject()) m.Add(kSave, SaveName(), keys::First(L"edit.save"));
+        m.Add(kSaveAs, L"Save a copy…", keys::First(L"edit.save_as"));
         POINT sp;
         GetCursorPos(&sp);
         switch (m.Show(Hwnd(), sp)) {

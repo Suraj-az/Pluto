@@ -2285,6 +2285,8 @@ bool EditorWindow::AskOneEnding(bool& crlf) {
 // ---- rename ---------------------------------------------------------------------------------------
 // Only sets the name the next Save writes (a new file in the original folder); the file on disk is never renamed.
 static const wchar_t* const kBadNameChars = L"\\/:*?\"<>|";
+std::wstring EditorWindow::SaveName() const { return m_->saveText; }
+
 bool EditorWindow::CanRename() const {
     std::wstring e = ExtOf(path_);
     return !SaveInPlace() && e != L"lnk" && e != L"url";
