@@ -75,7 +75,7 @@ function Meta([string]$f) {
 function PdfText([string]$f) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f)) }
 function Pages([string]$f) { ([regex]::Matches((PdfText $f), '/Type\s*/Page[^s]')).Count }
 $script:outs = @()
-function Run-Job([string]$action, [string[]]$files, [int]$timeout = 180, [string]$snap = '') {
+function Run-Job([string]$action, [string[]]$files, [int]$timeout = 180, [string]$snap = '', [switch]$Refused) {
     $script:outs = @()
     if ($Only.Count -and $Only -notcontains $action) { return }
     $res = Join-Path $Out "$action.txt"
@@ -83,9 +83,10 @@ function Run-Job([string]$action, [string[]]$files, [int]$timeout = 180, [string
     $argList = @('--job', $action) + ($files | ForEach-Object { "`"$(Join-Path $in $_)`"" }) + @('--out', "`"$res`"")
     $t0 = Get-Date
     $p = Start-Process $exe -ArgumentList ($argList -join ' ') -PassThru
-    if (-not $p.WaitForExit($timeout * 1000)) { Stop-Process -Id $p.Id -Force; "== $action : TIMEOUT" | Add-Report; return }
+    if (-not $p.WaitForExit($timeout * 1000)) { Stop-Process -Id $p.Id -Force; Check $false "$action took over $timeout s"; return }
     $secs = ((Get-Date) - $t0).TotalSeconds
     "== $action ($($files -join ', ')) exit $($p.ExitCode), $([math]::Round($secs,1)) s" | Add-Report
+    if (($p.ExitCode -ne 0) -ne $Refused) { Check $false "$action ended with $($p.ExitCode)" }
     if (Test-Path $res) {
         foreach ($line in Get-Content $res -Encoding utf8) {
             "   $line" | Add-Report
@@ -95,7 +96,7 @@ function Run-Job([string]$action, [string[]]$files, [int]$timeout = 180, [string
                 if ((Test-Path $o -PathType Leaf) -and $o -match '\.(mp4|mov|webm|gif|mp3|wav|m4a|flac|ogg)$') { "      probe: $(Probe $o)" | Add-Report }
                 elseif (Test-Path $o -PathType Container) { "      folder: $((Get-ChildItem -Recurse $o | Measure-Object).Count) items" | Add-Report }
                 elseif (Test-Path $o) { "      size: $((Get-Item $o).Length) bytes" | Add-Report }
-                else { "      MISSING" | Add-Report }
+                else { Check $false "$o is missing" }
             }
         }
     } else { "   (no result file)" | Add-Report }
@@ -130,8 +131,8 @@ Run-Job 'archive.here' @('archive.zip')
 Run-Job 'archive.folder' @('names.7z')
 Check (@($script:outs | Where-Object { Test-Path $_ -PathType Container } | Get-ChildItem -Recurse -File | Where-Object { ($_.Name -replace '[ -~]') -and $_.Length -eq 3 }).Count -eq 2) 'names outside the code page unpack'
 Run-Job 'shortcut.target' @('notepad.lnk')
-Run-Job 'shortcut.target' @('missing-target.lnk')
-Run-Job 'audio.mp3' @('photo.jpg') -snap 'snap-error.png'
+Run-Job 'shortcut.target' @('missing-target.lnk') -Refused
+Run-Job 'audio.mp3' @('photo.jpg') -snap 'snap-error.png' -Refused
 
 # ---- images and PDF (the edit_quick functions). photo.jpg / image.png are 2400 x 1600.
 function One([string]$ext) { $o = @($script:outs | Where-Object { $_ -like "*.$ext" }); if ($o.Count) { $o[0] } else { '' } }
