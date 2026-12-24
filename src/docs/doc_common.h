@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -33,7 +34,7 @@ D2D1_COLOR_F Hex(uint32_t rgb, float a = 1.f);
 inline D2D1_COLOR_F WithAlpha(D2D1_COLOR_F c, float a) { c.a = a; return c; }
 bool CopyTextToClipboard(HWND owner, const std::wstring& text);
 std::wstring ClipboardText(HWND owner);
-// Open a URL with the default handler (browser / mail client). With GLIMPSE_TEST_NOLAUNCH=1 in the
+// Open a URL with the default handler (browser / mail client). With PLUTO_TEST_NOLAUNCH=1 in the
 // environment it only logs and shows "Link: <url>" in the status (scripted tests).
 void LaunchUrl(IHost& host, const std::wstring& url);
 bool TestNoLaunch();
@@ -46,7 +47,7 @@ enum DocCmd : UINT {
     kCmdCopy = 1, kCmdSelectAll, kCmdFind, kCmdWrap, kCmdLineNumbers, kCmdFontSmaller, kCmdFontLarger, kCmdFontReset,
     kCmdCopyCell, kCmdCopyRow, kCmdSortAsc, kCmdSortDesc, kCmdSortNone, kCmdOpenLink, kCmdCopyLink,
     kCmdPdfGoTo = 100, kCmdPdfFitWidth, kCmdPdfFitPage, kCmdPdfZoomIn, kCmdPdfZoomOut, kCmdPdfPrevPage, kCmdPdfNextPage,
-    kCmdPdfActualSize, kCmdPdfTwoPages, kCmdPdfCover, kCmdPdfOcr, kCmdPdfCopyOcr,
+    kCmdPdfTwoPages, kCmdPdfCover, kCmdPdfOcr, kCmdPdfCopyOcr,
     kCmdPdfZoomPreset = 120,   // + index into the preset list
 };
 
@@ -84,6 +85,63 @@ private:
     ComPtr<IDWriteTextLayout> tl_;
 };
 
+// A bar in a narrow window: lays the row out without the items that don't fit. w: the widths, 0 = left out; order: which go,
+// first one first. build adds every item that has a width.
+template <class Build> ui::Row FitRow(const D2D1_RECT_F& area, float* w, std::initializer_list<int> order, Build&& build) {
+    for (auto next = order.begin();; ++next) {
+        ui::Row r(area);
+        build(r);
+        const float spare = area.right - area.left - r.MinWidth();
+        if (next == order.end() || spare >= -0.5f) {
+            const float in = std::max(0.f, std::floor(spare / 2));   // what is left over stands on both sides
+            r = ui::Row(D2D1::RectF(area.left + in, area.top, area.right - in, area.bottom));
+            build(r);
+            r.Layout();
+            return r;
+        }
+        w[*next] = 0;
+    }
+}
+inline bool Shown(const ui::Button& b) { return b.rect.right > b.rect.left; }
+
+// Boxes behind a range of text, however many lines it has.
+inline std::vector<DWRITE_HIT_TEST_METRICS> RangeBoxes(IDWriteTextLayout* tl, uint32_t pos, uint32_t len, float x, float y) {
+    std::vector<DWRITE_HIT_TEST_METRICS> v(16);
+    UINT32 n = 0;
+    HRESULT hr = tl->HitTestTextRange(pos, len, x, y, v.data(), UINT32(v.size()), &n);
+    if (hr == E_NOT_SUFFICIENT_BUFFER) {
+        v.resize(n);
+        hr = tl->HitTestTextRange(pos, len, x, y, v.data(), UINT32(v.size()), &n);
+    }
+    v.resize(SUCCEEDED(hr) ? n : 0);
+    return v;
+}
+
+// The letters of the current find result in the colour that reads on it, while this lives; then in their own again.
+class HitInk {
+public:
+    HitInk(IDWriteTextLayout* tl, uint32_t pos, uint32_t len, ID2D1Brush* ink) : tl_(tl) {
+        for (uint32_t p = pos; p < pos + len;) {
+            Was w;
+            DWRITE_TEXT_RANGE r{};
+            if (FAILED(tl->GetDrawingEffect(p, &w.effect, &r)) || !r.length) break;
+            const uint32_t end = std::min(r.startPosition + r.length, pos + len);
+            w.range = {p, end - p};
+            was_.push_back(std::move(w));
+            p = end;
+        }
+        tl->SetDrawingEffect(ink, {pos, len});
+    }
+    ~HitInk() { for (auto& w : was_) tl_->SetDrawingEffect(w.effect.Get(), w.range); }
+    HitInk(const HitInk&) = delete;
+    HitInk& operator=(const HitInk&) = delete;
+
+private:
+    struct Was { ComPtr<IUnknown> effect; DWRITE_TEXT_RANGE range{}; };
+    IDWriteTextLayout* tl_;
+    std::vector<Was> was_;
+};
+
 // ---------------------------------------------------------------- find bar overlay
 class FindBar {
 public:
@@ -100,7 +158,7 @@ public:
     void SetFocus(bool f);
     const std::wstring& Query() const { return field_.text; }
     bool MatchCase() const { return matchCase_; }
-    void SetResult(int cur, int total, bool busy, bool capped);
+    void SetResult(int cur, int total, bool busy, bool capped, const wchar_t* none = L"No results");
     bool WantsKey(UINT vk) const;
     bool OnKey(UINT vk, bool ctrl, bool shift);
     bool OnChar(wchar_t ch);
@@ -116,6 +174,7 @@ private:
     bool matchCase_ = false, dragField_ = false;
     int cur_ = -1, total_ = 0;
     bool busy_ = false, capped_ = false;
+    const wchar_t* none_ = L"No results";
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
@@ -265,7 +324,8 @@ protected:
     // Find support: return a worker search over immutable data (or empty = no find in this view).
     virtual SearchFn MakeSearch(const std::wstring& q, bool matchCase) { (void)q; (void)matchCase; return {}; }
     virtual std::wstring FindSeed() { return {}; }       // short selected text to prefill the find box
-    virtual void RevealMatch(const FindMatch& m);         // default: scroll the item into view
+    virtual void RevealMatch(const FindMatch& m);         // scrolls it into view
+    virtual std::pair<float, float> MatchSpan(const FindMatch& m) { return {0.f, ItemHeight(m.item)}; }   // its top and bottom inside the item
     void OpenFind();
     void CloseFind();
     void FindStep(int dir);
@@ -274,12 +334,14 @@ protected:
     // Matches of an item: [first, last) pointers into matches_; IsCurrent(m) for the current one.
     std::pair<const FindMatch*, const FindMatch*> MatchesIn(int item) const;
     bool IsCurrent(const FindMatch* m) const { return curMatch_ >= 0 && m == &matches_[curMatch_]; }
-    bool ItemFullyVisible(int i);
+    bool ItemFullyVisible(int i) { return SpanVisible(i, 0, ItemHeight(i)); }
+    bool SpanVisible(int i, float top, float bottom);
     // Menu helpers: Find... and the Font size submenu.
     void AddFindItem(Menu& m);
     void AddFontMenu(Menu& m);
     void EnsureHitBrushes(ID2D1DeviceContext* dc);
-    ComPtr<ID2D1SolidColorBrush> hitBrush_, curHitBrush_;
+    void ResetHitBrushes() { hitBrush_.Reset(); curHitBrush_.Reset(); curInk_.Reset(); }
+    ComPtr<ID2D1SolidColorBrush> hitBrush_, curHitBrush_, curInk_;   // found text, the current result, its letters
 
     std::unique_ptr<FindBar> find_;
     std::vector<FindMatch> matches_;
@@ -325,7 +387,7 @@ protected:
     int top_ = 0;                    // anchor item
     float topOff_ = 0;               // DIPs scrolled into the anchor item
     float scrollX_ = 0;
-    int visibleCount_ = 0;
+
     ComPtr<ID2D1SolidColorBrush> brush_;   // general purpose, recreated after device loss
 
 private:

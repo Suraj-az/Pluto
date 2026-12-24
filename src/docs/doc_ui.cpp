@@ -234,7 +234,7 @@ void TextField::MouseAt(D2D1_POINT_2F p, bool down, bool shift) {
 // ---------------------------------------------------------------- FindBar
 namespace {
 // Panel = Tok::PillPad + field + count + 4 buttons + 2 group gaps + PillPad; the overlay adds room for the shadow.
-constexpr float kFindFieldW = 200.f, kFindCountW = 76.f;
+constexpr float kFindFieldW = 200.f, kFindFieldMin = 90.f, kFindCountW = 76.f;
 constexpr float kFindShL = 5, kFindShT = 2, kFindShR = 5, kFindShB = 9;
 constexpr float kFindW = kFindShL + 2 * ui::Tok::PillPad + kFindFieldW + kFindCountW + 4 * ui::Tok::Btn + 3 * ui::Tok::BtnGap +
                          2 * ui::Tok::GroupGap + kFindShR;
@@ -278,9 +278,10 @@ void FindBar::SetFocus(bool f) {
     ov_->Invalidate();
 }
 
-void FindBar::SetResult(int cur, int total, bool busy, bool capped) {
+void FindBar::SetResult(int cur, int total, bool busy, bool capped, const wchar_t* none) {
+    none_ = none;
     if (!busy && ov_ && !field_.text.empty() && (busy_ || cur != cur_ || total != total_))
-        ui::Announce(host_.Window(), total ? Format(L"%d of %d", cur + 1, total) : L"No results");
+        ui::Announce(host_.Window(), total ? Format(L"%d of %d", cur + 1, total) : none_);
     cur_ = cur; total_ = total; busy_ = busy; capped_ = capped;
     if (ov_) ov_->Invalidate();
 }
@@ -324,28 +325,34 @@ bool FindBar::Render(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
     D2D1_RECT_F panel{kFindShL, kFindShT, sz.width - kFindShR, kFindShT + Tok::PillH};
     p.Panel(panel, Tok::Radius);
     // [ Find ........ ] [3 of 12] | [Aa] [^] [v] | [x]   (ui::Row + Tok)
-    ui::Row row(D2D1::RectF(panel.left + Tok::PillPad, panel.top + Tok::PillPad, panel.right - Tok::PillPad, panel.bottom - Tok::PillPad));
-    int sField = row.Left(kFindFieldW, 32), sCount = row.Left(kFindCountW);
-    row.SepLeft();
-    int sCase = row.Left(Tok::Btn), sPrev = row.Left(Tok::Btn), sNext = row.Left(Tok::Btn);
-    row.SepLeft();
-    int sClose = row.Left(Tok::Btn);
-    row.Layout();
-    case_.rect = row.Rect(sCase);
-    prev_.rect = row.Rect(sPrev);
-    next_.rect = row.Rect(sNext);
-    close_.rect = row.Rect(sClose);
-    for (auto& s : row.Separators()) p.FillRound(s, 0, th.border);
+    std::wstring count;
+    const std::wstring at = FormatCount(cur_ + 1) + L" of " + FormatCount(total_);
+    if (busy_ && field_.text.size()) count = total_ ? at + L"…" : L"Searching…";
+    else if (!field_.text.empty()) count = total_ ? at + (capped_ ? L"+" : L"") : none_;
+    // The count gets the room it needs, the field the rest. Too narrow for all: without Match case, then without the count.
+    const D2D1_RECT_F area = D2D1::RectF(panel.left + Tok::PillPad, panel.top + Tok::PillPad, panel.right - Tok::PillPad, panel.bottom - Tok::PillPad);
+    float w[6] = {kFindFieldMin, std::max(kFindCountW, std::ceil(p.MeasureText(count, Tok::TextSm)) + 8), Tok::Btn, Tok::Btn, Tok::Btn, Tok::Btn};
+    int s[6];
+    auto build = [&](ui::Row& r) {
+        for (int k = 0; k < 6; ++k) {
+            if (k == 2 || k == 5) r.SepLeft();
+            s[k] = w[k] > 0 ? r.Left(w[k], k ? Tok::Btn : 32.f) : -1;
+        }
+    };
+    const float used = FitRow(area, w, {2, 1}, build).MinWidth();
+    w[0] += std::max(0.f, area.right - area.left - used);
+    const ui::Row row = FitRow(area, w, {}, build);
+    case_.rect = row.Rect(s[2]);
+    prev_.rect = row.Rect(s[3]);
+    next_.rect = row.Rect(s[4]);
+    close_.rect = row.Rect(s[5]);
+    for (auto& line : row.Separators()) p.FillRound(line, 0, th.border);
     case_.toggled = matchCase_;
     bool any = total_ > 0;
     prev_.enabled = next_.enabled = any;
-    // match count
-    std::wstring count;
-    if (busy_ && field_.text.size()) count = total_ ? Format(L"%d of %d…", cur_ + 1, total_) : L"Searching…";
-    else if (!field_.text.empty()) count = total_ ? Format(L"%d of %d%s", cur_ + 1, total_, capped_ ? L"+" : L"") : L"No results";
-    p.Text(count, row.Rect(sCount), Tok::TextSm, (!field_.text.empty() && !total_ && !busy_) ? th.critical : th.textDim, 1);
-    field_.Draw(p, rt, host_.DWrite(), row.Rect(sField), L"Find", Tok::Text);
-    p.IconButton(case_, ui::Icon::CaseSensitive, Tok::Icon);
+    if (w[1] > 0) p.Text(count, row.Rect(s[1]), Tok::TextSm, (!field_.text.empty() && !total_ && !busy_) ? th.critical : th.textDim, 1);
+    field_.Draw(p, rt, host_.DWrite(), row.Rect(s[0]), L"Find", Tok::Text);
+    if (Shown(case_)) p.IconButton(case_, ui::Icon::CaseSensitive, Tok::Icon);
     p.IconButton(prev_, ui::Icon::Up, Tok::Icon);
     p.IconButton(next_, ui::Icon::Down, Tok::Icon);
     p.IconButton(close_, ui::Icon::Close, Tok::Icon);

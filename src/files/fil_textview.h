@@ -65,7 +65,7 @@ protected:
     void Marks(const Block& b, const Theme& th, std::vector<Span>& out) const {
         for (auto it = std::lower_bound(matches_.begin(), matches_.end(), FindMatch{b.leaf, 0, 0}); it != matches_.end() && it->item == b.leaf; ++it) {
             const bool now = cur_ >= 0 && &*it == &matches_[size_t(cur_)];
-            out.push_back({it->pos, it->pos + it->len, now ? ui::WithAlpha(D2D1::ColorF(0xFF9800), 0.75f) : th.findHit});
+            out.push_back({it->pos, it->pos + it->len, now ? th.findCurrent : th.findHit, now});
         }
         const Pos a = std::min(anchor_, focus_), z = std::max(anchor_, focus_);
         if (a == z || b.leaf < a.leaf || b.leaf > z.leaf) return;

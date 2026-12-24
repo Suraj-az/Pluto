@@ -174,7 +174,7 @@ public:
             });
     }
     void Close() override { ScrollView::Close(); p_.reset(); rows_.clear(); }
-    void OnDeviceLost() override { brush_.Reset(); hitBrush_.Reset(); curHitBrush_.Reset(); }
+    void OnDeviceLost() override { brush_.Reset(); ResetHitBrushes(); }
 
     bool WantsKey(UINT vk) override {
         if (ScrollView::WantsKey(vk)) return true;

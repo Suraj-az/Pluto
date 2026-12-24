@@ -62,8 +62,7 @@ public:
         for (auto& b : tok_) b.Reset();
         br_.Reset();
         brush_.Reset();
-        hitBrush_.Reset();
-        curHitBrush_.Reset();
+        ResetHitBrushes();
     }
     void BuildInfo(std::vector<InfoSection>& out) override {
         if (!doc_) return;
@@ -205,6 +204,8 @@ protected:
             ui::Painter p(dc, th, host.DWrite());
             p.Glyph(open_[node] ? L'\xE70D' : L'\xE76C', D2D1::RectF(x - kArrow - 2, y, x - 2, y + h), 9 * Scale(), th.textDim);
         }
+        std::optional<HitInk> ink;
+        if (tl && m0 != m1 && IsCurrent(m0)) ink.emplace(tl, 0, 1u << 30, curInk_.Get());
         if (tl) dc->DrawTextLayout(D2D1::Point2F(x, y), tl, tok_[TK_Text].Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
     void EndFrame(ID2D1DeviceContext* dc) override {

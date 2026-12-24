@@ -353,7 +353,9 @@ private:
                     cur_ = it == matches_.end() ? 0 : int(it - matches_.begin());
                     Show();
                 }
-                find_->SetResult(cur_, int(matches_.size()), false, matches_.size() >= docs::kMaxMatches);
+                // Only this one was searched: the others may have it.
+                const wchar_t* none = book_->names.size() < 2 ? L"No results" : wcscmp(book_->chooser, L"Table") == 0 ? L"Not in this table" : L"Not on this sheet";
+                find_->SetResult(cur_, int(matches_.size()), false, matches_.size() >= docs::kMaxMatches, none);
                 host.Invalidate();
             });
     }

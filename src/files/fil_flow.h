@@ -61,7 +61,7 @@ struct Piece {   // one paragraph
 };
 struct Mark { D2D1_RECT_F r; uint32_t color; bool line; };
 struct Laid { std::vector<Mark> marks; std::vector<Piece> pieces; float h = 0; };
-struct Span { uint32_t from, to; D2D1_COLOR_F color; };
+struct Span { uint32_t from, to; D2D1_COLOR_F color; bool current = false; };   // current: the find result the view stands at
 
 class Flow {
 public:

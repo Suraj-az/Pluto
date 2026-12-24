@@ -29,22 +29,8 @@ public:
         host_ = &h;
         if (ov_) return;
         ov_ = h.CreateOverlay();
-        const bool two = state().pages;
-        int s[8]{};
-        auto build = [&](ui::Row& r) {
-            s[0] = r.Left(Tok::Btn); s[1] = r.Left(labelWidth); s[2] = r.Left(Tok::Btn);
-            r.SepLeft();
-            for (int k : {3, 4, 5}) s[k] = r.Left(k == 4 ? 56 : Tok::Btn);
-            if (two) for (int k : {6, 7}) s[k] = r.Left(Tok::Btn);
-        };
-        ui::Row probe(D2D1::RectF(0, 0, 0, Tok::Btn));
-        build(probe);
-        const float w = probe.MinWidth();
-        ui::Row r(D2D1::RectF(kL + Tok::PillPad, kT + Tok::PillPad, kL + Tok::PillPad + w, kT + Tok::PillPad + Tok::Btn));
-        build(r);
-        r.Layout();
-        for (int k = 0; k < (two ? 8 : 6); ++k) b_[k].rect = r.Rect(s[k]);
-        seps_ = r.Separators();
+        labelW_ = labelWidth;
+        const float w = Layout(0);
         ov_->Place(ui::Anchor::BottomCenter, 2 * kL + w + 2 * Tok::PillPad, kT + Tok::PillH + kB, Tok::S2);
         ov_->onRender = [this](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) { return Render(rt, sz); };
         ov_->onMouse = [this](UINT m, D2D1_POINT_2F p, WPARAM w2) { return Mouse(m, p, w2); };
@@ -59,7 +45,6 @@ public:
     }
     void Close() { ov_.reset(); typing_ = false; }
     void Refresh() { if (ov_) ov_->Invalidate(); }
-    bool Typing() const { return typing_; }
     void Open() {   // the list, from the keyboard
         if (!ov_ || !pick) return;
         RECT r{};
@@ -105,6 +90,35 @@ public:
 private:
     static constexpr float kL = 5, kT = 2, kB = 9;   // the shadow Painter::Panel draws
 
+    // In width, or in as much as the bar would like (0); returns that. A narrow window makes the label shorter and drops two pages, fit, the percentage, then zoom.
+    float Layout(float width) {
+        namespace Tok = ui::Tok;
+        const float more = state().pages ? Tok::Btn : 0;
+        float w[8] = {Tok::Btn, labelW_, Tok::Btn, Tok::Btn, 56, Tok::Btn, more, more};
+        int s[8];
+        auto build = [&](ui::Row& r) {
+            for (int k = 0; k < 8; ++k) {
+                if (k == 3 && w[3] > 0) r.SepLeft();
+                s[k] = w[k] > 0 ? r.Left(w[k]) : -1;
+            }
+        };
+        ui::Row all(D2D1::RectF(0, 0, 0, Tok::Btn));
+        build(all);
+        const float full = all.MinWidth();
+        if (width <= 0) width = full;
+        w[1] = std::clamp(labelW_ + width - full, std::min(labelW_, 128.f), labelW_);
+        const D2D1_RECT_F area = D2D1::RectF(kL + Tok::PillPad, kT + Tok::PillPad, kL + Tok::PillPad + width, kT + Tok::PillPad + Tok::Btn);
+        ui::Row r = docs::FitRow(area, w, {7, 6, 4, 3, 5}, build);
+        const float used = r.MinWidth();
+        if (w[1] < labelW_ && used < width) {   // what the dropped ones left goes to the label
+            w[1] = std::min(labelW_, w[1] + width - used);
+            r = docs::FitRow(area, w, {}, build);
+        }
+        for (int k = 0; k < 8; ++k) b_[k].rect = r.Rect(s[k]);
+        seps_ = r.Separators();
+        return full;
+    }
+
     bool Render(ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
         namespace Tok = ui::Tok;
         const Theme& th = host_->GetTheme();
@@ -112,6 +126,7 @@ private:
         const State s = state();
         const D2D1_RECT_F panel{kL, kT, sz.width - kL, kT + Tok::PillH};
         p.Panel(panel, Tok::Radius);
+        Layout(panel.right - panel.left - 2 * Tok::PillPad);
         b_[0].enabled = s.back;
         b_[2].enabled = s.on;
         for (auto& r : seps_) p.FillRound(r, 0, th.border);
@@ -131,13 +146,15 @@ private:
             if (s.count > 1 || pick) hover(b_[1]);
             p.Text(s.label, pick ? D2D1::RectF(l.left + Tok::S2, l.top, l.right - Tok::S2, l.bottom) : l, Tok::Text, th.text, 1);
         }
-        p.IconButton(b_[3], ui::Icon::ZoomOut, Tok::Icon);
-        hover(b_[4]);
-        p.Text(Format(L"%d%%", s.percent), b_[4].rect, Tok::Text, th.text, 1);
-        p.IconButton(b_[5], ui::Icon::ZoomIn, Tok::Icon);
-        if (s.pages) {
-            b_[6].toggled = s.fit;
-            p.IconButton(b_[6], ui::Icon::FitPage, Tok::Icon);
+        if (docs::Shown(b_[3])) p.IconButton(b_[3], ui::Icon::ZoomOut, Tok::Icon);
+        if (docs::Shown(b_[4])) {
+            hover(b_[4]);
+            p.Text(Format(L"%d%%", s.percent), b_[4].rect, Tok::Text, th.text, 1);
+        }
+        if (docs::Shown(b_[5])) p.IconButton(b_[5], ui::Icon::ZoomIn, Tok::Icon);
+        b_[6].toggled = s.fit;
+        if (docs::Shown(b_[6])) p.IconButton(b_[6], ui::Icon::FitPage, Tok::Icon);
+        if (docs::Shown(b_[7])) {
             // Two page outlines: Segoe Fluent Icons has no glyph for it
             ui::Button& b = b_[7];
             b.enabled = s.canTwo;
@@ -169,6 +186,7 @@ private:
     std::shared_ptr<ui::Overlay> ov_;
     ui::Button b_[8];
     std::vector<D2D1_RECT_F> seps_;
+    float labelW_ = 0;
     docs::TextField field_;
     bool typing_ = false;
 };

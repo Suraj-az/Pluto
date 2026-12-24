@@ -54,6 +54,7 @@ struct Theme {
     D2D1_COLOR_F selection;  // selected list rows, cells and text (translucent accent)
     D2D1_COLOR_F rowAlt;     // every other table row, gutters, side strips (translucent)
     D2D1_COLOR_F findHit;    // found text (translucent)
+    D2D1_COLOR_F findCurrent;   // the one of them that Next and Previous are at; ui::OnFindCurrent is the text on it
     D2D1_COLOR_F smoke;      // dims the window behind a modal surface
     DWRITE_FONT_WEIGHT monoWeight;   // Cascadia Mono draws heavier than Segoe UI: semi-light matches it
     // ---- 2.2 look (DESIGN.md "Style"). Only themes made with ui::MakeTheme(dark, dw, true) for a window's chrome have a

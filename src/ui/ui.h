@@ -191,6 +191,7 @@ private:
 // edge is the edge of the view.
 void DrawScrollThumb(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Theme& th, const D2D1_RECT_F& lane, bool hot, bool horizontal = false);
 D2D1_COLOR_F WithAlpha(D2D1_COLOR_F c, float a);
+inline D2D1_COLOR_F OnFindCurrent(const Theme& th) { return th.highContrast ? th.textOnAccent : D2D1::ColorF(0x1A1A1A); }   // text on Theme::findCurrent
 D2D1_COLOR_F Mix(D2D1_COLOR_F a, D2D1_COLOR_F b, float t);
 
 // ---- Look (DESIGN.md "Accent", "Materials", "Motion"): accent colour, window material, animations.

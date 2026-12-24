@@ -495,7 +495,7 @@ protected:
             const int c = int(it->pos);
             if (c < c0 || c > c1) continue;
             const bool now = cur_ >= 0 && &*it == &matches_[size_t(cur_)];
-            Fill(dc, D2D1::RectF(xOf(c), yOf(it->item), xOf(c + 1) - 1, yOf(it->item + 1) - 1), now ? ui::WithAlpha(D2D1::ColorF(0xFF9800), 0.75f) : th.findHit);
+            Fill(dc, D2D1::RectF(xOf(c), yOf(it->item), xOf(c + 1) - 1, yOf(it->item + 1) - 1), now ? th.findCurrent : th.findHit);
         }
         for (int r = r0; r <= std::min(r1, s.rows - 1); ++r) {
             if (yOf(r + 1) <= yOf(r)) continue;
@@ -514,6 +514,7 @@ protected:
             const uint32_t f = c ? FillOf(StyleOf(*c)) : kNone;
             Fill(dc, D2D1::RectF(q.left, q.top, q.right - 1, q.bottom - 1), th.bg);
             if (f != kNone) Fill(dc, D2D1::RectF(q.left - 1, q.top - 1, q.right, q.bottom), D2D1::ColorF(f));
+            if (Current(m->r0, m->c0)) Fill(dc, D2D1::RectF(q.left, q.top, q.right - 1, q.bottom - 1), th.findCurrent);
             if (!c) continue;
             if (c->kind != Cell::Empty) Words(dc, th, m->r0, *c, q.left, q.top, q.right, q.bottom, false, xOf);
             for (int r = m->r0; r <= m->r1; ++r) for (int k : {m->c0, m->c1}) if (auto e = s.At(r, k)) Edges(dc, *e, xOf(k), yOf(r), xOf(k + 1), yOf(r + 1), r == m->r0, r == m->r1, k == m->c0, k == m->c1);
@@ -548,6 +549,7 @@ protected:
         const Style& s = StyleOf(c);
         const Laid* l = Text(r, c, x1 - x0);
         if (!l) return;
+        const D2D1_COLOR_F ink = Current(r, c.col) ? ui::OnFindCurrent(th) : Ink(l->color != kNone ? l->color : s.color, FillOf(s));
         const float pad = kPad * Z(), in = s.indent * 9 * Z(), room = x1 - x0 - 2 * pad - in;
         const int align = s.align ? s.align : c.kind == Cell::Number ? 3 : c.kind == Cell::Bool || c.kind == Cell::Error ? 2 : 1;
         float left = x0, right = x1;
@@ -555,7 +557,7 @@ protected:
             if (l->number) {   // half a number would be a wrong one
                 const float k = room / l->w;
                 if (k < 0.72f) {
-                    br_->SetColor(Ink(l->color != kNone ? l->color : s.color, FillOf(s)));
+                    br_->SetColor(ink);
                     const std::wstring h(size_t(std::max(1.f, room / (8 * Z()))), L'#');
                     if (auto f = FormatOf(c.style)) dc->DrawText(h.c_str(), UINT32(h.size()), f, D2D1::RectF(x0 + pad, std::max(y0, y1 - l->h), x1, y1), br_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                     return;
@@ -563,7 +565,7 @@ protected:
                 D2D1_MATRIX_3X2_F was;
                 dc->GetTransform(&was);
                 dc->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(x1 - pad, (y0 + y1) / 2)) * was);
-                br_->SetColor(Ink(l->color != kNone ? l->color : s.color, FillOf(s)));
+                br_->SetColor(ink);
                 dc->DrawTextLayout(D2D1::Point2F(x1 - pad - l->w, (y0 + y1 - l->h) / 2), l->tl.Get(), br_.Get());
                 dc->SetTransform(was);
                 return;
@@ -579,13 +581,13 @@ protected:
         const float x = align == 3 ? x1 - pad - in - l->w : align == 2 ? (x0 + x1 - l->w) / 2 : x0 + pad + in;
         float y = s.valign == 0 ? y0 + 1 : s.valign == 1 ? (y0 + y1 - l->h) / 2 : y1 - l->h - 1;
         if (l->h > y1 - y0) y = s.wrap || s.valign == 0 ? y0 + 1 : (y0 + y1 - l->h) / 2;   // the first line first
-        br_->SetColor(Ink(l->color != kNone ? l->color : s.color, FillOf(s)));
+        br_->SetColor(ink);
         const bool clip = x < left || x + l->w > right || l->h > y1 - y0;
         if (clip) dc->PushAxisAlignedClip(D2D1::RectF(left, y0, right - 1, y1), D2D1_ANTIALIAS_MODE_ALIASED);
         dc->DrawTextLayout(D2D1::Point2F(x, y), l->tl.Get(), br_.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         if (clip) dc->PopAxisAlignedClip();
-        (void)th;
     }
+    bool Current(int r, int c) const { return cur_ >= 0 && matches_[size_t(cur_)].item == r && int(matches_[size_t(cur_)].pos) == c; }   // the find result the view stands at
     void Edges(ID2D1DeviceContext* dc, const Cell& c, float x0, float y0, float x1, float y1, bool top = true, bool bottom = true, bool left = true, bool right = true) {
         const Style& s = StyleOf(c);
         if (x1 <= x0 || !(s.edgeW[0] | s.edgeW[1] | s.edgeW[2] | s.edgeW[3])) return;
