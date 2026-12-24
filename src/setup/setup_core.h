@@ -660,9 +660,10 @@ inline UninstallResult Uninstall(const Paths& p, const std::wstring& dirIn, bool
     }
     if (menureg::Retire(classes,dir)) thumbs::TellExplorer();
     step(0.75f, L"Removing program files…");
+    SetAside aside{p, dir, log};   // Pluto.exe itself runs this when it is started from Windows Settings
     for (const auto& file : owned) {
         auto path = dir + L"\\" + file;
-        if (!RemoveOwnedFile(path)) { r.error = L"Could not remove " + path + L". Retry after closing Pluto."; return r; }
+        if (!RemoveOwnedFile(path) && !aside.Take(path)) { r.error = L"Could not remove " + path + L". Retry after closing Pluto."; return r; }
     }
     if (PlainOwnedFile(ini)) DeleteFileW(ini.c_str());
     if (!keepSettings && PlainInstallPath(p.dataDir) && PlainOwnedFile(p.dataDir + L"\\pluto.ini"))

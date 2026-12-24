@@ -92,6 +92,27 @@ inline void CleanLeftovers(const Paths& p) {
     SavePendingCleanup(p, v);
 }
 
+// An open file can be moved, but only on its own drive, and %TEMP% may be on another one: a hidden folder beside the installation takes it.
+struct SetAside {
+    const Paths& p;
+    const std::wstring dir;   // the installation
+    const LogFn& log;
+    std::wstring folder;
+    int n = 0;
+    bool Take(const std::wstring& path) {
+        if (!PlainOwnedFile(path) || !PlainInstallPath(ParentDir(path))) return false;
+        if (folder.empty()) {
+            folder = SetupUniqueFolder(ParentDir(dir));
+            if (folder.empty()) return false;
+            SetFileAttributesW(folder.c_str(), FILE_ATTRIBUTE_HIDDEN);
+            AddCleanup(p, folder);
+        }
+        if (!MoveFileExW(path.c_str(), (folder + L"\\" + std::to_wstring(++n) + L".old").c_str(), 0)) return false;
+        if (log) log(L"still open, set aside: " + path);
+        return true;
+    }
+};
+
 // ---------------------------------------------------------------- the record
 inline std::wstring MoveFileName(const Paths& p) { return p.dataDir + L"\\setup-move.txt"; }
 inline bool WriteMove(const Paths& p, const MoveRecord& m) {
@@ -186,31 +207,17 @@ inline void PointThumbnails(const Paths& p, const std::wstring& from, const std:
 // DLLs loaded) is renamed into a setup folder beside it, on the same drive, and deleted later. true = all of them are gone.
 inline bool RetireOld(const Paths& p, const MoveRecord& m, const LogFn& log) {
     bool all = true;
-    std::wstring aside;
-    int n = 0;
+    SetAside aside{p, m.from, log};
     auto take = [&](const std::wstring& file) {
         const std::wstring path = m.from + L"\\" + file;
-        if (RemoveOwnedFile(path)) return;
-        if (PlainOwnedFile(path) && PlainInstallPath(ParentDir(path))) {
-            if (aside.empty()) {
-                aside = SetupUniqueFolder(ParentDir(m.from));
-                if (!aside.empty()) {
-                    SetFileAttributesW(aside.c_str(), FILE_ATTRIBUTE_HIDDEN);
-                    AddCleanup(p, aside);
-                }
-            }
-            if (!aside.empty() && MoveFileExW(path.c_str(), (aside + L"\\" + std::to_wstring(++n) + L".old").c_str(), 0)) {
-                if (log) log(L"still open, set aside: " + path);
-                return;
-            }
-        }
+        if (RemoveOwnedFile(path) || aside.Take(path)) return;
         all = false;
         if (log) log(L"couldn't remove " + path);
     };
     for (auto& f : m.files) take(f);
     // The old settings go only when the new copy has its own.
     if (FileExists(m.to + L"\\pluto.ini") && FileExists(m.from + L"\\pluto.ini")) take(L"pluto.ini");
-    if (!aside.empty() && RemoveDirectoryW(aside.c_str())) DropCleanup(p, aside);   // nothing could be put there
+    if (!aside.folder.empty() && RemoveDirectoryW(aside.folder.c_str())) DropCleanup(p, aside.folder);   // nothing could be put there
     for (const wchar_t* d : {L"\\licenses\\pdfium", L"\\licenses\\ffmpeg", L"\\licenses", L""})
         if (PlainInstallPath(m.from + d)) RemoveDirectoryW((m.from + d).c_str());   // only empty ones
     return all;

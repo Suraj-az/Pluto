@@ -373,6 +373,18 @@ int wmain(int argc, wchar_t** argv) {
     Check(u.ok && !Has(a) && !Has(b) && Location().empty() && !FileExists(P.startMenuLnk) && !FileExists(P.startupLnk) && Thumbs().empty(), "uninstall after a move: no entry, no shortcut, no file");
     Check(Get(P.dataDir + L"\\pluto.ini") == kSettings && UserDataThere() && Get(b + L"\\my notes.txt") == "mine", "uninstall after a move: settings kept, other files stay");
 
+    Section("uninstall while a file is still open");   // as when Windows Settings starts the installed Pluto.exe
+    DeleteTree(a); DeleteTree(b);
+    OldInstall(a);
+    r = Run(Opt(Action::Repair, a, b));
+    dll = LoadLibraryW((b + L"\\PlutoThumbs64.dll").c_str());
+    Check(r.ok && dll != nullptr, "the DLL is loaded");
+    u = Uninstall(P, b, true, nullptr, Say);
+    Check(u.ok && !Has(b) && !DirExists(b) && Location().empty(), "uninstall with an open DLL: Pluto is gone");
+    FreeLibrary(dll);
+    CleanLeftovers(P);
+    Check(PendingCleanup(P).empty() && SetupFolders(ParentDir(b)) == 0, "uninstall with an open DLL: nothing is left once it is free");
+
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
