@@ -186,7 +186,7 @@ bool Sprite::Parse(std::wstring& err) {
     std::vector<uint32_t> now, old;      // colours at this point of the file
     std::shared_ptr<const std::vector<uint32_t>> shared;
     bool modern = false, changed = true;
-    size_t at = 128;
+    size_t at = 128, colourTotal = 0;
     for (uint32_t i = 0; i < count && at + 16 <= n; ++i) {
         const size_t size = Le32(b + at), end = std::min(n, at + size);
         if (size < 16 || Le16(b + at + 4) != 0xF1FA) break;
@@ -255,6 +255,7 @@ bool Sprite::Parse(std::wstring& err) {
             }
             p += len;
         }
+        if (changed && (colourTotal += now.size()) > kMaxCanvas) { err = L"the sprite is too large"; return false; }
         if (changed) { shared = std::make_shared<const std::vector<uint32_t>>(now); changed = false; }
         fr.colours = shared;
         frames_.push_back(std::move(fr));
@@ -342,7 +343,11 @@ void Sprite::Paint(Rgba& to, uint32_t frame, const Cel& c, const std::function<b
     TileSet* set = nullptr;
     for (size_t i = 0; i < sets_.size(); ++i) if (sets_[i].id == l.tiles) set = &sets_[i];
     if (!set || !set->end) return;
-    if (!set->read) { set->read = true; Unpack(set->at, set->end, uint64_t(set->w) * set->h * set->count * bytes, set->px); }
+    if (!set->read) {
+        set->read = true;
+        const uint64_t tile = uint64_t(set->w) * set->h * bytes;
+        if (set->count <= kMaxCel / tile) Unpack(set->at, set->end, tile * set->count, set->px);   // compared first: the product may not fit
+    }
     if (set->px.empty()) return;
     const uint8_t* h = &file_[real->at + 4];
     const uint32_t bits = Le16(h), idMask = Le32(h + 2), fx = Le32(h + 6), fy = Le32(h + 10), fd = Le32(h + 14);
