@@ -759,6 +759,12 @@ public:
         if (!info_.adv.empty()) out.push_back({L"Archive details", info_.adv, true});
     }
 
+    void SayContent(std::vector<std::wstring>& lines) const override {
+        const float from = scroll_.y - rowsTop_, to = from + scroll_.view;
+        for (size_t i = size_t(std::max(0.f, from / fil::kRowH)); i < rows_.size() && i * fil::kRowH < to; ++i)
+            lines.push_back(fil::SayListRow(rows_[i], multi_.count(rows_[i].node) != 0));
+    }
+
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
         if (!ui_.Ensure(host, dc)) return;
         const Theme& th = host.GetTheme();

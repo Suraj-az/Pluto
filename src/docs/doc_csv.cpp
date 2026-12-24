@@ -382,6 +382,24 @@ protected:
         dc->FillRectangle(D2D1::RectF(rowNumW_, y + h - 1, std::min(right, viewW_), y + h), brush_.Get());
     }
 
+    void SayContent(std::vector<std::wstring>& lines) const override {
+        if (!data_ || data_->rows.empty()) return;
+        SayRow(data_->rows[0], lines);
+        ScrollView::SayContent(lines);
+    }
+    void SayItem(int i, float y, std::vector<std::wstring>& lines) const override {
+        if (y > 0 && size_t(i) < order_.size()) SayRow(data_->rows[size_t(order_[size_t(i)])], lines);   // not one under the header
+    }
+    void SayRow(const std::vector<std::wstring>& row, std::vector<std::wstring>& lines) const {   // the columns on screen
+        std::wstring t;
+        for (size_t c = 0; c + 1 < colX_.size() && t.size() < 2000; ++c) {
+            if (colX_[c + 1] <= scrollX_ || colX_[c] >= scrollX_ + viewW_ - rowNumW_) continue;
+            if (!t.empty()) t += L", ";
+            if (c < row.size()) t.append(row[c], 0, 500);
+        }
+        Say(lines, t);
+    }
+
     void EndFrame(ID2D1DeviceContext* dc) override {
         const Theme& th = host.GetTheme();
         float h = kRowH * Z();

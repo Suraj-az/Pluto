@@ -142,6 +142,12 @@ private:
     std::vector<Was> was_;
 };
 
+// A line of Previewer::SayContent, not longer than somebody listens to.
+inline void Say(std::vector<std::wstring>& lines, std::wstring_view t) {
+    constexpr size_t kMost = 2000;
+    if (lines.size() < 300) lines.push_back(t.size() > kMost ? std::wstring(t.substr(0, kMost)) + L"…" : std::wstring(t));
+}
+
 // ---------------------------------------------------------------- find bar overlay
 class FindBar {
 public:
@@ -306,6 +312,7 @@ public:
     void OnTimer() override;
     void OnMenu(UINT id) override;
     void Close() override { CloseFind(); }
+    void SayContent(std::vector<std::wstring>& lines) const override { for (auto [i, y] : seen_) if (i < Count()) SayItem(i, y, lines); }
     std::vector<double> SaveView() override { return {double(top_), topOff_, scrollX_}; }
     void RestoreView(const std::vector<double>& v) override {
         if (v.size() != 3 || Count() <= 0) return;
@@ -351,6 +358,7 @@ protected:
     virtual int Count() const = 0;
     virtual float ItemHeight(int i) = 0;                       // DIPs; may build a layout
     virtual void DrawItem(ID2D1DeviceContext* dc, int i, float y, float h) = 0;
+    virtual void SayItem(int i, float y, std::vector<std::wstring>& lines) const { (void)i; (void)y; (void)lines; }   // y: where it was drawn
     virtual void BeginFrame(ID2D1DeviceContext* dc) { (void)dc; }
     virtual void EndFrame(ID2D1DeviceContext* dc) { (void)dc; }
     virtual float PadTop() const { return 8.f; }
@@ -387,7 +395,6 @@ protected:
     int top_ = 0;                    // anchor item
     float topOff_ = 0;               // DIPs scrolled into the anchor item
     float scrollX_ = 0;
-
     ComPtr<ID2D1SolidColorBrush> brush_;   // general purpose, recreated after device loss
 
 private:
@@ -398,6 +405,7 @@ private:
     bool HitVBar(D2D1_POINT_2F pt) const { return vbarShown_ && pt.x >= viewW_ - 14; }
     bool HitHBar(D2D1_POINT_2F pt) const { return hbarShown_ && pt.y >= viewH_ - 14; }
 
+    std::vector<std::pair<int, float>> seen_;   // the items of the last frame and their y
     bool maxValid_ = false;
     int maxTop_ = 0; float maxOff_ = 0;
     float pendingY_ = 0, pendingX_ = 0;
@@ -414,6 +422,7 @@ private:
 template <class T> class ItemCache {
 public:
     T* Find(int i) { auto it = m_.find(i); return it == m_.end() ? nullptr : std::addressof(it->second); }
+    const T* Find(int i) const { auto it = m_.find(i); return it == m_.end() ? nullptr : std::addressof(it->second); }
     T& Put(int i, T v) { return m_[i] = std::move(v); }
     void Clear() { m_.clear(); }
     void Erase(int i) { m_.erase(i); }

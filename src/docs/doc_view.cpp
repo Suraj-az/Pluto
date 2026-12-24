@@ -150,10 +150,12 @@ void ScrollView::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
     int n = Count();
     float y = -topOff_;
     int vis = 0;
+    seen_.clear();
     for (int i = top_; i < n && y < viewH_; ++i) {
         float h = ItemHeight(i);
         float pt = ItemTopPad(i);
         DrawItem(dc, i, y + pt, h);
+        seen_.push_back({i, y + pt});
         y += h + pt + (i == n - 1 ? PadBottom() : 0.f);
         ++vis;
     }

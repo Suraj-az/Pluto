@@ -88,6 +88,7 @@ void DrawListHeader(ID2D1DeviceContext* dc, Ui& ui, const Theme& th, const ListC
 // chevron for expandable rows (tree), folder / document glyph, name, size, date.
 void DrawListRow(ID2D1DeviceContext* dc, Ui& ui, const Theme& th, const ListCols& c, float y, const ListRow& r,
                  bool hover, bool selected);
+std::wstring SayListRow(const ListRow& r, bool selected);   // the same in words
 // Row index under a y coordinate (rowsTop = y of row 0), -1 if outside.
 inline int RowAt(float y, float rowsTop, size_t count) {
     if (y < rowsTop) return -1;

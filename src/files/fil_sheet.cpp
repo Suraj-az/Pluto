@@ -46,6 +46,7 @@ public:
     void BuildInfo(std::vector<InfoSection>& out) override { if (book_) out.insert(out.end(), book_->info.begin(), book_->info.end()); }
 
     // ---------------------------------------------------------------- drawing
+    void SayContent(std::vector<std::wstring>& lines) const override { SayGrid(lines); }
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
         if (!book_) return;
         DrawGrid(dc, rc);

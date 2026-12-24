@@ -286,6 +286,15 @@ protected:
         }
     }
 
+    void SayItem(int i, float, std::vector<std::wstring>& lines) const override {
+        const Row& r = rows_[size_t(i)];
+        if (!r.count) Say(lines, r.title);
+        for (int k = r.first; k < r.first + r.count; ++k) {
+            const Swatch& s = p_->colors[size_t(k)];
+            Say(lines, (s.name.empty() ? L"" : s.name + L", ") + Main(s) + (k == sel_ ? L", selected" : L""));
+        }
+    }
+
 private:
     enum : UINT { kHex = 1000, kRgb, kOwn, kName, kAll };
     struct Row { int first = 0, count = 0; std::wstring title; };      // count 0: the name of a group

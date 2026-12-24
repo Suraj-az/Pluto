@@ -324,6 +324,8 @@ protected:
         dc->DrawTextLayout(D2D1::Point2F(x, y), e.tl.Get(), tok_[TK_Text].Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 
+    void SayItem(int i, float, std::vector<std::wstring>& lines) const override { Say(lines, buf_->Line(size_t(i))); }
+
     void EndFrame(ID2D1DeviceContext* dc) override {
         if (clipped_) { dc->PopAxisAlignedClip(); clipped_ = false; }
         if (Following() != following_) { auto self = weak_from_this(); host.Post([this, self] { if (const auto p = self.lock(); p && !p->Cancelled()) UpdateStatus(); }); }

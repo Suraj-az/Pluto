@@ -463,6 +463,31 @@ protected:
     D2D1_COLOR_F Line(uint32_t c) const { return page::LineOn(GridTheme(), c); }
     void Fill(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { br_->SetColor(c); dc->FillRectangle(r, br_.Get()); }
 
+    // The rows on screen for Previewer::SayContent, their filled cells joined; the frozen part first.
+    void SayGrid(std::vector<std::wstring>& lines) const {
+        if (!book_ || W_ <= 0) return;
+        const Sheet& s = book_->sheet;
+        const float w = W_ - numW_ - 0.01f, h = Bottom() - Top() - 0.01f;
+        if (w <= fw_ || h <= fh_) return;
+        const int fc = fw_ > 0 ? ColAt(fw_ - 0.01) : -1, c0 = ColAt(fw_ + sx_), c1 = ColAt(w + sx_);
+        std::wstring t;
+        const auto add = [&](int c, const std::wstring& one) {
+            if ((c > fc && c < c0) || c > c1 || ColW(c) <= 0 || one.empty()) return;
+            t += (t.empty() ? L"" : L", ") + one.substr(0, 500);
+        };
+        const auto row = [&](int r) {
+            if (RowH(r) <= 0) return;
+            t.clear();
+            for (const Cell* c = s.RowBegin(r); c != s.RowEnd(r) && c->col <= c1 && t.size() < 2000; ++c) if (c->col <= fc || c->col >= c0) add(c->col, book_->Shown(*c));
+            if (!t.empty()) docs::Say(lines, t);
+        };
+        for (size_t c = 0; c < s.heads.size() && t.size() < 2000; ++c) add(int(c), s.heads[c]);   // a database's column names
+        if (!t.empty()) docs::Say(lines, t);
+        const int fr = fh_ > 0 ? RowAt(fh_ - 0.01) : -1;
+        for (int r = 0; r <= fr; ++r) row(r);
+        for (int r = std::max(fr + 1, RowAt(fh_ + sy_)); r <= RowAt(h + sy_); ++r) row(r);
+    }
+
     // ---------------------------------------------------------------- one quarter of the grid. ox, oy: where cell A1 would be.
     void Pane(ID2D1DeviceContext* dc, const Theme& th, const D2D1_RECT_F& p, float ox, float oy) {
         if (p.right <= p.left || p.bottom <= p.top) return;

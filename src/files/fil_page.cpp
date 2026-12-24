@@ -78,6 +78,18 @@ public:
     }
     void BuildInfo(std::vector<InfoSection>& out) override { if (page_) out.insert(out.end(), page_->info.begin(), page_->info.end()); }
 
+    void SayContent(std::vector<std::wstring>& lines) const override {
+        if (!page_ || items_.empty() || layoutW_ <= 0) return;
+        bool first = true;
+        for (size_t i = ItemAt(scroll_.y); i < items_.size() && items_[i].y < scroll_.y + scroll_.view; ++i) {
+            if (!items_[i].laid) continue;
+            for (auto& p : items_[i].laid->pieces) {
+                const float y = items_[i].y + p.y - scroll_.y;
+                if (y + p.h > 0 && y < scroll_.view) { SayLeaf(p.block->leaf, first, lines); first = false; }
+            }
+        }
+    }
+
     void Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
         if (!page_) return;
         const Theme& th = host.GetTheme();

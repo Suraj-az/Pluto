@@ -1,11 +1,13 @@
 """Pluto without a mouse and through a screen reader: every control of every editor tool, the floating bars of the previews, and a real
 UI Automation client from another process. Usage: python test-screen-reader.py <private Pluto.exe> <testdata> <new output folder>"""
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import zipfile
@@ -124,6 +126,50 @@ def outside_editor():
     assert sum(bool(i["focused"]) for i in second if not i["root"]) <= 1; return f"{len(first)} items"
 
 
+def content(name, make, steps, expected, hidden=()):
+    """The lines a screen reader finds in a preview: what is on screen, in order, and nothing that is scrolled away"""
+    work = root / f"made-{name}"; work.mkdir(); path = make(work)
+    _, (items,) = preview(f"content-{name}", [path], ["size:900,600", "wait:900", *steps, "wait:7000"], "wait:1500;list")
+    lines = [i["name"] for i in items if i["type"] == "Text" and i["window"] == items[0]["window"]]; at = 0
+    for e in expected:
+        found = [n for n in range(at, len(lines)) if re.fullmatch(e, lines[n])]; assert found, (e, lines[at:at + 40]); at = found[0] + 1
+    assert not [n for n in lines if any(re.fullmatch(h, n) for h in hidden)] and len(lines) <= 300 and max(map(len, lines)) <= 2100, lines[:40]
+    return f"{len(lines)} lines"
+
+
+def text_file(name, text): return lambda work: (work / name).write_text(text, encoding="utf-8") and work / name
+def listed(work, folder):
+    (work / "in").mkdir(); (work / "in/part").mkdir(); (work / "in/notes.txt").write_text("words " * 50); (work / "in/part/deep.png").write_bytes(b"x" * 3000)
+    if folder: return work / "in"
+    with zipfile.ZipFile(work / "a.zip", "w") as z: z.write(work / "in/notes.txt", "notes.txt"); z.write(work / "in/part/deep.png", "part/deep.png")
+    return work / "a.zip"
+def database(work):
+    with contextlib.closing(sqlite3.connect(work / "a.db")) as db: db.execute("create table people(name, age)"); db.execute("insert into people values('Ada', 36)"); db.commit()
+    return work / "a.db"
+def package(name, parts):
+    def make(work):
+        types = "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'><Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/><Default Extension='xml' ContentType='application/xml'/></Types>"
+        main = next(iter(parts)); kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        rels = f"<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='{kind}/officeDocument' Target='{main}'/></Relationships>"
+        with zipfile.ZipFile(work / name, "w") as z: [z.writestr(n, t) for n, t in {"[Content_Types].xml": types, "_rels/.rels": rels, **parts}.items()]
+        return work / name
+    return make
+
+
+W = "xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'"
+word = lambda t: f"<w:p><w:r><w:t>{t}</w:t></w:r></w:p>"
+row = lambda *cells: "<w:tr>" + "".join(f"<w:tc>{word(c)}</w:tc>" for c in cells) + "</w:tr>"
+DOCX = {"word/document.xml": f"<w:document {W}><w:body>{word('First paragraph')}<w:tbl>{row('Name', 'Age')}{row('Ada', '36')}</w:tbl>" + "".join(word(f"Paragraph {n}") for n in range(200)) + "</w:body></w:document>"}
+S = "xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'"
+SHEET = "".join(f"<row r='{n}'><c r='A{n}' t='inlineStr'><is><t>Item {n}</t></is></c><c r='C{n}'><v>{n * 10}</v></c></row>" for n in range(1, 300))
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+XLSX = {"xl/workbook.xml": f"<workbook {S} xmlns:r='{R}'><sheets><sheet name='One' sheetId='1' r:id='rId1'/></sheets></workbook>",
+        "xl/_rels/workbook.xml.rels": f"<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='{R}/worksheet' Target='worksheets/sheet1.xml'/></Relationships>",
+        "xl/worksheets/sheet1.xml": f"<worksheet {S}><sheetData>{SHEET}</sheetData></worksheet>"}
+MARKDOWN = "# Title\n\nSome *words*.\n\n- one\n- two\n\n| Name | Age |\n|---|---|\n| Ada | 36 |\n\n```\n" + "\n".join(f"code {n}" for n in range(300)) + "\n```\n\nThe end\n"
+LINES = "\n".join(f"line {n}" for n in range(1, 500))
+TABLE = "Name,Age\n" + "\n".join(f"Person {n},{n}" for n in range(1, 500)) + "\n"
+
 sequence = sorted((data / "sequence/png").iterdir()); page = r"Page 1 of \d+, go to page"
 JOBS = {f"tools {n}": (tools, n) for n in every.EDITORS} | {
     "title bar": (title,), "info panel": (info,), "picture by keys": (picture_by_keys,), "outside preview": (outside_preview,), "outside editor": (outside_editor,),
@@ -132,6 +178,18 @@ JOBS = {f"tools {n}": (tools, n) for n in every.EDITORS} | {
     "3D bar": (bars, "model", [data / "model/textured.glb"], [r"Fit to view.*", r"Wireframe.*", r"Textures.*", r"Grid.*", r"Turntable.*", r"Measure.*"], ["fkey:space"]),
     "video bar": (bars, "video", [data / "video/h264.mp4"], ["Playback", "Mute", r"Playback position.*", r"Volume.*", "Back 10 seconds", "Forward 10 seconds", r"Playback speed, 1 times", "Loop", "Full screen", "Audio, subtitles and more"]),
     "picture bar": (bars, "picture", [data / "image/animated.gif"], ["Play animation", "Zoom out", "Zoom in", "Rotate right"]),
+    "content archive": (content, "archive", lambda w: listed(w, False), ["key:f6", "key:down"], [r"part, folder.*", r"notes\.txt, TXT file, 300 bytes.*, selected"], [r"part.*selected"]),
+    "content folder": (content, "folder", lambda w: listed(w, True), ["key:f6"], [r"part, folder.*, selected", r"notes\.txt, TXT file, 300 bytes, .+"], [r"notes.*selected"]),
+    "content text": (content, "text", text_file("a.txt", LINES), [], ["line 1", "line 2"], ["line 499"]),
+    "content text end": (content, "text-end", text_file("a.txt", LINES), ["key:end"], ["line 498", "line 499"], ["line 1"]),
+    "content Markdown": (content, "markdown", text_file("a.md", MARKDOWN), [], ["Title", r"Some words\.", ". one", ". two", "Name, Age", "Ada, 36", "code 0", "code 1"], ["code 299", "The end"]),
+    "content Markdown end": (content, "markdown-end", text_file("a.md", MARKDOWN), ["key:end"], ["code 298", "code 299", "The end"], ["Title", "code 0"]),
+    "content table": (content, "table", text_file("a.csv", TABLE), ["key:end"], ["Name, Age", "Person 498, 498", "Person 499, 499"], ["Person 1, 1"]),
+    "content JSON": (content, "json", text_file("a.json", '{"name": "Ada", "list": [1, 2]}'), [], [r'.*name.*Ada.*', r".*list.*"]),
+    "content document": (content, "document", package("a.docx", DOCX), [], ["First paragraph", "Name, Age", "Ada, 36", "Paragraph 0"], ["Paragraph 199"]),
+    "content worksheet": (content, "sheet", package("a.xlsx", XLSX), [], ["Item 1, 10", "Item 2, 20"], ["Item 299, .*"]),
+    "content database": (content, "database", database, [], ["name, age", "Ada, 36"]),
+    "content book": (content, "book", lambda w: book(w / "b.epub"), [], ["Part 1", r"Words on a page\."], ["Part 3"]),
 }
 
 if __name__ == "__main__":

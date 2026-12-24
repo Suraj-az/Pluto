@@ -208,6 +208,11 @@ protected:
         if (tl && m0 != m1 && IsCurrent(m0)) ink.emplace(tl, 0, 1u << 30, curInk_.Get());
         if (tl) dc->DrawTextLayout(D2D1::Point2F(x, y), tl, tok_[TK_Text].Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
+    void SayItem(int i, float, std::vector<std::wstring>& lines) const override {
+        if (size_t(i) >= rows_.size()) { Say(lines, L"Stops at " + Where() + L": " + doc_->tree.error); return; }
+        size_t name = 0, value = 0;
+        Say(lines, Words(i, &name, &value) + (user_ && i == sel_ ? L", selected" : L""));
+    }
     void EndFrame(ID2D1DeviceContext* dc) override {
         if (!user_ || size_t(sel_) >= rows_.size()) return;
         const Theme& th = host.GetTheme();

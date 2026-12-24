@@ -1031,6 +1031,30 @@ protected:
         if (tableCells_ > 5000) { cache_.Trim(top_, 0, 6); tableCells_ = 0; }   // a layout each
     }
 
+    void SayItem(int i, float y, std::vector<std::wstring>& lines) const override {
+        const Block& b = (*blocks_)[size_t(i)];
+        const Entry* e = cache_.Find(i);
+        y += MarginTop(i) + BoxPad(b);
+        if (b.table) {
+            for (size_t r = 0; r < b.table->rows.size(); ++r) {
+                if (e && r + 1 < e->rowY.size() && (y + e->rowY[r + 1] <= 0 || y + e->rowY[r] >= viewH_)) continue;
+                std::wstring t;
+                for (auto& c : b.table->rows[r]) t += (t.empty() ? L"" : L", ") + b.text.substr(c.start, std::min(c.len, 500u));
+                Say(lines, t);
+            }
+        } else if (b.kind == Block::Code) {   // can be long: only its lines on screen
+            size_t from = 0, to = b.text.size();
+            const auto at = [&](float py) { BOOL in = FALSE, on = FALSE; DWRITE_HIT_TEST_METRICS m{}; return SUCCEEDED(e->tl->HitTestPoint(0, py, &in, &on, &m)) ? size_t(m.textPosition) : 0; };
+            if (e && e->tl && y < 0) from = b.text.rfind(L'\n', std::max<size_t>(at(-y), 1) - 1) + 1;
+            if (e && e->tl && y + e->h > viewH_) to = std::min(to, b.text.find(L'\n', at(viewH_ - y)));
+            while (from < to && lines.size() < 300) {
+                const size_t end = std::min(to, b.text.find(L'\n', from));
+                Say(lines, std::wstring_view(b.text).substr(from, end - from));
+                from = end + 1;
+            }
+        } else if (b.kind != Block::Rule) Say(lines, b.kind == Block::Item ? b.marker + L" " + b.text : b.text);
+    }
+
     void DrawItem(ID2D1DeviceContext* dc, int i, float y, float h) override {
         const Theme& th = host.GetTheme();
         const Block& b = (*blocks_)[i];
