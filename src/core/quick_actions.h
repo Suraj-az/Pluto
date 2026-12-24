@@ -114,7 +114,7 @@ constexpr uint16_t kMany = 0xFFFF;
 struct Group { const wchar_t* name; wchar_t glyph; };
 inline const std::vector<Group>& Groups() {
     static const std::vector<Group> g = {
-        {L"Convert to", 0xE8AB}, {L"Compress", 0xE73F}, {L"Resize", 0xE740}, {L"Rotate", 0xE7AD}, {L"More", 0xE712},
+        {L"Convert to", 0xE8AB}, {L"Compress", 0xE73F}, {L"Resize", 0xE740}, {L"Rotate", 0xE72C}, {L"More", 0xE712},
     };
     return g;
 }
@@ -166,8 +166,8 @@ inline const std::vector<Action>& Actions() {
         {L"image.2048",    L"Resize", L"2048 px",           kImage, 1, kMany, Run::Job, 0, true, false, L"Resizing to 2048 px"},
         {L"image.compress", nullptr, L"Compress",           kImage, 1, kMany, Run::Job, 0xE73F, true, false, L"Compressing"},
         {L"image.strip",   nullptr, L"Remove location and camera data", kImage, 1, kMany, Run::Job, 0xE7B7, true, false, L"Removing location and camera data"},
-        {L"image.left",    nullptr, L"Rotate left",         kImage, 1, kMany, Run::Job, 0xE80C, true, false, L"Rotating left"},
-        {L"image.right",   nullptr, L"Rotate right",        kImage, 1, kMany, Run::Job, 0xE7AD, true, false, L"Rotating right"},
+        {L"image.left",    nullptr, L"Rotate left",         kImage, 1, kMany, Run::Job, 0xE777, true, false, L"Rotating left"},
+        {L"image.right",   nullptr, L"Rotate right",        kImage, 1, kMany, Run::Job, 0xE72C, true, false, L"Rotating right"},
         {L"image.compare", nullptr, L"Compare two images…", kImage, 2, 2, Run::Edit, 0xE8B3, false, true},
         {L"image.share",   nullptr, L"Make share-ready copies…", kImage, 1, 128, Run::Edit, 0xE72D},
         {L"pdf.pack",      nullptr, L"Create ordered PDF…", kPdf | kImage, 1, 64, Run::Edit, 0xEA90},
@@ -176,8 +176,8 @@ inline const std::vector<Action>& Actions() {
         // ---- PDF
         {L"pdf.merge",     nullptr, L"Merge PDFs",          kPdf, 2, kMany, Run::Job, 0xEA3C, true, false, L"Merging PDFs"},
         {L"pdf.split",     nullptr, L"Split into pages",    kPdf, 1, kMany, Run::Job, 0xE8C6, true, false, L"Splitting into pages"},
-        {L"pdf.left",      L"Rotate", L"Rotate left",       kPdf, 1, kMany, Run::Job, 0xE80C, true, false, L"Rotating left"},
-        {L"pdf.right",     L"Rotate", L"Rotate right",      kPdf, 1, kMany, Run::Job, 0xE7AD, true, false, L"Rotating right"},
+        {L"pdf.left",      L"Rotate", L"Rotate left",       kPdf, 1, kMany, Run::Job, 0xE777, true, false, L"Rotating left"},
+        {L"pdf.right",     L"Rotate", L"Rotate right",      kPdf, 1, kMany, Run::Job, 0xE72C, true, false, L"Rotating right"},
         {L"pdf.strip",     nullptr, L"Clear document properties", kPdf, 1, kMany, Run::Job, 0xE74D, true, false, L"Clearing document properties"},
         {L"pdf.png",       nullptr, L"Export pages as PNG", kPdf, 1, kMany, Run::Job, 0xEDE1, true, false, L"Exporting pages as PNG"},
         // ---- folders (the folder editor: batch rename of what is inside)
