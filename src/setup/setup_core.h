@@ -305,10 +305,6 @@ inline bool ShortcutIsOurs(const std::wstring& lnk, const std::wstring& dir) {
     std::wstring t = ShortcutTarget(lnk);
     return t.empty() || PathInside(t, dir) || !FileExists(t);
 }
-inline bool RemoveShortcutIfOurs(const std::wstring& lnk, const std::wstring& dir) {
-    if (!ShortcutIsOurs(lnk, dir)) return !FileExists(lnk) ? true : false;
-    return DeleteFileW(lnk.c_str()) != 0;
-}
 
 // ---------------------------------------------------------------- processes
 inline std::wstring ProcessImage(DWORD pid) {

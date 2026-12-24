@@ -46,8 +46,8 @@ def menu():
 
 
 def settings():
-    (first, second, third), out = window("settings", "wait:900;list;press:CheckBox:Follow the Explorer selection*;wait:400;list;press:RadioButton:Shortcuts;wait:600;list")
-    toggle = lambda items: [i for i in of(items, "CheckBox") if i["name"].startswith("Follow the Explorer selection")][0]["on"]
+    (first, second, third), out = window("settings", "wait:900;list;press:CheckBox:Follow the File Explorer selection*;wait:400;list;press:RadioButton:Shortcuts;wait:600;list")
+    toggle = lambda items: [i for i in of(items, "CheckBox") if i["name"].startswith("Follow the File Explorer selection")][0]["on"]
     assert toggle(first) and not toggle(second) and "follow_selection 0" in out, out
     assert [i["name"] for i in of(third, "RadioButton") if i["on"]][:1] == ["Shortcuts"] and len(third) > 40, (len(third), of(third, "RadioButton"))
     assert not [i for i in first + third if not i["name"] and i["type"] not in ("Pane", "Window", "Separator")]; return f"{len(first)} and {len(third)} items"

@@ -435,7 +435,6 @@ bool RunImagePdf(const std::wstring& action, const std::vector<std::wstring>& fi
 } // namespace
 
 bool TakesAll(const std::wstring& action) { return action == L"image.combine" || action == L"pdf.merge"; }
-bool RunsAtOnce(const std::wstring& action) { return action == L"shortcut.target" || action == L"copy_path"; }
 
 bool RunAll(const std::wstring& action, const std::vector<std::wstring>& files, Handle& job, Result& r, std::wstring& err) {
     return RunImagePdf(action, files, job, r, err);

@@ -49,7 +49,7 @@ struct Theme {
     D2D1_COLOR_F textDisabled, textOnAccent;
     D2D1_COLOR_F accentHover, accentPressed, accentDisabled;
     D2D1_COLOR_F focus;      // 2 px keyboard focus ring
-    D2D1_COLOR_F critical, caution, success;   // status foregrounds (InfoBar, status dots)
+    D2D1_COLOR_F critical, caution, success;   // status foregrounds (messages, status dots)
     D2D1_COLOR_F canvas;     // the surface behind content in editors (picture, page, timeline)
     D2D1_COLOR_F selection;  // selected list rows, cells and text (translucent accent)
     D2D1_COLOR_F rowAlt;     // every other table row, gutters, side strips (translucent)

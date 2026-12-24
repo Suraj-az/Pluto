@@ -40,10 +40,10 @@ Translucent roles are drawn over `bg` / `layer` / `card`.
 | `selection` | accent 16% | accent 24% | selected cells, text, thumbnails, type tiles |
 | `rowAlt` | black 3% | white 3% | every other table row, gutters, side strips |
 | `findHit` / `smoke` | yellow 75% / black 30% | yellow 38% / black 30% | found text / behind modal surfaces |
-| `critical` / `caution` / `success` | #C42B1C / #9D5D00 / #0F7B0F | #FF99A4 / #FCE100 / #6CCB5F | status text, dots, InfoBar |
+| `critical` / `caution` / `success` | #C42B1C / #9D5D00 / #0F7B0F | #FF99A4 / #FCE100 / #6CCB5F | status text, dots |
 
-`ui::Tok` (DIPs): spacing `S1..S5` = 4 / 8 / 12 / 16 / 24; control height `Ctl` 32 (`CtlSm` 24); radius `RadiusSm` 4 (controls),
-`Radius` 8 (cards, flyouts, pills, overlays); icons `Icon` 16, `IconLg` 20; focus ring `Focus` 2; durations `DurFast` 83,
+`ui::Tok` (DIPs): spacing `S1..S5` = 4 / 8 / 12 / 16 / 24; control height `Ctl` 32; radius `RadiusSm` 4 (controls),
+`Radius` 8 (cards, flyouts, pills, overlays); icons `Icon` 16, `IconLg` 20; focus ring `Focus` 2; durations
 `Dur` 150, `DurMax` 167 ms.
 Type scale (Segoe UI Variable, regular body, semibold headings, sentence case): `Caption` 12, `Body` 14 (body strong = 14
 semibold), `Subtitle` 20 semibold, `Title` 28 semibold. There are no other sizes in the UI (only document content: code, tables, pages).
@@ -152,8 +152,8 @@ so its speed doesn't depend on the frame rate. A D2D layer for opacity exists on
 | List row | `ListRow` (hover fill; selected = fill + accent pill, like `NavItem`) |
 | Status word, count | `Badge` (neutral, accent, success, caution, critical, solid) |
 | Key of a shortcut | `KeyCap` |
-| Message to the user | `InfoBar` (never a message box); tooltips via `Tooltip` |
-| Status | `StatusDot`, `SeverityColor` |
+| Message to the user | the status line or a note in the window (never a message box); tooltips via `Tooltip` |
+| Status | `SeverityColor` |
 
 Cards: related rows share one card with separators (Settings, Guide, setup); never a card per row.
 Title bar of the preview window: 48 high with 32 px controls; other windows use the Windows caption in the page colour.
@@ -172,7 +172,7 @@ switches to the system colours; do not add translucent-only visuals that vanish 
 - No hard-coded radii other than `Tok::RadiusSm` / `Tok::Radius`; no off-scale text sizes or spacings.
 - Accent only for primary action and meaningful state. Status colours only for status.
 - Sentence case everywhere ("Open with", not "Open With"). No exclamation marks, no decorative icons.
-- Never show a message box; use `host.Fail`, an `InfoBar` or the status line.
+- Never show a message box; use `host.Fail` or the status line.
 - Prefer native behaviour (system menus' look and keys, caption buttons, drag, wheel, IME).
 - New colour needed? Add a role to `Theme` + `CompleteTheme` with its light and dark value, and a row to the table above.
 - Native dialog windows (2.5: Compare two images, Find a quick action) are allowed only where standard edit / list controls give

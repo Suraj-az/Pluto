@@ -163,8 +163,6 @@ public:
     // Shown only when the work takes a moment: quick jobs (a frame, a font) just end with the notification.
     void ShowIfNeeded() { if (!shown_) { shown_ = true; ShowWindow(hwnd, SW_SHOWNOACTIVATE); } }
 
-    int ExitCode() const { return mode_ == Mode::Failed ? 1 : cancelled_ ? 2 : 0; }
-
 private:
     ComPtr<ID2D1Factory> d2d_;
     ComPtr<IDWriteFactory> dw_;

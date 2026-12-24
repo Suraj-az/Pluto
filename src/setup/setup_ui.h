@@ -23,10 +23,9 @@ inline D2D1_RECT_F R(float l, float t, float r, float b) { return D2D1::RectF(l,
 inline D2D1_RECT_F Inflate(D2D1_RECT_F r, float d) { return R(r.left - d, r.top - d, r.right + d, r.bottom + d); }
 
 constexpr float kRadiusCard = ui::Tok::Radius, kRadiusCtl = ui::Tok::RadiusSm, kBtnH = ui::Tok::Ctl;
-constexpr wchar_t kIconUp = 0xE74A, kIconCheck = 0xE73E, kIconCancel = 0xE711, kIconWarn = 0xE7BA, kIconSearch = 0xE721,
-                  kIconChevron = 0xE76C, kIconError = 0xEA39, kIconFolder = 0xE8B7, kIconInfo = 0xE946, kIconTag = 0xE8EC,
-                  kIconUpdate = 0xE777, kIconSettings = 0xE713, kIconBook = 0xE82D, kIconPower = 0xE7E8, kIconStart = 0xECA5,
-                  kIconDelete = 0xE74D, kIconDoc = 0xE8A5;
+constexpr wchar_t kIconCheck = 0xE73E, kIconCancel = 0xE711, kIconSearch = 0xE721,
+                  kIconError = 0xEA39, kIconTag = 0xE8EC,
+                  kIconSettings = 0xE713, kIconPower = 0xE7E8, kIconStart = 0xECA5;
 
 struct Skin {
     Theme th{};

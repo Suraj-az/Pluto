@@ -22,8 +22,8 @@ using Microsoft::WRL::ComPtr;
 
 // Segoe Fluent Icons / MDL2 code points used across Pluto. Use 16 (Tok::Icon) in buttons and rows, 20 (Tok::IconLg) for hero spots.
 namespace Icon {
-constexpr wchar_t Play = 0xE768, Pause = 0xE769, Back10 = 0xED3C, Fwd10 = 0xED3D, Prev = 0xE892, Next = 0xE893,
-    Volume = 0xE767, Volume0 = 0xE992, Volume1 = 0xE993, Volume2 = 0xE994, Mute = 0xE74F, FullScreen = 0xE740,
+constexpr wchar_t Play = 0xE768, Pause = 0xE769, Prev = 0xE892, Next = 0xE893,
+    Volume = 0xE767, Volume1 = 0xE993, Volume2 = 0xE994, Mute = 0xE74F, FullScreen = 0xE740,
     BackToWindow = 0xE73F, Close = 0xE8BB, More = 0xE712, Settings = 0xE713, ZoomIn = 0xE8A3, ZoomOut = 0xE71F,
     FitPage = 0xE9A6, Rotate = 0xE7AD, RotateLeft = 0xE80C, Copy = 0xE8C8, Search = 0xE721, Up = 0xE70E,
     Down = 0xE70D, Left = 0xE76B, Right = 0xE76C, ChevronDown = 0xE70D, Folder = 0xE8B7, Document = 0xE8A5,
@@ -33,7 +33,7 @@ constexpr wchar_t Play = 0xE768, Pause = 0xE769, Back10 = 0xED3C, Fwd10 = 0xED3D
     Edit = 0xE70F, Video = 0xE714, Save = 0xE74E, SaveAs = 0xE792, Undo = 0xE7A7, Redo = 0xE7A6, Crop = 0xE7A8,
     Pen = 0xEE56, Highlight = 0xE7E6, Cut = 0xE8C6, Delete = 0xE74D, Add = 0xE710, Remove = 0xE738,
     FlipH = 0xE7F7, Shape = 0xF158, Cube = 0xF158, Grid = 0xE80A, Export = 0xEDE1, Frame = 0xE91B, Text = 0xE8C1,
-    // status (InfoBar)
+    // status
     StatusInfo = 0xE946, StatusSuccess = 0xE930, StatusCaution = 0xE7BA, StatusCritical = 0xE783;
 // Not in Segoe Fluent Icons (its 0xE782 is a plain tall rectangle): Painter::Glyph draws the four-pane Windows mark itself,
 // pixel-snapped, with the ink of a 16 / 20 glyph.
@@ -156,7 +156,6 @@ public:
     void ProgressBar(const D2D1_RECT_F& r, float value, float phase = 0);
     void ScrollBar(ui::ScrollBar& s);
     // Tinted bar with a status glyph, title (semibold) and message. Height is the caller's (>= 48).
-    void InfoBar(const D2D1_RECT_F& r, Severity sev, const std::wstring& title, const std::wstring& message);
     // Small pill with a word in it (status, count). Returns its width; leftCentre = middle of its left edge.
     float Badge(D2D1_POINT_2F leftCentre, const std::wstring& text, BadgeKind kind = BadgeKind::Neutral);
     float BadgeWidth(const std::wstring& text);
@@ -165,7 +164,6 @@ public:
     void ListRow(const D2D1_RECT_F& r, bool hover, bool selected = false, bool pressed = false);
     // Thumb of a scroll bar the caller keeps itself: `lane` = thumb extent along the bar, its outer edge = the window edge.
     void ScrollThumb(const D2D1_RECT_F& lane, bool hot, bool horizontal = false);
-    void StatusDot(D2D1_POINT_2F c, Severity sev, float radius = 4.f);
     D2D1_COLOR_F SeverityColor(Severity sev) const;
     // Text helpers (single line unless wrap). align: 0 left, 1 centre, 2 right. Returns width used.
     // Sizes >= 20 use the Display optical size of Segoe UI Variable.
@@ -225,7 +223,7 @@ D2D1_COLOR_F AccentFor(bool dark);
 // Solid (with the same tokens, spacing and hierarchy) whenever the material can't or shouldn't be used: style=solid, before
 // Windows 11 22H2, Windows' Transparency effects off, high contrast; Acrylic also in energy / battery saver (Windows' own rule).
 enum class WindowRole { Main, Tool, Dialog, Transient };
-constexpr int kMica = 2, kAcrylic = 3, kMicaAlt = 4;   // DWM_SYSTEMBACKDROP_TYPE values; 0 = solid
+constexpr int kMica = 2, kAcrylic = 3;   // DWM_SYSTEMBACKDROP_TYPE values; 0 = solid
 int BackdropFor(WindowRole role);        // the material to use right now (0 = solid)
 int BackdropKind();                      // = BackdropFor(WindowRole::Main)
 bool BackdropSupported();                // Windows 11 22H2 or later (DWMWA_SYSTEMBACKDROP_TYPE)
@@ -303,7 +301,6 @@ inline float EaseOut(float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return 1 - (1 - t
 namespace Tok {
 constexpr float S1 = 4, S2 = 8, S3 = 12, S4 = 16, S5 = 24;   // spacing scale
 constexpr float Ctl = 32;          // standard control height: buttons, text fields, combo boxes
-constexpr float CtlSm = 24;        // compact control (chips, buttons in dense lists)
 constexpr float Btn = Ctl;         // icon / text button height (icon buttons are square)
 constexpr float BtnGap = 4;        // between buttons of one group
 constexpr float GroupGap = 12;     // between groups (a 1 px separator line sits in the middle)
@@ -323,9 +320,8 @@ constexpr float SepW = 1;
 constexpr float Focus = 2;         // keyboard focus ring thickness
 constexpr float DurToggle = 150;   // a switch: long enough to see, never waited for
 constexpr float DurMenu = 100;     // menus, drop-downs, flyouts opening
-constexpr float Dur = 150, DurFast = 83, DurMax = 167;   // transition lengths in ms
-constexpr float NavW = 248, NavH = 36;                   // navigation pane width / entry height (Settings style)
-constexpr float ToggleW = 40, ToggleH = 20, CheckBox = 20;
+constexpr float Dur = 150, DurMax = 167;   // transition lengths in ms
+constexpr float ToggleW = 40, CheckBox = 20;
 }
 
 // Lays out one row of fixed-size slots in three groups - left, center, right - with Tok spacing:
@@ -342,7 +338,6 @@ public:
     int Center(float w, float h = Tok::Btn, bool primary = false) { return Add(1, w, h, primary); }
     int Right(float w, float h = Tok::Btn) { return Add(2, w, h, false); }
     void SepLeft() { Sep(0); }
-    void SepCenter() { Sep(1); }
     void SepRight() { Sep(2); }
     void Layout();
     D2D1_RECT_F Rect(int slot) const { return slot >= 0 && slot < (int)items_.size() ? items_[slot].rc : D2D1_RECT_F{}; }

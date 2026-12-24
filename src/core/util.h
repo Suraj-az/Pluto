@@ -30,7 +30,6 @@ void LogSetLevel(int level);
 // Tests only (PLUTO_TEST_SCALE=1 / 1.5 / 2): display scale to lay windows out at, 0 = the real one.
 float TestScale();
 std::wstring LogDir();                    // %LOCALAPPDATA%\Pluto\logs (created on demand)
-std::wstring LogFilePath();               // this process's current log file ("" when off)
 // Always printed to the attached console (used by --bench / --snap results), and logged.
 void Out(const wchar_t* fmt, ...);
 

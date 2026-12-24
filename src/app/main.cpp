@@ -264,7 +264,7 @@ HWND CreateTestWindow(HINSTANCE inst) {
     return CreateWindowExW(0, L"PlutoTestMsg", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
 }
 
-// Diagnostics (GLIMPSE_MEMDUMP=1 with --bench): where the committed private memory is.
+// Diagnostics (PLUTO_MEMDUMP=1 with --bench): where the committed private memory is.
 void MemoryBreakdown() {
     HANDLE heaps[128];
     DWORD n = GetProcessHeaps(128, heaps);

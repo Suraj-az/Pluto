@@ -48,10 +48,6 @@ bool DirTime(const std::wstring& dir, FILETIME& ft) {
 
 } // namespace
 
-std::wstring SequenceInfo::Pattern() const {
-    return prefix + std::wstring(std::max(pad, 1), L'#') + suffix + L"." + ext;
-}
-
 std::wstring SequenceInfo::Range() const {
     auto num = [&](long long n) {
         std::wstring s = std::to_wstring(n);

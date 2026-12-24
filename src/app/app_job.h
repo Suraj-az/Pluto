@@ -20,8 +20,6 @@ bool RunOne(const std::wstring& action, const std::wstring& file, Handle& job, R
 // Actions that make ONE result from all the files (Combine into one PDF, Merge PDFs).
 bool TakesAll(const std::wstring& action);
 bool RunAll(const std::wstring& action, const std::vector<std::wstring>& files, Handle& job, Result& r, std::wstring& err);
-// Quick ones that never need the progress window (Open target folder). UI thread.
-bool RunsAtOnce(const std::wstring& action);
 
 } // namespace glimpse::app::job
 #endif

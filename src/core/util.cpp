@@ -38,7 +38,6 @@ std::wstring LogDir() {
     CreateDirectoryW(d.c_str(), nullptr);
     return d;
 }
-std::wstring LogFilePath() { std::lock_guard lock(g_logMx); return g_logOn ? g_logPath : std::wstring(); }
 void LogSetLevel(int level) { g_logLevel = level < 0 ? 0 : level > 2 ? 2 : level; }
 
 // <name>.log -> <name>.1.log -> ... -> <name>.3.log (oldest dropped). Caller holds g_logMx.

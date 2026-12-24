@@ -1,7 +1,7 @@
 // Pluto - "Pluto.exe --uninstall [--quiet]" (Apps & features > Uninstall runs this).
 // Confirms (unless quiet), stops the running Pluto, removes the shortcuts, the Uninstall key and the
 // program folder. The folder contains this very exe, so a hidden cmd.exe deletes it once we have exited.
-// Locations, the key and the sandbox (GLIMPSE_SETUP_SANDBOX) come from src/setup/setup_core.h, shared
+// Locations, the key and the sandbox (PLUTO_SETUP_SANDBOX) come from src/setup/setup_core.h, shared
 // with PlutoSetup.exe.
 #include "tray/tray.h"
 #include "setup/setup_core.h"

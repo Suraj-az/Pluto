@@ -126,8 +126,6 @@ public:
     void ShowBlock(const std::wstring& title);   // scrolls to the first block with this title (a search result)
     void ReTheme();                       // theme setting changed: colours, caption, re-layout
     static void ReThemeAll();             // every open AppWindow
-    // Colours only (a slider being dragged): new theme values and a repaint, no re-layout, no new target. Cheap per step.
-    static void RecolorAll();
 
     // ---- test API (tools/appwin_harness.cpp, --appwindow-test) ----
     bool SavePng(const std::wstring& path);   // PrintWindow(PW_RENDERFULLCONTENT) -> PNG
@@ -136,8 +134,6 @@ public:
     void ScrollTo(float y, bool animate);
     // Simulates a mouse click on the control of the first block whose title matches (button index for Buttons blocks).
     bool TestClick(const std::wstring& title, int index = 0);
-    // Drags a slider row (title) to pct: phase 0 = press, 1 = move, 2 = release (live transparency).
-    bool TestSlide(const std::wstring& title, int pct, int phase);
     bool TestKey(UINT vk);
     bool TestChar(wchar_t c);
     // Raw key with explicit modifiers (tests can't set the keyboard state): goes to OnCaptureKey first.

@@ -50,8 +50,6 @@ public:
     void UpdateItems(const std::vector<std::wstring>& items, int index);
     // thumbnail grid of items (2+ files selected); index = the cell selected first.
     void ShowGrid(const std::vector<std::wstring>& items, int index, HWND explorer, bool activate = true);
-    bool IsGrid() const { return gridMode_; }
-    int GridCount() const { return (int)grid_.size(); }   // > 0 while a grid session lasts (grid or a cell opened from it)
     void Hide();
     void Raise();   // bring the shown window to the front (on_top=0, covered by another window)
     bool IsVisible() const { return visible_ || pendingShow_; }
@@ -129,7 +127,6 @@ public:
     void InfoChanged() override { InvalidateInfo(); }
     bool InfoAdvancedShown() override { return infoOpen_ && infoAdv_; }
     void InvalidateInfo();     // any thread: re-read BuildInfo soon (debounced)
-    bool InfoOpen() const { return infoOpen_; }
 
 private:
     static LRESULT CALLBACK MainProc(HWND, UINT, WPARAM, LPARAM);

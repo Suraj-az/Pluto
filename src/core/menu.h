@@ -54,7 +54,6 @@ void SetMenuDarkMode(bool dark, HWND anyWindowOfOurs);
 void SetMenuTestChoice(const std::wstring& text);
 std::wstring LastMenuItemsForTest();   // "Copy|Select all|Find...|..." of the last menu shown/scripted
 void SetMenuTestSnapshot(const std::wstring& png);   // the next menu is drawn into this PNG instead of shown
-bool MenuDarkMode();
 void SetMenuTestMode(bool on);          // --snap/--bench: never show a real menu (dismiss unless scripted)
 
 } // namespace glimpse

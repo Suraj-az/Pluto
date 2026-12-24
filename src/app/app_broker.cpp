@@ -47,7 +47,7 @@ public:
     bool test = false, log = false, paused = false;
     // test hooks / counters
     std::function<void(double readyMs, const std::wstring& path)> onReady;
-    int restarts = 0, readyCount = 0;
+    int restarts = 0;
     double idleMsOverride = -1;   // tests: idle exit after this many ms (and keep_loaded off)
 
     // ---- worker process
@@ -570,7 +570,6 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         if (lastShow.triggerTick) LogDebug(L"request=%u stage=%s key_ms=%lu worker_ms=%.1f", generation,
             cd->dwData == ipc::kReady ? L"provider_ready" : L"canvas_draw", GetTickCount() - lastShow.triggerTick, v / 1000.);
         if (cd->dwData == ipc::kFirstDraw) return true;
-        ++readyCount;
         Track(path);
         if (onReady) onReady(v / 1000.0, path);
         return true;

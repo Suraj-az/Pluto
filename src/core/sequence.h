@@ -31,7 +31,6 @@ struct SequenceInfo {
     long long missing = 0;         // gaps between first and last
     int index = 0;                 // position of the opened file in files
     std::shared_ptr<const std::vector<std::wstring>> files;   // full paths, sorted by frame number
-    std::wstring Pattern() const;      // "shot_####.exr" (# per padded digit) or "shot_#.exr"
     std::wstring Range() const;        // "shot_[0001-0240].exr"
 };
 

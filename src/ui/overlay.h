@@ -54,7 +54,6 @@ public:
     std::function<void(int, int)> onControl;
     bool FocusControls();
     bool Visible() const { return shown_; }
-    bool Hovered() const { return hovered_; }
     HWND Hwnd() const { return hwnd_; }
 
     // ---- host side

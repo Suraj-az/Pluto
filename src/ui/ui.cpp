@@ -1094,25 +1094,6 @@ D2D1_COLOR_F Painter::SeverityColor(Severity sev) const {
     }
 }
 
-void Painter::StatusDot(D2D1_POINT_2F c, Severity sev, float radius) {
-    rt_->FillEllipse(D2D1::Ellipse(c, radius, radius), Brush(SeverityColor(sev)));
-}
-
-void Painter::InfoBar(const D2D1_RECT_F& r, Severity sev, const std::wstring& title, const std::wstring& message) {
-    D2D1_COLOR_F col = SeverityColor(sev);
-    FillRound(r, Tok::RadiusSm, theme.layer);
-    if (sev != Severity::Info) FillRound(r, Tok::RadiusSm, WithAlpha(col, theme.dark ? 0.10f : 0.08f));
-    StrokeRound(r, Tok::RadiusSm, theme.cardStroke);
-    wchar_t g = sev == Severity::Success ? Icon::StatusSuccess : sev == Severity::Caution ? Icon::StatusCaution
-              : sev == Severity::Critical ? Icon::StatusCritical : Icon::StatusInfo;
-    Glyph(g, D2D1::RectF(r.left + Tok::S3, r.top + Tok::S3, r.left + Tok::S3 + 20, r.top + Tok::S3 + 20), Tok::Icon, col);
-    float x = r.left + Tok::S3 + 20 + Tok::S3;
-    float used = Text(title, D2D1::RectF(x, r.top + Tok::S3, r.right - Tok::S3, r.top + Tok::S3 + 20), Tok::Body, theme.text, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    if (!message.empty())
-        Text(message, D2D1::RectF(x, r.top + Tok::S3 + 20, r.right - Tok::S3, r.bottom - Tok::S2), Tok::Body, theme.textDim, 0, DWRITE_FONT_WEIGHT_NORMAL, true);
-    (void)used;
-}
-
 IDWriteTextFormat* Painter::Format(float size, DWRITE_FONT_WEIGHT w, bool mono, int align, bool wrap) {
     // Formats are device-independent and immutable once configured: cache them process-wide.
     static std::mutex mx;

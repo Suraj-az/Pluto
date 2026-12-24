@@ -101,7 +101,6 @@ struct App {
     ComPtr<ID2D1HwndRenderTarget> rt;
     ComPtr<ID2D1Bitmap> icon;
     Skin skin;
-    bool followSystem = false;
     bool offscreen = false;          // rendering for a PNG (no backdrop behind it: the page colour stands in)
 
     Paths paths;
@@ -181,7 +180,6 @@ bool UseDark() {
     std::wstring o = ToLower(EnvVar(L"PLUTO_SETUP_THEME"));
     if (o == L"dark") return true;
     if (o == L"light") return false;
-    g.followSystem = true;
     DWORD v = 1, n = sizeof v;
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
                  RRF_RT_REG_DWORD, nullptr, &v, &n);

@@ -135,7 +135,6 @@ UINT Menu::Run(HWND owner, POINT pt, const RECT* dropFrom) {
 }
 
 void SetMenuTestSnapshot(const std::wstring& png) { g_snapPng = png; }
-bool MenuDarkMode() { return g_dark; }
 
 void SetMenuDarkMode(bool dark, HWND wnd) {
     g_dark = dark;

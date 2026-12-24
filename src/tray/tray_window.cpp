@@ -47,9 +47,6 @@ std::vector<AppWindow*> g_windows;
 D2D1_COLOR_F Rgb(uint32_t rgb, float a = 1.f) {
     return D2D1::ColorF(((rgb >> 16) & 255) / 255.f, ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, a);
 }
-COLORREF ToColorRef(const D2D1_COLOR_F& c) {
-    return RGB(int(c.r * 255 + 0.5f), int(c.g * 255 + 0.5f), int(c.b * 255 + 0.5f));
-}
 bool FontExists(IDWriteFactory* dw, const wchar_t* family) {
     ComPtr<IDWriteFontCollection> fc;
     if (!dw || FAILED(dw->GetSystemFontCollection(&fc))) return false;
@@ -287,16 +284,6 @@ AppWindow::~AppWindow() {
 
 void AppWindow::ReThemeAll() {
     for (auto* w : g_windows) w->ReTheme();
-}
-
-void AppWindow::RecolorAll() {
-    for (auto* w : g_windows) {
-        int old = w->theme_.backdrop;
-        w->LoadTheme();
-        if ((old != 0) != (w->theme_.backdrop != 0)) { w->ReTheme(); continue; }   // alpha mode changes: the full path
-        w->ApplyCaptionColors();
-        if (w->hwnd_) { InvalidateRect(w->hwnd_, nullptr, FALSE); UpdateWindow(w->hwnd_); }
-    }
 }
 
 bool AppWindow::Create() {
@@ -890,7 +877,6 @@ void AppWindow::DrawNav(ui::Painter& p) {
     const Theme& t = theme_;
     for (int i = 0; i < (int)nav_.size(); ++i) {
         D2D1_RECT_F r = NavItemRect(i);
-        float hv = navHover_[i].Value();
         if (navHover_[i].Running()) animating_ = true;
         const NavItem& n = nav_[i];
         ui::NavButton nb;
@@ -2014,21 +2000,6 @@ bool AppWindow::TestClick(const std::wstring& title, int index) {
     SendMessageW(hwnd_, WM_MOUSEMOVE, 0, l);
     SendMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, l);
     SendMessageW(hwnd_, WM_LBUTTONUP, 0, l);
-    return true;
-}
-
-// Drags a Slider row's thumb through the real window messages: phase 0 presses at pct, 1 moves there, 2 releases there.
-bool AppWindow::TestSlide(const std::wstring& title, int pct, int phase) {
-    Block* b = FindBlock(title);
-    if (!b || b->ctl != Block::Slider) return false;
-    D2D1_RECT_F r = b->ctlRect;
-    float vh = ViewHeight();
-    if (phase == 0 && (r.top < scroll_ || r.bottom > scroll_ + vh)) ScrollTo(r.top - 40, false);
-    float cx = r.left + 10 + (r.right - r.left - 20) * (std::clamp(pct, 0, 100) / 100.f), cy = (r.top + r.bottom) / 2 - scroll_ + kHeaderH;
-    LPARAM l = MAKELPARAM(int(cx * scale_), int(cy * scale_));
-    if (phase == 0) { SendMessageW(hwnd_, WM_MOUSEMOVE, 0, l); SendMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, l); }
-    else if (phase == 1) SendMessageW(hwnd_, WM_MOUSEMOVE, MK_LBUTTON, l);
-    else SendMessageW(hwnd_, WM_LBUTTONUP, 0, l);
     return true;
 }
 

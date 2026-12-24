@@ -59,13 +59,6 @@ D2D1_COLOR_F Rgb(uint32_t rgb, float a = 1.f) {
 COLORREF ToColorRef(const D2D1_COLOR_F& c) {
     return RGB(int(c.r * 255 + .5f), int(c.g * 255 + .5f), int(c.b * 255 + .5f));
 }
-bool FontExists(IDWriteFactory* dw, const wchar_t* family) {
-    ComPtr<IDWriteFontCollection> fc;
-    if (FAILED(dw->GetSystemFontCollection(&fc))) return false;
-    UINT32 i; BOOL exists = FALSE;
-    fc->FindFamilyName(family, &i, &exists);
-    return exists != FALSE;
-}
 std::wstring FriendlyAppFor(const FileInfo& f) {
     static std::map<std::wstring, std::wstring> cache;
     if (f.isDir) return L"File Explorer";
