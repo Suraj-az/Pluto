@@ -725,7 +725,7 @@ protected:
                 ChangeSelected(Kind::Redact, L"Redaction style", [i](Obj& x) { x.redact = (Redact)i; });
             });
             p.Label(L"Black box replaces the selected pixels with an opaque fill in the exported image. "
-                    L"Blur and pixelate are cosmetic. Details may still be recognizable.");
+                    L"Blur and pixelate are cosmetic. Details may still be recognisable.");
             return;
         }
         if (k == Kind::Text) {
@@ -937,7 +937,7 @@ protected:
                    {0, L"Send to back", [this] { Stack(false); }}});
         if (!also_.empty()) {
             p.Section(L"Align");
-            p.Buttons({{0, L"Left", [this] { AlignSelected(0); }}, {0, L"Center", [this] { AlignSelected(1); }},
+            p.Buttons({{0, L"Left", [this] { AlignSelected(0); }}, {0, L"Centre", [this] { AlignSelected(1); }},
                        {0, L"Right", [this] { AlignSelected(2); }}});
             p.Buttons({{0, L"Top", [this] { AlignSelected(3); }}, {0, L"Middle", [this] { AlignSelected(4); }},
                        {0, L"Bottom", [this] { AlignSelected(5); }}});
@@ -2503,8 +2503,9 @@ protected:
             if (!SaveFullResolution(wic, sj, j, e) || !unchanged() || j.Cancelled()) return false;
             auto staged = ReadEditFileRevision(tmpPath);
             if (!staged.Valid() || staged.size <= 0) { e = L"Could not verify the encoded size"; return false; }
-            auto actual = Format(L"%llu bytes", (unsigned long long)staged.size);
+            auto actual = FormatSize(uint64_t(staged.size));
             if (sj.fitBytes && uint64_t(staged.size) > sj.fitBytes) {
+                if (actual == FormatSize(sj.fitBytes)) actual = Format(L"%llu bytes", (unsigned long long)staged.size);
                 e = L"Target missed · " + actual + L" for a " + FormatSize(sj.fitBytes) + L" limit. Reduce dimensions or raise the limit.";
                 return false;
             }
