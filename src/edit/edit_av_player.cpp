@@ -254,10 +254,10 @@ bool Player::StartImpl(const std::string& url, const std::string& fileOpts, std:
         for (const char* opt : {"load-stats-overlay", "load-console", "load-select", "load-positioning", "load-commands",
                                 "load-context-menu", "load-auto-profiles", "ytdl", "load-scripts"})
             set(opt, "no");
+        set("access-references", "no");      // a file plays itself, not other files it names
         if (audioOnly) {
             set("vid", "no");
             set("audio-file-auto", "no");
-            set("access-references", "no");
             set("demuxer-max-bytes", "4MiB");
             set("demuxer-max-back-bytes", "1MiB");
             // Do not let the audio output queue span a whole short cue.
@@ -432,7 +432,6 @@ void Player::SeekNow(double t, bool exact) {
     Cmd({"seek", buf, exact ? "absolute+exact" : "absolute+keyframes"});
     st_.seeking = true;
 }
-void Player::FrameStep(bool back) { ++moves_; Cmd({back ? "frame-back-step" : "frame-step"}); }
 void Player::SetSpeed(double s) { char b[32]; snprintf(b, sizeof b, "%.4f", s); SetProp("speed", b); }
 void Player::SetVolume(double v) { char b[32]; snprintf(b, sizeof b, "%.2f", std::clamp(v, 0.0, 300.0)); SetProp("volume", b); }
 void Player::SetMute(bool m) { SetProp("mute", m ? "yes" : "no"); }
