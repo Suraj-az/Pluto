@@ -2,9 +2,12 @@
 // Blocks (headings, paragraphs, lists, quotes, code, tables, rules) are parsed on a worker; each
 // block becomes one DirectWrite layout, created only when it scrolls into view.
 #include "doc_markdown.h"
+#include "ui/dialog.h"
+#include "ui/ui_tree.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <shlwapi.h>
 
 namespace glimpse {
@@ -27,19 +30,37 @@ bool IsAlnum(wchar_t c) { return iswalnum(c) != 0; }
 
 void ParseInline(const std::wstring& s, size_t a, size_t b, uint8_t style, InlineOut& o, unsigned depth = 0);
 
-size_t FindClose(const std::wstring& s, size_t from, size_t b, wchar_t open, wchar_t close) {
-    int depth = 1;
-    for (size_t k = from; k < b; ++k) {
-        if (s[k] == L'\\') { ++k; continue; }
-        if (s[k] == open) ++depth;
-        else if (s[k] == close && --depth == 0) return k;
+// Which bracket closes which, for all of [a, b) in one go when the first one is asked for.
+class Brackets {
+public:
+    Brackets(const std::wstring& s, size_t a, size_t b, wchar_t open, wchar_t close) : s_(s), a_(a), b_(b), open_(open), close_(close) {}
+    size_t Close(size_t open) {   // npos: never closed
+        if (to_.empty()) {
+            to_.assign(b_ - a_, 0);
+            std::vector<uint32_t> up;
+            for (size_t k = a_; k < b_; ++k) {
+                if (s_[k] == L'\\') { ++k; continue; }
+                if (s_[k] == open_) up.push_back(uint32_t(k - a_));
+                else if (s_[k] == close_ && !up.empty()) { to_[up.back()] = uint32_t(k - a_); up.pop_back(); }
+            }
+        }
+        const uint32_t to = to_[open - a_];
+        return to ? a_ + to : std::wstring::npos;
     }
-    return std::wstring::npos;
-}
+
+private:
+    const std::wstring& s_;
+    size_t a_, b_;
+    wchar_t open_, close_;
+    std::vector<uint32_t> to_;
+};
 
 void ParseInline(const std::wstring& s, size_t a, size_t b, uint8_t style, InlineOut& o, unsigned depth) {
     if (depth >= 32) { o.Put(std::wstring_view(s).substr(a, b - a), style); return; }
     size_t i = a;
+    Brackets square(s, a, b, L'[', L']'), round(s, a, b, L'(', L')');
+    size_t tagEnd = a;                       // the next '>' at or after i
+    std::vector<std::pair<wchar_t, size_t>> alone;   // *, _ and ~ runs that nothing closes from here on
     while (i < b) {
         wchar_t c = s[i];
         if (c == L'\\' && i + 1 < b && IsPunct(s[i + 1])) { o.Put(s[i + 1], style); i += 2; continue; }
@@ -70,11 +91,11 @@ void ParseInline(const std::wstring& s, size_t a, size_t b, uint8_t style, Inlin
         }
         if ((c == L'!' && i + 1 < b && s[i + 1] == L'[') || c == L'[') {
             size_t lb = c == L'!' ? i + 1 : i;
-            size_t k = FindClose(s, lb + 1, b, L'[', L']');
+            size_t k = square.Close(lb);
             if (k != std::wstring::npos) {
                 size_t end = std::wstring::npos;
                 if (k + 1 < b && s[k + 1] == L'(') {
-                    size_t m = FindClose(s, k + 2, b, L'(', L')');
+                    size_t m = round.Close(k + 1);
                     if (m != std::wstring::npos) end = m + 1;
                 } else if (k + 1 < b && s[k + 1] == L'[') {
                     size_t m = s.find(L']', k + 2);
@@ -114,7 +135,8 @@ void ParseInline(const std::wstring& s, size_t a, size_t b, uint8_t style, Inlin
             continue;
         }
         if (c == L'<') {
-            size_t k = s.find(L'>', i);
+            if (tagEnd < i || tagEnd == a) tagEnd = s.find(L'>', i);
+            const size_t k = tagEnd;
             if (k != std::wstring::npos && k < b) {
                 std::wstring_view inner(s.data() + i + 1, k - i - 1);
                 if (inner.rfind(L"http", 0) == 0 || inner.rfind(L"mailto:", 0) == 0) {
@@ -148,7 +170,7 @@ void ParseInline(const std::wstring& s, size_t a, size_t b, uint8_t style, Inlin
             size_t n = 0;
             while (i + n < b && s[i + n] == c && n < 3) ++n;
             bool canOpen = i + n < b && !iswspace(s[i + n]) && !(c == L'_' && i > a && IsAlnum(s[i - 1]));
-            if (canOpen) {
+            if (canOpen && std::find(alone.begin(), alone.end(), std::pair{c, n}) == alone.end()) {
                 // find a matching closer of the same length
                 size_t j = i + n;
                 size_t found = std::wstring::npos;
@@ -168,6 +190,7 @@ void ParseInline(const std::wstring& s, size_t a, size_t b, uint8_t style, Inlin
                     i = found + n;
                     continue;
                 }
+                alone.push_back({c, n});
             }
             o.Put(std::wstring_view(s.data() + i, n), style);
             i += n;
@@ -363,6 +386,59 @@ Block MakeTable(const std::vector<std::wstring>& rows, const std::wstring& sep) 
     return b;
 }
 
+// Some rows of a table as a table of its own.
+Block RowsOf(const Block& b, const std::vector<size_t>& rows) {
+    const TableData& T = *b.table;
+    Block o;
+    o.sourceLine = b.sourceLine;
+    o.kind = Block::Table;
+    o.table = std::make_shared<TableData>();
+    o.table->cols = T.cols;
+    o.table->align = T.align;
+    for (size_t r : rows) {
+        if (!o.text.empty() || !o.table->rows.empty()) { o.text += L'\n'; o.styles.push_back(0); }
+        auto line = T.rows[r];
+        const uint32_t from = line.front().start, to = line.back().start + line.back().len, at = uint32_t(o.text.size());
+        o.text.append(b.text, from, to - from);
+        o.styles.insert(o.styles.end(), b.styles.begin() + from, b.styles.begin() + to);
+        for (auto& c : line) c.start = c.start - from + at;
+        for (auto l = std::lower_bound(b.links.begin(), b.links.end(), from, [](const Link& k, uint32_t p) { return k.start < p; }); l != b.links.end() && l->start < to; ++l)
+            o.links.push_back({l->start - from + at, l->len, l->url});
+        o.table->rows.push_back(std::move(line));
+    }
+    return o;
+}
+
+void SplitTables(std::vector<Block>& blocks) {
+    constexpr size_t kCells = 600;   // in one block, or eight rows
+    if (std::none_of(blocks.begin(), blocks.end(), [](const Block& b) { return b.table && b.table->rows.size() * b.table->cols > 2 * kCells; })) return;
+    std::vector<Block> out;
+    for (auto& b : blocks) {
+        if (!b.table || b.table->rows.size() * b.table->cols <= 2 * kCells) { out.push_back(std::move(b)); continue; }
+        const TableData& T = *b.table;
+        const size_t step = std::max<size_t>(8, kCells / T.cols), n = T.rows.size();
+        std::vector<size_t> some(std::min(step, n));
+        std::iota(some.begin(), some.end(), size_t(0));
+        for (size_t c = 0; c < T.cols; ++c) {
+            size_t best = 0;
+            for (size_t r = 1; r < n; ++r) if (T.rows[r][c].len > T.rows[best][c].len) best = r;
+            some.push_back(best);
+        }
+        auto whole = std::make_shared<LongTable>();
+        whole->sample = RowsOf(b, some);
+        for (size_t r = 0; r < n; r += step) {
+            some.resize(std::min(step, n - r));
+            std::iota(some.begin(), some.end(), r);
+            Block part = RowsOf(b, some);
+            part.table->whole = whole;
+            part.table->continues = r > 0;
+            part.table->goesOn = r + step < n;
+            out.push_back(std::move(part));
+        }
+    }
+    blocks = std::move(out);
+}
+
 std::vector<Block> ParseMarkdown(const TextBuf& buf, const std::function<bool()>& cancelled) {
     std::vector<Block> out;
     size_t n = buf.Count(), paragraphLine = 0;
@@ -457,6 +533,13 @@ std::vector<Block> ParseMarkdown(const TextBuf& buf, const std::function<bool()>
             size_t k = i;
             while (k < n && buf.Line(k).find(L"-->") == std::wstring_view::npos) ++k;
             i = k;
+            if (k == n) continue;
+            const std::wstring_view end = buf.Line(k);
+            const size_t rest = end.find_first_not_of(L" \t", end.find(L"-->") + 3);
+            if (rest == end.npos) continue;
+            paragraphLine = k;
+            para.emplace_back(end.substr(rest));
+            prevBlank = false;
             continue;
         }
         // ATX heading
@@ -636,14 +719,12 @@ std::vector<Block> ParseMarkdown(const TextBuf& buf, const std::function<bool()>
     // resolve reference links; drop the ones without a definition
     for (auto& b : out) {
         if (cancelled && cancelled()) return {};
-        for (auto it = b.links.begin(); it != b.links.end();) {
-            if (!it->url.empty() && it->url[0] == L'\x01') {
-                auto r = refs.find(it->url.substr(1));
-                if (r == refs.end()) { it = b.links.erase(it); continue; }
-                it->url = r->second;
-            }
-            ++it;
-        }
+        std::erase_if(b.links, [&](Link& l) {
+            if (l.url.empty() || l.url[0] != L'\x01') return false;
+            auto r = refs.find(l.url.substr(1));
+            if (r != refs.end()) l.url = r->second;
+            return r == refs.end();
+        });
     }
     return out;
 }
@@ -696,6 +777,7 @@ public:
                 if (!res->ok) return;
                 res->stats = CountText(res->buf);
                 res->blocks = ParseMarkdown(res->buf, cancelled);
+                SplitTables(res->blocks);
             },
             [this, res] {
                 if (!res->ok) { host.Fail(L"markdown: " + res->err); return; }
@@ -726,7 +808,7 @@ public:
         int headings = 0, tables = 0, code = 0, links = 0;
         for (auto& b : *blocks_) {
             headings += b.kind == Block::Heading;
-            tables += b.kind == Block::Table;
+            tables += b.kind == Block::Table && !b.table->continues;
             code += b.kind == Block::Code;
             links += (int)b.links.size();
         }
@@ -741,7 +823,7 @@ public:
         cache_.Clear();
         brush_.Reset();
         for (auto& b : tok_) b.Reset();
-        linkBrush_.Reset(); dimBrush_.Reset(); selBrush_.Reset(); hitBrush_.Reset(); curHitBrush_.Reset();
+        linkBrush_.Reset(); dimBrush_.Reset(); selBrush_.Reset(); ResetHitBrushes();
     }
 
     void BuildMenu(Menu& m) override {
@@ -770,6 +852,7 @@ public:
 
     bool OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
         if (msg == WM_LBUTTONDOWN) {
+            LeaveLinks();
             downLink_ = LinkAt(pt);
             downPt_ = pt;
         }
@@ -792,8 +875,41 @@ public:
         return ScrollView::CursorAt(pt);
     }
 
+    // F6 goes to the links; from there the arrows move between them, Enter follows one and Esc goes back.
+    bool WantsKey(UINT vk) override {
+        if (ScrollView::WantsKey(vk)) return true;
+        if (keyBlock_ >= 0) return vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_RETURN || vk == VK_ESCAPE;
+        return keys::Is(L"view.focus_controls", vk, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0) && blocks_ &&
+               std::any_of(blocks_->begin(), blocks_->end(), [](const Block& b) { return !b.links.empty(); });
+    }
+    void LeaveLinks() {
+        if (keyBlock_ < 0) return;
+        keyBlock_ = -1;
+        host.SetStatus(status_);
+        host.Invalidate();
+    }
+    void StepLink(int dir) {
+        int i = keyBlock_ < 0 ? top_ : keyBlock_, k = keyBlock_ < 0 ? 0 : keyLink_ + dir;
+        while (k < 0 || k >= (int)(*blocks_)[i].links.size()) {   // there is at least one
+            i = (i + dir + Count()) % Count();
+            k = dir > 0 ? 0 : (int)(*blocks_)[i].links.size() - 1;
+        }
+        keyBlock_ = i; keyLink_ = k;
+        const Block& b = (*blocks_)[i];
+        const Link& l = b.links[k];
+        RevealMatch({i, l.start, l.len});
+        host.SetStatus(l.url);
+        ui::Announce(host.Window(), b.text.substr(l.start, l.len) + L", link");
+        host.Invalidate();
+    }
+
     bool DocKey(UINT vk, bool ctrl, bool shift) override {
-        (void)shift;
+        if (!ctrl && !shift && WantsKey(vk)) {
+            if (vk == VK_ESCAPE) LeaveLinks();
+            else if (vk == VK_RETURN) OpenLink((*blocks_)[keyBlock_].links[keyLink_].url);
+            else StepLink(keyBlock_ >= 0 && (vk == VK_UP || vk == VK_LEFT) ? -1 : 1);
+            return true;
+        }
         if (keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
         if (HasSelection() && keys::Is(L"doc.copy", vk, ctrl, shift)) { CopySelection(); return true; }   // else the host copies the file
         return false;
@@ -889,6 +1005,20 @@ protected:
         return s.find(L'\n') == std::wstring::npos ? s : std::wstring();
     }
 
+    std::pair<float, float> MatchSpan(const FindMatch& m) override {
+        const Block& b = (*blocks_)[m.item];
+        if (b.kind == Block::Rule) return ScrollView::MatchSpan(m);
+        Entry& e = Layout(m.item);
+        const Cell* c = b.table ? CellOf(e, m.pos) : nullptr;
+        IDWriteTextLayout* tl = c ? c->tl.Get() : e.tl.Get();
+        if (!tl) return ScrollView::MatchSpan(m);
+        float px = 0, py = 0;
+        DWRITE_HIT_TEST_METRICS hm{};
+        tl->HitTestTextPosition(m.pos - (c ? c->start : 0), FALSE, &px, &py, &hm);
+        const float y = MarginTop(m.item) + BoxPad(b) + (c ? c->y : 0) + hm.top;
+        return {y, y + hm.height};
+    }
+
     void BeginFrame(ID2D1DeviceContext* dc) override {
         const Theme& th = host.GetTheme();
         if (!selBrush_) dc->CreateSolidColorBrush(WithAlpha(th.accent, th.dark ? 0.32f : 0.25f), &selBrush_);
@@ -898,6 +1028,7 @@ protected:
         if (!linkBrush_) dc->CreateSolidColorBrush(th.accent, &linkBrush_);
         if (!dimBrush_) dc->CreateSolidColorBrush(th.textDim, &dimBrush_);
         cache_.Trim(top_, 600, 200);
+        if (tableCells_ > 5000) { cache_.Trim(top_, 0, 6); tableCells_ = 0; }   // a layout each
     }
 
     void DrawItem(ID2D1DeviceContext* dc, int i, float y, float h) override {
@@ -920,13 +1051,16 @@ protected:
         } else if (b.kind == Block::Table) {
             // Header tint, one firm rule under the header, light rules between body rows. No vertical lines.
             size_t rows = e.rowY.size() - 1;
-            brush_->SetColor(th.dark ? Hex(0xFFFFFF, 0.04f) : Hex(0x000000, 0.03f));
-            dc->FillRectangle(D2D1::RectF(x, y, x + e.tableW, y + e.rowY[1]), brush_.Get());
-            brush_->SetColor(WithAlpha(th.textDim, 0.55f));
-            dc->FillRectangle(D2D1::RectF(x, y + e.rowY[1] - 1, x + e.tableW, y + e.rowY[1]), brush_.Get());
+            const bool head = !b.table->continues;
+            if (head) {
+                brush_->SetColor(th.dark ? Hex(0xFFFFFF, 0.04f) : Hex(0x000000, 0.03f));
+                dc->FillRectangle(D2D1::RectF(x, y, x + e.tableW, y + e.rowY[1]), brush_.Get());
+                brush_->SetColor(WithAlpha(th.textDim, 0.55f));
+                dc->FillRectangle(D2D1::RectF(x, y + e.rowY[1] - 1, x + e.tableW, y + e.rowY[1]), brush_.Get());
+            }
             brush_->SetColor(th.border);
-            for (size_t r = 2; r < rows; ++r) dc->FillRectangle(D2D1::RectF(x, y + e.rowY[r] - 0.5f, x + e.tableW, y + e.rowY[r] + 0.5f), brush_.Get());
-            if (rows > 1) dc->FillRectangle(D2D1::RectF(x, y + e.h - 1, x + e.tableW, y + e.h), brush_.Get());
+            for (size_t r = head ? 2 : 1; r < rows; ++r) dc->FillRectangle(D2D1::RectF(x, y + e.rowY[r] - 0.5f, x + e.tableW, y + e.rowY[r] + 0.5f), brush_.Get());
+            if (rows > 1 || !head) dc->FillRectangle(D2D1::RectF(x, y + e.h - 1, x + e.tableW, y + e.h), brush_.Get());
         } else if (b.kind == Block::Quote) {
             brush_->SetColor(WithAlpha(th.textDim, 0.45f));
             for (int q = 0; q < b.level; ++q)
@@ -940,14 +1074,11 @@ protected:
         float tx = x + pad, ty = y + pad;
         // find matches and selection, under the text
         auto fillIn = [&](IDWriteTextLayout* tl, uint32_t s0, uint32_t len, float ox, float oy, ID2D1Brush* br, bool round) {
-            DWRITE_HIT_TEST_METRICS hm[32];
-            UINT32 cnt = 0;
-            if (SUCCEEDED(tl->HitTestTextRange(s0, len, ox, oy, hm, 32, &cnt)))
-                for (UINT32 k = 0; k < cnt && k < 32; ++k) {
-                    D2D1_RECT_F r = D2D1::RectF(hm[k].left, hm[k].top, hm[k].left + std::max(hm[k].width, 4.f), hm[k].top + hm[k].height);
-                    if (round) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 2, 2), br);
-                    else dc->FillRectangle(r, br);
-                }
+            for (auto& b : RangeBoxes(tl, s0, len, ox, oy)) {
+                D2D1_RECT_F r = D2D1::RectF(b.left, b.top, b.left + std::max(b.width, 4.f), b.top + b.height);
+                if (round) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 2, 2), br);
+                else dc->FillRectangle(r, br);
+            }
         };
         // Tables: the block-text range is cut per cell, and each cell highlights its own lines - so a selection
         // across a table reads as tidy per-cell bands instead of one ragged block.
@@ -959,8 +1090,15 @@ protected:
                 if (z > a) fillIn(c.tl.Get(), a - c.start, z - a, tx + c.x, ty + c.y, br, round);
             }
         };
+        if (i == keyBlock_) fill(b.links[keyLink_].start, b.links[keyLink_].len, selBrush_.Get(), true);
         auto [m0, m1] = MatchesIn(i);
-        for (const FindMatch* m = m0; m && m != m1; ++m) fill(m->pos, m->len, IsCurrent(m) ? curHitBrush_.Get() : hitBrush_.Get(), true);
+        std::optional<HitInk> ink;
+        for (const FindMatch* m = m0; m && m != m1; ++m) {
+            fill(m->pos, m->len, IsCurrent(m) ? curHitBrush_.Get() : hitBrush_.Get(), true);
+            if (!IsCurrent(m)) continue;
+            if (!b.table) ink.emplace(e.tl.Get(), m->pos, m->len, curInk_.Get());
+            else if (const Cell* c = CellOf(e, m->pos)) ink.emplace(c->tl.Get(), m->pos - c->start, m->len, curInk_.Get());
+        }
         if (HasSelection()) {
             MdPos a = std::min(selA_, selB_), z = std::max(selA_, selB_);
             if (i >= a.block && i <= z.block) {
@@ -989,6 +1127,10 @@ protected:
     }
 
 private:
+    static const Cell* CellOf(const Entry& e, uint32_t pos) {
+        const auto it = std::upper_bound(e.cells.begin(), e.cells.end(), pos, [](uint32_t p, const Cell& c) { return p < c.start; });
+        return it == e.cells.begin() || !(it - 1)->tl ? nullptr : &*(it - 1);
+    }
     bool HasSelection() const { return hasSel_ && !(selA_ == selB_); }
     void SelectAll() {
         if (!Count()) return;
@@ -1105,6 +1247,25 @@ private:
         }
         wchar_t full[MAX_PATH * 2];
         if (GetFullPathNameW(p.c_str(), MAX_PATH * 2, full, nullptr)) p = full;
+        if (!Elsewhere(p)) { OpenFile(p, url); return; }
+        // Even a look at a file on another computer signs in there, so say first which one it is.
+        Log(L"markdown: link to another computer, asking first: %s", p.c_str());
+        if (TestNoLaunch()) { host.SetStatus(L"Asks before opening " + p); return; }
+        std::weak_ptr<Previewer> self = shared_from_this();
+        host.Post([this, self, p, url] {   // not inside the click
+            const auto alive = self.lock();
+            if (!alive || Cancelled()) return;
+            ui::DialogOptions d;
+            d.owner = host.Window();
+            d.title = L"Open a file on another computer?";
+            d.fileName = p;
+            d.body = L"Windows connects to that computer to open it, and may sign in there with your account.";
+            d.buttons = {L"Open", L"Cancel"};
+            d.primary = d.cancel = 1;
+            if (ui::ShowDialog(d) == 0 && !Cancelled()) OpenFile(p, url);
+        });
+    }
+    void OpenFile(const std::wstring& p, const std::wstring& url) {
         if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
             Log(L"markdown: linked file not found: %s", p.c_str());
             host.SetStatus(L"Link target not found: " + url);
@@ -1112,6 +1273,18 @@ private:
         }
         Log(L"markdown: previewing linked file %s", p.c_str());
         host.PreviewPath(p);
+    }
+
+    // On a network drive or share, unless this file came from the same one.
+    bool Elsewhere(const std::wstring& path) const {
+        auto root = [](const std::wstring& p) {
+            if (p.rfind(L"\\\\", 0) != 0) return ToLower(p.substr(0, 3));
+            const size_t share = p.find(L'\\', 2);
+            return ToLower(p.substr(0, share == p.npos ? share : p.find(L'\\', share + 1)));
+        };
+        const std::wstring there = root(path);
+        if (there.rfind(L"\\\\?", 0) != 0 && there == root(file_.path)) return false;
+        return there.rfind(L"\\\\", 0) == 0 || GetDriveTypeW(there.c_str()) == DRIVE_REMOTE;
     }
 
     float Z() const { return (float)std::pow(1.1, zoom_); }
@@ -1138,7 +1311,8 @@ private:
         switch (b.kind) {
         case Block::Heading: return (b.level <= 2 ? 16.f : 8.f) * Z();
         case Block::Item: return (nextItem ? 4.f : 14.f) * Z();
-        case Block::Code: case Block::Table: return 16.f * Z();
+        case Block::Table: if (b.table->goesOn) return 0; [[fallthrough]];
+        case Block::Code: return 16.f * Z();
         default: return 14.f * Z();
         }
     }
@@ -1199,11 +1373,8 @@ private:
             if (!(st[k] & S_Code)) { ++k; continue; }
             size_t j = k;
             while (j < n && (st[j] & S_Code)) ++j;
-            DWRITE_HIT_TEST_METRICS hm[16];
-            UINT32 c = 0;
-            if (SUCCEEDED(tl->HitTestTextRange(uint32_t(k), uint32_t(j - k), ox, oy, hm, 16, &c)))
-                for (UINT32 q = 0; q < c && q < 16; ++q)
-                    out.push_back(D2D1::RectF(hm[q].left - 3, hm[q].top + 1, hm[q].left + hm[q].width + 3, hm[q].top + hm[q].height - 1));
+            for (auto& r : RangeBoxes(tl, uint32_t(k), uint32_t(j - k), ox, oy))
+                out.push_back(D2D1::RectF(r.left - 3, r.top + 1, r.left + r.width + 3, r.top + r.height - 1));
             k = j;
         }
     }
@@ -1222,7 +1393,10 @@ private:
     Entry& Layout(int i) {
         if (Entry* e = cache_.Find(i)) return *e;
         const Block& b = (*blocks_)[i];
-        if (b.table) return cache_.Put(i, LayoutTable(b));
+        if (b.table) {
+            tableCells_ += b.table->rows.size() * b.table->cols;
+            return cache_.Put(i, LayoutTable(b));
+        }
         Entry e;
         IDWriteTextFormat* fmt = body_.Get();
         if (b.kind == Block::Heading) fmt = h_[std::clamp(b.level, 1, 6) - 1].Get();
@@ -1254,47 +1428,16 @@ private:
         size_t rows = T.rows.size(), cols = T.cols;
         float z = Z(), padX = 10.f * z, padY = 6.f * z;
         float W = std::max(80.f, ColW());
-        std::vector<float> minW(cols, 0.f), maxW(cols, 0.f);
-        e.cells.resize(rows * cols);
-        for (size_t r = 0; r < rows; ++r)
-            for (size_t c = 0; c < cols; ++c) {
-                Cell& cl = e.cells[r * cols + c];
-                const TableCell& tc = T.rows[r][c];
-                cl.start = tc.start;
-                cl.len = tc.len;
-                const wchar_t* s = b.text.c_str() + tc.start;
-                host.DWrite()->CreateTextLayout(tc.len ? s : L"", tc.len, cellFmt_.Get(), 100000.f, 100000.f, &cl.tl);
-                if (!cl.tl) host.DWrite()->CreateTextLayout(L"", 0, body_.Get(), 100000.f, 1000.f, &cl.tl);
-                if (!cl.tl) continue;
-                if (tc.len) ApplyStyles(cl.tl.Get(), b.styles.data() + tc.start, tc.len, true);
-                DWRITE_TEXT_METRICS m{};
-                cl.tl->GetMetrics(&m);
-                FLOAT mw = 0;
-                cl.tl->DetermineMinWidth(&mw);
-                // Code spans (--verbose, src/app) shouldn't break at their hyphens / slashes when there is room:
-                // count each one as unbreakable for the column minimum.
-                const uint8_t* st = b.styles.data() + tc.start;
-                for (uint32_t k = 0; k < tc.len;) {
-                    if (!(st[k] & S_Code)) { ++k; continue; }
-                    uint32_t j = k;
-                    while (j < tc.len && (st[j] & S_Code)) ++j;
-                    DWRITE_HIT_TEST_METRICS hm[4];
-                    UINT32 cnt = 0;
-                    if (SUCCEEDED(cl.tl->HitTestTextRange(k, j - k, 0, 0, hm, 4, &cnt)) && cnt == 1) mw = std::max(mw, hm[0].width + 6);
-                    k = j;
-                }
-                minW[c] = std::max(minW[c], std::min(mw, W * 0.35f));
-                maxW[c] = std::max(maxW[c], m.widthIncludingTrailingWhitespace);
+        std::vector<float> w;
+        if (T.whole) {   // part of a long table: the same columns in every part
+            if (T.whole->width != W || T.whole->zoom != z) {
+                Entry sample;
+                T.whole->widths = MakeCells(T.whole->sample, sample, true, 1.08f);   // as many letters can be a little wider
+                T.whole->width = W; T.whole->zoom = z;
             }
-        float avail = W - cols * 2 * padX, sumMin = 0, sumMax = 0;
-        for (size_t c = 0; c < cols; ++c) { maxW[c] = std::max(maxW[c], minW[c]); sumMin += minW[c]; sumMax += maxW[c]; }
-        std::vector<float> w(cols);
-        for (size_t c = 0; c < cols; ++c) {
-            if (sumMax <= avail) w[c] = maxW[c];
-            else if (sumMin >= avail) w[c] = std::max(16.f * z, avail * (sumMin > 0 ? minW[c] / sumMin : 1.f / cols));
-            else w[c] = minW[c] + (avail - sumMin) * (sumMax > sumMin ? (maxW[c] - minW[c]) / (sumMax - sumMin) : 0.f);
-            w[c] = std::ceil(w[c]);
-        }
+            w = T.whole->widths;
+            MakeCells(b, e, false);
+        } else w = MakeCells(b, e, true);
         e.colX.assign(cols + 1, 0.f);
         for (size_t c = 0; c < cols; ++c) e.colX[c + 1] = e.colX[c] + w[c] + 2 * padX;
         e.tableW = e.colX[cols];
@@ -1322,6 +1465,58 @@ private:
         return e;
     }
 
+    // A layout for every cell of b, in e. measure: also the widths the columns should have.
+    std::vector<float> MakeCells(const Block& b, Entry& e, bool measure, float spare = 1) {
+        const TableData& T = *b.table;
+        size_t rows = T.rows.size(), cols = T.cols;
+        float z = Z(), padX = 10.f * z;
+        float W = std::max(80.f, ColW());
+        std::vector<float> minW(cols, 0.f), maxW(cols, 0.f);
+        e.cells.resize(rows * cols);
+        for (size_t r = 0; r < rows; ++r)
+            for (size_t c = 0; c < cols; ++c) {
+                Cell& cl = e.cells[r * cols + c];
+                const TableCell& tc = T.rows[r][c];
+                cl.start = tc.start;
+                cl.len = tc.len;
+                const wchar_t* s = b.text.c_str() + tc.start;
+                host.DWrite()->CreateTextLayout(tc.len ? s : L"", tc.len, cellFmt_.Get(), 100000.f, 100000.f, &cl.tl);
+                if (!cl.tl) host.DWrite()->CreateTextLayout(L"", 0, body_.Get(), 100000.f, 1000.f, &cl.tl);
+                if (!cl.tl) continue;
+                if (tc.len) ApplyStyles(cl.tl.Get(), b.styles.data() + tc.start, tc.len, true);
+                if (!measure) continue;
+                DWRITE_TEXT_METRICS m{};
+                cl.tl->GetMetrics(&m);
+                FLOAT mw = 0;
+                cl.tl->DetermineMinWidth(&mw);
+                // Code spans (--verbose, src/app) shouldn't break at their hyphens / slashes when there is room:
+                // count each one as unbreakable for the column minimum.
+                const uint8_t* st = b.styles.data() + tc.start;
+                for (uint32_t k = 0; k < tc.len;) {
+                    if (!(st[k] & S_Code)) { ++k; continue; }
+                    uint32_t j = k;
+                    while (j < tc.len && (st[j] & S_Code)) ++j;
+                    DWRITE_HIT_TEST_METRICS hm[4];
+                    UINT32 cnt = 0;
+                    if (SUCCEEDED(cl.tl->HitTestTextRange(k, j - k, 0, 0, hm, 4, &cnt)) && cnt == 1) mw = std::max(mw, hm[0].width + 6);
+                    k = j;
+                }
+                minW[c] = std::max(minW[c], std::min(mw, W * 0.35f));
+                maxW[c] = std::max(maxW[c], m.widthIncludingTrailingWhitespace);
+            }
+        if (!measure) return {};
+        float avail = W - cols * 2 * padX, sumMin = 0, sumMax = 0;
+        for (size_t c = 0; c < cols; ++c) { maxW[c] = std::max(maxW[c] * spare, minW[c]); sumMin += minW[c]; sumMax += maxW[c]; }
+        std::vector<float> w(cols);
+        for (size_t c = 0; c < cols; ++c) {
+            if (sumMax <= avail) w[c] = maxW[c];
+            else if (sumMin >= avail) w[c] = std::max(16.f * z, avail * (sumMin > 0 ? minW[c] / sumMin : 1.f / cols));
+            else w[c] = minW[c] + (avail - sumMin) * (sumMax > sumMin ? (maxW[c] - minW[c]) / (sumMax - sumMin) : 0.f);
+            w[c] = std::ceil(w[c]);
+        }
+        return w;
+    }
+
     // Color ranges need device brushes; apply them on first draw.
     void ApplyColors(int i, Entry& e) {
         if (e.colored) return;
@@ -1344,6 +1539,7 @@ private:
     bool hasSel_ = false;
     MdPos selA_, selB_;
     std::wstring ctxLink_, downLink_;
+    int keyBlock_ = -1, keyLink_ = 0;   // the link the keyboard is on
     D2D1_POINT_2F downPt_{};
     ComPtr<ID2D1SolidColorBrush> selBrush_;
     std::wstring status_;
@@ -1352,6 +1548,7 @@ private:
     ComPtr<IDWriteTextFormat> body_, code_, h_[6], markerFmt_, cellFmt_;
     ComPtr<ID2D1SolidColorBrush> tok_[TK_Count], linkBrush_, dimBrush_;
     ItemCache<Entry> cache_;
+    size_t tableCells_ = 0;      // laid out since the last clean-up
 };
 
 } // namespace
