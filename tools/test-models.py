@@ -1,6 +1,6 @@
-"""OFF, 3D Studio and COLLADA models made here from known shapes: triangles, size, colours, placement, damaged and hostile files. Then the same
+"""OFF, 3D Studio, glTF and COLLADA models made here from known shapes: triangles, size, colours, placement, damaged and hostile files. Then the same
 tools on every model: lengths between two points, parts on their own, and COLLADA as text. usage: test-models.py <Pluto.exe> <new work folder>"""
-import argparse, concurrent.futures, math, os, re, struct, subprocess, sys, threading, time
+import argparse, concurrent.futures, json, math, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 from PIL import Image
 
@@ -87,6 +87,36 @@ def studio():
     for name, data in (("empty.3ds", b""), ("head only.3ds", whole[:6]), ("long chunk.3ds", b"\x4d\x4d\xff\xff\xff\xff\x3d\x3d\xff\xff\xff\xff" + bytes(50)), ("noise.3ds", bytes(range(256)) * 40), ("itself.3ds", struct.pack("<HI", 0x4D4D, 0) * 40)):
         s = Shown(save(name, data)); check(name + " is refused quietly", s.rc in (0, 1) and s.by != "model.d3d" and s.seconds < 15, s.rc, s.by, s.out)
 
+def gltf():
+    """glTF whose numbers don't fit the data that is there: refused, or drawn without the wrong part"""
+    f = lambda *n: struct.pack(f"<{len(n)}f", *n); tri = f(0, 0, 0, 1, 0, 0, 0, 2, 0); F, U = 5126, 5125
+    view = lambda at, size, **k: dict(buffer=0, byteOffset=at, byteLength=size, **k); acc = lambda n, t="VEC3", c=F, v=0, **k: dict({} if v is None else dict(bufferView=v), componentType=c, type=t, count=n, **k)
+    def glb(b, views, accessors, indices=None, node=None, prim=None, **more):
+        j = json.dumps(dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0, **(node or {}))], meshes=[dict(primitives=[dict(dict(attributes=dict(POSITION=0)), **(dict(indices=indices) if indices else {}), **(prim or {}))])],
+                            buffers=[dict(byteLength=len(b))], bufferViews=views, accessors=accessors, **more)).encode(); j += b" " * (-len(j) % 4); b += bytes(-len(b) % 4)
+        return struct.pack("<4s2I", b"glTF", 2, 28 + len(j) + len(b)) + struct.pack("<I4s", len(j), b"JSON") + j + struct.pack("<I4s", len(b), b"BIN\0") + b
+    plain = view(0, 36); sparse = lambda n, v=0, **k: acc(3, v=v, sparse=dict(count=n, indices=dict(bufferView=1, componentType=U), values=dict(bufferView=2)), **k)
+    loose = b"".join(tri[i * 12:i * 12 + 12] + bytes(12 * (i < 2)) for i in range(3))   # 24 bytes apart, nothing after the last
+    three = tri + struct.pack("<3I", 0, 1, 2); far = struct.pack("<I", 0x7FFFFFFF // 12); on = lambda *a: [plain, view(36, 12), *a]
+    moving = lambda times, n=3, m=3, **k: glb(tri + f(*times) + f(*[0] * 9), [plain, view(36, 12), view(48, 36)], [acc(3), acc(n, "SCALAR", v=1), acc(m, v=2)], animations=[dict(samplers=[dict(input=1, output=2, **k)], channels=[dict(sampler=0, target=dict(node=0, path="translation"))])])
+    skin = lambda **m: glb(tri + bytes(12) + f(*[1, 0, 0, 0] * 3) + f(*[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), [plain, view(36, 12), view(48, 48), view(96, 64)], [acc(3), acc(3, "VEC4", 5121, 1), acc(3, "VEC4", v=2), {**acc(1, "MAT4", v=3), **m}],
+                           node=dict(skin=0), prim=dict(attributes=dict(POSITION=0, JOINTS_0=1, WEIGHTS_0=2)), skins=[dict(joints=[0], inverseBindMatrices=3)])
+    good = {"plain": glb(tri, [plain], [acc(3)]), "indexed": glb(three, on(), [acc(3), acc(3, "SCALAR", U, 1)], 1), "apart": glb(loose, [view(0, 60, byteStride=24)], [acc(3)]),
+            "corrected": glb(tri[:24] + f(0, 9, 0) + struct.pack("<I", 2) + tri[24:], [plain, view(36, 4), view(40, 12)], [sparse(1)]),
+            "apart and corrected": glb(loose[:48] + f(9, 9, 9) + struct.pack("<2I", 0, 2) + tri[:12] + tri[24:], [view(0, 60, byteStride=24), view(60, 8), view(68, 24)], [sparse(2)]),
+            "only corrections": glb(struct.pack("<2I", 1, 2) + tri[12:], [plain, view(0, 8), view(8, 24)], [sparse(2, None)]),
+            "moving": moving((0, 1, 2)), "skinned": skin(), "wrong correction": glb(tri + far + f(1, 2, 3), [plain, view(36, 4), view(40, 12)], [sparse(1)]),
+            "times that are none": moving((0, 1, math.nan)), "only such times": moving([math.nan] * 3), "too many times": moving((0, 1, 2), 300000000), "too few places": moving((0, 1, 2), m=2),
+            "short matrices": skin(type="SCALAR"), "matrices outside": skin(byteOffset=2000000000),
+            "picture outside": glb(tri, [plain, view(4000000000, 4000000000)], [acc(3)], images=[dict(bufferView=1, mimeType="image/png")], textures=[dict(source=0)], materials=[dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=0)))], prim=dict(material=0)),
+            "target outside": glb(tri, [plain], [acc(3), acc(3, byteOffset=2000000000)], prim=dict(targets=[dict(POSITION=1)]))}
+    bad = {"count": glb(tri, [plain], [acc(30000000)]), "offset": glb(tri, [plain], [acc(3, byteOffset=2000000000)]), "place": glb(tri, [view(3000000000, 36)], [acc(3)]), "length": glb(tri, [view(0, 3000000000)], [acc(200000000)]),
+           "step": glb(tri, [view(0, 36, byteStride=1000000000)], [acc(3)]), "corrections": glb(tri + far + f(1, 2, 3), [plain, view(36, 4), view(40, 12)], [sparse(500000000)]), "nothing but a count": glb(tri, on(view(36, 12)), [sparse(1, None) | dict(count=2 ** 40)]),
+           "corners": glb(three, on(), [acc(3), acc(300000000, "SCALAR", U, 1)], 1), "corner": glb(tri + struct.pack("<3I", 0, 1, 4000000000), on(), [acc(3), acc(3, "SCALAR", U, 1)], 1)}
+    def ok(name): model(name + ".glb", good[name], 1, (1, 2, 0), by=1e-4)
+    def refused(name): s = Shown(save("wrong " + name + ".glb", bad[name])); check("wrong " + name + ".glb is refused quietly", s.rc in (0, 1) and s.by not in (None, "model.d3d") and s.seconds < 15, s.rc, s.by, s.out)
+    list(pool.map(ok, good)); list(pool.map(refused, bad))
+
 GEO = lambda i="box", mat=' material="m"': f'<geometry id="{i}" name="{i} mesh"><mesh><source id="{i}-p"><float_array id="{i}-a" count="24">{" ".join(str(c) for p in V for c in p)}</float_array><technique_common><accessor source="#{i}-a" count="8" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source><vertices id="{i}-v"><input semantic="POSITION" source="#{i}-p"/></vertices><polylist count="6"{mat}><input semantic="VERTEX" source="#{i}-v" offset="0"/><vcount>4 4 4 4 4 4</vcount><p>{" ".join(str(c) for f in Q for c in f)}</p></polylist></mesh></geometry>'
 def dae(scene, up="Y_UP", geo=None, unit='<unit name="centimeter" meter="0.01"/>', head="", nodes="", effects="", materials="", images="", root='xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1"'):
     return f'<?xml version="1.0" encoding="utf-8"?>{head}<COLLADA {root}><asset>{unit}<up_axis>{up}</up_axis></asset>{images}<library_effects>{effects}</library_effects><library_materials>{materials}</library_materials><library_geometries>{GEO() if geo is None else geo}</library_geometries><library_nodes>{nodes}</library_nodes><library_visual_scenes><visual_scene id="s">{scene}</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>'
@@ -167,5 +197,5 @@ def tools():
     list(pool.map(lambda j: j(), [lengths, parts])); check("the files are as they were", (work / "groups.obj").read_text() == obj("g") and (work / "measure.obj").read_text() == obj())
 
 with concurrent.futures.ThreadPoolExecutor(5) as pool, concurrent.futures.ThreadPoolExecutor(4) as groups:
-    for f in [groups.submit(g) for g in (offs, studio, collada, files, tools)]: f.result()
+    for f in [groups.submit(g) for g in (offs, studio, gltf, collada, files, tools)]: f.result()
 print(f"{len(failed)} failed" + "".join("\n  " + f for f in failed)); sys.exit(bool(failed))
