@@ -137,8 +137,8 @@ Image.frombytes("RGB", (640, 480), random.Random(75).randbytes(640*480*3)).save(
 jpeg = ["tool:Save options", "set:Format=JPEG image", "set:Quality=92", "set:Fit in=100 KB"]
 log = run("fit", noise, jpeg + [*idle, "press:Check size", "waitjob", "x:inspection", "snap:export.png",
     "expect:dirty=0", *save("fit.jpg")])
-measured = re.search(r"Measured · (\d+) bytes", log)
-assert measured and int(measured[1]) == (root / "fit.jpg").stat().st_size <= 102400, log[-1250:]
+measured = re.search(r"Measured · ([\d.]+) KB", log)
+assert measured and abs(float(measured[1]) - (size := (root / "fit.jpg").stat().st_size) / 1024) < .51 and size <= 102400, log[-1250:]
 assert read("fit.jpg").size == (640, 480)
 log = run("miss", noise, jpeg + ["set:Fit in=Custom size", "set:Largest size=10", "press:Check size",
     "waitjob", "x:inspection", *save("too-big.jpg"), "expect:dirty=0"])
@@ -182,7 +182,8 @@ log = run("metadata", tagged, ["tool:Save options", "set:Remove location and cam
     "set:Author=StudioExample", "press:Check size", "waitjob", *save("stripped.png")])
 raw = (root / "stripped.png").read_bytes()
 assert b"SOURCE_PRIVATE_FIELD" not in raw and b"StudioExample" in raw
-assert f"Measured · {len(raw)} bytes" in log
+measured = float(re.search(r"Measured · ([\d.]+) KB", log)[1])
+assert abs(measured - len(raw) / 1024) < 0.01, (measured, len(raw))
 run("vertical", photo, ["tool:Background", "set:Canvas width=501", "set:Canvas height=501",
     "set:Background=Transparent", "set:Vertical=Bottom", *save("bottom.png"), "set:Vertical=Top",
     *save("top.png"), "set:Canvas height=1", "expect:size=501x501"])

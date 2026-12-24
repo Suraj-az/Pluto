@@ -156,7 +156,8 @@ ProcResult RunProcess(const std::wstring& exe, const std::vector<std::wstring>& 
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         CloseHandle(outR); CloseHandle(errR);
-        r.errTail = WideToUtf8(Format(L"could not start %s (error %lu)", exe.c_str(), createErr));
+        Log(L"edit.av: could not start %s (error %lu)", exe.c_str(), createErr);
+        r.errTail = "FFmpeg couldn't be started";
         return r;
     }
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -229,8 +230,24 @@ std::wstring ReadableError(const std::string& tail) {
         out = out.empty() ? w : w + L" - " + out;
         ++taken;
     }
-    if (out.size() > 260) out = out.substr(0, 257) + L"...";
+    if (out.size() > 260) out = out.substr(0, 257) + L"…";
     return out.empty() ? L"ffmpeg failed" : out;
+}
+
+// What went wrong in plain words; ffmpeg's own lines go to the log.
+std::wstring FfmpegProblem(const ProcResult& r) {
+    if (!r.started) return Utf8ToWide(r.errTail.c_str());   // our own sentence
+    Log(L"edit.av: ffmpeg: %s", ReadableError(r.errTail).c_str());
+    static const struct { const char* seen; const wchar_t* text; } known[] = {
+        {"No space left on device", L"the disk is full"},
+        {"Permission denied", L"Windows doesn't allow writing there"},
+        {"moov atom not found", L"the file is damaged or incomplete"},
+        {"Invalid data found", L"the file is damaged or in a format Pluto can't read"},
+        {"No such file or directory", L"a file it needs isn't there any more"},
+        {"Cannot allocate memory", L"there isn't enough memory"},
+    };
+    for (auto& k : known) if (r.errTail.find(k.seen) != std::string::npos) return k.text;
+    return L"FFmpeg couldn't finish. The details are in Pluto's log.";
 }
 
 // ================================================================================================ probing
@@ -276,22 +293,29 @@ static bool ProbeFile(const std::wstring& path, Source& s, std::wstring& err, co
     std::string out;
     ProcResult r = RunProcess(FfprobeExe(),
         {L"-v", L"error", L"-hide_banner", L"-show_entries",
-         L"format=duration,format_name:stream=index,codec_type,codec_name,profile,width,height,r_frame_rate,avg_frame_rate,"
+         L"format=duration,format_name,start_time:stream=index,start_time,sample_aspect_ratio,codec_type,codec_name,profile,width,height,r_frame_rate,avg_frame_rate,"
          L"color_transfer,color_primaries,pix_fmt,sample_rate,channels,bits_per_raw_sample,bits_per_sample,duration:stream_disposition=attached_pic:"
-         L"stream_side_data=rotation:stream_tags=timecode:format_tags=timecode",
+         L"stream_side_data=rotation:stream_tags=timecode:format_tags=timecode:chapter=id",
          L"-of", L"flat", path},
         [&](const char* d, size_t n) { out.append(d, n); return out.size() < (1 << 20); }, cancelled, true);
-    if (!r.Ok()) { err = r.started ? ReadableError(r.errTail) : Utf8ToWide(r.errTail.c_str()); return false; }
+    if (!r.Ok()) { err = FfmpegProblem(r); return false; }
     std::map<int, std::map<std::string, std::string>> st;
     std::map<std::string, std::string> fm;
     ParseFlat(out, st, fm);
     s.timecode = !fm["tags.timecode"].empty();
+    for (size_t p = 0; (p = out.find("chapters.chapter.", p)) != std::string::npos; p += 8) ++s.chapters;
     s.format = fm["format_name"];
     s.duration = atof(fm["duration"].c_str());
+    s.start = atof(fm["start_time"].c_str());
+    auto late = [&](std::map<std::string, std::string>& m) {
+        const double d = atof(m["start_time"].c_str()) - s.start;
+        return d > 0.01 && isdigit((unsigned char)m["start_time"].c_str()[0]) ? d : 0.0;
+    };
     for (auto& [idx, m] : st) {
         const std::string& type = m["codec_type"];
         if (type == "audio") ++s.audioStreams;
         if (type == "video" && m["disposition.attached_pic"] != "1") ++s.videoStreams;
+        else if (type == "video" && (m["codec_name"] == "mjpeg" || m["codec_name"] == "png")) s.cover = true;
         if (!m["tags.timecode"].empty() || m["codec_name"] == "tmcd") s.timecode = true;
         if (type == "video" && !s.hasVideo && m["disposition.attached_pic"] != "1") {
             s.hasVideo = true;
@@ -307,6 +331,12 @@ static bool ProbeFile(const std::wstring& path, Source& s, std::wstring& err, co
             s.wideGamut = s.hdrTransfer || prim == "bt2020" || prim == "smpte431" || prim == "smpte432";
             s.width = atoi(m["width"].c_str());
             s.height = atoi(m["height"].c_str());
+            s.vLate = late(m);
+            int sarN = 0, sarD = 0;
+            if (sscanf_s(m["sample_aspect_ratio"].c_str(), "%d:%d", &sarN, &sarD) == 2 && sarN > 0 && sarD > 0 && std::fabs(double(sarN) / sarD - 1) > 0.005) {
+                const int shown = (int)std::lround(double(s.width) * sarN / sarD / 2) * 2;
+                if (shown >= 16 && shown <= 16384) { s.width = shown; s.anamorphic = true; }
+            }
             s.fps = ParseRate(m["avg_frame_rate"]);
             double rf = ParseRate(m["r_frame_rate"]);
             s.ratesDiffer = rf > 0 && s.fps > 0 && std::fabs(rf - s.fps) > s.fps * 0.001;
@@ -325,6 +355,7 @@ static bool ProbeFile(const std::wstring& path, Source& s, std::wstring& err, co
         } else if (type == "audio" && !s.hasAudio) {
             s.hasAudio = true;
             s.acodec = m["codec_name"];
+            s.aLate = late(m);
             s.srate = atoi(m["sample_rate"].c_str());
             s.channels = atoi(m["channels"].c_str());
             int b = atoi(m["bits_per_raw_sample"].c_str());
@@ -409,11 +440,12 @@ bool ProbeSequenceSource(Source& s, std::wstring& err, const std::function<bool(
     return true;
 }
 
-bool ProbeKeyframes(const Source& s, std::vector<double>& out, const std::function<bool()>& cancelled) {
+bool ProbeKeyframes(const Source& s, Keyframes& out, const std::function<bool()>& cancelled) {
     out.clear();
+    out.dts.clear();
     if (!s.hasVideo || s.seq) return false;
     std::string buf;
-    std::vector<double> kf;
+    std::vector<std::pair<double, double>> kf;   // shown, decoded
     auto parse = [&](bool final) {
         size_t p = 0;
         for (;;) {
@@ -430,7 +462,8 @@ bool ProbeKeyframes(const Source& s, std::vector<double>& out, const std::functi
             if (flags.empty() || flags[0] != 'K') continue;
             const std::string& t = pts != "N/A" && !pts.empty() ? pts : dts;
             if (t.empty() || t == "N/A") continue;
-            kf.push_back(atof(t.c_str()));
+            const double at = atof(t.c_str()) - s.start;
+            kf.push_back({at, dts.empty() || dts == "N/A" ? at : atof(dts.c_str()) - s.start});
         }
         buf.erase(0, p);
         (void)final;
@@ -443,7 +476,7 @@ bool ProbeKeyframes(const Source& s, std::vector<double>& out, const std::functi
     if (!r.Ok()) return false;
     std::sort(kf.begin(), kf.end());
     kf.erase(std::unique(kf.begin(), kf.end()), kf.end());
-    out = std::move(kf);
+    for (auto& [shown, decoded] : kf) { out.push_back(shown); out.dts.push_back(decoded); }
     return !out.empty();
 }
 
@@ -571,8 +604,22 @@ static std::vector<Clip> CopyPieces(const Edits& e, const KeyframeSets& kf, bool
     }
     if (snap)
         for (auto& c : v)
-            if (c.src >= 0 && c.src < (int)kf.size()) c.in = SnapToKeyframe(kf[c.src], c.in);
+            if (c.src >= 0 && c.src < (int)kf.size()) c.in = std::max(0.0, SnapToKeyframe(kf[c.src], c.in));
     return v;
+}
+
+static bool Broadcast(const Source& s) { return s.format.find("mpegts") != std::string::npos || s.format == "mpeg"; }
+
+// One piece in a concat list. The list counts in the file's own time stamps.
+std::string detail::ConcatPiece(const Source& s, const Clip& c, const Keyframes* kf) {
+    double in = c.in;
+    // Broadcast files open at the packet decoded at that time: a moment after the key frame's would lose its whole group.
+    if (kf && Broadcast(s))
+        for (size_t i = 0; i < kf->dts.size(); ++i)
+            if (std::fabs((*kf)[i] - c.in) < 1e-6) { in = kf->dts[i] + 0.0005; break; }
+    std::string r = "file " + ConcatPath(s.path) + "\n";
+    if (in > 0.0005) r += "inpoint " + WideToUtf8(Fmt(in + s.start, 6)) + "\n";
+    return r + "outpoint " + WideToUtf8(Fmt(c.out + s.start, 6)) + "\n";
 }
 
 double OutputDuration(const Edits& e, bool copyMode, const KeyframeSets& kf) {
@@ -789,23 +836,6 @@ CopyInfo SequenceCopyStatus(const Sources& ss, const Edits& e, const Target& t) 
     return c;
 }
 
-std::wstring QualityText(const Target& t, int q, bool gpu) {
-    int crf = (int)std::lround(36 - q * 0.21);
-    switch (t.v) {
-    case Target::VH264: case Target::VKeep: return gpu ? Format(L"%d%% · CQ %d", q, crf + 2) : Format(L"%d%% · CRF %d", q, crf);
-    case Target::VH265: return gpu ? Format(L"%d%% · CQ %d", q, crf + 4) : Format(L"%d%% · CRF %d", q, crf + 4);
-    case Target::VVP9: return Format(L"%d%% · CRF %d", q, (int)std::lround(48 - q * 0.25));
-    case Target::VProRes: case Target::VProResHQ: return Format(L"%d%% (ProRes is fixed quality)", q);
-    case Target::VGif: return Format(L"%d%% (GIF: palette)", q);
-    default: break;
-    }
-    if (t.a == Target::AMp3) return Format(L"%d%% · VBR V%d", q, std::clamp((int)std::lround((100 - q) / 11.0), 0, 9));
-    if (t.a == Target::AAac) return Format(L"%d%% · %d kbps", q, q >= 85 ? 256 : q >= 60 ? 192 : q >= 35 ? 160 : 128);
-    if (t.a == Target::AVorbis) return Format(L"%d%% · q%d", q, std::clamp((int)std::lround(q / 10.0), 2, 9));
-    if (t.a == Target::AOpus) return Format(L"%d%% · %d kbps", q, q >= 80 ? 192 : q >= 50 ? 128 : 96);
-    return Format(L"%d%% (lossless format)", q);
-}
-
 void detail::AddAll(std::vector<std::wstring>& a, std::initializer_list<std::wstring> l) { for (auto& x : l) a.push_back(x); }
 
 static std::wstring SpeedName(int i, const wchar_t* a, const wchar_t* b, const wchar_t* c) { return i <= 0 ? a : i == 1 ? b : c; }
@@ -967,10 +997,14 @@ static void FinalSize(const Source& s, const Edits& e, const Settings& st, int& 
     if (st.xo && st.outW > 0 && st.outH > 0) { w = Even(st.outW); h = Even(st.outH); }
 }
 
+// The picture at the size it is shown at (the stored size, before the rotation the file asks for, isn't).
+std::wstring detail::SquarePixels(const Source& s) { return Format(L"scale=%d:%d:flags=bicubic,setsar=1", s.width, s.height); }
+
 // part 0: everything; 1: the geometry (rotate / flip / crop / resize); 2: speed, fades, final size, frame rate, pixel format.
 static std::wstring VideoChain(const Source& s, const Edits& e, const Target& t, const Settings& st, double outDur,
                                const std::wstring& pix, bool withTime, bool& isGif, int part = 0) {
     std::vector<std::wstring> f, tail;
+    if (part != 2 && s.anamorphic) f.push_back(SquarePixels(s));   // everything else counts in the size it is shown at
     switch (e.rot) {
     case 90: f.push_back(L"transpose=clock"); break;
     case 180: f.push_back(L"hflip,vflip"); break;
@@ -1098,8 +1132,26 @@ std::wstring detail::AudioChainOf(const Source& s, const Edits& e, const Setting
 bool detail::WriteTextFile(const std::wstring& path, const std::string& text) { return WriteUtf8(path, text); }
 
 // Input arguments for one source range (sequence: image2 pattern or a concat list of the frames).
-void detail::SourceInput(const Source& s, double a, double d, std::vector<std::wstring>& args, std::string& listText,
+double detail::SeekLead(const std::wstring& path, double at) {
+    const std::wstring e = Lower(ExtOf(path));
+    for (const wchar_t* x : {L"ts", L"m2ts", L"mts", L"m2t", L"mpg", L"mpeg", L"mpe", L"vob"}) if (e == x) return std::clamp(at, 0.0, 12.0);
+    return 0;
+}
+std::wstring detail::CutLead(double lead, bool audio, double end) {
+    if (lead <= 0 && end <= 0) return L"";
+    // (half a millisecond early: the frame at the cut must not fall to a rounded time stamp)
+    const double early = audio ? 0 : 0.0005;
+    return (audio ? L"atrim=start=" : L"trim=start=") + Fmt(std::max(0.0, lead - early), 6) + (end > 0 ? L":end=" + Fmt(end - early, 6) : L"") +
+           (audio ? L",asetpts=PTS-" : L",setpts=PTS-") + Fmt(lead, 6) + L"/TB,";
+}
+
+double detail::SourceInput(const Source& s, double a, double d, std::vector<std::wstring>& args, std::string& listText,
                         const std::wstring& listPath, double fps) {
+    const double lead = s.seq ? 0 : SeekLead(s.path, a);
+    a -= lead;
+    if (d > 0) d += lead;
+    // (their time stamps are rounded: the frame that begins at the end isn't part of it)
+    if (d > 0.01 && !s.seq && SeekLead(s.path, 1) > 0) d -= 0.0005;
     if (a > 0.0005) AddAll(args, {L"-ss", Fmt(a, 6)});
     if (d > 0) AddAll(args, {L"-t", Fmt(d, 6)});
     if (s.seq) {
@@ -1113,9 +1165,10 @@ void detail::SourceInput(const Source& s, double a, double d, std::vector<std::w
             }
             AddAll(args, {L"-f", L"concat", L"-safe", L"0", L"-i", listPath});
         }
-        return;
+        return 0;
     }
     AddAll(args, {L"-i", s.path});
+    return lead;
 }
 
 // ---- the part every export shares once the main picture / sound exist: extra tracks, geometry, time, size, mix
@@ -1143,7 +1196,7 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
                 if (it.kind == ItemKind::Image) AddAll(a, {L"-loop", L"1", L"-framerate", L"25", L"-t", Fmt(p.dur, 6), L"-i", it.path});
                 else {
                     // A picture begins a second early: the frame that is showing at p.in can have begun before it.
-                    const double lead = audio ? 0 : std::min(1.0, p.in);
+                    const double lead = std::max(SeekLead(it.path, p.in), audio ? 0 : std::min(1.0, p.in));
                     if (p.in - lead > 0.0005) AddAll(a, {L"-ss", Fmt(p.in - lead, 6)});
                     AddAll(a, {L"-t", Fmt(p.dur + lead, 6), L"-i", it.path});
                 }
@@ -1214,9 +1267,9 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
                 else {
                     // On the film's own frames, each showing the row's frame of that moment like the preview does, and the last one
                     // stays until the row ends: a row with fewer frames a second would let the picture below through for a moment.
-                    const double lead = std::min(1.0, o.p.in);
+                    const double lead = std::max(SeekLead(it.path, o.p.in), std::min(1.0, o.p.in));
                     chain = Format(L"[%zu:v:0]settb=AVTB,setpts=PTS+(%s)/TB,fps=%s:round=up:start_time=%s,tpad=stop_mode=clone:stop_duration=0.5", o.input,
-                                   Fmt(o.p.out - lead - 0.0003, 6).c_str(), RateText(grid).c_str(), Fmt(std::max(0.0, std::ceil(o.p.out * grid - 0.01) / grid), 6).c_str());
+                                   Fmt(o.p.out - lead - 0.0003, 6).c_str(), RateText(grid).c_str(), Fmt(std::max(0.0, std::ceil(o.p.out * grid - 0.01) / grid), 6).c_str()) + L"," + kSquareLayer;
                 }
                 chain += pixels.Filters();
                 std::wstring x, y;
@@ -1284,7 +1337,8 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
             if (hasV) g += L";";
             if (mainA) {
                 std::wstring pre = AudioChain(s, e, st, plan.outDuration, 1);
-                g += tl.aIn + fmt + (pre.empty() ? L"" : L"," + pre) + L"[am];";
+                // The film's own sound may begin late or end early: silence, so the others keep their place and their end.
+                g += tl.aIn + L"aresample=async=1:first_pts=0," + fmt + (pre.empty() ? L"" : L"," + pre) + L",apad[am];";
             } else g += Format(L"anullsrc=r=48000:cl=stereo:d=%s[am];", Fmt(cutTotal, 3).c_str());
             std::wstring mix = L"[am]";
             int k = 0, dk = 0;
@@ -1296,7 +1350,8 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
             for (auto& o : auds) {
                 const TrackItem& it = *o.it;
                 double lin = std::pow(10.0, it.volDb / 20.0) * o.tk->level;
-                std::wstring c = Format(L"[%zu:a:0]", o.input) + fmt;
+                // (silence where the file's own sound begins late: adelay counts from its first sample)
+                std::wstring c = Format(L"[%zu:a:0]", o.input) + CutLead(SeekLead(it.path, o.p.in), true) + L"aresample=async=1:first_pts=0," + fmt;
                 if (std::fabs(lin - 1) > 1e-4) c += L",volume=" + Fmt(lin, 4);
                 const double ci = o.p.cutIn, whole = ci + o.p.dur + o.p.cutOut;
                 const double fi = it.fadeIn > ci ? std::min(it.fadeIn, whole) : 0, fo = it.fadeOut > o.p.cutOut ? std::min(it.fadeOut, whole) : 0;
@@ -1327,6 +1382,18 @@ bool detail::AppendTail(const Source& s, const Edits& e, const Target& t, const 
 }
 
 // ---- pieces shared by both builders
+bool detail::KeepsCover(const Sources& ss, const Edits& e, const Target& t, const Settings& st) {
+    if (t.Video() || t.wave || st.metaStrip || e.clips.empty()) return false;
+    const std::wstring mux = Muxer(t.ext);
+    if (mux != L"mp3" && mux != L"ipod" && mux != L"flac" && mux != L"aiff") return false;
+    for (auto& c : e.clips) if (c.gap || c.src != e.clips[0].src) return false;
+    const int i = e.clips[0].src;
+    return i >= 0 && i < (int)ss.size() && ss[i].cover && !ss[i].hasVideo;
+}
+void detail::CoverInput(const Source& s, size_t input, std::vector<std::wstring>& a, std::vector<std::wstring>& maps) {
+    AddAll(a, {L"-i", s.path});
+    AddAll(maps, {L"-map", Format(L"%zu:v:0", input), L"-c:v", L"copy", L"-disposition:v:0", L"attached_pic"});
+}
 void detail::MetadataArgs(const Settings& st, bool copyKeep, bool hasV, bool hasA, std::vector<std::wstring>& a) {
     if (st.metaStrip) {
         // Global and per-stream tags (location, camera, dates, encoder ...) are not copied; bitexact keeps ffmpeg's own
@@ -1394,20 +1461,34 @@ bool BuildPlan(const Sources& ss, const Edits& eIn, const Target& tIn, const Set
     auto& a = plan.args;
     AddAll(a, {L"-nostdin", L"-hide_banner", L"-loglevel", L"error", L"-y", L"-progress", L"pipe:1", L"-nostats"});
     bool copyPipe = hasV ? plan.copy.video : plan.copy.audio;
+    // Copied sound can only be cut between packets. These lose nothing when they are written again, so they are cut to the sample.
+    if (copyPipe && !hasV && (e.clips.size() > 1 || e.clips[0].in > 0 || e.clips[0].out < s.duration - 1e-6))
+        for (const char* c : {"pcm_s16le", "pcm_s24le", "pcm_s16be", "pcm_s24be", "flac"}) if (s.acodec == c) copyPipe = false;
     std::wstring fam = Family(t.ext);
     if (copyPipe) {
         bool snap = hasV && !s.intraOnly;
         std::vector<Clip> segs = CopyPieces(e, kf, snap);
         for (auto& g : segs) plan.outDuration += g.out - g.in;
+        double from = segs[0].in;
         if (segs.size() == 1) {
-            if (segs[0].in > 0.0005) AddAll(a, {L"-ss", Fmt(segs[0].in, 6)});
-            AddAll(a, {L"-i", s.path, L"-t", Fmt(segs[0].out - segs[0].in, 6)});
+            // ffmpeg looks a little before the asked time for files that are found by decoding time, which is one key frame
+            // too early when it's asked for the key frame itself.
+            if (snap && from > 0.0005 && !Broadcast(s) && s.format.find("mp4") == std::string::npos && !kf.empty()) {
+                auto next = std::upper_bound(kf[0].begin(), kf[0].end(), from + 1e-3);
+                from += next == kf[0].end() ? 0.14 : std::min(0.14, (*next - from) * 0.9);
+            }
+            if (from > 0.0005) AddAll(a, {L"-ss", Fmt(from, 6)});
+            AddAll(a, {L"-i", s.path});
         } else {
             plan.listText = "ffconcat version 1.0\n";
             for (auto& g : segs)
-                plan.listText += "file " + ConcatPath(s.path) + "\ninpoint " + WideToUtf8(Fmt(g.in, 6)) + "\noutpoint " + WideToUtf8(Fmt(g.out, 6)) + "\n";
+                plan.listText += ConcatPiece(s, g, snap && !kf.empty() ? &kf[0] : nullptr);
             AddAll(a, {L"-f", L"concat", L"-safe", L"0", L"-i", listPath});
         }
+        // (-t belongs to the output, so it has to come after the cover's input)
+        std::vector<std::wstring> cover;
+        if (KeepsCover(ss, e, t, st)) CoverInput(s, 1, a, cover);
+        if (segs.size() == 1) AddAll(a, {L"-t", Fmt(segs[0].out - from, 6)});
         if (hasV) AddAll(a, {L"-map", L"0:v:0", L"-c:v", L"copy"});
         if (hasA) {
             AddAll(a, {L"-map", L"0:a:0?"});
@@ -1423,17 +1504,23 @@ bool BuildPlan(const Sources& ss, const Edits& eIn, const Target& tIn, const Set
         bool subs = hasV && s.hasSubs && fam == Family(s.ext) && !st.metaStrip;
         if (subs) AddAll(a, {L"-map", L"0:s?", L"-c:s", L"copy"});
         if (!hasA) a.push_back(L"-an");
-        if (!hasV) a.push_back(L"-vn");
+        if (!hasV && cover.empty()) a.push_back(L"-vn");
+        a.insert(a.end(), cover.begin(), cover.end());
         if (!subs) a.push_back(L"-sn");
-        AddAll(a, {L"-dn", L"-avoid_negative_ts", L"make_zero", L"-map_chapters", L"-1"});
+        AddAll(a, {L"-dn", L"-avoid_negative_ts", L"make_zero"});
+        if (segs.size() > 1 || st.metaStrip) AddAll(a, {L"-map_chapters", L"-1"});   // one piece: ffmpeg moves and cuts them with it
         MetadataArgs(st, true, hasV, hasA, a);
     } else {
         size_t n = e.clips.size();
+        std::vector<double> leads, ends;
         bool sequential = s.vcodec == "webp_anim" || s.vcodec == "apng";
         for (auto& g : e.clips) {
             plan.outDuration += g.out - g.in;
             double from = sequential ? 0 : g.in;
-            SourceInput(s, from, g.out - from, a, plan.listText, listPath, fps);
+            leads.push_back(SourceInput(s, from, g.out - from, a, plan.listText, listPath, fps));
+            // ffmpeg counts -t from the first picture or sample it gets: where one begins late, the piece would end late as well.
+            const bool late = (s.vLate > 0 || s.aLate > 0) && !s.seq && !sequential && g.out < s.duration - 1e-6;
+            ends.push_back(late ? leads.back() + g.out - from : 0);
         }
         double cutTotal = plan.outDuration;   // length of the cut-together clip, before speed
         plan.outDuration /= (e.speed > 0 ? e.speed : 1);
@@ -1446,10 +1533,18 @@ bool BuildPlan(const Sources& ss, const Edits& eIn, const Target& tIn, const Set
                 g += input(i) + L"trim=start=" + Fmt(e.clips[i].in, 6) + L",setpts=PTS-STARTPTS" + label(i) + L";";
             vIn = label(0);
         }
+        auto cut = [&](size_t i) { return leads[i] > 0 || ends[i] > 0; };
+        auto sound = [&](size_t i) { return cut(i) ? Format(L"[snd%zu]", i) : Format(L"[%zu:a:0]", i); };
+        for (size_t i = 0; i < n; ++i) {
+            if (!cut(i)) continue;
+            if (hasV) g += input(i) + CutLead(leads[i], false, ends[i]) + L"null" + label(i) + L";";
+            if (mainA) g += Format(L"[%zu:a:0]", i) + CutLead(leads[i], true, ends[i]) + L"anull" + sound(i) + L";";
+        }
+        if (cut(0)) { vIn = label(0); aIn = sound(0); }
         if (n > 1) {
             for (size_t i = 0; i < n; ++i) {
-                if (hasV) g += sequential ? label(i) : input(i);
-                if (mainA) g += Format(L"[%zu:a:0]", i);
+                if (hasV) g += sequential || cut(i) ? label(i) : input(i);
+                if (mainA) g += sound(i);
             }
             g += Format(L"concat=n=%zu:v=%d:a=%d", n, hasV ? 1 : 0, mainA ? 1 : 0);
             if (hasV) g += L"[vc]";
@@ -1461,12 +1556,18 @@ bool BuildPlan(const Sources& ss, const Edits& eIn, const Target& tIn, const Set
         Tail tl{vIn, mainA ? aIn : L"", cutTotal, n};
         std::vector<std::wstring> enc;
         if (!AppendTail(s, e, t, st, allowGpu, tl, hasV, hasA, plan, g, enc, err)) return false;
+        std::vector<std::wstring> cover;
+        if (KeepsCover(ss, e, t, st)) CoverInput(s, std::count(a.begin(), a.end(), L"-i"), a, cover);
         AddAll(a, {L"-filter_complex", g});
         if (hasV || waveV) AddAll(a, {L"-map", L"[vout]"});
         if (hasA) AddAll(a, {L"-map", L"[aout]"});
         for (auto& x : enc) a.push_back(x);
         if (!hasA) a.push_back(L"-an");
-        AddAll(a, {L"-sn", L"-dn", L"-map_chapters", L"-1"});
+        a.insert(a.end(), cover.begin(), cover.end());
+        AddAll(a, {L"-sn", L"-dn"});
+        // Chapters only fit a film that still runs from its beginning or to its end at its own speed.
+        const bool whole = n == 1 && e.speed == 1 && leads[0] <= 0 && !s.seq && (s.duration <= 0 || e.clips[0].out > s.duration - 0.05);
+        if (!whole || st.metaStrip) AddAll(a, {L"-map_chapters", L"-1"});
         // (the Export panel's runs keep ffmpeg's default: the first input's global tags)
         MetadataArgs(st, !s.seq && !st.xo, hasV || waveV, hasA, a);
         if (single) { AddAll(a, {L"-frames:v", L"1", L"-update", L"1"}); plan.outDuration = 0.5; }
@@ -1481,6 +1582,7 @@ std::vector<std::wstring> FrameArgs(const Source& s, const Edits& e, double t, c
     std::vector<std::wstring> a;
     AddAll(a, {L"-nostdin", L"-hide_banner", L"-loglevel", L"error", L"-y"});
     std::string list;
+    double lead = 0;
     double fps = e.fps > 0 ? e.fps : (s.seqFps > 0 ? s.seqFps : 24);
     if (s.seq && s.seqPattern.empty()) {
         // Non-contiguous sequence: the frame is simply that file.
@@ -1490,13 +1592,14 @@ std::vector<std::wstring> FrameArgs(const Source& s, const Edits& e, double t, c
         // Animated WebP needs its previous canvas. Seeking the compressed
         // input can return success with no frame. Decode up to the target.
         AddAll(a, {L"-i", s.path, L"-ss", Fmt(t, 6)});
-    } else SourceInput(s, t, 0, a, list, L"", fps);
+    } else lead = SourceInput(s, t, 0, a, list, L"", fps);
     Target tg;
     tg.ext = L"png";
     tg.v = Target::VKeep;
     Settings st;
     bool gif = false;
-    std::wstring vf = VideoChain(s, e, tg, st, 0, L"", false, gif);
+    std::wstring vf = CutLead(lead, false) + VideoChain(s, e, tg, st, 0, L"", false, gif);
+    if (!vf.empty() && vf.back() == L',') vf.pop_back();
     AddAll(a, {L"-map", L"0:v:0", L"-frames:v", L"1"});
     if (!vf.empty()) AddAll(a, {L"-vf", vf});
     AddAll(a, {L"-c:v", L"png", L"-update", L"1", L"-f", L"image2", outPath});
@@ -1688,7 +1791,7 @@ static bool MeasurePrepared(const Sources& ss, const Edits& e, const Settings& s
     }, [&job] { return job.Cancelled(); });
     DeleteFileW(listPath.c_str());
     for (auto& [lp, lt] : plan.moreLists) DeleteFileW(lp.c_str());
-    if (!r.Ok()) { err = r.cancelled ? L"cancelled" : ReadableError(r.errTail); return false; }
+    if (!r.Ok()) { err = r.cancelled ? L"cancelled" : FfmpegProblem(r); return false; }
     if (job.Cancelled()) return false;
     if (!revision.empty() && revision != AudioRevision(ss,e,job)) {
         err = L"The recording changed during measurement. Check the source and try again.";
@@ -1925,7 +2028,7 @@ bool RunExport(const Sources& ssIn, const Edits& eIn, const Target& t, const Set
             Log(L"edit.av: export done in %.0f ms (%s, %.2f s out)", ms, plan.copy.lossless ? L"stream copy" : L"re-encode", plan.outDuration);
             break;
         }
-        err = r.started ? ReadableError(r.errTail) : Utf8ToWide(r.errTail.c_str());
+        err = FfmpegProblem(r);
         Log(L"edit.av: ffmpeg failed (exit %lu): %s", r.exitCode, err.c_str());
         if (!plan.usesGpu) break;
         Log(L"edit.av: GPU encode failed - retrying with the software encoder");

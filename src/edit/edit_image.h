@@ -125,6 +125,7 @@ struct SourceInfo {
     UINT rawW = 0, rawH = 0, orient = 1;
     bool alpha = false;
     bool usePreview = false;                  // RAW: the embedded full-size JPEG preview is the source
+    bool deep = false, cmyk = false;          // more than 8 bits per colour / CMYK in the file: saved as 8-bit RGB
     float W0() const { return float(orient >= 5 ? rawH : rawW); }
     float H0() const { return float(orient >= 5 ? rawW : rawH); }
 };
@@ -223,6 +224,8 @@ struct Loaded {
 // quickSide > 0: pictures larger than 2 x quickSide are decoded coarsely (native DCT scale, <= quickSide) for a fast
 // first look; the editor then loads the maxSide proxy in the background (out.quick tells which one it got).
 bool LoadProxy(IWICImagingFactory* wic, const std::wstring& path, UINT maxSide, Loaded& out, std::wstring& err, UINT quickSide = 0);
+// Pages or frames in the file (the sizes of an icon count as one).
+UINT FrameCount(IWICImagingFactory* wic, const std::wstring& path);
 // Header only (no pixels): size, orientation, alpha, format, JPEG quality, location / camera data. out.proxy stays empty.
 bool ProbeImage(IWICImagingFactory* wic, const std::wstring& path, Loaded& out, std::wstring& err);
 
@@ -235,6 +238,7 @@ struct SaveJob {
     int quality = 92;                         // JPEG / lossy quality 1..100
     bool flattenWhite = false;                // opaque encoders that take a PNG intermediate
     bool keepMetadata = true;
+    bool toSrgb = false;                      // the final file can't hold a colour profile: convert the pixels
     bool stripPrivate = false;                // drop location (GPS), camera make / model / serial / lens, XMP, IPTC
     std::wstring author, copyright;           // non-empty: written into the file (JPEG / TIFF / PNG)
     uint64_t fitBytes = 0;                    // > 0 (formats with a quality): the best quality that stays under this size
@@ -261,10 +265,6 @@ bool SaveFullResolution(IWICImagingFactory* wic, const SaveJob& job, Job& progre
 // Size estimate: encodes a PBGRA sample (the composed picture at a small size) and returns its bytes. Blocking.
 bool EncodedSize(IWICImagingFactory* wic, int encoder, int quality, UINT w, UINT h, const BYTE* pbgra, bool alpha,
                  uint64_t& bytes, std::wstring& err, const std::function<bool()>& cancelled);
-// Location / camera data in an image file's metadata (EXIF / XMP, any WIC container).
-void ReadPrivacy(IWICImagingFactory* wic, const std::wstring& path, bool& gps, bool& camera);
-// "482 KB", "3.4 MB"
-std::wstring SizeText(uint64_t bytes);
 
 // Formats Windows can't decode (EXR, DPX, TGA, PSD, HDR, JPEG 2000, ...): ffmpeg converts the first frame to a
 // 16-bit PNG in %TEMP%\Pluto\edit that the editor then works from. Blocking (worker).

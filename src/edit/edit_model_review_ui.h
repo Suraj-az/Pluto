@@ -30,7 +30,8 @@
         }
         if (Animated()) text += fmt == kGlbAnim ? L"\nIncludes the selected animation range." : L"\nOnly the current pose is saved.";
         if (mesh || fmt == kStl || fmt == kPly) {
-            const auto lost = ExportLosses(*orig_, slots_, mesh && fmt != kObj, fmt == kObj, fmt == kPly);
+            auto lost = ExportLosses(*orig_, slots_, mesh && fmt != kObj, fmt == kObj, fmt == kPly);
+            if (LosesNames(fmt)) lost.push_back(L"Object names and groups. Everything becomes one object");
             if (lost.empty()) text += L"\nNothing else this model uses is lost.";
             else {
                 text += L"\nLost from this model:";
@@ -135,17 +136,22 @@
             Note(L"Replacement ready for export.");
         });
     }
+    // (the animated GLB is the only one written object by object)
+    bool LosesNames(int fmt) const {
+        return fmt != kGlbAnim && std::any_of(orig_->parts.begin(), orig_->parts.end(), [](auto& n) { return !n.empty(); });
+    }
     bool ReviewOutput(int fmt, const std::wstring& path, std::wstring& err) {
         if (fmt != kObj && fmt != kGlb && fmt != kGlbAnim && fmt != kGltf && fmt != kStl && fmt != kPly) return true;
         const bool textured = !slots_.empty() || !orig_->missingFiles.empty();
-        if (fmt != kObj && !textured && !Animated() &&
+        if (fmt != kObj && !textured && !Animated() && !(LosesNames(fmt) && (fmt == kGlb || fmt == kGltf)) &&
             ExportLosses(*orig_, slots_, fmt != kStl && fmt != kPly, false, fmt == kPly).empty()) return true;
         auto body = NameOf(path) + L"\n" + Manifest(fmt, path);
         if (fmt == kObj) body += L"\nExisting companion files will block this export.";
         if (Ask(L"Review model export", body, {L"&Export"}, L"", nullptr, 0) >= 0) return true;
         err = L"Export cancelled. Your edits are still available."; return false;
     }
-    void OnSaved(const SaveRequest& request) override {
+    void OnSaved(const SaveRequest& request) override { ShowResult(request); }
+    void ShowResult(const SaveRequest& request) {
         if (request.format < 0 || size_t(request.format) >= fmts_.size()) return;
         if (fmts_[request.format] == kObj) {
             auto files = ObjFiles(*orig_, slots_, request.path);

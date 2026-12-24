@@ -55,19 +55,27 @@ struct Source {
     int rotation = 0;                  // container display rotation, degrees
     int bits = 8, abits = 16;
     double fps = 0;
+    double start = 0;                  // the file's own first time stamp: ffmpeg's -ss counts from it, packets and concat lists don't
+    double vLate = 0, aLate = 0;       // the picture / the sound begins this much after the file does
+    bool anamorphic = false;           // stored with other than square pixels: width x height is the size it is shown at
+    bool cover = false;                // a cover picture (music)
+    int chapters = 0;
     int srate = 0, channels = 0;
     bool intraOnly = false;            // every frame is a keyframe (ProRes, DNxHD, MJPEG, PNG ...)
     bool image = false;                // a still picture: endless, a clip of it lasts as long as you make it
     bool Endless() const { return image; }
 };
 using Sources = std::vector<Source>;
-using KeyframeSets = std::vector<std::vector<double>>;   // per source (index = source index)
+struct Keyframes : std::vector<double> {   // seconds from the start of the file, ascending
+    std::vector<double> dts;           // when each one is decoded (same axis, same length; empty = not known)
+};
+using KeyframeSets = std::vector<Keyframes>;             // per source (index = source index)
 
 std::wstring FfmpegExe();               // next to Pluto.exe ("" if missing)
 std::wstring FfprobeExe();
 bool ProbeSource(Source& s, std::wstring& err, const std::function<bool()>& cancelled);   // blocking (worker)
 bool ProbeSequenceSource(Source& s, std::wstring& err, const std::function<bool()>& cancelled, int& start);
-bool ProbeKeyframes(const Source& s, std::vector<double>& out, const std::function<bool()>& cancelled);
+bool ProbeKeyframes(const Source& s, Keyframes& out, const std::function<bool()>& cancelled);
 
 // ------------------------------------------------------------------------------------------------ processes
 struct ProcResult {
@@ -82,7 +90,8 @@ struct ProcResult {
 // thread; return false from it to stop the process. cancelled() is polled every ~30 ms.
 ProcResult RunProcess(const std::wstring& exe, const std::vector<std::wstring>& args,
                       const std::function<bool(const char*, size_t)>& onOut, const std::function<bool()>& cancelled, bool urgent = false);
-std::wstring ReadableError(const std::string& errTail);   // last meaningful ffmpeg error line(s)
+std::wstring ReadableError(const std::string& errTail);   // last meaningful ffmpeg error line(s): for the log
+std::wstring FfmpegProblem(const ProcResult& r);          // the same for the person: a plain sentence
 
 // ------------------------------------------------------------------------------------------------ edits
 // Transition INTO a clip from the one before it. The sequence keeps its length: a transition of length L is centred on the
@@ -371,7 +380,6 @@ struct Edits {
     int ClipAt(double t) const;        // sequence mode: V1 clip at t, -1 outside V1 (including an upper-layer tail)
     int ClipIndex(int id) const { for (size_t i = 0; i < clips.size(); ++i) if (clips[i].id == id) return (int)i; return -1; }
     bool AnyTransition() const { for (size_t i = 1; i < clips.size(); ++i) if (clips[i].tin.On()) return true; return false; }
-    bool AnyClipEffects() const { for (auto& c : clips) if (c.Effects()) return true; return false; }
     bool operator==(const Edits& o) const;
     bool operator!=(const Edits& o) const { return !(*this == o); }
     bool Cropped() const { return aspect != 0 && !(crop.left <= 0.0005f && crop.top <= 0.0005f && crop.right >= 0.9995f && crop.bottom >= 0.9995f); }
@@ -522,7 +530,6 @@ CopyInfo SequenceCopyStatus(const Sources& ss, const Edits& e, const Target& t);
 // The current frame as PNG with the frame edits (rotate / flip / crop / resize) applied.
 std::vector<std::wstring> FrameArgs(const Source& s, const Edits& e, double t, const std::wstring& outPath);
 std::wstring Muxer(const std::wstring& ext);
-std::wstring QualityText(const Target& t, int quality, bool gpu);
 
 // Runs a plan with -progress parsing (fraction, ETA). Retries in software when a GPU encoder fails.
 bool RunExport(const Sources& ss, const Edits& e, const Target& t, const Settings& st, KeyframeSets kf,
@@ -577,13 +584,25 @@ std::wstring Family(const std::wstring& ext);
 bool VideoEncoder(const Source& s, const Target& t, const Settings& st, bool allowGpu, std::vector<std::wstring>& a,
                   std::wstring& pix, bool& usesGpu, std::wstring& err);
 void AudioEncoder(const Source& s, const Target& t, const Settings& st, std::vector<std::wstring>& a);
-void SourceInput(const Source& s, double a, double d, std::vector<std::wstring>& args, std::string& listText,
+// How much earlier than `at` a file has to be opened to get the picture at `at`: broadcast files (.ts .m2ts .mpg) open at any
+// packet and show nothing before the next key frame. The caller cuts the lead off again (CutLead). 0 for other files.
+// For a layer's file: the picture at the size it is shown at (a film's own size is in Source: SquarePixels).
+inline constexpr wchar_t kSquareLayer[] = L"scale='if(eq(sar,1),iw,round(iw*sar/2)*2)':ih:flags=bicubic,setsar=1";
+std::string ConcatPiece(const Source& s, const Clip& c, const Keyframes* kf);   // kf: the piece begins on one of these
+std::wstring SquarePixels(const Source& s);
+double SeekLead(const std::wstring& path, double at);
+std::wstring CutLead(double lead, bool audio, double end = 0);   // "trim=...,setpts=...," ("" without a lead or an end)
+// Returns the lead.
+double SourceInput(const Source& s, double a, double d, std::vector<std::wstring>& args, std::string& listText,
                  const std::wstring& listPath, double fps);
 // The whole global audio chain. pieces: the stream-copy path's (keyframe-snapped) pieces, for the bleep times.
 std::wstring AudioChainOf(const Source& s, const Edits& e, const Settings& st, double outDur, const std::vector<Clip>* pieces = nullptr);
 std::wstring CleanFilter(const Edits& e, int rate, bool playback = false);   // "" = nothing to clean
 std::wstring BleepFilter(const Edits& e, const std::vector<Clip>* pieces = nullptr, bool playback = false);   // "" = no bleeps
 // -map_metadata / -metadata / bitexact for Settings::metaStrip + meta (before the output file). copyKeep: map input 0's tags.
+// Music keeps its cover picture: the file opened once more as input `input` (call it after the last other input) and mapped.
+bool KeepsCover(const Sources& ss, const Edits& e, const Target& t, const Settings& st);
+void CoverInput(const Source& s, size_t input, std::vector<std::wstring>& a, std::vector<std::wstring>& maps);
 void MetadataArgs(const Settings& st, bool copyKeep, bool hasV, bool hasA, std::vector<std::wstring>& a);
 // The remux target resolved for these clips: VKeep / AKeep where the container takes the codec, else H.264 / AAC.
 Target RemuxTarget(const Sources& ss, const Edits& e, const Target& t);
@@ -605,7 +624,6 @@ bool AppendTail(const Source& geo, const Edits& e, const Target& t, const Settin
 // (edit_av_export.cpp) What the bundled ffmpeg can really encode is asked once and cached; the Export panel only lists
 // formats that work.
 void ProbeEncoders(const std::function<bool()>& cancelled);   // blocking, once per process
-bool EncodersProbed();
 bool HasEncoder(const char* name);       // true while not probed (optimistic), else exact
 
 enum class FormatGroup { Video, Animation, Pictures, Audio };
@@ -673,7 +691,6 @@ struct SizeHint { double effort = 1; int channels = 2, rate = 48000; bool lossy 
 double PictureEffort(const Source& s);   // from the size of the file the picture comes from
 std::wstring EstimateText(const ExportFormat& f, const Settings& st, int w, int h, double fps, double seconds, bool audio, double* bytes = nullptr, const SizeHint& hint = {});
 // The Export panel's own encoder choice for a format (used by the builder).
-std::wstring OutputPattern(const std::wstring& path, const wchar_t* ext);   // dir\name_%04d.ext for picture sequences
 
 // ------------------------------------------------------------------------------------------------ extra tracks
 // (edit_av_tracks.cpp)

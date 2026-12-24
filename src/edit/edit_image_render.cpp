@@ -1047,13 +1047,6 @@ std::vector<std::wstring> FfmpegEncodeArgs(const Encoder& E, int q, bool alpha) 
     return a;
 }
 
-std::wstring SizeText(uint64_t b) {
-    if (b < 1024) return Format(L"%llu bytes", (unsigned long long)b);
-    if (b < 1024 * 1024) return Format(L"%.0f KB", b / 1024.0);
-    if (b < 100ull * 1024 * 1024) return Format(L"%.1f MB", b / 1048576.0);
-    return Format(L"%.0f MB", b / 1048576.0);
-}
-
 int EncoderForExt(const std::wstring& ext) {
     auto& e = Encoders();
     for (size_t i = 0; i < e.size(); ++i) {
@@ -1133,6 +1126,15 @@ bool HasAlpha(IWICImagingFactory* f, const WICPixelFormatGUID& pf) {
     return t != FALSE;
 }
 
+UINT BitsPerChannel(IWICImagingFactory* f, const WICPixelFormatGUID& pf) {
+    ComPtr<IWICComponentInfo> ci;
+    ComPtr<IWICPixelFormatInfo> pi;
+    UINT bits = 0, channels = 0;
+    if (FAILED(f->CreateComponentInfo(pf, &ci)) || FAILED(ci.As(&pi)) || FAILED(pi->GetBitsPerPixel(&bits)) ||
+        FAILED(pi->GetChannelCount(&channels)) || !channels) return 0;
+    return bits / channels;
+}
+
 bool HasMeta(IWICMetadataQueryReader* q, const wchar_t* name) {
     PROPVARIANT v;
     PropVariantInit(&v);
@@ -1183,6 +1185,36 @@ int EstimateJpegQuality(IWICBitmapFrameDecode* fr) {
     return std::clamp((int)std::lround(q), 1, 100);
 }
 
+// A plain sentence for the person, the code for the log.
+bool Fail(std::wstring& err, const std::wstring& text, HRESULT hr) {
+    Log(L"edit.image: %s (0x%08X)", text.c_str(), hr);
+    err = text;
+    return false;
+}
+
+// The source's own RGB profile. An EXIF colour space tag is no profile (the PNG encoder refuses it), and a CMYK or grey
+// profile doesn't describe the RGB pixels written here.
+ComPtr<IWICColorContext> RgbProfile(IWICImagingFactory* f, IWICBitmapFrameDecode* frame) {
+    UINT n = 0;
+    if (FAILED(frame->GetColorContexts(0, nullptr, &n)) || !n || n > 8) return {};
+    std::vector<ComPtr<IWICColorContext>> v(n);
+    std::vector<IWICColorContext*> raw(n);
+    for (UINT i = 0; i < n; ++i) {
+        if (FAILED(f->CreateColorContext(&v[i]))) return {};
+        raw[i] = v[i].Get();
+    }
+    if (FAILED(frame->GetColorContexts(n, raw.data(), &n))) return {};
+    for (UINT i = 0; i < n && i < v.size(); ++i) {
+        WICColorContextType type{};
+        UINT size = 0;
+        if (FAILED(v[i]->GetType(&type)) || type != WICColorContextProfile ||
+            FAILED(v[i]->GetProfileBytes(0, nullptr, &size)) || size < 132 || size > (16u << 20)) continue;
+        std::vector<BYTE> b(size);
+        if (SUCCEEDED(v[i]->GetProfileBytes(size, b.data(), &size)) && !memcmp(&b[16], "RGB ", 4)) return v[i];
+    }
+    return {};
+}
+
 HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICBitmapDecoder>& dec,
                    ComPtr<IWICBitmapFrameDecode>& frame, ComPtr<IWICBitmapSource>& src, SourceInfo& info, bool decideRaw) {
     HRESULT hr = f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
@@ -1218,6 +1250,9 @@ HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICB
     WICPixelFormatGUID pf{};
     frame->GetPixelFormat(&pf);
     info.alpha = HasAlpha(f, pf);
+    info.cmyk = pf == GUID_WICPixelFormat32bppCMYK || pf == GUID_WICPixelFormat64bppCMYK ||
+                pf == GUID_WICPixelFormat40bppCMYKAlpha || pf == GUID_WICPixelFormat80bppCMYKAlpha;
+    info.deep = BitsPerChannel(f, pf) > 8;
     src = frame;
     if (decideRaw ? IsRawExt(ext) : info.usePreview) {
         // Camera RAW: the embedded JPEG preview is usually full size and far faster than demosaicing.
@@ -1228,7 +1263,7 @@ HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICB
             src = pv;
             info.usePreview = true;
             w = pw; h = ph;
-            info.alpha = false;
+            info.alpha = info.cmyk = info.deep = false;
         } else if (decideRaw) info.usePreview = false;
     }
     info.rawW = w;
@@ -1238,14 +1273,17 @@ HRESULT OpenSource(IWICImagingFactory* f, const std::wstring& path, ComPtr<IWICB
 } // namespace
 
 // Reopen the same frame and RAW preview chosen by the ordinary editor.
-bool PerspectiveSource(IWICImagingFactory* wic, const std::wstring& path, SourceInfo expected, IWICBitmapSource** out) {
+bool PerspectiveSource(IWICImagingFactory* wic, const std::wstring& path, SourceInfo expected, IWICBitmapSource** out,
+                       IWICColorContext** profile) {
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapSource> src;
     SourceInfo info = expected;
-    return SUCCEEDED(OpenSource(wic, path, dec, frame, src, info, false)) &&
-           info.rawW == expected.rawW && info.rawH == expected.rawH && info.orient == expected.orient &&
-           SUCCEEDED(WICConvertBitmapSource(GUID_WICPixelFormat32bppPBGRA, src.Get(), out));
+    if (FAILED(OpenSource(wic, path, dec, frame, src, info, false)) ||
+        info.rawW != expected.rawW || info.rawH != expected.rawH || info.orient != expected.orient ||
+        FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppPBGRA, src.Get(), out))) return false;
+    if (!info.usePreview) *profile = RgbProfile(wic, frame.Get()).Detach();
+    return true;
 }
 
 bool ScanAlphaBounds(IWICImagingFactory* f, const std::wstring& path, SourceInfo expected, Geometry g,
@@ -1323,7 +1361,7 @@ bool LoadProxy(IWICImagingFactory* f, const std::wstring& path, UINT maxSide, Lo
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapSource> src;
     HRESULT hr = OpenSource(f, path, dec, frame, src, out.src, true);
-    if (FAILED(hr)) { err = Format(L"Windows can't decode this image (0x%08X)", hr); return false; }
+    if (FAILED(hr)) return Fail(err, L"the picture is damaged or in a format Windows can't read", hr);
     GUID cf{};
     dec->GetContainerFormat(&cf);
     out.format = ContainerName(cf);
@@ -1361,10 +1399,8 @@ bool LoadProxy(IWICImagingFactory* f, const std::wstring& path, UINT maxSide, Lo
     }
     ComPtr<IWICFormatConverter> conv;
     if (FAILED(hr = f->CreateFormatConverter(&conv)) ||
-        FAILED(hr = conv->Initialize(s.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut))) {
-        err = Format(L"pixel format conversion failed (0x%08X)", hr);
-        return false;
-    }
+        FAILED(hr = conv->Initialize(s.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)))
+        return Fail(err, L"its colours can't be read", hr);
     ComPtr<IWICBitmapSource> s2 = conv;
     UINT sw = 0, sh = 0;
     s2->GetSize(&sw, &sh);
@@ -1372,10 +1408,8 @@ bool LoadProxy(IWICImagingFactory* f, const std::wstring& path, UINT maxSide, Lo
         ComPtr<IWICBitmapScaler> sc;
         if (SUCCEEDED(f->CreateBitmapScaler(&sc)) && SUCCEEDED(sc->Initialize(s2.Get(), tw, th, WICBitmapInterpolationModeFant))) s2 = sc;
     }
-    if (FAILED(hr = f->CreateBitmapFromSource(s2.Get(), WICBitmapCacheOnLoad, &out.proxy))) {
-        err = Format(L"decode failed (0x%08X)", hr);
-        return false;
-    }
+    if (FAILED(hr = f->CreateBitmapFromSource(s2.Get(), WICBitmapCacheOnLoad, &out.proxy)))
+        return Fail(err, L"the picture is damaged or cut off", hr);
     out.proxy->GetSize(&tw, &th);
     out.proxyScale = (float)tw / (float)w;
     {   // auto levels are measured once on the proxy (the save uses the same numbers)
@@ -1393,12 +1427,21 @@ bool LoadProxy(IWICImagingFactory* f, const std::wstring& path, UINT maxSide, Lo
     return true;
 }
 
+UINT FrameCount(IWICImagingFactory* f, const std::wstring& path) {
+    ComPtr<IWICBitmapDecoder> dec;
+    GUID cf{};
+    UINT n = 1;
+    if (FAILED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) ||
+        FAILED(dec->GetContainerFormat(&cf)) || cf == GUID_ContainerFormatIco || FAILED(dec->GetFrameCount(&n))) return 1;
+    return std::max(1u, n);
+}
+
 bool ProbeImage(IWICImagingFactory* f, const std::wstring& path, Loaded& out, std::wstring& err) {
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapSource> src;
     HRESULT hr = OpenSource(f, path, dec, frame, src, out.src, true);
-    if (FAILED(hr)) { err = Format(L"Windows can't decode this image (0x%08X)", hr); return false; }
+    if (FAILED(hr)) return Fail(err, L"the picture is damaged or in a format Windows can't read", hr);
     GUID cf{};
     dec->GetContainerFormat(&cf);
     out.format = ContainerName(cf);
@@ -1407,18 +1450,9 @@ bool ProbeImage(IWICImagingFactory* f, const std::wstring& path, Loaded& out, st
     return true;
 }
 
-void ReadPrivacy(IWICImagingFactory* f, const std::wstring& path, bool& gps, bool& camera) {
-    gps = camera = false;
-    ComPtr<IWICBitmapDecoder> dec;
-    ComPtr<IWICBitmapFrameDecode> fr;
-    if (SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(dec->GetFrame(0, &fr)))
-        PrivacyOf(fr.Get(), gps, camera);
-}
-
 // ================================================================================ WIC: saving
 namespace {
-void SetOrientationOne(IWICBitmapFrameEncode* fe) {
+void SetOrientationAndSize(IWICBitmapFrameEncode* fe, D2D1_SIZE_U size) {
     ComPtr<IWICMetadataQueryWriter> qw;
     if (FAILED(fe->GetMetadataQueryWriter(&qw))) return;
     PROPVARIANT v;
@@ -1430,6 +1464,17 @@ void SetOrientationOne(IWICBitmapFrameEncode* fe) {
         qw->SetMetadataByName(L"/ifd/{ushort=274}", &v);
     }
     qw->RemoveMetadataByName(L"/app1/thumb");   // the old EXIF thumbnail would show the unedited picture
+    for (auto* exif : {L"/app1/ifd/exif", L"/ifd/exif"})
+        for (int i = 0; i < 2; ++i) {   // the size a camera wrote, only where there is one
+            const std::wstring name = std::wstring(exif) + (i ? L"/{ushort=40963}" : L"/{ushort=40962}");
+            PROPVARIANT old;
+            PropVariantInit(&old);
+            const bool has = SUCCEEDED(qw->GetMetadataByName(name.c_str(), &old)) && old.vt != VT_EMPTY;
+            PropVariantClear(&old);
+            v.vt = VT_UI4;
+            v.ulVal = i ? size.height : size.width;
+            if (has) qw->SetMetadataByName(name.c_str(), &v);
+        }
 }
 
 // Location and camera data out of copied EXIF blocks (JPEG: prefix "/app1/ifd", TIFF: "/ifd"); XMP and IPTC go
@@ -1438,7 +1483,7 @@ void RemovePrivate(IWICBitmapFrameEncode* fe, bool jpeg) {
     ComPtr<IWICMetadataQueryWriter> qw;
     if (FAILED(fe->GetMetadataQueryWriter(&qw))) return;
     std::wstring pre = jpeg ? L"/app1/ifd" : L"/ifd";
-    for (auto* t : {L"/gps", L"/{ushort=34853}", L"/{ushort=271}", L"/{ushort=272}", L"/exif/{ushort=37500}", L"/exif/{ushort=42032}",
+    for (auto* t : {L"/gps", L"/{ushort=34853}", L"/{ushort=271}", L"/{ushort=272}", L"/{ushort=316}", L"/exif/{ushort=37500}", L"/exif/{ushort=42032}",
                     L"/exif/{ushort=42033}", L"/exif/{ushort=42034}", L"/exif/{ushort=42035}", L"/exif/{ushort=42036}",
                     L"/exif/{ushort=42037}"})
         qw->RemoveMetadataByName((pre + t).c_str());
@@ -1546,7 +1591,7 @@ bool EncodedSize(IWICImagingFactory* f, int encoder, int quality, UINT w, UINT h
             av::ProcResult r = av::RunProcess(av::FfmpegExe(), a, nullptr, cancelled);
             ok = r.Ok();
             if (ok) bytes = FileBytes(out);
-            else err = r.cancelled ? L"cancelled" : L"ffmpeg: " + av::ReadableError(r.errTail);
+            else err = r.cancelled ? L"cancelled" : av::FfmpegProblem(r);
         } else err = L"couldn't write the sample";
         DeleteFileW(png.c_str());
         DeleteFileW(out.c_str());
@@ -1558,7 +1603,7 @@ bool EncodedSize(IWICImagingFactory* f, int encoder, int quality, UINT w, UINT h
         err = L"not enough memory";
         return false;
     }
-    if (FAILED(hr = EncodeWic(f, E, quality, bm.Get(), alpha, st.Get()))) { err = Format(L"encoding failed (0x%08X)", hr); return false; }
+    if (FAILED(hr = EncodeWic(f, E, quality, bm.Get(), alpha, st.Get()))) return Fail(err, L"Windows couldn't write this format", hr);
     STATSTG ss{};
     if (FAILED(mem->Stat(&ss, STATFLAG_NONAME))) return false;
     bytes = ss.cbSize.QuadPart;
@@ -1594,7 +1639,7 @@ bool DecodeViaFfmpeg(const std::wstring& in, std::wstring& outPng, std::wstring&
     DWORD attr = GetFileAttributesW(out.c_str());
     if (!r.Ok() || attr == INVALID_FILE_ATTRIBUTES) {
         DeleteFileW(out.c_str());
-        err = r.cancelled ? L"cancelled" : L"ffmpeg can't decode it: " + av::ReadableError(r.errTail);
+        err = r.cancelled ? L"cancelled" : av::FfmpegProblem(r);
         return false;
     }
     outPng = out;
@@ -1611,6 +1656,7 @@ bool SaveFullResolution(IWICImagingFactory* f, const SaveJob& job, Job& prog, st
         pj.encoder = 0;   // PNG
         pj.outPath = EditTempPath(L"enc", L"png");
         pj.fitBytes = 0;
+        pj.toSrgb = true;
         pj.author.clear();
         pj.copyright.clear();
         bool ok = SaveImpl(f, pj, prog, err);
@@ -1623,7 +1669,7 @@ bool SaveFullResolution(IWICImagingFactory* f, const SaveJob& job, Job& prog, st
                 a.insert(a.end(), e.begin(), e.end());
                 a.push_back(out);
                 av::ProcResult r = av::RunProcess(av::FfmpegExe(), a, nullptr, [&prog] { return prog.Cancelled(); });
-                if (!r.Ok()) err = r.cancelled ? L"cancelled" : L"ffmpeg: " + av::ReadableError(r.errTail);
+                if (!r.Ok()) err = r.cancelled ? L"cancelled" : av::FfmpegProblem(r);
                 return r.Ok();
             };
             if (job.fitBytes > 0 && E.quality) {
@@ -1651,8 +1697,8 @@ bool SaveFullResolution(IWICImagingFactory* f, const SaveJob& job, Job& prog, st
                     ok = MoveFileExW(pick.c_str(), job.outPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != FALSE;
                     if (!ok) err = L"couldn't write the file";
                     else if (job.result)
-                        *job.result = best >= 0 ? Format(L"quality %d · %s", best, SizeText(bestBytes).c_str())
-                                                : Format(L"smallest possible is %s (quality 5)", SizeText(smallest).c_str());
+                        *job.result = best >= 0 ? Format(L"quality %d · %s", best, FormatSize(bestBytes).c_str())
+                                                : Format(L"smallest possible is %s (quality 5)", FormatSize(smallest).c_str());
                 }
                 if (!bestPath.empty()) DeleteFileW(bestPath.c_str());
                 if (!smallPath.empty()) DeleteFileW(smallPath.c_str());
@@ -1682,16 +1728,30 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
     ComPtr<IWICBitmapSource> src;
     SourceInfo info = job.src;
     HRESULT hr = OpenSource(f, job.srcPath, dec, frame, src, info, false);
-    if (FAILED(hr)) { err = Format(L"can't read the original (0x%08X)", hr); return false; }
+    if (FAILED(hr)) return Fail(err, L"can't read the original", hr);
     if (info.rawW != job.src.rawW || info.rawH != job.src.rawH) { err = L"the original file changed on disk"; return false; }
     info = job.src;
+    // JPEG, PNG and TIFF carry the source's colour profile on. Everything else gets sRGB pixels: without its profile a
+    // wide-gamut photo would look dull.
+    ComPtr<IWICColorContext> profile = info.usePreview ? nullptr : RgbProfile(f, frame.Get());
+    const bool carries = !job.toSrgb && job.keepMetadata && (E.container == GUID_ContainerFormatJpeg ||
+                         E.container == GUID_ContainerFormatPng || E.container == GUID_ContainerFormatTiff);
+    if (profile && !carries) {
+        ComPtr<IWICColorContext> srgb;
+        ComPtr<IWICColorTransform> ct;
+        ComPtr<IWICBitmapSource> bgra;
+        if (SUCCEEDED(hr = f->CreateColorContext(&srgb)) && SUCCEEDED(hr = srgb->InitializeFromExifColorSpace(1)) &&
+            SUCCEEDED(hr = WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, src.Get(), &bgra)) &&
+            SUCCEEDED(hr = f->CreateColorTransformer(&ct)) &&
+            SUCCEEDED(hr = ct->Initialize(bgra.Get(), profile.Get(), srgb.Get(), GUID_WICPixelFormat32bppBGRA))) src = ct;
+        else Log(L"edit.image: colours not converted (0x%08X)", hr);   // a broken profile: the pixels as they are
+        profile.Reset();
+    }
     // 1) Decode at full resolution in strips (progress + cancel), premultiplied BGRA.
     ComPtr<IWICFormatConverter> conv;
     if (FAILED(hr = f->CreateFormatConverter(&conv)) ||
-        FAILED(hr = conv->Initialize(src.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut))) {
-        err = Format(L"pixel format conversion failed (0x%08X)", hr);
-        return false;
-    }
+        FAILED(hr = conv->Initialize(src.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)))
+        return Fail(err, L"the picture's colours can't be read", hr);
     // Only the raw rectangle the output needs (+ a margin for blur / pixelate sampling): a crop of a huge photo
     // then costs a fraction of the memory.
     // (The picture's rectangle C: the padding around it never samples pixels outside it.)
@@ -1727,10 +1787,8 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
             if (prog.Cancelled()) return false;
             UINT n = std::min(strip, H - y);
             WICRect r{(INT)rx0, (INT)(ry0 + y), (INT)W, (INT)n};
-            if (FAILED(hr = conv->CopyPixels(&r, stride, stride * n, p + size_t(y) * stride))) {
-                err = Format(L"decode failed (0x%08X)", hr);
-                return false;
-            }
+            if (FAILED(hr = conv->CopyPixels(&r, stride, stride * n, p + size_t(y) * stride)))
+                return Fail(err, L"the picture is damaged or cut off", hr);
             prog.Progress(0.01f + 0.39f * float(y + n) / H, L"Reading the full-resolution image");
         }
     }
@@ -1756,7 +1814,7 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
                                                          D2D1_ALPHA_MODE_PREMULTIPLIED, &is)))
             base = is;
     }
-    if (!base) { err = Format(L"the GPU can't hold %u × %u pixels (0x%08X)", W, H, hr); return false; }
+    if (!base) return Fail(err, Format(L"the graphics card can't hold %u × %u pixels", W, H), hr);
     dev.dc->SetDpi(96, 96);
     dev.dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     D2D1_SIZE_U out = OutSize(info, job.st.g);
@@ -1771,10 +1829,8 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
     ComPtr<ID2D1Bitmap1> target, cpu;
     if (FAILED(hr = dev.dc->CreateBitmap({tw0, stripH}, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, pfmt, 96, 96), &target)) ||
         FAILED(hr = dev.dc->CreateBitmap({tw0, stripH}, nullptr, 0,
-                                         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, pfmt, 96, 96), &cpu))) {
-        err = Format(L"GPU memory (0x%08X)", hr);
-        return false;
-    }
+                                         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, pfmt, 96, 96), &cpu)))
+        return Fail(err, L"the graphics card is out of memory", hr);
     std::vector<BYTE> buf;
     try { buf.resize(size_t(out.width) * stripH * 4); } catch (...) { err = L"not enough memory"; return false; }
     UINT bstride = out.width * 4;
@@ -1789,10 +1845,8 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
         ComPtr<IWICBitmapFrameEncode> fe;
         ComPtr<IPropertyBag2> bag;
         if (FAILED(hr = f->CreateEncoder(E.container, nullptr, &enc)) || FAILED(hr = enc->Initialize(stream, WICBitmapEncoderNoCache)) ||
-            FAILED(hr = enc->CreateNewFrame(&fe, &bag))) {
-            err = Format(L"no %s encoder (0x%08X)", E.label.c_str(), hr);
-            return false;
-        }
+            FAILED(hr = enc->CreateNewFrame(&fe, &bag)))
+            return Fail(err, L"Windows can't write this format", hr);
         if (bag) {
             if (E.quality) {
                 PROPBAG2 opt{};
@@ -1813,7 +1867,7 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
                 bag->Write(1, &opt, &v);
             }
         }
-        if (FAILED(hr = fe->Initialize(bag.Get()))) { err = Format(L"encoder init failed (0x%08X)", hr); return false; }
+        if (FAILED(hr = fe->Initialize(bag.Get()))) return Fail(err, L"Windows can't write this format", hr);
         fe->SetSize(out.width, out.height);
         double dx = 96, dy = 96;
         if (SUCCEEDED(frame->GetResolution(&dx, &dy)) && dx > 1 && dy > 1) fe->SetResolution(dx, dy);
@@ -1831,15 +1885,9 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
                 ComPtr<IWICMetadataBlockWriter> bw;
                 if (SUCCEEDED(frame.As(&br)) && SUCCEEDED(fe.As(&bw))) bw->InitializeFromBlockReader(br.Get());
             }
-            // Keep the colour profile (we never convert pixel values, so the profile still describes them).
-            UINT n = 0;
-            if (SUCCEEDED(frame->GetColorContexts(0, nullptr, &n)) && n > 0 && n < 8) {
-                std::vector<ComPtr<IWICColorContext>> v(n);
-                std::vector<IWICColorContext*> raw(n);
-                for (UINT i = 0; i < n; ++i) { f->CreateColorContext(&v[i]); raw[i] = v[i].Get(); }
-                if (SUCCEEDED(frame->GetColorContexts(n, raw.data(), &n)) && n) fe->SetColorContexts(n, raw.data());
-            }
-            if (copy) SetOrientationOne(fe.Get());   // orientation is baked into the pixels
+            // The pixel values weren't converted, so the profile still describes them.
+            if (IWICColorContext* one = profile.Get()) fe->SetColorContexts(1, &one);
+            if (copy) SetOrientationAndSize(fe.Get(), out);   // orientation is baked into the pixels
             if (copy && job.stripPrivate) RemovePrivate(fe.Get(), jpeg);
         }
         if (!job.author.empty() || !job.copyright.empty()) WriteAuthor(fe.Get(), E.container, job.author, job.copyright);
@@ -1867,13 +1915,12 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
                 hr = dev.dc->EndDraw();
                 dev.dc->SetTarget(nullptr);
                 if (cache.missingArtwork) { err = L"Could not render all image markup"; return false; }
-                if (FAILED(hr)) { err = Format(L"rendering failed (0x%08X)", hr); return false; }
+                if (FAILED(hr)) return Fail(err, L"the graphics card couldn't draw the picture", hr);
                 D2D1_POINT_2U o{0, 0};
                 D2D1_RECT_U r{0, 0, tw, sh};
                 D2D1_MAPPED_RECT mr{};
                 if (FAILED(hr = cpu->CopyFromBitmap(&o, target.Get(), &r)) || FAILED(hr = cpu->Map(D2D1_MAP_OPTIONS_READ, &mr))) {
-                    err = Format(L"read-back failed (0x%08X)", hr);
-                    return false;
+                    return Fail(err, L"the graphics card couldn't draw the picture", hr);
                 }
                 for (UINT y = 0; y < sh; ++y) memcpy(buf.data() + size_t(y) * bstride + size_t(x0) * 4, mr.bits + size_t(y) * mr.pitch, size_t(tw) * 4);
                 cpu->Unmap();
@@ -1884,11 +1931,11 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
                 return false;
             }
             WICRect wr{0, 0, (INT)out.width, (INT)sh};
-            if (FAILED(hr = fe->WriteSource(sb.Get(), &wr))) { err = Format(L"encoding failed (0x%08X)", hr); return false; }
+            if (FAILED(hr = fe->WriteSource(sb.Get(), &wr))) return Fail(err, L"Windows couldn't write the picture", hr);
             prog.Progress(p0 + (p1 - p0) * float(y0 + sh) / out.height, L"Writing " + E.label);
         }
         if (prog.Cancelled()) return false;
-        if (FAILED(hr = fe->Commit()) || FAILED(hr = enc->Commit())) { err = Format(L"finishing the file failed (0x%08X)", hr); return false; }
+        if (FAILED(hr = fe->Commit()) || FAILED(hr = enc->Commit())) return Fail(err, L"Windows couldn't finish the file", hr);
         return true;
     };
 
@@ -1930,16 +1977,14 @@ bool SaveImpl(IWICImagingFactory* f, const SaveJob& job, Job& prog, std::wstring
         GlobalUnlock(hg);
         if (!ok) { err = L"can't write the file"; return false; }
         if (job.result)
-            *job.result = best >= 0 ? Format(L"quality %d · %s", best, SizeText(bestBytes).c_str())
-                                    : Format(L"smallest possible is %s (quality 5)", SizeText(smallest).c_str());
+            *job.result = best >= 0 ? Format(L"quality %d · %s", best, FormatSize(bestBytes).c_str())
+                                    : Format(L"smallest possible is %s (quality 5)", FormatSize(smallest).c_str());
     } else {
         ComPtr<IWICStream> stream;
         if (FAILED(hr = f->CreateStream(&stream)) ||
             FAILED(hr = job.pngStream ? stream->InitializeFromIStream(job.pngStream)
-                                      : stream->InitializeFromFilename(job.outPath.c_str(), GENERIC_WRITE))) {
-            err = Format(L"can't create the file (0x%08X)", hr);
-            return false;
-        }
+                                      : stream->InitializeFromFilename(job.outPath.c_str(), GENERIC_WRITE)))
+            return Fail(err, L"can't create the file", hr);
         if (!encode(stream.Get(), job.quality, 0.4f, 0.97f)) return false;
     }
     prog.Progress(1.f, L"Done");

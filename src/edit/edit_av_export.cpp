@@ -40,7 +40,6 @@ void ProbeEncoders(const std::function<bool()>& cancelled) {
     g_encProbed = !g_enc.empty();
 }
 
-bool EncodersProbed() { std::lock_guard<std::mutex> l(g_encMx); return g_encProbed; }
 
 bool HasEncoder(const char* name) {
     std::lock_guard<std::mutex> l(g_encMx);
@@ -185,12 +184,6 @@ double ConstantRate(double fps) {
     double best = 0, bd = 1e9;
     for (double c : common) { double d = std::fabs(fps / c - 1); if (d < bd) { bd = d; best = c; } }
     return bd < 0.03 ? best : std::clamp(std::round(fps), 1.0, 240.0);
-}
-
-std::wstring OutputPattern(const std::wstring& path, const wchar_t* ext) {
-    size_t dot = path.find_last_of(L'.'), slash = path.find_last_of(L"\\/");
-    std::wstring stem = (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) ? path : path.substr(0, dot);
-    return stem + L"_%04d." + ext;
 }
 
 // ================================================================================================ estimate

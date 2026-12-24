@@ -350,6 +350,7 @@ static std::wstring Hex(uint32_t rgb) { return Format(L"0x%06X", rgb & 0xFFFFFF)
 static std::wstring FitChain(const Source& s, const Clip& c, const SeqFormat& sf, int W, int H, const wchar_t* wf, const std::wstring& in,
                              const std::wstring& out, int idx) {
     std::wstring f;
+    if (s.anamorphic) f += L"," + SquarePixels(s);
     switch (((c.rot % 360) + 360) % 360) {
     case 90: f += L",transpose=clock"; break;
     case 180: f += L",hflip,vflip"; break;
@@ -443,15 +444,15 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
         }
         if (hasV)
             for (auto& p : pieces)
-                if (p.src < (int)kf.size() && !ss[p.src].intraOnly) p.in = SnapToKeyframe(kf[p.src], p.in);
+                if (p.src < (int)kf.size() && !ss[p.src].intraOnly) p.in = std::max(0.0, SnapToKeyframe(kf[p.src], p.in));
         plan.listText = "ffconcat version 1.0\n";
         for (auto& p : pieces) {
             plan.outDuration += p.out - p.in;
-            plan.listText += "file " + ConcatPath(ss[p.src].path) + "\n";
-            if (p.in > 0.0005) plan.listText += "inpoint " + WideToUtf8(Fmt(p.in, 6)) + "\n";
-            plan.listText += "outpoint " + WideToUtf8(Fmt(p.out, 6)) + "\n";
+            plan.listText += ConcatPiece(ss[p.src], p, hasV && p.src < (int)kf.size() ? &kf[p.src] : nullptr);
         }
         AddAll(a, {L"-f", L"concat", L"-safe", L"0", L"-i", listPath});
+        std::vector<std::wstring> cover;
+        if (KeepsCover(ss, e, t, st)) CoverInput(ss[e.clips[0].src], 1, a, cover);
         if (hasV) AddAll(a, {L"-map", L"0:v:0", L"-c:v", L"copy"});
         if (hasA) {
             AddAll(a, {L"-map", L"0:a:0?"});
@@ -463,7 +464,8 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
             }
         }
         if (!hasA) a.push_back(L"-an");
-        if (!hasV) a.push_back(L"-vn");
+        if (!hasV && cover.empty()) a.push_back(L"-vn");
+        a.insert(a.end(), cover.begin(), cover.end());
         AddAll(a, {L"-sn", L"-dn", L"-avoid_negative_ts", L"make_zero", L"-map_chapters", L"-1"});
         MetadataArgs(st, false, hasV, hasA, a);
     } else {
@@ -519,7 +521,10 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
             double a1 = srcDur > 0 ? std::min(srcDur, want1) : want1;
             double padStart = s.image ? 0 : std::max(0.0, a0 - want0) / sp;
             double total = T[i] / F;
-            bool useV = !c.gap && hasV && s.hasVideo, useA = !c.gap && mainA && s.hasAudio && !c.mute;
+            bool useV = !c.gap && hasV && s.hasVideo && s.vLate < a1, useA = !c.gap && mainA && s.hasAudio && !c.mute && s.aLate < a1;
+            // Where the picture or the sound of the file begins later than the clip, the clip still begins there.
+            const double padV = padStart + std::max(0.0, s.vLate - a0) / sp, padA = padStart + std::max(0.0, s.aLate - a0) / sp;
+            double lead = 0;
             size_t k = input;
             if (useV || useA) {
                 if (s.image) AddAll(a, {L"-loop", L"1", L"-framerate", RateText(F), L"-t", Fmt(total + 2.0 / F, 6), L"-i", s.path});
@@ -533,7 +538,7 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
                     AddAll(a, {L"-t", Fmt(std::max(0.001, a1 - a0), 6), L"-f", L"concat", L"-safe", L"0", L"-i", lp});
                 } else {
                     std::string dummy;
-                    SourceInput(s, a0, std::max(0.001, a1 - a0), a, dummy, listPath, s.fps > 0 ? s.fps : F);
+                    lead = SourceInput(s, a0, std::max(0.001, a1 - a0), a, dummy, listPath, s.fps > 0 ? s.fps : F);
                 }
                 ++input;
             }
@@ -541,7 +546,7 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
                 std::wstring lbl = Format(L"[v%zu]", i);
                 std::wstring src;
                 if (useV) {
-                    std::wstring head = Format(L"[%zu:v:0]setpts=PTS-STARTPTS", k);
+                    std::wstring head = Format(L"[%zu:v:0]", k) + CutLead(lead, false) + L"setpts=PTS-STARTPTS";
                     if (sp != 1) head += L",setpts=PTS/" + Fmt(sp, 5);
                     head += L",fps=" + RateText(F) + Format(L"[vr%zu];", i);
                     g += head;
@@ -554,7 +559,7 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
                 std::wstring ch = src;
                 std::vector<std::wstring> f;
                 // ONE tpad: a second tpad after a start pad loses the link's frame rate and clones with broken timestamps.
-                f.push_back((padStart > 0.5 / F ? L"tpad=start_mode=clone:start_duration=" + Fmt(padStart, 4) + L":" : std::wstring(L"tpad=")) +
+                f.push_back((padV > 0.5 / F ? L"tpad=start_mode=clone:start_duration=" + Fmt(padV, 4) + L":" : std::wstring(L"tpad=")) +
                             L"stop_mode=clone:stop_duration=" + Fmt(total + 1, 3));
                 f.push_back(Format(L"trim=end_frame=%lld", T[i]));
                 f.push_back(L"setpts=PTS-STARTPTS");
@@ -583,10 +588,10 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
                 std::wstring lbl = Format(L"[a%zu]", i);
                 long long S = std::llround(T[i] * double(R) / F);
                 if (useA) {
-                    std::wstring ch = Format(L"[%zu:a:0]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo", k, R);
+                    std::wstring ch = Format(L"[%zu:a:0]", k) + CutLead(lead, true) + Format(L"asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo", R);
                     ch += Atempo(sp);
                     if (c.volDb != 0) ch += L",volume=" + Fmt(c.volDb, 2) + L"dB";
-                    if (padStart > 0.0005) ch += Format(L",adelay=%lld:all=1", (long long)std::llround(padStart * 1000));
+                    if (padA > 0.0005) ch += Format(L",adelay=%lld:all=1", (long long)std::llround(padA * 1000));
                     ch += Format(L",apad,atrim=end_sample=%lld,asetpts=PTS-STARTPTS", S);
                     const double whole = c.cutIn + N[i] / F + c.cutOut;
                     if (c.cutIn > 0 && (c.fadeIn > 0 || c.fadeOut > 0)) ch += L",asetpts=PTS+" + Fmt(c.cutIn, 6) + L"/TB";
@@ -652,11 +657,14 @@ bool BuildSequencePlan(const Sources& ss, const Edits& eIn, const Target& tIn, c
         // The tail starts a fresh chain from the labels above; drop a trailing ';' only if the tail adds nothing.
         std::vector<std::wstring> enc;
         if (!AppendTail(geo, e, t, st, allowGpu, tl, hasV, hasA, plan, g, enc, err)) return false;
+        std::vector<std::wstring> cover;
+        if (KeepsCover(ss, eIn, t, st)) CoverInput(ss[eIn.clips[0].src], std::count(a.begin(), a.end(), L"-i"), a, cover);
         AddAll(a, {L"-filter_complex", g});
         if (hasV || waveV) AddAll(a, {L"-map", L"[vout]"});
         if (hasA) AddAll(a, {L"-map", L"[aout]"});
         for (auto& x : enc) a.push_back(x);
         if (!hasA) a.push_back(L"-an");
+        a.insert(a.end(), cover.begin(), cover.end());
         AddAll(a, {L"-sn", L"-dn", L"-map_chapters", L"-1"});
         MetadataArgs(st, false, hasV || waveV, hasA, a);
         if (single) { AddAll(a, {L"-frames:v", L"1", L"-update", L"1"}); plan.outDuration = 0.5; }

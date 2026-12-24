@@ -21,12 +21,6 @@
     struct SaveLane { std::mutex mx; std::atomic<uint64_t> latest{0}; };   // autosave writes in order, the last one counts
     std::shared_ptr<SaveLane> lane_ = std::make_shared<SaveLane>();
 
-    static std::wstring FileWhen(const FILETIME& ft) {
-        SYSTEMTIME st{}, lt{};
-        FileTimeToSystemTime(&ft, &st);
-        SystemTimeToTzSpecificLocalTime(nullptr, &st, &lt);
-        return Format(L"%d-%02d-%02d %02d:%02d", lt.wYear, lt.wMonth, lt.wDay, lt.wHour, lt.wMinute);
-    }
     static DWORD WriteWhole(const std::wstring& path, const std::string& text, bool failHalfway = false) {
         HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) return GetLastError();

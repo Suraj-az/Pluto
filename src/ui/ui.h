@@ -25,15 +25,15 @@ namespace Icon {
 constexpr wchar_t Play = 0xE768, Pause = 0xE769, Prev = 0xE892, Next = 0xE893,
     Volume = 0xE767, Volume1 = 0xE993, Volume2 = 0xE994, Mute = 0xE74F, FullScreen = 0xE740,
     BackToWindow = 0xE73F, Close = 0xE8BB, More = 0xE712, Settings = 0xE713, ZoomIn = 0xE8A3, ZoomOut = 0xE71F,
-    FitPage = 0xE9A6, Rotate = 0xE7AD, RotateLeft = 0xE80C, Copy = 0xE8C8, Search = 0xE721, Up = 0xE70E,
+    FitPage = 0xE9A6, Rotate = 0xE72C, RotateLeft = 0xE777, Copy = 0xE8C8, Search = 0xE721, Up = 0xE70E,
     Down = 0xE70D, Left = 0xE76B, Right = 0xE76C, ChevronDown = 0xE70D, Folder = 0xE8B7, Document = 0xE8A5,
     Repeat = 0xE8EE, RepeatOff = 0xF5E7, Subtitles = 0xED1E, Audio = 0xE8D6, Speed = 0xEC4A, Open = 0xE8A7,
     Music = 0xEC4F, Info = 0xE946, Check = 0xE73E, CaseSensitive = 0xE8D2, Picture = 0xE8B9, Font = 0xE8D2,
     // editors, sequences, 3D
     Edit = 0xE70F, Video = 0xE714, Save = 0xE74E, SaveAs = 0xE792, Undo = 0xE7A7, Redo = 0xE7A6, Crop = 0xE7A8,
     Pen = 0xEE56, Highlight = 0xE7E6, Cut = 0xE8C6, Delete = 0xE74D, Add = 0xE710, Remove = 0xE738,
-    FlipH = 0xE7F7, Shape = 0xF158, Cube = 0xF158, Grid = 0xE80A, Export = 0xEDE1, Frame = 0xE91B, Text = 0xE8C1,
-    // status
+    Shape = 0xF158, Cube = 0xF158, Grid = 0xE80A, Export = 0xEDE1, Frame = 0xE91B, Text = 0xE8C1,
+    // status (InfoBar)
     StatusInfo = 0xE946, StatusSuccess = 0xE930, StatusCaution = 0xE7BA, StatusCritical = 0xE783;
 // Not in Segoe Fluent Icons (its 0xE782 is a plain tall rectangle): Painter::Glyph draws the four-pane Windows mark itself,
 // pixel-snapped, with the ink of a 16 / 20 glyph.

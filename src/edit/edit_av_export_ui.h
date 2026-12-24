@@ -25,7 +25,6 @@
     };
     static XState& X() { static XState x; return x; }
     static constexpr int kCustomRes = 11, kCustomFps = 11;
-    static const wchar_t* ResSep() { return L"   ·   "; }
 
     static const double* FpsList() { static const double f[] = {0, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120, 0}; return f; }
 
@@ -526,6 +525,8 @@
         if (src_.videoStreams > 1 || src_.audioStreams > 1)
             p.Label(Format(L"The file has %d video and %d audio streams. The export keeps one of each.", src_.videoStreams, src_.audioStreams));
         if (src_.hasSubs && video && !videoCopy) p.Label(L"The file's subtitle streams are left out.");
+        const bool cut = ed_.clips.size() != 1 || ed_.speed != 1 || (!out.copies && ed_.clips[0].out < src_.duration - 0.05);
+        if (src_.chapters && cut && !X().metaStrip) p.Label(L"The file's chapters are left out. They only fit the whole file.");
         if (src_.timecode && video) p.Label(L"The file has a timecode. Check where it starts in the exported file.");
         if (src_.alphaFormat && video && !videoCopy) {
             const bool drops = f.target.v == Target::VH264 || f.target.v == Target::VH265 || f.target.v == Target::VDnxhrHq || f.target.v == Target::VProRes ||

@@ -107,4 +107,8 @@ for name, matrix, scale in (("same", np.eye(3), 1), ("moved", turn, 1000)):
     same(root / f"full/{name}.stl", matrix, scale, uv=False, up=ZUP)
 again = session("again", (root / "full/moved.glb").read_bytes(), save("again", "second.glb"), "glb"); same(root / "again/second.glb", turn, 1000); materials(root / "again/second.glb")
 log = session("plain", plain, ["press:Review export", *show("GLB"), *show("OBJ"), *show("PLY"), *save("plain", "a.stl")], "gltf"); assert log.count("Nothing else this model uses is lost") == 3, log
+# Names: the materials keep theirs, and the list says that the objects don't. A picture of the model doesn't save the model.
+names = json.loads(plain); names["nodes"][0]["name"] = names["meshes"][0]["name"] = "Box"; names["materials"][0]["name"] = "Rouge foncé"
+log = session("named", json.dumps(names, ensure_ascii=False).encode(), ["press:Review export", *show("GLB"), *save("named", "n.glb"), "x:mirrorx", *save("named", "view.png"), "expect:dirty=1"], "gltf")
+assert "Object names and groups" in log and "Nothing else this model uses is lost" not in log and "kept source" in log, log; assert glb(root / "named/n.glb")[0]["materials"][0]["name"] == "Rouge foncé"
 print("PASS shape, size, facing, normals, UVs, pictures, materials and the list of losses in GLB, OBJ, STL and PLY")

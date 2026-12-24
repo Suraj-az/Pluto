@@ -329,9 +329,9 @@ struct GltfDoc {
         for (size_t i = 0; i < s.materials.size(); ++i) {
             const Material& m = s.materials[i];
             char b[512];
-            snprintf(b, sizeof b, "{\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.6g,%.6g,%.6g,%.6g],\"metallicFactor\":%.4g,\"roughnessFactor\":%.4g",
+            snprintf(b, sizeof b, "\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.6g,%.6g,%.6g,%.6g],\"metallicFactor\":%.4g,\"roughnessFactor\":%.4g",
                      m.base[0], m.base[1], m.base[2], m.base[3], m.specGloss ? 0.f : m.metallic, m.specGloss ? 1.f - m.roughness : m.roughness);
-            std::string one = b;
+            std::string one = "{" + (m.name.empty() ? std::string() : "\"name\":" + JsonStr(m.name) + ",") + b;
             std::string bt = texRef(m.map[kTexBase]);
             if (!bt.empty()) one += ",\"baseColorTexture\":" + bt;
             // glTF's metallic-roughness map is one image (G roughness, B metal): only when both come from it.
@@ -688,7 +688,10 @@ bool WritePng(IWICImagingFactory* wic, const std::vector<uint8_t>& bgra, int w, 
     if (SUCCEEDED(hr)) hr = fr->WritePixels(UINT(h), UINT(w * 4), UINT(bgra.size()), const_cast<BYTE*>(bgra.data()));
     if (SUCCEEDED(hr)) hr = fr->Commit();
     if (SUCCEEDED(hr)) hr = enc->Commit();
-    if (FAILED(hr)) err = Format(L"PNG encoding failed (0x%08X)", unsigned(hr));
+    if (FAILED(hr)) {
+        Log(L"edit.model: PNG not written (0x%08X)", unsigned(hr));
+        err = L"The picture couldn't be written.";
+    }
     return SUCCEEDED(hr);
 }
 
@@ -923,7 +926,7 @@ protected:
     void Op(const Xf& op, const std::wstring& label) { if (cur_) SetXf(xf_.Then(op), label); }
     void Center() {
         if (!cur_) return;
-        Op(Xf::Move(-(cur_->bmin[0] + cur_->bmax[0]) / 2, -(cur_->bmin[1] + cur_->bmax[1]) / 2, -(cur_->bmin[2] + cur_->bmax[2]) / 2), L"Center");
+        Op(Xf::Move(-(cur_->bmin[0] + cur_->bmax[0]) / 2, -(cur_->bmin[1] + cur_->bmax[1]) / 2, -(cur_->bmin[2] + cur_->bmax[2]) / 2), L"Centre");
     }
     void Ground() {
         if (!cur_) return;
@@ -992,7 +995,7 @@ protected:
         p.Buttons({{0, L"X", [this] { Op(Xf::Mirror(0), L"Mirror X"); }}, {0, L"Y", [this] { Op(Xf::Mirror(1), L"Mirror Y"); }},
                    {0, L"Z", [this] { Op(Xf::Mirror(2), L"Mirror Z"); }}});
         p.Section(L"Position");
-        p.Buttons({{0, L"Center", [this] { Center(); }}, {0, L"On the ground", [this] { Ground(); }}});
+        p.Buttons({{0, L"Centre", [this] { Center(); }}, {0, L"On the ground", [this] { Ground(); }}});
         p.Section(L"Scale");
         p.Buttons({{0, L"× 0.001", [this] { Resize(sizeScale_ * .001); }, false, true, L"Divide coordinates by 1,000"},
                    {0, L"× 1,000", [this] { Resize(sizeScale_ * 1000); }},
@@ -1287,6 +1290,12 @@ protected:
         return true;
     }
 
+    // A picture or a film of the model isn't the model: it is still being edited.
+    bool RetainSourceAfterCopy(const SaveRequest& r) const override {
+        const int f = r.format >= 0 && size_t(r.format) < fmts_.size() ? fmts_[size_t(r.format)] : -1;
+        return f == kPng || f == kPngSeq || f == kGif || f == kMp4;
+    }
+    void OnCopied(const SaveRequest& r) override { ShowResult(r); }
     SaveWork PrepareSave(const SaveRequest& req, std::wstring& err) override {
         if (!cur_ || failed_) { err = L"nothing to save"; return {}; }
         SaveFormats();
@@ -1494,7 +1503,7 @@ bool MatchModel(const FileInfo& f) {
 
 void RegisterModelEditor() {
     RegisterEditor({L"edit.model", L"3D models", L"gltf glb fbx obj stl ply 3mf",
-                    L"3D models: rotate 90° about X / Y / Z, Z-up to Y-up, mirror, resize with linked dimensions and units, center, "
+                    L"3D models: rotate 90° about X / Y / Z, Z-up to Y-up, mirror, resize with linked dimensions and units, centre, "
                     L"place on the ground; convert to GLB, glTF, OBJ (+ MTL and textures), STL or PLY, or save a PNG snapshot. "
                     L"Animated FBX / glTF: pick a clip and a frame range (in / out), play or loop it, export it as MP4, GIF, a PNG "
                     L"sequence or GLB with the trimmed animation, or save the pose at the current frame as a static mesh. "

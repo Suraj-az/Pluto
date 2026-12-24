@@ -2167,6 +2167,7 @@ void EditorWindow::StartSave(const SaveRequest& r, const EditFileRevision& expec
                     // A lossy export is not a save of the editable document.
                     Note(L"Saved " + NameOf(r.path) + L" · Still editing " + FileName());
                     TLog(L"exported copy, kept source: " + r.path);
+                    try { OnCopied(r); } catch (...) {}
                     if (ctx_.onSaved) { try { ctx_.onSaved(r.path); } catch (...) {} }
                     if (m_->closeAfterSave) { m_->closeAfterSave = false; RequestClose(); }
                     return;

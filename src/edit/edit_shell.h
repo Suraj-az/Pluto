@@ -399,6 +399,7 @@ protected:
     // for unused names. PrepareSave can then show the findings on the UI.
     virtual JobWork InspectNewCopy(const SaveRequest&) { return {}; }
     virtual bool RetainSourceAfterCopy(const SaveRequest&) const { return false; }
+    virtual void OnCopied(const SaveRequest&) {}   // such a copy was saved
     // A review window publishes its own named copies through a cancellable job.
     virtual const wchar_t* CopyCommand() const { return nullptr; }
     virtual void RunCopyCommand() {}

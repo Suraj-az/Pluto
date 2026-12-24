@@ -94,8 +94,9 @@ protected:
         auto motion = std::make_shared<anim::Info>();
         auto revision = std::make_shared<EditFileRevision>();
         auto original = std::make_shared<EditFileRevision>();
+        auto pages = std::make_shared<UINT>(1);
         RunJob(L"Opening",
-            [loaded, path, wic, decoded, motion, revision, original](Job& j, std::wstring& e) {
+            [loaded, path, wic, decoded, motion, revision, original, pages](Job& j, std::wstring& e) {
                 *original = *revision = ReadEditFileRevision(path);
                 auto ext = ToLower(ExtOf(path));
                 if (anim::Candidate(ext)) {
@@ -108,21 +109,27 @@ protected:
                     *motion = anim::Inspect(path, ext, frames, [&] { return j.Cancelled(); });
                     if (j.Cancelled()) return false;
                 }
-                if (LoadProxy(wic, path, kProxyMax, *loaded, e, kProxyQuick)) return true;
+                if (LoadProxy(wic, path, kProxyMax, *loaded, e, kProxyQuick)) {
+                    *pages = FrameCount(wic, path);
+                    return true;
+                }
                 // Windows can't decode it (EXR, DPX, TGA, PSD without a codec, ...): let ffmpeg turn it into a PNG.
                 std::wstring png, e2;
-                if (!DecodeViaFfmpeg(path, png, e2, [&j] { return j.Cancelled(); })) { e += L"; " + e2; return false; }
+                if (!DecodeViaFfmpeg(path, png, e2, [&j] { return j.Cancelled(); })) { e = e2; return false; }
                 *decoded = png;
                 *revision = ReadEditFileRevision(png);
                 *loaded = Loaded{};
                 return LoadProxy(wic, png, kProxyMax, *loaded, e, kProxyQuick);
             },
-            [this, loaded, t0, decoded, motion, revision, original](bool ok, bool, const std::wstring& e) {
+            [this, loaded, t0, decoded, motion, revision, original, pages](bool ok, bool, const std::wstring& e) {
                 sourceRevision_ = *revision;
                 project_.sourceRevision = *original;
                 animation_ = *motion;
                 animated_ = motion->animated;
                 if (animated_) Note(L"Editing a still. Save a copy or open the animation timeline.");
+                pages_ = *pages;
+                if (pages_ > 1 && !animated_ && FormatForExt(Ext()) >= 0)
+                    Note(Format(L"Editing the first of %u pages. Pluto saves it as a copy, so the other pages stay in the original.", pages_));
                 if (!decoded->empty()) {
                     decodedTmp_ = *decoded;
                     if (ok) {
@@ -718,7 +725,7 @@ protected:
                 ChangeSelected(Kind::Redact, L"Redaction style", [i](Obj& x) { x.redact = (Redact)i; });
             });
             p.Label(L"Black box replaces the selected pixels with an opaque fill in the exported image. "
-                    L"Blur and pixelate are cosmetic. Details may still be recognizable.");
+                    L"Blur and pixelate are cosmetic. Details may still be recognisable.");
             return;
         }
         if (k == Kind::Text) {
@@ -930,7 +937,7 @@ protected:
                    {0, L"Send to back", [this] { Stack(false); }}});
         if (!also_.empty()) {
             p.Section(L"Align");
-            p.Buttons({{0, L"Left", [this] { AlignSelected(0); }}, {0, L"Center", [this] { AlignSelected(1); }},
+            p.Buttons({{0, L"Left", [this] { AlignSelected(0); }}, {0, L"Centre", [this] { AlignSelected(1); }},
                        {0, L"Right", [this] { AlignSelected(2); }}});
             p.Buttons({{0, L"Top", [this] { AlignSelected(3); }}, {0, L"Middle", [this] { AlignSelected(4); }},
                        {0, L"Bottom", [this] { AlignSelected(5); }}});
@@ -2399,7 +2406,7 @@ protected:
             SaveFormat f{e.label, e.exts};
             if (e.quality) {
                 f.optionLabel = e.container == GUID_ContainerFormatJpeg ? L"JPEG quality" : L"Quality";
-                f.options.push_back(FitBytes() > 0 ? L"Fit in " + SizeText(FitBytes()) : Format(L"As in Save options (%d)", saveQ_));
+                f.options.push_back(FitBytes() > 0 ? L"Fit in " + FormatSize(FitBytes()) : Format(L"As in Save options (%d)", saveQ_));
                 f.options.insert(f.options.end(), {L"100 - best", L"95", L"92", L"85", L"75", L"60 - smallest"});
                 f.defaultOption = 0;
             }
@@ -2425,8 +2432,19 @@ protected:
         return stem + L" (edited)." + ext;
     }
 
+    // What replacing the file loses for good. (Decoded by FFmpeg: the working copy is always 16-bit, so go by the format.)
+    std::wstring ConfirmSaveText() override {
+        const std::wstring x = Ext();
+        const bool light = x == L"exr" || x == L"hdr" || x == L"pic";
+        std::wstring s;
+        if (light) s = L"Brightness above white is cut off and colours are saved from 8 bits.";
+        else if (decodedTmp_.empty() ? src_.deep : x == L"dpx") s = L"This picture has more than 8 bits per colour and becomes an 8-bit one.";
+        if (src_.cmyk) s += std::wstring(s.empty() ? L"" : L"\n") + L"Its print colours (CMYK) become RGB.";
+        return s;
+    }
     SaveWork PrepareSave(const SaveRequest& r, std::wstring& err) override {
         if (!Ready()) { err = L"the image isn't loaded yet"; return {}; }
+        if (r.overwrite && pages_ > 1) { err = L"this file has several pages. Save a copy instead."; return {}; }
         FinishText();
         if (cropMode_) ApplyCrop();
         auto job = std::make_shared<SaveJob>();
@@ -2485,9 +2503,10 @@ protected:
             if (!SaveFullResolution(wic, sj, j, e) || !unchanged() || j.Cancelled()) return false;
             auto staged = ReadEditFileRevision(tmpPath);
             if (!staged.Valid() || staged.size <= 0) { e = L"Could not verify the encoded size"; return false; }
-            auto actual = Format(L"%llu bytes", (unsigned long long)staged.size);
+            auto actual = FormatSize(uint64_t(staged.size));
             if (sj.fitBytes && uint64_t(staged.size) > sj.fitBytes) {
-                e = L"Target missed · " + actual + L" for a " + SizeText(sj.fitBytes) + L" limit. Reduce dimensions or raise the limit.";
+                if (actual == FormatSize(sj.fitBytes)) actual = Format(L"%llu bytes", (unsigned long long)staged.size);
+                e = L"Target missed · " + actual + L" for a " + FormatSize(sj.fitBytes) + L" limit. Reduce dimensions or raise the limit.";
                 return false;
             }
             if (sj.result) {
@@ -2537,6 +2556,7 @@ protected:
     std::wstring TestCommand(const std::wstring& cmd) override {
         if (cmd == L"motion") return Format(L"animated=%d fresh=%d ", int(animated_), int(NewCopyOnly())) +
             (animated_ ? animation_.Summary() : sequenceInfo_);
+        if (cmd == L"question") return L"question: " + ConfirmSaveText();
         if (cmd == L"rotate_right") { Rotate(true); return L"ok"; }
         if (cmd == L"rotate_left") { Rotate(false); return L"ok"; }
         if (cmd == L"flip_h") { Flip(true); return L"ok"; }
@@ -2585,7 +2605,7 @@ protected:
         if (cmd.rfind(L"pad:", 0) == 0) return TestPad(cmd.substr(4));
         if (cmd.rfind(L"save:", 0) == 0) return TestSaveOpt(cmd.substr(5));
         if (cmd == L"inspection") return Format(L"inspection %u bins %zu %s", inspectionRuns_, histogram_.size(), EstimateText().c_str());
-        if (cmd == L"estimate") return Format(L"estimate %llu bytes (%s)%s", (unsigned long long)estBytes_, SizeText(estBytes_).c_str(),
+        if (cmd == L"estimate") return Format(L"estimate %llu bytes (%s)%s", (unsigned long long)estBytes_, FormatSize(estBytes_).c_str(),
                                               estRunning_ || estWanted_ ? L" pending" : L"");
         if (cmd.rfind(L"expect:", 0) == 0) {
             std::wstring e = cmd.substr(7);
@@ -2693,6 +2713,7 @@ private:
     EditFileRevision sourceRevision_;
     std::wstring decodedTmp_;
     bool animated_ = false;
+    UINT pages_ = 1;                          // a file with several pages is never replaced by its first one
 
     anim::Info animation_;
     std::wstring sequenceList_, sequenceInfo_;
