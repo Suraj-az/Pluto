@@ -83,7 +83,9 @@ static int SelfTest() {
         using R = detail::SyncResult;
         Check(detail::SyncShortcut(lnk, exeA, false) == R::Unchanged, "disabled + no shortcut -> unchanged");
         Check(detail::SyncShortcut(lnk, exeA, true) == R::Created, "enabled -> created");
-        Check(_wcsicmp(detail::ShortcutTarget(lnk).c_str(), exeA.c_str()) == 0, "shortcut points to exe A");
+        bool emptyArgs = true;
+        Check(_wcsicmp(detail::ShortcutTarget(lnk, &emptyArgs).c_str(), exeA.c_str()) == 0 && !emptyArgs,
+              "startup shortcut launches A in the background");
         Check(detail::SyncShortcut(lnk, exeA, true) == R::Unchanged, "enabled again -> unchanged");
         Check(detail::SyncShortcut(lnk, exeB, true) == R::Updated, "exe moved to B -> updated");
         Check(_wcsicmp(detail::ShortcutTarget(lnk).c_str(), exeB.c_str()) == 0, "shortcut now points to exe B");

@@ -999,7 +999,7 @@ void LaunchChosenAndClose() {
     bool s = opts && g.tTour.on, gd = opts && g.tGuide.on;
     ShowWindow(g.hwnd, SW_HIDE);
     if (!g.paths.sandbox && opts) SetEnvironmentVariableW(L"PLUTO_WELCOME", L"1");
-    std::wstring args = !opts ? L"" : s ? L"--welcome-tour" : gd ? L"--no-welcome-tour --guide" : L"--no-welcome-tour";
+    std::wstring args = !opts ? L"--background" : s ? L"--welcome-tour" : gd ? L"--no-welcome-tour --guide" : L"--no-welcome-tour";
     LaunchPluto(g.paths, g.dir, args, LogLine);
     if (s && gd) {
         if (!g.paths.sandbox)

@@ -187,7 +187,7 @@ inline bool PointShortcuts(const Paths& p, const MoveRecord& m, const std::wstri
     bool ok = true;
     for (auto& [lnk, want] : {std::pair{p.startMenuLnk, m.startMenu}, std::pair{p.startupLnk, m.startup}}) {
         if (want) {
-            const bool written = WriteShortcut(lnk, dir + L"\\Pluto.exe");
+            const bool written = WriteShortcut(lnk, dir + L"\\Pluto.exe", lnk == p.startupLnk ? L"--background" : L"");
             if (log) log((written ? L"shortcut " : L"couldn't write ") + lnk);
             ok &= written;
         } else if (ShortcutIsOurs(lnk, m.from) || ShortcutIsOurs(lnk, m.to)) DeleteFileW(lnk.c_str());

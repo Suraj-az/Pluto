@@ -13,7 +13,7 @@ std::wstring ExePath();
 // True for exes living under a "build" folder (dev builds never touch the Startup folder).
 bool IsDevBuild(const std::wstring& exePath);
 // Target path stored in a .lnk (raw, not resolved). Empty if it can't be read. Needs COM.
-std::wstring ShortcutTarget(const std::wstring& lnk);
+std::wstring ShortcutTarget(const std::wstring& lnk, bool* emptyArgs = nullptr);
 // Create/overwrite lnk -> target (working dir = target's folder, icon = target). Needs COM.
 bool WriteShortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& description);
 

@@ -125,20 +125,27 @@ void UpdateIcon() {
 
 void PostCmd(Cmd c) { PostMessageW(g_owner, WM_GLIMPSE_TRAYCMD, c, 0); }
 
-// One-time notice after the installer started us (it sets PLUTO_WELCOME): Pluto runs in the background, in the tray.
+// Every explicit cold start gets feedback. Setup's welcome remains a one-time notice.
+bool g_manualNotice = false;
 void ShowWelcomeOnce() {
     KillTimer(g_owner, kTimerWelcome);
-    if (!g_added || CfgBool(L"welcome_shown", false)) return;
+    if (!g_manualNotice && CfgBool(L"welcome_shown", false)) return;
+    if (!g_added) {
+        if (g_addRetries <= kMaxAddRetries) SetTimer(g_owner, kTimerWelcome, 1500, nullptr);
+        return;
+    }
     // The welcome tour is open: the notice comes after it, never on top of it.
     if (detail::WelcomeTourWindow()) { g_noticeAfterTour = true; return; }
-    CfgSet(L"welcome_shown", L"1");
     g_noticePage = -1;
     NOTIFYICONDATAW nid = MakeNid(NIF_INFO);
     nid.hBalloonIcon = g_icon;
     nid.dwInfoFlags = NIIF_USER;
     wcsncpy_s(nid.szInfoTitle, L"Pluto is running in the background", _TRUNCATE);
-    wcsncpy_s(nid.szInfo, L"Select a file and press Space to preview it. Settings and the guide are behind the Pluto icon near the clock.", _TRUNCATE);
-    Shell_NotifyIconW(NIM_MODIFY, &nid);
+    wcsncpy_s(nid.szInfo, L"Select a file and press Space to preview it. Click here to open Settings.", _TRUNCATE);
+    if (Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+        g_manualNotice = false;
+        if (!CfgBool(L"welcome_shown", false)) CfgSet(L"welcome_shown", L"1");
+    }
 }
 
 void SettingsChanged() {
@@ -287,12 +294,12 @@ void OnWelcomeTourClosed(bool startup) {
     // After the first-start tour (or when the setup's notice was waiting for it): "Pluto is running in the background",
     // once, a moment after the window is gone.
     if (!g_owner || AppWindowTestMode()) { if (startup || g_noticeAfterTour) TestLog(L"tray: background notice after the tour"); return; }
-    if ((startup || g_noticeAfterTour) && !CfgBool(L"welcome_shown", false)) SetTimer(g_owner, kTimerWelcome, 1200, nullptr);
+    if ((startup || g_noticeAfterTour) && (g_manualNotice || !CfgBool(L"welcome_shown", false))) SetTimer(g_owner, kTimerWelcome, 1200, nullptr);
     g_noticeAfterTour = false;
 }
 } // namespace detail
 
-bool Init(HWND owner, HINSTANCE inst) {
+bool Init(HWND owner, HINSTANCE inst, bool manualLaunch) {
     g_owner = owner;
     g_inst = inst;
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -302,7 +309,9 @@ bool Init(HWND owner, HINSTANCE inst) {
     TryAdd();
     detail::SyncAutostart(CfgBool(L"autostart", true));
     std::thread([] { thumbs::SyncRegistration(); }).detach();
-    if (!detail::AppWindowTestMode() && GetEnvironmentVariableW(L"PLUTO_WELCOME", nullptr, 0)) SetTimer(owner, kTimerWelcome, 5000, nullptr);
+    g_manualNotice = manualLaunch && !detail::AppWindowTestMode();
+    if (g_manualNotice) SetTimer(owner, kTimerWelcome, 450, nullptr);
+    else if (!detail::AppWindowTestMode() && GetEnvironmentVariableW(L"PLUTO_WELCOME", nullptr, 0)) SetTimer(owner, kTimerWelcome, 5000, nullptr);
     if (!detail::AppWindowTestMode()) SetTimer(owner, kTimerCrash, 8000, nullptr);
     if (!detail::AppWindowTestMode()) SetTimer(owner, kTimerUpdate, 3 * 60 * 1000, nullptr);
     if (!detail::AppWindowTestMode()) std::thread(components::Housekeeping).detach();

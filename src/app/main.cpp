@@ -152,6 +152,7 @@ enum class Mode { Resident, Preview, Quit, Snap, Bench, Uninstall, Settings, Gui
 
 struct Args {
     Mode mode = Mode::Resident;
+    bool manualLaunch = false;
     std::vector<std::wstring> files;
     std::wstring png, outFile, script;
     int waitMs = 300, timeoutMs = 20000, repeat = 1, px = 256;
@@ -184,6 +185,8 @@ Args ParseArgs() {
     Args a;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // The Start menu and ordinary shortcuts have no arguments. Startup uses --background.
+    a.manualLaunch = argc == 1 && !GetEnvironmentVariableW(L"PLUTO_WELCOME", nullptr, 0);
     for (int i = 1; i < argc; ++i) {
         std::wstring s = argv[i];
         auto next = [&]() -> std::wstring { return i + 1 < argc ? std::wstring(argv[++i]) : std::wstring(); };
@@ -244,6 +247,7 @@ Args ParseArgs() {
         else if (s == L"--out") a.outFile = FullPath(next());
         else if (s == L"--log") a.log = true;
         else if (s == L"--grid") a.grid = true;
+        else if (s == L"--background") continue;
         else if (s == L"--welcome-tour") a.welcome = 1;
         else if (s == L"--no-welcome-tour") a.welcome = -1;
         else if (s.rfind(L"--", 0) != 0) a.files.push_back(FullPath(s));
@@ -728,7 +732,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             if (!startAction.empty()) OpenInResident(startAction, g_args.files);   // it started meanwhile
             else if (g_args.mode == Mode::Preview)
                 for (auto& f : g_args.files) SendToRunning(kCopyPreview, f);
-            else if (g_args.mode == Mode::Settings) SendToRunning(kCopySettings, L"");
+            else if (g_args.mode == Mode::Settings || g_args.manualLaunch) {
+                // A double launch can beat the first instance to its message window.
+                for (int tries = 0; tries < 40 && !FindWindowW(L"PlutoMsgWindow", nullptr); ++tries) Sleep(25);
+                SendToRunning(kCopySettings, L"");
+            }
             else if (g_args.mode == Mode::Guide) SendToRunning(kCopyGuide, L"");
             if (g_args.welcome > 0) SendToRunning(kCopyWelcome, L"");
             return 0;
@@ -742,6 +750,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         LogSetLevel(CfgInt(L"log_level", 1));
         Log(L"%s %s starting (broker), mode %d, config %s", L"Pluto", GLIMPSE_VERSION_WSTR, (int)g_args.mode, ConfigPath().c_str());
         int open = g_args.mode == Mode::Settings ? 1 : g_args.mode == Mode::Guide ? 2 : 0;
+        if (g_args.manualLaunch) open |= kOpenManual;
         open |= g_args.welcome > 0 ? kOpenWelcome : g_args.welcome < 0 ? kOpenNoWelcome : 0;
         int code = RunBroker(inst, g_args.mode == Mode::Preview ? g_args.files : std::vector<std::wstring>{}, open, g_args.log, startAction);
         CloseHandle(mutex);

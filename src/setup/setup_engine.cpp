@@ -696,7 +696,7 @@ InstallResult RunInstall(const Paths& p, const InstallOptions& o, const Progress
             else if (log) log(L"Start menu shortcut " + p.startMenuLnk);
         } else if (ShortcutIsOurs(p.startMenuLnk, dir)) DeleteFileW(p.startMenuLnk.c_str());
         if (autostart) {
-            if (!WriteShortcut(p.startupLnk, exe) && log) log(L"couldn't write " + p.startupLnk);
+            if (!WriteShortcut(p.startupLnk, exe, L"--background") && log) log(L"couldn't write " + p.startupLnk);
             else if (log) log(L"Startup shortcut " + p.startupLnk);
         } else if (ShortcutIsOurs(p.startupLnk, dir)) {
             DeleteFileW(p.startupLnk.c_str());

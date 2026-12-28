@@ -16,7 +16,7 @@ constexpr ULONG_PTR kCopySaved = 0x474C05;   // a --edit process saved a file (p
 constexpr ULONG_PTR kCopyWelcome = 0x474C06; // --welcome-tour while Pluto runs: show the welcome tour
 constexpr ULONG_PTR kCopyOpen = 0x474C07;    // quick action that shows something: "<action>\0<item>\0<item>..." (app_job.cpp)
 // RunBroker openWhat: 1 Settings, 2 Guide, plus one of these flags for the 2.2 welcome tour.
-constexpr int kOpenWelcome = 0x10, kOpenNoWelcome = 0x20;
+constexpr int kOpenWelcome = 0x10, kOpenNoWelcome = 0x20, kOpenManual = 0x40;
 
 void TunePerformance(size_t minWorkingSetMB);   // no EcoQoS, above-normal priority, pinned working set
 void SetActivePriority(bool active);            // priority while a preview is visible (pluto.ini "priority")

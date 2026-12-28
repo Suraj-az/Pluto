@@ -850,7 +850,7 @@ int RunBroker(HINSTANCE inst, const std::vector<std::wstring>& startPreview, int
     if (!shell::Start(b.msg)) Log(L"shell integration failed to start");
 #endif
 #ifdef GLIMPSE_WITH_TRAY
-    tray::Init(b.msg, inst);
+    tray::Init(b.msg, inst, (openWhat & kOpenManual) != 0);
 #endif
     if (!startPreview.empty()) {
         ipc::ShowMsg sm;

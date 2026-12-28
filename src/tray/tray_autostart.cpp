@@ -31,7 +31,7 @@ static bool SamePath(const std::wstring& a, const std::wstring& b) {
     return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
-std::wstring ShortcutTarget(const std::wstring& lnk) {
+std::wstring ShortcutTarget(const std::wstring& lnk, bool* emptyArgs) {
     ComPtr<IShellLinkW> link;
     ComPtr<IPersistFile> file;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return {};
@@ -39,6 +39,10 @@ std::wstring ShortcutTarget(const std::wstring& lnk) {
     wchar_t target[MAX_PATH * 4] = {};
     // SLGP_RAWPATH: don't resolve/expand - we only compare it with our own exe path.
     if (FAILED(link->GetPath(target, _countof(target), nullptr, SLGP_RAWPATH))) return {};
+    if (emptyArgs) {
+        wchar_t args[MAX_PATH]{};
+        *emptyArgs = SUCCEEDED(link->GetArguments(args, _countof(args))) && !args[0];
+    }
     wchar_t expanded[MAX_PATH * 4];
     DWORD n = ExpandEnvironmentStringsW(target, expanded, _countof(expanded));
     return (n && n <= _countof(expanded)) ? std::wstring(expanded) : std::wstring(target);
@@ -50,7 +54,7 @@ bool WriteShortcut(const std::wstring& lnk, const std::wstring& target, const st
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return false;
     std::wstring dir = target.substr(0, target.find_last_of(L'\\'));
     link->SetPath(target.c_str());
-    link->SetArguments(L"");
+    if (FAILED(link->SetArguments(L"--background"))) return false;
     link->SetWorkingDirectory(dir.c_str());
     link->SetDescription(description.c_str());
     link->SetIconLocation(target.c_str(), 0);
@@ -61,9 +65,10 @@ bool WriteShortcut(const std::wstring& lnk, const std::wstring& target, const st
 SyncResult SyncShortcut(const std::wstring& lnk, const std::wstring& exe, bool enabled) {
     if (lnk.empty() || exe.empty()) return SyncResult::Failed;
     bool exists = GetFileAttributesW(lnk.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::wstring cur = exists ? ShortcutTarget(lnk) : std::wstring();
+    bool legacy = false;
+    std::wstring cur = exists ? ShortcutTarget(lnk, &legacy) : std::wstring();
     if (enabled) {
-        if (exists && SamePath(cur, exe)) return SyncResult::Unchanged;
+        if (exists && !legacy && SamePath(cur, exe)) return SyncResult::Unchanged;
         // Missing, unreadable, or pointing somewhere else (the exe moved): (re)write it.
         if (!WriteShortcut(lnk, exe, L"Pluto")) return SyncResult::Failed;
         return exists ? SyncResult::Updated : SyncResult::Created;

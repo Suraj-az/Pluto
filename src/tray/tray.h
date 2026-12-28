@@ -29,7 +29,7 @@ std::wstring LatestCrashReport(FILETIME* written = nullptr);
 
 // Add the notification-area icon. owner is a hidden top-level window (not message-only, so it
 // gets TaskbarCreated). Also syncs the Startup-folder shortcut with the autostart setting.
-bool Init(HWND owner, HINSTANCE inst);
+bool Init(HWND owner, HINSTANCE inst, bool manualLaunch = false);
 // Call from the owner's window procedure for every message; returns true if it was a tray message.
 bool HandleMessage(HWND owner, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* result);
 void NotifySettingsSaveFailure(unsigned error, bool inBroker);
