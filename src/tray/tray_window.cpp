@@ -350,14 +350,21 @@ void AppWindow::Open(int page) {
     bool fresh = !hwnd_;
     if (fresh && !Create()) { Log(L"appwindow: could not create %s", ClassName()); return; }
     if (page >= 0 || fresh) Select(std::max(0, page), false);
-    if (g_testMode) {
-        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);   // tests never steal focus
-    } else {
-        if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
-        else ShowWindow(hwnd_, SW_SHOWNORMAL);
-        SetForegroundWindow(hwnd_);
-    }
+    // Keep the unpainted Win32 surface out of the compositor until the first themed
+    // frame has been submitted. No sleep or compositor wait on the resident thread.
+    BOOL cloak = TRUE;
+    const bool hidden = fresh && !g_testMode &&
+        SUCCEEDED(DwmSetWindowAttribute(hwnd_, DWMWA_CLOAK, &cloak, sizeof cloak));
+    if (g_testMode) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    else if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+    else if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNORMAL);
+    if (fresh) InvalidateRect(hwnd_, nullptr, TRUE);
     UpdateWindow(hwnd_);
+    if (hidden) {
+        cloak = FALSE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_CLOAK, &cloak, sizeof cloak);
+    }
+    if (!g_testMode) SetForegroundWindow(hwnd_);
 }
 
 void AppWindow::LoadTheme() { theme_ = detail::LoadAppTheme(dw_.Get(), true); }
@@ -2120,8 +2127,19 @@ LRESULT AppWindow::WndProc(UINT m, WPARAM w, LPARAM l) {
         EndPaint(h, &ps);
         return 0;
     }
-    case WM_ERASEBKGND: return 1;
+    case WM_ERASEBKGND:
+        if (!rt_ && w) {
+            // DWM can decline cloaking. Supply a matching first background even if D2D is delayed.
+            HDC dc = reinterpret_cast<HDC>(w);
+            RECT rc; GetClientRect(h, &rc);
+            auto bg = theme_.bg;
+            COLORREF old = SetDCBrushColor(dc, RGB(bg.r * 255, bg.g * 255, bg.b * 255));
+            FillRect(dc, &rc, (HBRUSH)GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, old);
+        }
+        return 1;
     case WM_SIZE:
+        if (w == SIZE_MINIMIZED) return 0;
         if (rt_) rt_->Resize(D2D1::SizeU(LOWORD(l), HIWORD(l)));
         Layout();
         {
