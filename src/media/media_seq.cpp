@@ -6,10 +6,12 @@
 #include "core/hardware.h"
 #include "core/keymap.h"
 #include "core/menu.h"
+#include "core/registry.h"
 #include "core/sequence.h"
 #include "ui/flyout.h"
 #include "ui/overlay.h"
 #include <dwmapi.h>
+#include <shlwapi.h>
 #include <windowsx.h>
 #include <algorithm>
 #include <atomic>
@@ -32,7 +34,8 @@ struct DecodeSpec {
     int w = 0, h = 0;            // decode size (display size)
     bool wic = true;
     bool linear = false;         // EXR / HDR: linear light -> sRGB transfer
-    std::wstring ffmpeg;
+    std::wstring ffmpeg, layer;
+    int edge = 0;
 };
 
 namespace {
@@ -282,7 +285,7 @@ private:
         // ffmpeg: a short run per process amortizes its ~30-60 ms start; WIC: one frame per claim.
         // Small frames decode faster than a process starts: more of them per run.
         const int64_t px = int64_t(spec_.w) * spec_.h;
-        const int maxRun = spec_.wic ? 1 : std::min(px < 700000 ? 24 : px < 2500000 ? 12 : 6, std::max(1, cap_ / 2));
+        const int maxRun = (spec_.wic || !spec_.layer.empty()) ? 1 : std::min(px < 700000 ? 24 : px < 2500000 ? 12 : 6, std::max(1, cap_ / 2));
         while (!stop_) {
             {
                 std::unique_lock<std::mutex> lk(mx_);
@@ -292,7 +295,11 @@ private:
                     return;
                 }
             }
-            if (spec_.wic) {
+            if (!spec_.layer.empty()) {
+                const int i = run[0];
+                Done(i, DecodePass(spec_.files[i], spec_.layer, spec_.edge, spec_.w, spec_.h, px_[i],
+                                   [this] { return stop_.load(); }));
+            } else if (spec_.wic) {
                 int i = run[0];
                 bool ok = DecodeWic(wic_, spec_.files[i], spec_.w, spec_.h, px_[i]);
                 if (!ok) LogDebug(L"seq: WIC could not decode %s", spec_.files[i].c_str());
@@ -443,6 +450,7 @@ namespace {
 
 enum : UINT {
     kIdPlay = 1, kIdLoop, kIdFramePrev, kIdFrameNext, kIdCopy, kIdSave, kIdExport,
+    kIdLayer0 = 100,
     kIdFps0 = 40,   // + index into kFps
 };
 const double kFps[] = {12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60};
@@ -467,6 +475,8 @@ struct SequencePreviewer::Probe {
     double fps = 0;
     bool wic = false, linear = false;
     std::wstring ffmpeg, pixfmt, error;
+    std::vector<ExrPass> layers;
+    size_t layer = 0;
 };
 
 SequencePreviewer::~SequencePreviewer() { Close(); }
@@ -479,9 +489,10 @@ void SequencePreviewer::Open(const FileInfo& file) {
     IWICImagingFactory* wic = host.WIC();
     host.StartTimer(250);   // first-frame watchdog until ready, see OnTimer
     Async(
-        [pr, gseq, wic] {
+        [this, pr, gseq, wic] {
             double fps = 0;
-            if (!ReadSequenceList(gseq, pr->files, fps, &pr->start) || pr->files.empty()) {
+            std::wstring selected;
+            if (!ReadSequenceList(gseq, pr->files, fps, &pr->start, &selected) || pr->files.empty()) {
                 pr->error = L"sequence: could not read the frame list";
                 return;
             }
@@ -500,6 +511,15 @@ void SequencePreviewer::Open(const FileInfo& file) {
             const std::wstring& first = pr->files[std::clamp(pr->start, 0, (int)pr->files.size() - 1)];
             std::wstring ext = ToLower(first.substr(first.find_last_of(L'.') + 1));
             pr->linear = ext == L"exr" || ext == L"hdr" || ext == L"pfm" || ext == L"phm";
+            if (ext == L"exr" && ReadPasses(first, pr->layers, [this] { return Cancelled(); })) {
+                for (size_t i = 0; i < pr->layers.size(); ++i)
+                    if (pr->layers[i].key == selected) { pr->layer = i; break; }
+                const auto& pass = pr->layers[pr->layer];
+                pr->w = pass.width;
+                pr->h = pass.height;
+                return;
+            }
+            if (Cancelled()) return;
             if (IsWicSequenceExt(ext)) {
                 ComInit com;
                 ComPtr<IWICBitmapDecoder> dec;
@@ -523,6 +543,7 @@ void SequencePreviewer::Open(const FileInfo& file) {
                 }
             }
             if (!pr->wic) {
+                if (PreviewIsolated()) { pr->error = L"These frames need a decoder unavailable in this preview."; return; }
                 pr->ffmpeg = FindTool(L"ffmpeg.exe");
                 if (pr->ffmpeg.empty()) { pr->error = MissingDepText(Dep::Ffmpeg); return; }
                 // Size + pixel format: ffprobe when present, else ffmpeg's stream line on stderr.
@@ -584,6 +605,8 @@ void SequencePreviewer::OnProbed(const std::shared_ptr<Probe>& pr) {
     wic_ = pr->wic;
     linear_ = pr->linear;
     ffmpeg_ = pr->ffmpeg;
+    layers_ = std::move(pr->layers);
+    layer_ = pr->layer;
     pixfmt_ = pr->pixfmt;
     start_ = std::clamp(pr->start, 0, (int)files_.size() - 1);
     want_ = start_;
@@ -616,6 +639,15 @@ void SequencePreviewer::StartCache(int playhead) {
     decW_ = std::max(1, (int)std::lround(srcW_ * s));
     decH_ = std::max(1, (int)std::lround(srcH_ * s));
 
+    DecodeSpec spec;
+    if (!layers_.empty()) {
+        spec.layer = layers_[layer_].key;
+        spec.edge = std::max(decW_, decH_);
+        const auto size = PassSize(srcW_, srcH_, spec.edge);
+        decW_ = size.cx;
+        decH_ = size.cy;
+    }
+
     // RAM budget: sequence.ram_mb, or min(2 GB, 40 % of the physical memory available right now).
     size_t frameBytes = size_t(decW_) * size_t(decH_) * 4;
     uint64_t budget;
@@ -636,7 +668,8 @@ void SequencePreviewer::StartCache(int playhead) {
     (void)hw;
     int threads = SequenceThreads(wic_);
 
-    DecodeSpec spec;
+    // A high-channel-count EXR also needs scratch space for the current compressed block.
+    if (!layers_.empty()) threads = std::min(threads, 2);
     spec.files = files_;
     spec.w = decW_;
     spec.h = decH_;
@@ -670,7 +703,7 @@ void SequencePreviewer::StartCache(int playhead) {
         }).detach();
     }
     Log(L"seq: %s: %d frames %dx%d (%s%s) decoded at %dx%d, %d threads, budget %.0f MB -> %d frames in RAM%s, %.3f fps",
-        file_.name.c_str(), (int)files_.size(), srcW_, srcH_, wic_ ? L"WIC" : L"ffmpeg", linear_ ? L", linear->sRGB" : L"", decW_,
+        file_.name.c_str(), (int)files_.size(), srcW_, srcH_, !layers_.empty() ? L"EXR" : wic_ ? L"WIC" : L"ffmpeg", linear_ ? L", linear->sRGB" : L"", decW_,
         decH_, threads, budget / 1048576.0, capacity, capacity >= (int)files_.size() ? L" (all)" : L"", baseFps_);
 }
 
@@ -686,6 +719,7 @@ int SequencePreviewer::NeedToStart() const {
     int n = (int)files_.size();
     int need = std::min(n, (int)std::ceil(5 * fps_));
     if (cache_ && !cache_->AllFit()) need = std::min(need, std::max(1, cache_->AheadCapacity() * 9 / 10));
+    if (!loop_) need = std::min(need, n - want_);
     return std::max(1, need);
 }
 
@@ -839,11 +873,22 @@ void SequencePreviewer::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
         }
         if (shown_ != want_) Present(want_);
     }
-    if (bmp_) {
+    // Never show the previous pass/frame beneath a missing EXR pass.
+    const bool missing = !layers_.empty() && cache_ && cache_->State(want_) == Slot::Failed;
+    if (missing) {
+        ui::Painter p(dc, host.GetTheme(), host.DWrite());
+        p.Text(L"Layer unavailable in this frame", rc, ui::Tok::Text, host.GetTheme().text, 1);
+    } else if (bmp_) {
         D2D1_RECT_F dst = Fit((float)srcW_, (float)srcH_, rc);
         float scale = host.Scale();
         bool exact = std::fabs((dst.right - dst.left) * scale - bmpW_) < 1.5f;
         dc->DrawBitmap(bmp_.Get(), dst, 1.f, exact ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR);
+    }
+    if (layers_.size() > 1) {
+        ui::Painter p(dc, host.GetTheme(), host.DWrite());
+        layerButton_.rect = {12, 12, std::clamp(rc.right - 12, 130.f, 312.f), 44};
+        p.Panel(layerButton_.rect);
+        p.TextButton(layerButton_, Format(L"Layers (%u)  ·  ", unsigned(layers_.size())) + layers_[layer_].label + L"  ▾");
     }
     // Loading / buffering pill in the middle of the picture.
     if ((loading_ && !playing_) || buffering_) {
@@ -879,6 +924,7 @@ void SequencePreviewer::OnResize(const RECT& rc) {
     // Window grew (full screen, user resize): decode again at the bigger size once the resize settles.
     double s = std::min({1.0, (rc.right - rc.left) / (double)srcW_, (rc.bottom - rc.top) / (double)srcH_});
     int w = (int)std::lround(srcW_ * s);
+    if (!layers_.empty()) w = PassSize(srcW_, srcH_, int(std::lround(std::max(srcW_, srcH_) * s))).cx;
     if (w > decW_ * 1.15) rescaleAt_ = NowMs() + 400;
     else rescaleAt_ = 0;
 }
@@ -931,6 +977,7 @@ void SequencePreviewer::Play() {
 }
 
 void SequencePreviewer::Pause() {
+    loading_ = false; // a late decode must not auto-start after a user pause
     if (playing_) LogStats(L"pause");
     playing_ = false;
     buffering_ = false;
@@ -1066,6 +1113,7 @@ void SequencePreviewer::UpdateStatus() {
     std::wstring s = Format(L"%d frames", (int)files_.size());
     if (srcW_ > 0) s += Format(L" · %d × %d", srcW_, srcH_);
     s += L" · " + ext_;
+    if (!layers_.empty()) s += L" · " + layers_[layer_].label;
     if (!pixfmt_.empty() && wic_) s += L" · " + pixfmt_;
     std::wstring f = FpsText(fps_);
     s += L" · " + f;
@@ -1113,6 +1161,17 @@ bool SequencePreviewer::OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
         return true;
     }
     case WM_LBUTTONDOWN:
+        if (layers_.size() > 1 && ui::InRect(layerButton_.rect, pt)) {
+            lDown_ = false;
+            Menu menu;
+            AddLayers(menu);
+            POINT at{LONG(layerButton_.rect.left * host.Scale()), LONG(layerButton_.rect.bottom * host.Scale())};
+            ClientToScreen(host.ContentWindow(), &at);
+            auto keep = shared_from_this();
+            UINT id = menu.Show(host.Window(), at);
+            if (id && !Cancelled()) OnMenu(id);
+            return true;
+        }
         lDown_ = true;
         downPt_ = pt;
         return true;
@@ -1138,7 +1197,33 @@ bool SequencePreviewer::OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
 }
 
 // ---- menus
+void SequencePreviewer::AddLayers(Menu& menu) {
+    for (size_t i = 0; i < layers_.size(); ++i)
+        menu.Radio(kIdLayer0 + UINT(i), layers_[i].label, i == layer_);
+}
+
+void SequencePreviewer::SelectLayer(size_t index) {
+    if (index >= layers_.size() || index == layer_ || closed_ || !cache_) return;
+    layer_ = index;
+    const auto& pass = layers_[index];
+    srcW_ = pass.width;
+    srcH_ = pass.height;
+    rescaleAt_ = 0;
+    OnDeviceLost(); // discard the old pass, including a same-size GPU bitmap
+    StartCache(want_);
+    if (playing_) {
+        buffering_ = true;
+        stallAt_ = NowMs();
+        UpdatePacer();
+    }
+    UpdateStatus();
+    host.InfoChanged();
+    host.Invalidate();
+    if (bar_) bar_->Invalidate();
+}
+
 void SequencePreviewer::BuildMenu(Menu& m) {
+    if (layers_.size() > 1) AddLayers(m.Sub(L"EXR layers"));
     m.Add(kIdPlay, playing_ ? L"Pause" : L"Play", keys::First(L"media.play_pause").c_str());
     m.Add(kIdLoop, L"Loop", keys::First(L"media.loop").c_str(), true, loop_);
     Menu& f = m.Sub(L"Frame rate");
@@ -1148,11 +1233,12 @@ void SequencePreviewer::BuildMenu(Menu& m) {
     m.Add(kIdFrameNext, L"Next frame", keys::First(L"media.frame_next").c_str());
     m.Separator();
     m.Add(kIdCopy, L"Copy frame", keys::First(L"media.copy_frame").c_str());
-    m.Add(kIdSave, L"Save frame as PNG");
+    m.Add(kIdSave, L"Save frame as PNG", nullptr, !PreviewIsolated());
     m.Add(kIdExport, L"Export as video…", nullptr, false);   // provided by the AV editor later
 }
 
 void SequencePreviewer::OnMenu(UINT id) {
+    if (id >= kIdLayer0 && id < kIdLayer0 + layers_.size()) { SelectLayer(id - kIdLayer0); return; }
     switch (id) {
     case kIdPlay: TogglePlay(); return;
     case kIdLoop: ToggleLoop(); return;
@@ -1177,11 +1263,16 @@ void SequencePreviewer::BuildInfo(std::vector<InfoSection>& out) {
     InfoSection v{L"Video", {}};
     v.rows.push_back({L"Format", ext_ + (pixfmt_.empty() ? L"" : L" · " + pixfmt_)});
     v.rows.push_back({L"Resolution", Format(L"%d × %d", srcW_, srcH_)});
-    if (linear_) v.rows.push_back({L"Transfer", L"Linear (shown as sRGB)"});
+    if (!layers_.empty()) {
+        v.rows.push_back({L"EXR layer", layers_[layer_].label});
+        const auto output = PassSize(srcW_, srcH_, 4096);
+        if (output.cx != srcW_ || output.cy != srcH_)
+            v.rows.push_back({L"Layer copy size", Format(L"%ld × %ld", output.cx, output.cy)});
+    } else if (linear_) v.rows.push_back({L"Transfer", L"Linear (shown as sRGB)"});
     out.push_back(std::move(v));
     if (cache_) {
         InfoSection c{L"Playback cache", {}};
-        c.rows.push_back({L"Decoder", wic_ ? L"Windows Imaging (WIC)" : L"FFmpeg"});
+        c.rows.push_back({L"Decoder", !layers_.empty() ? L"OpenEXR layers" : wic_ ? L"Windows Imaging (WIC)" : L"FFmpeg"});
         c.rows.push_back({L"Decoded at", Format(L"%d × %d (display size)", decW_, decH_)});
         c.rows.push_back({L"Frames in RAM", Format(L"%d of %d (%s)", cache_->ReadyCount(), (int)files_.size(),
                                                    FormatSize(cache_->BytesInUse()).c_str())});
@@ -1191,20 +1282,23 @@ void SequencePreviewer::BuildInfo(std::vector<InfoSection>& out) {
     }
 }
 
-// ---- copy / save (full resolution, decoded again on a worker)
+// ---- copy / save (decoded again on a worker, at the still reader’s safety limits for EXR)
 void SequencePreviewer::CopyFrame() {
     if (files_.empty()) return;
     std::wstring path = files_[want_];
     int w = srcW_, h = srcH_;
+    const auto key = layers_.empty() ? std::wstring{} : layers_[layer_].key;
+    if (!key.empty()) { const auto size = PassSize(w, h, 4096); w = size.cx; h = size.cy; }
     bool wic = wic_, lin = linear_;
     std::wstring ff = ffmpeg_;
     IWICImagingFactory* f = host.WIC();
     auto px = std::make_shared<std::vector<uint8_t>>();
     Async(
-        [=] {
+        [=, this] {
             px->resize(size_t(w) * h * 4);
             bool ok;
-            if (wic) {
+            if (!key.empty()) ok = DecodePass(path, key, 4096, w, h, px->data(), [this] { return Cancelled(); });
+            else if (wic) {
                 ComInit com;
                 ok = DecodeWic(f, path, w, h, px->data());
             } else {
@@ -1224,31 +1318,44 @@ void SequencePreviewer::CopyFrame() {
 }
 
 void SequencePreviewer::SaveFrame() {
-    if (files_.empty()) return;
+    if (files_.empty() || PreviewIsolated()) return;
     const std::wstring& src = files_[want_];
     std::wstring dir = src.substr(0, src.find_last_of(L"\\/") + 1);
     std::wstring stem = src.substr(dir.size());
     size_t dot = stem.find_last_of(L'.');
     if (dot != std::wstring::npos && dot > 0) stem = stem.substr(0, dot);
-    std::wstring base = dir + stem + L"_frame", out = base + L".png";
-    for (int i = 2; GetFileAttributesW(out.c_str()) != INVALID_FILE_ATTRIBUTES && i < 100; ++i) out = base + Format(L" (%d).png", i);
+    const auto base = dir + stem + L"_frame";
+    auto saved = std::make_shared<std::wstring>();
     int w = srcW_, h = srcH_;
     bool wic = wic_, lin = linear_;
     std::wstring ff = ffmpeg_;
     IWICImagingFactory* f = host.WIC();
+    const auto key = layers_.empty() ? std::wstring{} : layers_[layer_].key;
+    if (!key.empty()) { const auto size = PassSize(w, h, 4096); w = size.cx; h = size.cy; }
     auto ok = std::make_shared<bool>(false);
     Async(
-        [=] {
-            if (wic) {
+        [=, this] {
+            // Pick an unused name off the UI thread. Both encoders must still
+            // refuse replacement if the destination appears during decoding.
+            auto& out = *saved;
+            for (int i = 1; i <= 999 && !Cancelled(); ++i) {
+                const auto name = base + (i == 1 ? L".png" : Format(L" (%d).png", i));
+                if (GetFileAttributesW(name.c_str()) == INVALID_FILE_ATTRIBUTES) { out = name; break; }
+            }
+            if (out.empty() || Cancelled()) return;
+            if (wic || !key.empty()) {
                 ComInit com;
                 std::vector<uint8_t> px(size_t(w) * h * 4);
-                if (!DecodeWic(f, src, w, h, px.data())) return;
+                if (!key.empty()) {
+                    if (!DecodePass(src, key, 4096, w, h, px.data(), [this] { return Cancelled(); })) return;
+                } else if (!DecodeWic(f, src, w, h, px.data())) return;
                 ComPtr<IWICBitmap> bmp;
-                ComPtr<IWICStream> st;
+                ComPtr<IStream> st;
                 ComPtr<IWICBitmapEncoder> enc;
                 ComPtr<IWICBitmapFrameEncode> fr;
                 if (FAILED(f->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppPBGRA, w * 4, (UINT)px.size(), px.data(), &bmp)) ||
-                    FAILED(f->CreateStream(&st)) || FAILED(st->InitializeFromFilename(out.c_str(), GENERIC_WRITE)) ||
+                    FAILED(SHCreateStreamOnFileEx(out.c_str(), STGM_WRITE | STGM_SHARE_EXCLUSIVE | STGM_FAILIFTHERE,
+                                                  FILE_ATTRIBUTE_NORMAL, TRUE, nullptr, &st)) ||
                     FAILED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) || FAILED(enc->Initialize(st.Get(), WICBitmapEncoderNoCache)) ||
                     FAILED(enc->CreateNewFrame(&fr, nullptr)) || FAILED(fr->Initialize(nullptr)) || FAILED(fr->WriteSource(bmp.Get(), nullptr)) ||
                     FAILED(fr->Commit()) || FAILED(enc->Commit()))
@@ -1261,7 +1368,8 @@ void SequencePreviewer::SaveFrame() {
                       p.Wait(60000) == 0;
             }
         },
-        [this, ok, out] {
+        [this, ok, saved] {
+            const auto& out = *saved;
             std::wstring name = out.substr(out.find_last_of(L"\\/") + 1);
             Log(L"seq: save frame %s: %d", out.c_str(), *ok ? 1 : 0);
             ShowToast(*ok ? L"Saved " + name : L"Couldn't save the frame", *ok ? kGlyphSave : kGlyphError);
@@ -1573,7 +1681,7 @@ void SequencePreviewer::ShowMoreFlyout() {
     }
     if (!items.empty()) { ui::FlyoutItem s; s.separator = true; items.push_back(s); }
     add(kIdCopy, L"Copy frame", ui::Icon::Copy, L"media.copy_frame");
-    add(kIdSave, L"Save frame as PNG", kGlyphSave, nullptr);
+    add(kIdSave, L"Save frame as PNG", kGlyphSave, nullptr, !PreviewIsolated());
     add(kIdExport, L"Export as video…", ui::Icon::Export, nullptr, false);
     RECT anchor = OverlayRectToScreen(bar_->Hwnd(), w_.more.rect, host.Scale());
     bar_->Keep(true);

@@ -257,6 +257,7 @@ public:
     // A file selection inside the preview overrides the shared Copy file action.
     virtual const wchar_t* SelectedFilesLabel() const { return nullptr; }
     virtual void CopySelectedFiles() {}
+    virtual std::wstring SequenceLayer() const { return {}; } // optional pass from a layered still
     virtual void BuildMenu(Menu& m) { (void)m; }
     virtual void OnMenu(UINT id) { (void)id; }
     virtual void OnDeviceLost() {}   // drop ID2D1Bitmap/brush etc.; Render will be called again

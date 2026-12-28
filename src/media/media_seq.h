@@ -3,7 +3,7 @@
 // Pluto's own RAM player instead of mpv's mf:// demuxer (which decodes each frame on demand and stutters as
 // soon as one frame takes longer than its slot):
 //  - frames are decoded at DISPLAY size (never full res) on N worker threads: WIC for png / jpg / tif / bmp /
-//    webp, an ffmpeg pipe (concat list on stdin -> raw BGRA on stdout, sRGB transfer for linear EXR / HDR) for
+//    webp, the still viewer’s native decoder for EXR passes, an ffmpeg pipe (concat list on stdin -> raw BGRA on stdout, sRGB transfer for linear EXR / HDR) for
 //    everything else; each ffmpeg process decodes a short run of frames to amortize its start-up;
 //  - frames live in a RAM cache with a budget (sequence.ram_mb, 0 = min(2 GB, 40 % of available RAM)); when the
 //    whole sequence doesn't fit, a window around the playhead is kept (mostly ahead of it, some behind for
@@ -18,6 +18,7 @@
 // Everything (threads, ffmpeg processes, frame memory) is released on Close().
 #pragma once
 #include "media_shuttle.h"
+#include "media_seq_exr.h"
 #include "core/previewer.h"
 #include "media_ui.h"
 #include <memory>
@@ -87,6 +88,8 @@ private:
     void LayoutBar(ui::Painter& p, D2D1_SIZE_F size);
     void ShowFpsFlyout();
     void ShowMoreFlyout();
+    void AddLayers(Menu& menu);
+    void SelectLayer(size_t index);
     bool RenderToast(ID2D1RenderTarget* rt, D2D1_SIZE_F size);
 
     FileInfo file_;
@@ -103,6 +106,9 @@ private:
     std::wstring pixfmt_;
     bool wic_ = true, linear_ = false;
     std::wstring ffmpeg_;
+    std::vector<ExrPass> layers_;
+    size_t layer_ = 0;
+    ui::Button layerButton_;
 
     // decoding
     std::shared_ptr<FrameCache> cache_;

@@ -694,6 +694,7 @@ private:
             b.TextCard(0xE768, L"Play numbered frames", L"Preview one frame and check the count and gaps in the title bar. Choose Play to see the sequence. "
                        L"For animated images choose Edit animation or Edit sequence. Check timing and transparency on export.");
             b.TextCard(0xE8B9, L"Inspect an EXR", L"Choose Layers, pick a pass, then try Channels or Exposure. Copy image captures the displayed view. "
+                       L"On a numbered sequence, use Layers during playback to change passes without losing your place. "
                        L"Deep data and some compression modes cannot show individual passes.");
             b.TextCard(0xE790, L"Pick a Cryptomatte ID", L"Open a Cryptomatte group in Layers. Click a colour for its coverage mask and name or ID. "
                        L"Ctrl-drag to pan. Choose Show all IDs to return. Incomplete or lower precision channels may be unavailable.");

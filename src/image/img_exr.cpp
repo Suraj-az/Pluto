@@ -93,6 +93,7 @@ class ExrView final : public ZoomView {
             }
         } else if (shown_.pick) m.Add(2500,L"Show all IDs");
     }
+    std::wstring SequenceLayer() const override { return frame_ ? Current().key : std::wstring{}; }
     void AddMenuItems(Menu& m) override { Layers(m.Sub(L"EXR layers")); }
     void OnSubMenu(UINT id) override {
         if (id>=100 && id<100+doc_->layers.size()) Load({int(id-100)});
@@ -143,26 +144,41 @@ public:
     void Open(const FileInfo& file) override {
         auto doc=std::make_shared<exr::Doc>();
         auto frame=std::make_shared<exr::Frame>();
-        Async([this,doc,frame,path=file.path,px=Edge()] {
+        auto chosen=std::make_shared<exr::Choice>();
+        Async([this,doc,frame,chosen,path=file.path,px=Edge()] {
             auto stop=[&] { return Cancelled(); };
             try {
-                if (exr::Read(path,*doc,stop) && exr::Render(*doc,{},px,stop,*frame)) return;
+                if (exr::Read(path,*doc,stop)) {
+                    // A damaged first pass need not hide other parts. Try one pass
+                    // per distinct part, with a bounded number of retries.
+                    int attempts=0;
+                    std::array<bool,32> tried{};
+                    for (int i=0;i<int(doc->layers.size()) && !stop() && attempts<4;++i) {
+                        int part=doc->layers[i].part;
+                        if (tried[part]) continue;
+                        tried[part]=true; ++attempts;
+                        chosen->layer=i;
+                        *frame={};
+                        if (exr::Render(*doc,*chosen,px,stop,*frame)) return;
+                    }
+                }
             } catch (...) {}
             frame->pixels={};
-        },[this,doc,frame] {
+        },[this,doc,frame,chosen] {
             if (!frame->pixels.w) { host.Fail(L"EXR encoding unavailable in the layer viewer"); return; }
             doc_=doc;
-            Show(frame,{});
+            Show(frame,*chosen);
         });
     }
     void Render(ID2D1DeviceContext* dc,const D2D1_RECT_F& rc) override {
+        if (!frame_) return;
         ZoomView::Render(dc,rc);
         if (IsFit()) OnViewChanged();
         ui::Painter p(dc,host.GetTheme(),host.DWrite());
         float right=std::min(rc.right-(shown_.pick?128.f:14.f),272.f);
         choose_.rect={12,12,std::max(130.f,right),44};
         p.Panel(choose_.rect);
-        p.TextButton(choose_,busy_?L"Reading EXR…":L"Layers  ·  "+caption_+L"  ▾");
+        p.TextButton(choose_,busy_?L"Reading EXR…":Format(L"Layers (%u)  ·  ",unsigned(doc_->layers.size()))+caption_+L"  ▾");
         if (shown_.pick) {
             back_.rect={right+6,12,right+118,44};
             p.Panel(back_.rect);

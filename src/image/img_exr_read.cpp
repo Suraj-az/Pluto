@@ -69,12 +69,28 @@ void Groups(Doc& doc,int index,const std::map<std::string,Meta>& metadata) {
     for (auto& [key,l]:passes) if (key.ends_with("00") && Lower(key).find(L"crypto")!=std::wstring::npos)
         sets.try_emplace(key.substr(0,key.size()-2));
     std::wstring prefix=doc.multipart? (part.name.empty()?L"Part "+std::to_wstring(index+1):proj::W(part.name))+L" / ":L"";
+    // Match passes by their original names, including the part, even if the next
+    // frame adds a pass, reorders parts or calls a separate named layer "Beauty".
+    // Hex keeps arbitrary EXR strings out of the line-oriented sequence manifest.
+    auto identity=[&](const std::string& key, bool ids) {
+        std::wstring token=ids?L"c":L"p";
+        if (doc.multipart && part.name.empty()) token+=std::to_wstring(index);
+        for (std::string_view field:{std::string_view(part.name),std::string_view(key)}) {
+            token+=L"-";
+            for (unsigned char c:field) {
+                constexpr wchar_t hex[]=L"0123456789abcdef";
+                token+=hex[c>>4]; token+=hex[c&15];
+            }
+        }
+        return token;
+    };
     // PXR24 is lossy for FLOAT ID bits and cannot give reliable names.
     if (part.compression==5) sets.clear();
     for (const auto& [name,manifest]:sets) {
         Layer group;
         group.part=index;
         group.label=prefix+proj::W(name);
+        group.key=identity(name,true);
         for (int rank=0;rank<64;++rank) {
             auto it=passes.find(name+(rank<10?"0":"")+std::to_string(rank));
             if (it==passes.end()) break;
@@ -84,7 +100,9 @@ void Groups(Doc& doc,int index,const std::map<std::string,Meta>& metadata) {
             passes.erase(it);
         }
         if (group.ranks.empty()) continue;
-        passes.erase(name);
+        // Some writers also include an ordinary RGB preview of the ID map.
+        // Keep it independently selectable alongside the interactive ranks.
+        if (passes.contains(name)) group.label+=L" (IDs)";
         proj::Json names;
         if (!manifest.empty() && proj::ParseJson(manifest,names,4)) {
             for (auto& [key,value]:names.obj) {
@@ -103,15 +121,17 @@ void Groups(Doc& doc,int index,const std::map<std::string,Meta>& metadata) {
         auto& rgb=l.rgba;
         bool color=rgb[0]>=0 && rgb[1]>=0 && rgb[2]>=0;
         l.label=prefix+(key.empty()?(color?L"Beauty":proj::W(part.channels[l.channels[0]].name)):proj::W(key));
+        l.key=identity(key,false);
+        if (!key.empty() && key=="Beauty" && passes.contains("")) l.label+=L" (layer)";
         auto low=ToLower(l.label);
-        l.depth=!color && (low==L"z" || low.ends_with(L" / z") || low.find(L"depth")!=low.npos);
+        l.depth=!color && (low==L"z" || low.ends_with(L".z") || low.ends_with(L" / z") || low.find(L"depth")!=low.npos);
         l.vector=color && (l.vector || low.find(L"normal")!=low.npos);
         if (!color) rgb={l.channels[0],l.channels[0],l.channels[0],-1};
         doc.layers.push_back(std::move(l));
     }
 }
 
-bool Header(std::string_view& s,Doc& doc,int index) {
+bool Header(std::string_view& s,Doc& doc,int index,bool readNames) {
     Part p;
     std::map<std::string,Meta> meta;
     int count=-1;
@@ -154,10 +174,18 @@ bool Header(std::string_view& s,Doc& doc,int index) {
             if (meta.size()>64) return false;
             auto& m=meta[name.substr(0,j)];
             if (name.substr(j)=="/name" && n<256) m.name=v;
-            if (name.substr(j)=="/manifest" && n<=(2u<<20)) m.manifest=v;
+            if (readNames && name.substr(j)=="/manifest" && n<=(2u<<20)) m.manifest=v;
         }
     }
-    if (!p.w || !p.h || !p.bpp || p.compression<0 || p.compression>5) return false;
+    if (!p.w || !p.h || !p.bpp || p.compression<0) return false;
+    // A multipart file can mix codecs. Its per-part chunk count lets us skip an
+    // unsupported part's table without losing independently readable passes.
+    if (p.compression>5) {
+        if (!doc.multipart || count<=0 || count>131072) return false;
+        p.chunks.resize(size_t(count));
+        doc.parts.push_back(std::move(p));
+        return true;
+    }
     uint64_t chunks=p.tw ? uint64_t((p.w+p.tw-1)/p.tw)*((p.h+p.th-1)/p.th) :
                            (p.compression==4?(p.h+31)/32:p.compression>=3?(p.h+15)/16:p.h);
     if (!chunks || chunks>131072 || (doc.multipart && int(chunks)!=count)) return false;
@@ -247,7 +275,7 @@ bool Unpack(int mode,const std::vector<uint8_t>& bytes,std::string& raw,std::str
 }
 } // namespace
 
-bool Read(const std::wstring& path,Doc& doc,const Stop& stop) {
+bool Read(const std::wstring& path,Doc& doc,const Stop& stop,bool readNames) {
     File file(path);
     if (file.size<16 || stop()) return false;
     std::string header(size_t(std::min<uint64_t>(file.size,128u<<10)),0);
@@ -262,7 +290,7 @@ bool Read(const std::wstring& path,Doc& doc,const Stop& stop) {
         std::string_view s(header);
         s.remove_prefix(8);
         do {
-            if (stop() || doc.parts.size()>=32 || !Header(s,doc,int(doc.parts.size()))) return 0;
+            if (stop() || doc.parts.size()>=32 || !Header(s,doc,int(doc.parts.size()),readNames)) return 0;
         } while (doc.multipart && !s.empty() && s.front());
         if (doc.multipart && s.empty()) return 0;
         return header.size()-s.size()+doc.multipart;
@@ -291,6 +319,12 @@ bool Read(const std::wstring& path,Doc& doc,const Stop& stop) {
     return !doc.layers.empty();
 }
 
+SIZE RenderSize(int width,int height,int edge) {
+    double scale=std::min(1.,double(std::clamp(edge,1,4096))/std::max(width,height));
+    scale=std::min(scale,std::sqrt(4194304./(double(width)*height)));
+    return {std::max(1,int(width*scale+.5)),std::max(1,int(height*scale+.5))};
+}
+
 bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
     auto& l=doc.layers.at(q.layer);
     auto& p=doc.parts[l.part];
@@ -298,15 +332,17 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
     File file(doc.path);
     if (file.size!=doc.size || file.time!=doc.time || stop()) return false;
     const bool crypto=!l.ranks.empty();
-    double scale=std::min(1.,double(std::clamp(px,1,4096))/std::max(p.w,p.h));
-    scale=std::min(scale,std::sqrt(4194304./(double(p.w)*p.h)));
+    const auto size=RenderSize(p.w,p.h,px);
     auto& pic=out.pixels;
-    int w=pic.w=std::max(1,int(p.w*scale+.5)),h=pic.h=std::max(1,int(p.h*scale+.5));
+    int w=pic.w=size.cx,h=pic.h=size.cy;
     pic.bgra.resize(size_t(w)*h*4);
-    if (crypto && !q.pick) out.ids.resize(size_t(w)*h);
+    if (!q.pixelsOnly && crypto && !q.pick) out.ids.resize(size_t(w)*h);
     bool depth=q.channel<0 && l.depth;
     const bool light=!crypto && !depth && !l.vector && q.channel<0, one=!crypto && q.channel>=0;
-    std::vector<float> values(crypto || (l.vector && !one)?0:size_t(w)*h*(light?3:1));
+    // Playback has fixed exposure. Convert each row directly, saving three floats
+    // per pixel and two full-frame passes on every decoder thread.
+    const bool direct=light && q.pixelsOnly && !q.autoEv && !q.ev;
+    std::vector<float> values(direct || crypto || (l.vector && !one)?0:size_t(w)*h*(light?3:1));
     float lo=FLT_MAX,hi=0;
     auto rgba=l.rgba;
     if (q.channel>=0) rgba={q.channel,q.channel,q.channel,-1};
@@ -378,7 +414,7 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
                     } else {
                         auto first=l.ranks.front();
                         auto id=read(first[1])>0?uint32_t(I(address(first[0]))):0;
-                        out.ids[i]=id;
+                        if (!out.ids.empty()) out.ids[i]=id;
                         auto hash=id*0x9e3779b9u;
                         hash^=hash>>16;
                         for (int j=0;j<3;++j) dst[j]=id?uint8_t(48+((hash>>(8*j))&191)):0;
@@ -394,7 +430,8 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
                     dst[3]=val(alpha);
                     for (int j=0;j<3;++j) {
                         float v=read(rgba[j]);
-                        if (light) values[i*3+j]=alpha>0?v/alpha:0;
+                        if (direct) dst[2-j]=val(range::Light(alpha>0?v/alpha:0,1.f,q.soft)*(dst[3]/255.f));
+                        else if (light) values[i*3+j]=alpha>0?v/alpha:0;
                         else dst[2-j]=val(std::clamp(v*.5f+.5f,0.f,1.f)*alpha);
                     }
                 }
@@ -418,7 +455,7 @@ bool Render(const Doc& doc,Choice q,int px,const Stop& stop,Frame& out) {
         if (s.count) s.mean=total/double(s.count); else s.min=s.max=0;
         s.glow=lit?float(std::exp(glow/double(lit))):0;
     }
-    if (light) {
+    if (light && !direct) {
         out.ev=q.autoEv?range::AutoExposure(out.levels):q.ev;
         const float gain=std::exp2(float(out.ev));
         for (size_t i=0;i<size_t(w)*h;++i) {

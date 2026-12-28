@@ -29,6 +29,7 @@ struct SequenceInfo {
     long long first = 0, last = 0; // frame numbers
     int count = 0;                 // frames present
     long long missing = 0;         // gaps between first and last
+    std::wstring layer;           // optional EXR pass key, from the initially displayed frame
     int index = 0;                 // position of the opened file in files
     std::shared_ptr<const std::vector<std::wstring>> files;   // full paths, sorted by frame number
     std::wstring Range() const;        // "shot_[0001-0240].exr"
@@ -43,6 +44,6 @@ std::string EncodeSequenceList(const SequenceInfo& s, double fps = 0);
 // Write a unique temporary list per playback request, retaining the readable range name.
 std::wstring WriteSequenceList(const SequenceInfo& s, double fps = 0);
 // Reads a .gseq back (used by the player). False if it isn't one.
-bool ReadSequenceList(const std::wstring& gseq, std::vector<std::wstring>& files, double& fps, int* startIndex = nullptr);
+bool ReadSequenceList(const std::wstring& gseq, std::vector<std::wstring>& files, double& fps, int* startIndex = nullptr, std::wstring* layer = nullptr);
 
 } // namespace glimpse

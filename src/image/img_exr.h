@@ -22,7 +22,7 @@ struct Part {
 };
 struct Layer {
     int part=0;
-    std::wstring label;
+    std::wstring label, key; // display name and stable, manifest-safe identity across frames
     std::array<int,4> rgba{-1,-1,-1,-1};
     std::vector<int> channels;
     bool vector=false, depth=false;
@@ -43,6 +43,7 @@ struct Choice {
     bool autoEv=false, soft=false;
     range::Stretch how=range::Stretch::Auto;   // of one channel; until one is chosen, numbers from 0 to 1 stay as they are
     bool chosen=false;
+    bool pixelsOnly=false; // playback needs no pick buffer or automatic exposure analysis
 };
 struct Frame {
     thumbs::Pixels pixels;
@@ -52,7 +53,9 @@ struct Frame {
     int ev=0;
     range::Stretch how=range::Stretch::Auto;
 };
-bool Read(const std::wstring&,Doc&,const Stop&);
+// Share the exact rounding and working-set caps with the sequence cache.
+SIZE RenderSize(int width, int height, int edge);
+bool Read(const std::wstring&,Doc&,const Stop&,bool readNames=true);
 bool Render(const Doc&,Choice,int,const Stop&,Frame&);
 }
 }

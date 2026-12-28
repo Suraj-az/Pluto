@@ -1900,7 +1900,8 @@ bool PreviewHost::PlaySequence() {
     // An explicit play is also a retry. Frames may have arrived since the
     // automatic scan, even on a volume with coarse directory timestamps.
     const UINT gen = ++seqGen_;
-    workers_.Push([this, gen, path = file_.path] {
+    auto layer = cur_ ? cur_->SequenceLayer() : std::wstring{};
+    workers_.Push([this, gen, path = file_.path, layer = std::move(layer)] {
         if (gen != seqGen_) return;
         auto frames = DetectSequence(path, true);
         if (gen != seqGen_) return;
@@ -1916,7 +1917,12 @@ bool PreviewHost::PlaySequence() {
                 return;
             }
         }
-        auto list = frames ? WriteSequenceList(*frames) : std::wstring();
+        std::wstring list;
+        if (frames) {
+            SequenceInfo selected = *frames;
+            selected.layer = layer;
+            list = WriteSequenceList(selected);
+        }
         Post([this, gen, frames, list] {
             if (gen != seqGen_) return;
             seq_ = frames;

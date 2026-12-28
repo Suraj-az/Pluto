@@ -151,6 +151,8 @@ std::string EncodeSequenceList(const SequenceInfo& s, double fps) {
     if (fps > 0) text += L"fps=" + std::to_wstring(fps) + L"\n";
     text += L"first=" + std::to_wstring(s.first) + L"\nlast=" + std::to_wstring(s.last) +
             L"\ncount=" + std::to_wstring(s.count) + L"\nmissing=" + std::to_wstring(s.missing) + L"\nindex=" + std::to_wstring(s.index) + L"\n";
+    if (!s.layer.empty() && s.layer.size() <= 1040 && s.layer.find_first_not_of(L"0123456789abcdefp-") == s.layer.npos)
+        text += L"layer=" + s.layer + L"\n";
     for (auto& f : *s.files) text += f + L"\n";
     int n = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), nullptr, 0, nullptr, nullptr);
     std::string utf8(n, '\0');
@@ -186,7 +188,8 @@ std::wstring WriteSequenceList(const SequenceInfo& s, double fps) {
     return L"";
 }
 
-bool ReadSequenceList(const std::wstring& gseq, std::vector<std::wstring>& files, double& fps, int* startIndex) {
+bool ReadSequenceList(const std::wstring& gseq, std::vector<std::wstring>& files, double& fps, int* startIndex, std::wstring* layer) {
+    if (layer) layer->clear();
     files.clear();
     fps = 0;
     if (startIndex) *startIndex = 0;
@@ -209,6 +212,9 @@ bool ReadSequenceList(const std::wstring& gseq, std::vector<std::wstring>& files
         std::wstring line = text.substr(pos, e == std::wstring::npos ? std::wstring::npos : e - pos);
         if (!line.empty() && line.back() == L'\r') line.pop_back();
         if (line.rfind(L"fps=", 0) == 0) fps = _wtof(line.c_str() + 4);
+        else if (line.rfind(L"layer=", 0) == 0) {
+            if (layer && line.size() <= 1046) *layer = line.substr(6);
+        }
         else if (line.rfind(L"index=", 0) == 0) { if (startIndex) *startIndex = _wtoi(line.c_str() + 6); }
         else if (!line.empty() && line[0] != L'#' && line.find(L'=') == std::wstring::npos) files.push_back(line);
         else if (!line.empty() && line.find(L'\\') != std::wstring::npos) files.push_back(line);   // path containing '='

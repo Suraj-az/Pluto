@@ -27,11 +27,15 @@ def raster():
     return out.getvalue()
 
 
-def exr():
+def exr(extra=False, no_glow=False):
     """A nonzero data window, two display layers and two ranks of the same ID."""
     width, height = 521, 295
     data = {"R": 1., "G": 0., "B": 0., "Z": 5.,
             "Glow.R": 0., "Glow.G": 1., "Glow.B": 0.}
+    if extra:
+        data.update({"Bounce.R": 0., "Bounce.G": 0., "Bounce.B": 1.})
+    if no_glow:
+        data = {k: v for k, v in data.items() if not k.startswith("Glow.")}
     for suffix in ("00", "01"):
         for channel, value in zip("RGBA", (1., .25, 2., .75)):
             data["CryptoTree" + suffix + "." + channel] = value
@@ -186,6 +190,17 @@ def check(exe, work, samples, reference):
     glow = snap(layered, "menu:Glow;click:65,25;wait:700;" + panel,
                 "previewer=image.exr", "Showing = Glow")
     assert centre(glow) == (0, 255, 0)
+    # The added Bounce pass changes the sorted ordinals on the second frame.
+    # A wrong ordinal shows blue, a flattened frame red, and only the chosen pass green.
+    start = file("layered_0001.exr", layered.read_bytes())
+    file("layered_0002.exr", exr(extra=True))
+    file("layered_0003.exr", layered.read_bytes())
+    play = "menu:Glow;click:65,25;wait:600;action:sequence_play;wait:1500;"
+    snap(start, play + "snap:seq-glow.png;" + panel, "previewer=media.sequence", "EXR layer = Glow")
+    assert centre(work / "seq-glow.png") == (0, 255, 0)
+    snap(start, play + "menu:Beauty;click:65,25;wait:850;snap:seq-beauty.png;" + panel,
+         "previewer=media.sequence", "EXR layer = Beauty")
+    assert centre(work / "seq-beauty.png") == (255, 0, 0)
     pick = "menu:CryptoTree;rclick:50%,50%;wait:600;click:50%,50%;wait:650;"
     snap(layered, pick + "snap:matte.png;" + panel, "Showing = Canopy", "4 ranks")
     assert centre(work / "matte.png") == (128, 128, 128)

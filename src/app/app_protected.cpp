@@ -504,6 +504,7 @@ DWORD Prepare(const Active& r, Staging& stage, LONG number, Original& original) 
     if (!stage.Next(number)) return ERROR_ACCESS_DENIED;
     const auto folder = stage.documents.back().dir + L"\\";
     // The private folder's path is longer than many originals'. A long name is shortened, its extension stays.
+    if (folder.size() + 20 >= MAX_PATH) return ERROR_FILENAME_EXCED_RANGE;
     const auto room = MAX_PATH - 1 - folder.size();
     if (name.size() > room) {
         const auto dot = name.find_last_of(L'.');
@@ -521,7 +522,16 @@ DWORD Prepare(const Active& r, Staging& stage, LONG number, Original& original) 
         if (!seq) return ERROR_NOT_FOUND;
         // The isolated player cannot spawn a converter. Avoid copying an
         // entire sequence only to show a fallback file card.
-        if (!IsWicSequenceExt(seq->ext)) return ERROR_NOT_CAPABLE;
+        bool native = IsWicSequenceExt(seq->ext);
+#if defined(GLIMPSE_WITH_IMAGE) && defined(GLIMPSE_WITH_PROJECT) && defined(GLIMPSE_WITH_MEDIA)
+        if (seq->ext == L"exr") {
+            // Check only the signature on the already opened handle. All parsing
+            // stays in the isolated viewer, which cannot start an external decoder.
+            DWORD magic = 0, got = 0;
+            native = ReadFile(source.h, &magic, sizeof magic, &got, nullptr) && got == sizeof magic && magic == 20000630;
+        }
+#endif
+        if (!native) return ERROR_NOT_CAPABLE;
         if (seq->count > 10000) return ERROR_FILE_TOO_LARGE;
         auto localFiles = std::make_shared<std::vector<std::wstring>>();
         for (const auto& frame : *seq->files) {

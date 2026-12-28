@@ -75,11 +75,11 @@ void RegisterMediaPreviewers() {
     AddPreviewer({L"media.sequence", kPrioSpecific, MatchSequence, CreateSequence, L"Video", L"gseq",
                   L"Image-sequence player: numbered frames (shot_0001.exr, render.0001.dpx, frame0001.png ...) play as a "
                   L"smooth clip from RAM - frames are decoded at display size on several threads (Windows Imaging for PNG / "
-                  L"JPEG / TIFF / BMP / WebP, FFmpeg for EXR (linear shown as sRGB), DPX, TGA and every other still format), "
+                  L"JPEG / TIFF / BMP / WebP, the EXR layer reader for supported passes and FFmpeg for other formats), "
                   L"a progress bar shows the first seconds loading, playback never drops a frame (it waits for decoding "
                   L"instead) and the seek bar shows which frames are cached. RAM budget: sequence.ram_mb (automatic: up to "
-                  L"2 GB / 40 % of free memory). Opened from the “Sequence · N frames ▶ Play” button that appears when a "
-                  L"previewed still belongs to a sequence (Ctrl+Enter). Frame counter with the real frame numbers, frame "
+                  L"2 GB / 40 % of free memory). Choose Play image sequence from More on a numbered frame (Ctrl+Enter). "
+                  L"Use Layers to switch EXR passes while playing. Frame counter with the real frame numbers, frame "
                   L"rate 23.976-60 fps, loop, frame stepping, live scrubbing, copy / save the current frame."});
     AddPreviewer({L"media.still", kPrioMediaAlt, MatchStill, CreateStill, L"Images",
                   L"exr dpx tga icb vda vst psd hdr pic pcx sgi rgb rgba bw ras sun im1 im8 im24 im32 xwd pbm pgm ppm pnm "
