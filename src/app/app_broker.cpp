@@ -16,6 +16,7 @@
 #include "core/util.h"
 #ifdef GLIMPSE_WITH_SHELL
 #include "shell/shell.h"
+#include "app/app_selection.h"
 #endif
 #ifdef GLIMPSE_WITH_TRAY
 #include "tray/tray.h"
@@ -148,9 +149,10 @@ public:
 Broker* g_b = nullptr;
 
 // selection request bookkeeping (shell)
+#ifdef GLIMPSE_WITH_SHELL
 DWORD g_triggerTick = 0;
-UINT g_req = 0, g_reqHandled = 0;
-bool g_reqFollow = false;
+SelectionRequests g_selection;
+#endif
 
 VOID CALLBACK WorkerExited(PVOID ctx, BOOLEAN) {
     // Thread-pool thread: hand it to the UI thread.
@@ -541,6 +543,7 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         visible = v.visible != 0;
         if (!visible) { hiddenSince = now; gridSession = false; }
 #ifdef GLIMPSE_WITH_SHELL
+        if (!visible && g_selection.follow) g_selection.Cancel();
         if (!test) shell::SetPreviewVisible(visible, preview);
 #endif
         return true;
@@ -638,28 +641,30 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 #ifdef GLIMPSE_WITH_SHELL
     case shell::WM_GLIMPSE_TRIGGER:
         if (b.paused) return 0;
-        g_req++;
+        g_selection.Begin(false);
         g_triggerTick = DWORD(l);
-        g_reqFollow = false;
-        shell::RequestSelection((HWND)w, g_req);
+        shell::RequestSelection((HWND)w, g_selection.id);
         return 0;
     case shell::WM_GLIMPSE_NAVHINT:
         if (b.paused || !b.visible || !CfgBool(L"follow_selection", true)) return 0;
-        g_req++;
+        if (!g_selection.Begin(true)) return 0;
         g_triggerTick = 0;
-        g_reqFollow = true;
-        shell::RequestSelection((HWND)w, g_req, true);
+        shell::RequestSelection((HWND)w, g_selection.id, true);
         return 0;
     case shell::WM_GLIMPSE_SELECTION: {
         std::unique_ptr<shell::Selection> s(reinterpret_cast<shell::Selection*>(l));
-        if (!s || s->requestId != g_req) return 0;
-        if (!s->ok || s->items.empty() || s->index < 0 || s->index >= (int)s->items.size()) {
+        if (!s || b.paused) return 0;
+        const bool grid = s->selected >= 2;
+        const bool valid = s->ok && s->index >= 0 && s->index < (int)s->items.size();
+        const auto result = g_selection.Receive(s->requestId, valid, grid, s->complete);
+        if (result == SelectionRequests::Result::Ignore) return 0;
+        if (result == SelectionRequests::Result::Failed) {
 #ifdef GLIMPSE_WITH_TRAY
             // Don't swallow a deliberate Space on a selected item without any explanation.
             // Never notify for arrow-follow, an empty selection, or a stale response.
             static ULONGLONG lastNotice = 0;
             const auto now = GetTickCount64();
-            if (!b.test && !g_reqFollow && s->selected > 0 && GetForegroundWindow() == s->explorer &&
+            if (!b.test && !g_selection.follow && s->selected > 0 && GetForegroundWindow() == s->explorer &&
                 (!lastNotice || now - lastNotice > 10000)) {
                 tray::NotifyDone(L"Couldn't preview the selection", L"Explorer didn't provide a file path. Try opening its folder and selecting the file there.");
                 lastNotice = now;
@@ -667,27 +672,27 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 #endif
             return 0;
         }
-        // 2+ selected -> grid of the selection. The fast first answer has only one item: wait for the full list.
-        bool grid = s->selected >= 2;
-        if (grid && !s->complete) return 0;
-        const std::wstring& path = s->items[s->index];
+        // A late poll should never reopen a closed preview.
+        if (g_selection.follow && (!b.visible || !CfgBool(L"follow_selection", true))) return 0;
+        // Equal-sized grids can contain entirely different files. A single item
+        // selected from a grid is also a new preview, even if it had focus there.
+        const bool same = grid == b.gridSession &&
+            (grid ? b.lastShow.items == s->items : s->items[s->index] == b.curPath);
         ipc::ShowMsg sm;
-        sm.passive = g_reqFollow;
+        sm.passive = g_selection.follow;
         sm.triggerTick = g_triggerTick;
-        sm.items = s->items;
+        sm.items = std::move(s->items);
         sm.index = s->index;
         sm.explorer = s->explorer;
         sm.grid = grid;
-        if (g_reqHandled == g_req) {            // second (complete) answer for a request we acted on
+        if (result == SelectionRequests::Result::UpdateList) {
             if (b.visible && !b.gridSession) { sm.update = true; b.RequestShow(sm); }
             return 0;
         }
-        g_reqHandled = g_req;
-        if (g_reqFollow) {
-            if (grid) { if (!b.gridSession || b.lastShow.items.size() != s->items.size()) b.RequestShow(sm); }
-            else if (path != b.curPath) b.RequestShow(sm);
-            else if (s->complete) { sm.update = true; b.RequestShow(sm); }   // don't shrink the list to 1 item
-        } else if (b.visible && (grid ? b.gridSession : path == b.curPath)) {
+        if (g_selection.follow) {
+            if (!same) b.RequestShow(sm);
+            else if (!grid && s->complete) { sm.update = true; b.RequestShow(sm); }   // don't shrink the list to 1 item
+        } else if (b.visible && same) {
             // The trigger key again closes it - unless it is a normal window (on_top=0) that got covered: then the
             // user is asking to see it.
             if (!CfgBool(L"on_top", true) && b.helloed && b.Covered()) {
@@ -706,6 +711,7 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case tray::kCmdPause: case tray::kCmdResume:
             b.paused = (w == tray::kCmdPause);
 #ifdef GLIMPSE_WITH_SHELL
+            if (b.paused) g_selection.Cancel();
             shell::SetEnabled(!b.paused);
 #endif
             tray::SetPaused(b.paused);

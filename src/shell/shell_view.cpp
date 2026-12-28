@@ -44,6 +44,7 @@ struct Job {
     UINT id = 0;
     std::wstring path;
     bool follow = false;   // selection request caused by arrow keys while the preview shows
+    UINT replaced = 0;     // older requests coalesced before this one reached the STA
 };
 
 struct Worker {
@@ -158,6 +159,22 @@ struct ViewInfo {
     ~ViewInfo() { ResetView(); }
 };
 
+// An inactive Windows 11 tab can precede the live tab in child-window order.
+// This runs on the shell worker, never in the keyboard hook.
+HWND ActiveTab(HWND explorer) {
+    HWND first = FindWindowExW(explorer, nullptr, L"ShellTabWindowClass", nullptr);
+    if (!first || !FindWindowExW(explorer, first, L"ShellTabWindowClass", nullptr)) return first;
+    GUITHREADINFO info{sizeof info};
+    const DWORD tid = GetWindowThreadProcessId(explorer, nullptr);
+    HWND focus = tid && GetGUIThreadInfo(tid, &info) ? info.hwndFocus : nullptr;
+    HWND visible = nullptr;
+    for (HWND tab = first; tab; tab = FindWindowExW(explorer, tab, L"ShellTabWindowClass", nullptr)) {
+        if (focus && (focus == tab || IsChild(tab, focus))) return tab;
+        if (!visible && IsWindowVisible(tab)) visible = tab;
+    }
+    return visible ? visible : first;
+}
+
 class ViewFinder {
 public:
     // The current view of explorer (refreshed if the user navigated); nullptr if it can't be reached.
@@ -165,8 +182,7 @@ public:
         *lookupMs = 0;
         ViewKind kind = TopLevelKind(explorer);
         if (kind == ViewKind::None || !IsWindow(explorer)) return nullptr;
-        // Windows 11 tabs: the first ShellTabWindowClass child is the active tab.
-        HWND tab = kind == ViewKind::Explorer ? FindWindowExW(explorer, nullptr, L"ShellTabWindowClass", nullptr) : nullptr;
+        HWND tab = kind == ViewKind::Explorer ? ActiveTab(explorer) : nullptr;
         for (int attempt = 0; attempt < 2; ++attempt) {
             bool cached = v_.browser && v_.top == explorer && v_.tab == tab;
             if (!cached) {
@@ -291,9 +307,21 @@ private:
             ComPtr<IShellBrowser> b = BrowserFromDispatch(d.Get());
             if (!b) continue;
             if (!tab) return b;
-            // Several tabs share the top-level HWND; the active one's browser window is the first tab child.
+            // Never bind a different tab just because its top-level HWND matches.
             HWND bw = nullptr;
-            if (SUCCEEDED(b->GetWindow(&bw)) && bw == tab) return b;
+            if (SUCCEEDED(b->GetWindow(&bw)) && bw) {
+                if (bw == tab || IsChild(tab, bw)) return b;
+                wchar_t cls[64]{};
+                if (GetClassNameW(bw, cls, _countof(cls)) && !wcscmp(cls, L"ShellTabWindowClass")) continue;
+            }
+            // Some shell versions expose only the shared top-level window.
+            ComPtr<IShellView> view;
+            HWND viewWindow = nullptr;
+            if (SUCCEEDED(b->QueryActiveShellView(&view)) && view &&
+                SUCCEEDED(view->GetWindow(&viewWindow)) && viewWindow) {
+                if (IsChild(tab, viewWindow)) return b;
+                if (!IsWindowVisible(viewWindow)) continue;
+            }
             if (!first) first = b;
         }
         return first;
@@ -336,12 +364,18 @@ private:
 
 // ---------------------------------------------------------------- posting results
 bool PostSelection(Worker& w, std::unique_ptr<Selection> s) {
-    std::lock_guard<std::mutex> lk(S().m);
+    std::unique_lock<std::mutex> lk(S().m);
     if (w.abandoned) return false;      // the supervisor already answered ok=false for this request
     HWND n = g_notify.load();
     if (!n) return false;
     Selection* raw = s.release();
-    if (!PostMessageW(n, WM_GLIMPSE_SELECTION, 0, (LPARAM)raw)) { delete raw; return false; }
+    if (!PostMessageW(n, WM_GLIMPSE_SELECTION, 0, (LPARAM)raw)) {
+        const DWORD error = GetLastError();
+        lk.unlock();
+        LogError(L"shell: selection #%u: result delivery failed (%lu)", raw->requestId, error);
+        delete raw;
+        return false;
+    }
     return true;
 }
 
@@ -390,7 +424,7 @@ void DoDialogSelection(Worker& w, const Job& job) {
     s->requestId = job.id;
     if (!DialogRequest(job.explorer, dlgproto::kSelection, {}, kDialogTimeoutMs, r) || !r.ok || r.items.empty() ||
         r.index < 0 || r.index >= (int)r.items.size()) {
-        Log(L"shell: dialog %p: no selection (%.1f ms)", (void*)job.explorer, NowMs() - t0);
+        Log(L"shell: dialog selection #%u: no selection (%.1f ms)", job.id, NowMs() - t0);
         s->ok = false;
         PostSelection(w, std::move(s));
         return;
@@ -456,47 +490,72 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
         s->ok = false;
         PostSelection(w, std::move(s));
     };
-    double lookupMs = 0;
-    ViewInfo* v = vf.Get(job.explorer, &lookupMs);
-    if (!v) { Log(L"shell: no shell view for %p", (void*)job.explorer); fail(); return; }
-    IFolderView2* fv = v->fv.Get();
-
-    // ---- phase 1: the focused (if selected) or first selected item
-    // Careful with cost: IFolderView::Item(i), GetSelectionState and GetSelectedItem(-1) walk the view
-    // inside Explorer (O(i): ~60 ms for item 25 000 of 50 000). Enumerating the selection without
-    // SVGIO_FLAG_VIEWORDER is O(1) per item and returns the focused item first when it is selected.
-    double d0 = NowMs();
-    int focus = -1;
-    if (fv->GetFocusedItem(&focus) != S_OK) focus = -1;
-    double d1 = NowMs();
-    int nSel = 0;
-    if (FAILED(fv->ItemCount(SVGIO_SELECTION, &nSel))) nSel = 0;
-    double d2 = NowMs();
-    ChildPidl first;
-    if (nSel > 0) {
-        ComPtr<IEnumIDList> en;
-        PITEMID_CHILD p = nullptr;
-        ULONG got = 0;
-        if (SUCCEEDED(fv->Items(SVGIO_SELECTION, IID_PPV_ARGS(&en))) && en && en->Next(1, &p, &got) == S_OK && got == 1)
-            first.reset(p);
-    } else if (focus >= 0) {
-        // Nothing selected (Explorer's own Space would select the focused item): the slow lookup is unavoidable.
-        PITEMID_CHILD p = nullptr;
-        if (SUCCEEDED(fv->Item(focus, &p))) first.reset(p);
-    }
-    double d3 = NowMs();
+    ViewInfo* v = nullptr;
+    IFolderView2* fv = nullptr;
+    int focus = -1, nSel = 0;
+    double lookupMs = 0, d0 = 0, d1 = 0, d2 = 0, d3 = 0;
     std::wstring path;
-    if (!first || !vf.ChildPath(*v, first.get(), path)) {
-        if (!vf.SelectionPath(*v, focus, nSel, path)) {
-            if (!job.follow) Log(L"shell: no filesystem path for selection #%u (strategy %d, selected %d, focus %d)",
-                                 job.id, v->strategy, nSel, focus);
-            vf.Clear(); // retry a stale tab binding on the next key press
-            fail(nSel);
-            return;
+    for (int attempt = 0; ; ++attempt) {
+        double lookup = 0;
+        v = vf.Get(job.explorer, &lookup);
+        lookupMs += lookup;
+        const wchar_t* reason = L"no shell view";
+        if (v) {
+            fv = v->fv.Get();
+            // ---- phase 1: the focused (if selected) or first selected item
+            // Careful with cost: IFolderView::Item(i), GetSelectionState and GetSelectedItem(-1) walk the view
+            // inside Explorer (O(i): ~60 ms for item 25 000 of 50 000). Enumerating the selection without
+            // SVGIO_FLAG_VIEWORDER is O(1) per item and returns the focused item first when it is selected.
+            d0 = NowMs();
+            focus = -1;
+            if (fv->GetFocusedItem(&focus) != S_OK) focus = -1;
+            d1 = NowMs();
+            nSel = 0;
+            if (FAILED(fv->ItemCount(SVGIO_SELECTION, &nSel))) nSel = 0;
+            d2 = NowMs();
+            ChildPidl first;
+            if (nSel > 0) {
+                ComPtr<IEnumIDList> en;
+                PITEMID_CHILD p = nullptr;
+                ULONG got = 0;
+                if (SUCCEEDED(fv->Items(SVGIO_SELECTION, IID_PPV_ARGS(&en))) && en && en->Next(1, &p, &got) == S_OK && got == 1)
+                    first.reset(p);
+            } else if (focus >= 0) {
+                // Nothing selected (Explorer's own Space would select the focused item): the slow lookup is unavoidable.
+                PITEMID_CHILD p = nullptr;
+                if (SUCCEEDED(fv->Item(focus, &p))) first.reset(p);
+            }
+            d3 = NowMs();
+            if (first && vf.ChildPath(*v, first.get(), path)) break;
+            if (vf.SelectionPath(*v, focus, nSel, path)) {
+                Log(L"shell: resolved selection #%u using the Explorer item (strategy %d)", job.id, v->strategy);
+                break;
+            }
+            reason = v->strategy == kNoFs ? L"virtual folder" : first ? L"no filesystem path" :
+                     nSel ? L"selected item unavailable" : focus >= 0 ? L"focused item unavailable" : L"no selection or focus";
         }
-        Log(L"shell: resolved selection #%u using the Explorer item (strategy %d)", job.id, v->strategy);
+        // After a tab or folder change Explorer can briefly expose an old view or
+        // no selection at all. Rebind once on the original press, within the same
+        // watchdog budget. Never re-run a passive poll, a virtual folder or stale work.
+        const int strategy = v ? v->strategy : kNone;
+        const bool retry = !attempt && !job.follow && strategy != kNoFs && NowMs() - t0 < 500 &&
+                           ForegroundForShell() == job.explorer && !NewerSelectionPending();
+        Log(L"shell: selection #%u: %s (strategy %d, selected %d, focus %d)%s%s", job.id, reason,
+            strategy, v ? nSel : -1, v ? focus : -1, job.follow ? L" (follow)" : L"", retry ? L", retrying" : L"");
+        const int selected = v ? nSel : -1;
+        // Rebinding a passive failure would change the view identity used by
+        // the poller and could manufacture another hint for the same selection.
+        if (!job.follow) vf.Clear();
+        if (retry) {
+            PumpWait(nullptr, 35);
+            if (ForegroundForShell() == job.explorer && !NewerSelectionPending() &&
+                NowMs() - t0 < 500 && FocusedFileView(job.explorer) != ViewKind::None) continue;
+            Log(L"shell: selection #%u: retry cancelled after focus or request changed", job.id);
+        }
+        fail(selected);
+        return;
     }
-    double d4 = NowMs(), d5 = d4;
+    const double d4 = NowMs();
     SetBaseline(w, job.explorer, v->view.Get(), focus, nSel);
     {
         auto s = std::make_unique<Selection>();
@@ -507,7 +566,7 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
         s->selected = nSel;
         s->items.push_back(path);
         s->index = 0;
-        PostSelection(w, std::move(s));
+        if (!PostSelection(w, std::move(s))) return;
     }
     double t1 = NowMs();
 
@@ -567,7 +626,10 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
                 if (!stop && v->strategy == kRemote && (i & 63) == 63 && NowMs() - t0 > kPhase2BudgetMs) stop = true;
             }
             if (hr != S_OK || got == 0) break;
-            if (NewerSelectionPending()) return;          // stale: main only listens to the newest id
+            if (NewerSelectionPending()) {
+                Log(L"shell: selection #%u: navigation list superseded after first result", job.id);
+                return;
+            }
             if (NowMs() - t0 > kPhase2BudgetMs) stop = true;
         }
         cut = stop;
@@ -583,7 +645,7 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
     }
     double t2 = NowMs();
     int count = (int)s->items.size();
-    PostSelection(w, std::move(s));
+    if (!PostSelection(w, std::move(s))) return;
     {
         std::lock_guard<std::mutex> lk(S().m);
         auto& st = S().stats;
@@ -593,12 +655,12 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
         st.lastCount = count;
         st.lastSelected = nSel;
         st.lastStrategy = v->strategy;
-        st.dbg[0] = d1 - d0; st.dbg[1] = d2 - d1; st.dbg[2] = d3 - d2; st.dbg[3] = d4 - d3; st.dbg[4] = d5 - d4;
+        st.dbg[0] = d1 - d0; st.dbg[1] = d2 - d1; st.dbg[2] = d3 - d2; st.dbg[3] = d4 - d3; st.dbg[4] = 0;
         st.dbg[5] = enumMs;
         st.dbg[6] = fromCache ? 1 : 0;
     }
-    Log(L"shell: selection #%u: phase1 %.1f ms (lookup %.1f), phase2 %.1f ms, %d items, %d selected",
-        job.id, t1 - t0, lookupMs, t2 - t0, count, nSel);
+    Log(L"shell: selection #%u: phase1 %.1f ms (lookup %.1f), phase2 %.1f ms, %d items, %d selected%s%s",
+        job.id, t1 - t0, lookupMs, t2 - t0, count, nSel, job.follow ? L" (follow)" : L"", cut ? L" (partial list)" : L"");
 }
 
 void DoSelect(Worker& w, ViewFinder& vf, const Job& job) {
@@ -678,6 +740,8 @@ DWORD WINAPI WorkerThread(void* arg) {
             }
             if (dropHooks) DialogReleaseHooks();   // preview hidden: let dialog processes unload our DLL
             if (job.kind == JobKind::None) { PumpWait(w->wake, INFINITE); continue; }
+            if (job.replaced)
+                Log(L"shell: queued selections #%u..#%u superseded by #%u", job.id - job.replaced, job.id - 1, job.id);
             if (delay) {
                 PumpWait(nullptr, delay);
                 std::lock_guard<std::mutex> lk(S().m);
@@ -734,6 +798,7 @@ DWORD WINAPI SupervisorThread(void*) {
         DWORD wait = INFINITE;
         double now = NowMs();
         DWORD cancelTid = 0;
+        UINT timedOut = 0;
         {
             std::lock_guard<std::mutex> lk(st.m);
             if (st.stopping) break;
@@ -744,7 +809,10 @@ DWORD WINAPI SupervisorThread(void*) {
                 if (now - w->busySince > kJobTimeoutMs) {
                     // Explorer didn't answer in time: answer for it and walk away from that thread.
                     w->abandoned = true;
-                    if (w->busyKind == JobKind::Selection) PostFailLocked(w->busyExplorer, w->busyId);
+                    if (w->busyKind == JobKind::Selection) {
+                        timedOut = w->busyId;
+                        PostFailLocked(w->busyExplorer, timedOut);
+                    }
                     cancelTid = w->tid;
                     CloseHandle(w->thread);
                     w->thread = nullptr;
@@ -767,6 +835,7 @@ DWORD WINAPI SupervisorThread(void*) {
             }
         }
         if (cancelTid) {
+            if (timedOut) Log(L"shell: selection #%u: timed out", timedOut);
             CoCancelCall(cancelTid, 0);
             Log(L"shell: Explorer did not answer within %.0f ms; abandoned STA thread %lu", kJobTimeoutMs, cancelTid);
         }
@@ -880,7 +949,9 @@ void TestSetJobDelay(DWORD ms) {
 void RequestSelection(HWND explorer, UINT requestId, bool follow) {
     using namespace detail;
     std::lock_guard<std::mutex> lk(S().m);
-    S().pendingSel = Job{JobKind::Selection, explorer, requestId, {}, follow};   // latest wins
+    const auto& queued = S().pendingSel;
+    const UINT replaced = queued.kind == JobKind::Selection ? queued.replaced + 1 : 0;
+    S().pendingSel = Job{JobKind::Selection, explorer, requestId, {}, follow, replaced};   // latest wins
     S().pendingPoll = {};
     if (!EnsureWorkerLocked()) {
         S().pendingSel = {};

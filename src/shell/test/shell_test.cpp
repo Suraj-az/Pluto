@@ -1,5 +1,6 @@
 // Pluto shell module test harness (console; built by build_test.ps1, not by build.ps1).
 //
+//   shell_test.exe --requests             broker reply ordering only (no hook, windows or settings)
 //   shell_test.exe --hook                 hook filter tests against fake windows (injected keys)
 //   shell_test.exe --select [--scratch D] read the selection of open Explorer windows (read-only), then
 //                                          open own Explorer windows on testdata\video and a generated
@@ -15,6 +16,7 @@
 // through, so no injected key ever reaches a real application. Untagged (real) keys are never touched,
 // and the shell hook is in test mode (it ignores untagged events and uses a fake foreground window).
 #include "shell/shell_internal.h"
+#include "app/app_selection.h"
 #include "core/config.h"
 #include "core/util.h"
 #include <exdisp.h>
@@ -41,6 +43,38 @@ int g_fail = 0, g_pass = 0;
 void Check(bool ok, const wchar_t* what) {
     Out(L"  [%s] %s", ok ? L"PASS" : L"FAIL", what);
     (ok ? g_pass : g_fail)++;
+}
+
+void RequestTests() {
+    using Result = app::SelectionRequests::Result;
+    app::SelectionRequests r;
+    r.Begin(false);
+    const unsigned space = r.id;
+    Check(!r.Begin(true) && r.id == space && !r.follow, L"an arrow hint cannot replace a pending Space");
+    Check(r.Receive(space, true, false, false) == Result::Act, L"act on the fast item");
+    Check(r.Receive(space, true, false, true) == Result::UpdateList, L"complete the list without toggling");
+    Check(r.Receive(space, true, false, true) == Result::Ignore, L"ignore duplicate completion");
+    Check(r.Begin(true), L"follow works again after the item");
+    const unsigned poll = r.id;
+    r.Begin(false);
+    Check(r.Receive(poll, true, false, true) == Result::Ignore, L"late poll cannot consume a new Space");
+    Check(r.Receive(r.id, true, true, false) == Result::Ignore && !r.Begin(true), L"grid awaits full selection");
+    Check(r.Receive(r.id, true, true, true) == Result::Act, L"open the complete grid once");
+    r.Begin(false);
+    Check(r.Receive(r.id, false, false, true) == Result::Failed && r.Begin(true), L"failed selection releases follow");
+    const unsigned old = r.id;
+    r.Begin(true);
+    Check(r.Receive(old, true, false, false) == Result::Ignore, L"newest passive request wins");
+    r.Cancel();
+    Check(r.Receive(r.id, true, false, true) == Result::Ignore, L"closing cancels a pending follow");
+    r.Begin(false);
+    const unsigned previous = r.id;
+    r.Begin(false);
+    Check(r.Receive(previous, false, false, true) == Result::Ignore && !r.Begin(true), L"old timeout cannot disarm a new Space");
+    Check(r.Receive(r.id, true, false, false) == Result::Act && r.Begin(true), L"follow can replace a pending list after the item");
+    r.Begin(false);
+    r.Receive(r.id, true, false, false);
+    Check(r.Receive(r.id, false, false, true) == Result::Ignore, L"late list timeout does not fail an open item");
 }
 
 // ---------------------------------------------------------------- notify window (records shell messages)
@@ -920,6 +954,11 @@ void DialogTests(const std::wstring& root) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && !wcscmp(argv[1], L"--requests")) {
+        RequestTests();
+        Out(L"%d passed, %d failed", g_pass, g_fail);
+        return g_fail ? 1 : 0;
+    }
     bool hook = false, sel = false, noinject = false, dialog = false;
     std::vector<int> bigNs;
     std::wstring scratch, probe;
@@ -940,7 +979,7 @@ int wmain(int argc, wchar_t** argv) {
         Probe(std::wstring(d) + L"\\testdata\\video", probe);
         return 0;
     }
-    if (!hook && !sel && !dialog) { Out(L"usage: shell_test --hook | --select | --all [--big N]... [--scratch dir] | --noinject | --dialog"); return 2; }
+    if (!hook && !sel && !dialog) { Out(L"usage: shell_test --requests | --hook | --select | --all [--big N]... [--scratch dir] | --noinject | --dialog"); return 2; }
     if (bigNs.empty()) bigNs.push_back(10000);
 
     // run from the project folder (testdata\video is found relative to the current directory)
