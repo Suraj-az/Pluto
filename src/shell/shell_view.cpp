@@ -197,6 +197,30 @@ public:
     void Clear() { v_.ResetAll(); }
     void DropListCache() { v_.list = {}; }
 
+    // Relative parsing names are an optimisation. A redirected folder, drive root or
+    // another profile's library can return an absolute path or refuse a local bind.
+    // In that case ask Explorer for its actual filesystem item, never the display label.
+    bool SelectionPath(ViewInfo& v, int focus, int& selected, std::wstring& path) {
+        if (v.strategy == kNoFs) return false; // e.g. a folder inside a ZIP
+        ComPtr<IShellItemArray> items;
+        ComPtr<IShellItem> item;
+        DWORD count = 0;
+        if (SUCCEEDED(v.fv->GetSelection(FALSE, &items)) && items &&
+            SUCCEEDED(items->GetCount(&count)) && count) {
+            selected = int(count);
+            items->GetItemAt(0, &item);
+        } else if (!selected && focus >= 0) {
+            v.fv->GetItem(focus, IID_PPV_ARGS(&item));
+        }
+        if (!item) return false;
+        PWSTR raw = nullptr;
+        if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw))) return false;
+        const bool ok = IsFsPath(raw);
+        if (ok) path = raw;
+        CoTaskMemFree(raw);
+        return ok;
+    }
+
     // Full path of a child item of the view's folder; false for non-filesystem items.
     bool ChildPath(ViewInfo& v, PCUITEMID_CHILD child, std::wstring& out) {
         IShellFolder* f = v.strategy == kLocal ? v.local.Get() : v.strategy == kRemote ? v.remote.Get() : nullptr;
@@ -206,7 +230,8 @@ public:
             // Plain folder: just the item's file name, joined locally (cheaper than a full parse name).
             if (FAILED(f->GetDisplayNameOf(child, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr))) return false;
             if (FAILED(StrRetToBufW(&sr, child, buf_.data(), (UINT)buf_.size()))) return false;
-            if (!buf_[0] || wcschr(buf_.data(), L'\\') || buf_[0] == L':') return false;
+            if (IsFsPath(buf_.data())) { out = buf_.data(); return true; }
+            if (!buf_[0] || wcspbrk(buf_.data(), L"\\/:") || !wcscmp(buf_.data(), L".") || !wcscmp(buf_.data(), L"..")) return false;
             out.assign(v.folderPath);
             if (out.back() != L'\\') out.push_back(L'\\');
             out.append(buf_.data());
@@ -278,8 +303,11 @@ private:
         v_.view = view;
         if (FAILED(v_.view.As(&v_.fv))) return false;
         ComPtr<IPersistFolder2> pf;
-        if (FAILED(v_.fv->GetFolder(IID_PPV_ARGS(&pf))) || FAILED(pf->GetCurFolder(&v_.folder)) || !v_.folder) return false;
         v_.fv->GetFolder(IID_PPV_ARGS(&v_.remote));
+        if (FAILED(v_.fv->GetFolder(IID_PPV_ARGS(&pf))) || !pf || FAILED(pf->GetCurFolder(&v_.folder)) || !v_.folder) {
+            v_.strategy = kRemote; // GetSelection can still supply an absolute path
+            return true;
+        }
         // Plain file-system folders (and the desktop) are bound in our process so item paths are computed
         // locally. Zip/cab folders are files too, but their items aren't real files -> no paths.
         // Libraries, search results, This PC: ask Explorer per item (rarely big).
@@ -297,8 +325,7 @@ private:
             // The desktop merges the user's and the public desktop: keep full parse names there.
             if (!ILIsEmpty(v_.folder) && IsFsPath(buf_.data())) v_.folderPath = buf_.data();
         }
-        else if (v_.remote) v_.strategy = kRemote;
-        else v_.strategy = kNoFs;
+        else v_.strategy = kRemote; // the selection can still provide IShellItem without a folder proxy
         return true;
     }
 
@@ -421,8 +448,9 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
     if (TopLevelKind(job.explorer) == ViewKind::Dialog) { DoDialogSelection(w, job); return; }
     if (TopLevelKind(job.explorer) == ViewKind::None && IsFileManager(job.explorer)) { DoOtherSelection(w, job); return; }
     double t0 = NowMs();
-    auto fail = [&] {
+    auto fail = [&](int selected = -1) {
         auto s = std::make_unique<Selection>();
+        s->selected = selected;
         s->explorer = job.explorer;
         s->requestId = job.id;
         s->ok = false;
@@ -458,7 +486,16 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
     }
     double d3 = NowMs();
     std::wstring path;
-    if (!first || !vf.ChildPath(*v, first.get(), path)) { fail(); return; }
+    if (!first || !vf.ChildPath(*v, first.get(), path)) {
+        if (!vf.SelectionPath(*v, focus, nSel, path)) {
+            if (!job.follow) Log(L"shell: no filesystem path for selection #%u (strategy %d, selected %d, focus %d)",
+                                 job.id, v->strategy, nSel, focus);
+            vf.Clear(); // retry a stale tab binding on the next key press
+            fail(nSel);
+            return;
+        }
+        Log(L"shell: resolved selection #%u using the Explorer item (strategy %d)", job.id, v->strategy);
+    }
     double d4 = NowMs(), d5 = d4;
     SetBaseline(w, job.explorer, v->view.Get(), focus, nSel);
     {

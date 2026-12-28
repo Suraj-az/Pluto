@@ -917,12 +917,14 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             });
             return;
         }
-        MakeFileInfo(path, initial);
-        if (!grid && !refused && gen == selectionGen_) ProbeAmbiguousType(initial);
-        Post([this, gen, f = std::move(initial), grid, deferPreviewer]() mutable {
+        const DWORD error = MakeFileInfo(path, initial) ? ERROR_SUCCESS : GetLastError();
+        if (error && !refused) Log(L"preview: metadata lookup failed (Windows error %lu)", error);
+        if (!error && !grid && !refused && gen == selectionGen_) ProbeAmbiguousType(initial);
+        Post([this, gen, f = std::move(initial), grid, deferPreviewer, error]() mutable {
             if (gen != selectionGen_) return;
             selectionPending_ = false;
             file_ = std::move(f);
+            if (error == ERROR_ACCESS_DENIED && previewIssue_ == PreviewIssue::None) previewIssue_ = PreviewIssue::AccessDenied;
             if (!readOnlyPreview) AssocQueue().Push([this, gen, f = file_] {
                 if (gen != selectionGen_) return;
                 auto name = FriendlyAppFor(f);

@@ -243,7 +243,9 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             LogError(L"Isolated preview unavailable (%lu)", result);
             g_host->TakeOverFrom(ViewerStance());
             g_isolated.reset();
-            g_host->ShowRefused(result == ERROR_BAD_NETPATH ? PreviewIssue::Network : result == ERROR_FILE_TOO_LARGE ? PreviewIssue::TooLarge : PreviewIssue::Kept);
+            g_host->ShowRefused(result == ERROR_BAD_NETPATH ? PreviewIssue::Network :
+                                result == ERROR_FILE_TOO_LARGE ? PreviewIssue::TooLarge :
+                                result == ERROR_ACCESS_DENIED ? PreviewIssue::AccessDenied : PreviewIssue::Kept);
             return 0;
         }
         g_isolated.reset();

@@ -652,8 +652,21 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case shell::WM_GLIMPSE_SELECTION: {
         std::unique_ptr<shell::Selection> s(reinterpret_cast<shell::Selection*>(l));
-        if (!s || s->requestId != g_req || !s->ok || s->items.empty() || s->index < 0 || s->index >= (int)s->items.size())
+        if (!s || s->requestId != g_req) return 0;
+        if (!s->ok || s->items.empty() || s->index < 0 || s->index >= (int)s->items.size()) {
+#ifdef GLIMPSE_WITH_TRAY
+            // Don't swallow a deliberate Space on a selected item without any explanation.
+            // Never notify for arrow-follow, an empty selection, or a stale response.
+            static ULONGLONG lastNotice = 0;
+            const auto now = GetTickCount64();
+            if (!b.test && !g_reqFollow && s->selected > 0 && GetForegroundWindow() == s->explorer &&
+                (!lastNotice || now - lastNotice > 10000)) {
+                tray::NotifyDone(L"Couldn't preview the selection", L"Explorer didn't provide a file path. Try opening its folder and selecting the file there.");
+                lastNotice = now;
+            }
+#endif
             return 0;
+        }
         // 2+ selected -> grid of the selection. The fast first answer has only one item: wait for the full list.
         bool grid = s->selected >= 2;
         if (grid && !s->complete) return 0;

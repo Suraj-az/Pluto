@@ -15,13 +15,13 @@ public:
     void Open(const FileInfo& f) override {
         file_ = f;
         exists_ = f.attrs != 0;
-        summary_ = !exists_ ? L"File unavailable" : OnlineOnly(f) ? L"File is offline" :
+        summary_ = KeptClosed(host.FallbackIssue()) ? PreviewIssueText(host.FallbackIssue()) : !exists_ ? L"File unavailable" : OnlineOnly(f) ? L"File is offline" :
             host.FallbackIssue() != PreviewIssue::None ? PreviewIssueText(host.FallbackIssue()) : L"File details";
         host.SetStatus(summary_);
         float s = host.Scale();
         host.SetContentSize(int(600 * s), int(440 * s));
         SetReady();   // text is available right away; the image follows
-        if (!exists_ || OnlineOnly(f)) return;
+        if (!exists_ || OnlineOnly(f) || KeptClosed(host.FallbackIssue())) return;
         int px = int(256 * s);
         std::wstring path = f.path;
         struct Result { std::wstring type; ComPtr<IWICBitmap> bmp; };
@@ -71,7 +71,7 @@ public:
 
         std::wstring lines;
         if (!exists_) {
-            lines = L"Windows could not read this file.";
+            lines = KeptClosed(host.FallbackIssue()) ? summary_ : L"Windows could not read this file.";
         } else {
             std::wstring type = !type_.empty() ? type_ : file_.isDir ? L"Folder" : (file_.ext.empty() ? L"File" : ToLower(file_.ext) + L" file");
             lines = summary_ + L"\n" + type;

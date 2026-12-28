@@ -135,7 +135,7 @@ public:
 
         std::wstring lines;
         if (!exists_) {
-            lines = L"This file is no longer here, or Windows can't reach it.";
+            lines = KeptClosed(host.FallbackIssue()) ? outcome_ : L"This file is no longer here, or Windows can't reach it.";
         } else if (offline_) {
             lines = L"Make the file available offline in Explorer to preview it.";
         } else {
