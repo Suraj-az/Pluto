@@ -78,8 +78,8 @@ bool Due() {
 }
 
 // Asks for the newest release and writes down the answer.
-bool Ask(appupdate::Release& r, std::wstring& err) {
-    if (!appupdate::Lookup(r, [] { return g_cancel.load(); }, err)) return false;
+bool Ask(appupdate::Release& r, std::wstring& err, bool* deferDns = nullptr) {
+    if (!appupdate::Lookup(r, [] { return g_cancel.load(); }, err, deferDns)) return false;
     SYSTEMTIME t;
     GetLocalTime(&t);
     CfgSet(L"update.last", Format(L"%04u-%02u-%02u %02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute));
@@ -90,16 +90,21 @@ bool Ask(appupdate::Release& r, std::wstring& err) {
     return true;
 }
 
-void RunCheck(bool automatic) {
+enum class CheckKind { Manual, Scheduled, Retry };
+
+void RunCheck(CheckKind kind) {
+    const bool automatic = kind != CheckKind::Manual;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     appupdate::Release r;
     std::wstring err;
-    const bool ok = Ask(r, err);
+    bool deferred = false;
+    const bool ok = Ask(r, err, kind == CheckKind::Scheduled ? &deferred : nullptr);
     Change([&](State& s) {
         s.step = Step::Idle;
         if (ok) { s.version = r.version; s.size = r.size; }
         else if (!automatic) s.error = err;      // an automatic check tries again later, without a word
     });
+    if (deferred) PostMessageW(detail::OwnerWindow(), kMsgRetryDns, 0, 0);
     if (ok && automatic && !r.version.empty() && CfgStr(L"update.notified", L"") != r.version)
         PostMessageW(detail::OwnerWindow(), kMsgFound, 0, 0);
 }
@@ -169,7 +174,7 @@ void Listen(std::function<void()> changed) {
 
 void Check() {
     if (detail::AppWindowTestMode()) { detail::TestLog(L"update: check"); return; }
-    if (Begin(Step::Checking)) std::thread(RunCheck, false).detach();
+    if (Begin(Step::Checking)) std::thread(RunCheck, CheckKind::Manual).detach();
 }
 void Install() {
     if (detail::AppWindowTestMode()) { detail::TestLog(L"update: install"); return; }
@@ -192,11 +197,12 @@ void Start() {
     }
 }
 
-void Tick() {
+void Tick(bool retry) {
     if (detail::AppWindowTestMode() || !CanInstall()) return;
     if (Now().step != Step::Idle) return;
-    std::thread(appupdate::CleanDownloads).detach();
-    if (Supported() && CfgBool(L"update.auto", true) && Due() && Begin(Step::Checking)) std::thread(RunCheck, true).detach();
+    if (!retry) std::thread(appupdate::CleanDownloads).detach();
+    if (Supported() && CfgBool(L"update.auto", true) && Due() && Begin(Step::Checking))
+        std::thread(RunCheck, retry ? CheckKind::Retry : CheckKind::Scheduled).detach();
 }
 
 void Announce() {

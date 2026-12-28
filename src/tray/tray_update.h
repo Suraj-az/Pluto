@@ -32,9 +32,10 @@ void Install();
 void Cancel();                     // until the download is complete
 
 void Start();                      // resident start: says how the last update ended
-void Tick();                       // now and then: the daily check
+void Tick(bool retry);             // daily check, optionally retried once after DNS recovers
 void Announce();                   // kMsgFound arrived
 constexpr unsigned kMsgFound = 0x8000 + 25;   // posted to the tray's owner window
+constexpr unsigned kMsgRetryDns = 0x8000 + 26;
 
 void SetForTest(const State& s);   // also counts as an installed copy with a key
 

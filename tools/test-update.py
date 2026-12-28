@@ -151,6 +151,8 @@ def main():
         return s
 
     case("a normal check asks once", None, ["lookup"], True, "ok 9.8.7 %d" % len(SETUP), 3)
+    case("wake defers DNS once and ignores stale timers", None, ["wake"], True, "ok 9.8.7", 4)
+    case("manual check retries DNS immediately", None, ["manual-dns"], True, "ok 9.8.7", 5)
     case("a normal update", None, ["install", copy], True, None, 6)
     case("the first connection is cut", nth(manifest, ["reset"]), ["lookup"], True, None, 6)
     case("GitHub accepts and never answers, the retry works", nth(manifest, ["stall"]), ["lookup"], True, None, 16)

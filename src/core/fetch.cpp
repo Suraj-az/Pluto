@@ -16,6 +16,7 @@
 namespace glimpse::fetch {
 
 std::wstring ErrorText(DWORD e) {
+    if (e == ERROR_WINHTTP_NAME_NOT_RESOLVED) return L"name resolution failed";
     wchar_t* m = nullptr;
     FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, e, 0, (LPWSTR)&m, 0, nullptr);
     std::wstring s = m ? m : Format(L"error %lu", e);
@@ -139,6 +140,11 @@ bool Get(const Request& q, Reply& reply, const Sink& sink, const Cancelled& canc
         if (hop > 6 || !WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) { err = L"bad address"; return false; }
         const bool secure = uc.nScheme == INTERNET_SCHEME_HTTPS;
 #ifdef PLUTO_UPDATE_TEST   // the update test serves a pretend GitHub on this PC
+        if (GetEnvironmentVariableW(L"PLUTO_UPDATE_TEST_DNS_ONCE", nullptr, 0)) {
+            SetEnvironmentVariableW(L"PLUTO_UPDATE_TEST_DNS_ONCE", nullptr);
+            SetLastError(ERROR_WINHTTP_NAME_NOT_RESOLVED);
+            return failed(L"test");
+        }
         const bool plainOk = !wcscmp(host, L"127.0.0.1") || !wcscmp(host, L"localhost");
 #else
         const bool plainOk = false;

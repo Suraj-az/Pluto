@@ -2,6 +2,7 @@
 #include "tray/tray_internal.h"
 #include "tray_components.h"
 #include "tray_update.h"
+#include "tray_update_schedule.h"
 #include "tray/tray_window.h"
 #include "ui/popup_menu.h"
 #include "ui/ui.h"
@@ -23,7 +24,7 @@ constexpr UINT WM_TRAY_RELOADED = WM_APP + 22;   // posted right behind kCmdSett
 constexpr UINT kIconId = 1;
 constexpr UINT_PTR kTimerRetryAdd = 0x4741, kTimerWatchIni = 0x4742;
 constexpr UINT_PTR kTimerWelcome = 0x4743;
-constexpr UINT_PTR kTimerUpdate = 0x4745;  // looks for a new version: 3 minutes after start, then every hour (once a day in effect)
+constexpr UINT_PTR kTimerUpdate = 0x4745;
 constexpr UINT_PTR kTimerCrash = 0x4744;   // "Pluto closed unexpectedly", a moment after start
 constexpr int kMaxAddRetries = 40;               // x 3 s: the taskbar may not exist yet right after logon
 constexpr DWORD kWatchIniMs = 30 * 60 * 1000;    // watch the ini for edits this long after "Open settings file"
@@ -40,6 +41,7 @@ ULONGLONG g_menuClosedAt = 0;
 HICON g_icon = nullptr, g_iconPaused = nullptr;
 FILETIME g_iniTime{};
 ULONGLONG g_watchStart = 0;
+update::Schedule g_updates;
 uint64_t g_appliedBudget=0;
 void ApplyBudget(bool startup) {
     if (detail::AppWindowTestMode() || detail::IsDevBuild(detail::ExePath())) return;
@@ -313,7 +315,10 @@ bool Init(HWND owner, HINSTANCE inst, bool manualLaunch) {
     if (g_manualNotice) SetTimer(owner, kTimerWelcome, 450, nullptr);
     else if (!detail::AppWindowTestMode() && GetEnvironmentVariableW(L"PLUTO_WELCOME", nullptr, 0)) SetTimer(owner, kTimerWelcome, 5000, nullptr);
     if (!detail::AppWindowTestMode()) SetTimer(owner, kTimerCrash, 8000, nullptr);
-    if (!detail::AppWindowTestMode()) SetTimer(owner, kTimerUpdate, 3 * 60 * 1000, nullptr);
+    if (!detail::AppWindowTestMode()) {
+        g_updates.Start(GetTickCount64());
+        SetTimer(owner, kTimerUpdate, update::Schedule::first, nullptr);
+    }
     if (!detail::AppWindowTestMode()) std::thread(components::Housekeeping).detach();
     ApplyBudget(true);
     Log(L"tray: icon %s", g_added ? L"added" : L"not added yet (retrying)");
@@ -361,6 +366,19 @@ bool HandleMessage(HWND owner, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* 
             detail::kSetStorage);
         return true;
     case update::kMsgFound: update::Announce(); return true;
+    case update::kMsgRetryDns:
+        if (g_updates.due) {
+            g_updates.Retry(GetTickCount64());
+            SetTimer(owner, kTimerUpdate, update::Schedule::settle, nullptr);
+        }
+        return true;
+    case WM_POWERBROADCAST:
+        if (g_updates.due && (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)) {
+            const auto now = GetTickCount64();
+            g_updates.Resume(now);
+            SetTimer(owner, kTimerUpdate, g_updates.Remaining(now), nullptr);
+        }
+        return false;
     case WM_TRAY_RELOADED:
         ApplyBudget(false);
         // main has re-read the ini by now (kCmdSettingsChanged was posted just before us).
@@ -372,7 +390,14 @@ bool HandleMessage(HWND owner, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* 
         if (wParam == kTimerRetryAdd) { TryAdd(); return true; }
         if (wParam == kTimerWelcome) { ShowWelcomeOnce(); return true; }
         if (wParam == kTimerCrash) { KillTimer(owner, kTimerCrash); update::Start(); NoticeNewCrashReport(); return true; }
-        if (wParam == kTimerUpdate) { SetTimer(owner, kTimerUpdate, 60 * 60 * 1000, nullptr); update::Tick(); return true; }
+        if (wParam == kTimerUpdate && g_updates.due) {
+            const auto now = GetTickCount64();
+            bool retry = false;
+            const bool run = g_updates.Take(now, retry);
+            SetTimer(owner, kTimerUpdate, g_updates.Remaining(now), nullptr);
+            if (run) update::Tick(retry);
+            return true;
+        }
         if (wParam == kTimerWatchIni) { CheckIni(); return true; }
         return false;
     }
@@ -388,6 +413,8 @@ void Remove() {
     if (!g_owner) return;
     KillTimer(g_owner, kTimerRetryAdd);
     KillTimer(g_owner, kTimerWatchIni);
+    KillTimer(g_owner, kTimerUpdate);
+    g_updates = {};
     if (g_added) {
         NOTIFYICONDATAW nid{sizeof nid};
         nid.hWnd = g_owner;

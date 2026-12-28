@@ -163,6 +163,8 @@ std::wstring Explain(const Trouble& t, bool download) {
     if (t.error == ERROR_WINHTTP_SECURE_FAILURE || t.error == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED)
         return L"Windows couldn’t make a secure connection to GitHub. Check this PC’s date and time, and any proxy or antivirus that filters the web.";
     if (!fetch::Online()) return L"This PC is offline. Connect to the internet and try again.";
+    if (t.error == ERROR_WINHTTP_NAME_NOT_RESOLVED)
+        return L"Windows couldn’t find the update server’s address. Check your connection and try again in a few minutes.";
     return download ? L"GitHub stopped answering, so the download didn’t finish. Your connection may be fine. Try again in a few minutes."
                     : L"GitHub didn’t answer after several tries. Your connection may be fine. Try again in a few minutes.";
 }
@@ -204,7 +206,8 @@ bool Read(const std::string& text, const std::string& key, Release& out) {
     return true;
 }
 
-bool Lookup(Release& out, const fetch::Cancelled& cancelled, std::wstring& err) {
+bool Lookup(Release& out, const fetch::Cancelled& cancelled, std::wstring& err, bool* deferDns) {
+    if (deferDns) *deferDns = false;
     Trouble trouble;
     bool forged = false, missing = false;
     for (int i = 0; i < kTries; ++i) {
@@ -222,6 +225,13 @@ bool Lookup(Release& out, const fetch::Cancelled& cancelled, std::wstring& err) 
             return true;
         }
         if (cancelled && cancelled()) { err.clear(); return false; }
+        // Windows can deliver an overdue timer before it broadcasts resume. Let
+        // the network reconnect instead of exhausting all routes in a few seconds.
+        if (deferDns && !i && !got && !reply.status && reply.error == ERROR_WINHTTP_NAME_NOT_RESOLVED) {
+            *deferDns = true;
+            Log(L"update: name resolution unavailable (12007), deferring automatic check");
+            return false;
+        }
         forged |= got;
         missing |= reply.status == 404;
         LogError(L"update: lookup, try %d: %s", i + 1, got ? L"the release description doesn't carry a valid signature" : err.c_str());

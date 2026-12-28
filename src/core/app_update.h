@@ -38,7 +38,9 @@ int Compare(const std::wstring& a, const std::wstring& b);           // "1.10.0"
 bool Read(const std::string& text, const std::string& key, Release& out);
 
 // The newest release. false = err says why, in plain words.
-bool Lookup(Release& out, const fetch::Cancelled& cancelled, std::wstring& err);
+// Only a scheduled check may opt into deferring a first DNS failure. Its single
+// retry, manual checks and installation always use the full set of routes.
+bool Lookup(Release& out, const fetch::Cancelled& cancelled, std::wstring& err, bool* deferDns = nullptr);
 
 // A checked setup on the disk that nobody can change or replace while this object lives.
 class Package {
