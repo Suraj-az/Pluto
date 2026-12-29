@@ -2,6 +2,8 @@
 #include "media_analysis.h"
 #include "media_probe.h"
 #include "media_proc.h"
+#include "media_pcm.h"
+#include "core/registry.h"
 #include "core/deps.h"
 #include <algorithm>
 #include <cstring>
@@ -754,6 +756,64 @@ void ParseLoudness(const std::string& err, double& lufs, double& lra, double& tr
 }
 
 // ===================================================================================== the decode
+bool ReadFloatWav(const std::function<size_t(uint8_t*, size_t)>& read, const std::atomic<bool>& stop, PcmPipe& pipe) {
+    std::vector<uint8_t> buf;
+    buf.reserve(1 << 18);
+    std::vector<uint8_t> chunk(1 << 18);
+    size_t pos = 0;
+    int channels = 0, rate = 0;
+    bool inData = false, stopped = false;
+    // RIFF parsing: "RIFF" size "WAVE", then chunks until "data" (sizes of a streamed WAV are placeholders).
+    for (;;) {
+        size_t got = read(chunk.data(), chunk.size());
+        if (got == 0 || stop) break;
+        buf.insert(buf.end(), chunk.begin(), chunk.begin() + got);
+        if (!inData) {
+            for (;;) {
+                if (pos == 0) {
+                    if (buf.size() < 12) break;
+                    if (memcmp(buf.data(), "RIFF", 4) != 0 || memcmp(buf.data() + 8, "WAVE", 4) != 0) { stopped = true; break; }
+                    pos = 12;
+                }
+                if (buf.size() < pos + 8) break;
+                const uint8_t* h = buf.data() + pos;
+                uint32_t sz = uint32_t(h[4]) | (uint32_t(h[5]) << 8) | (uint32_t(h[6]) << 16) | (uint32_t(h[7]) << 24);
+                if (memcmp(h, "data", 4) == 0) {
+                    pos += 8;
+                    inData = true;
+                    break;
+                }
+                if (buf.size() < pos + 8 + sz) break;
+                if (memcmp(h, "fmt ", 4) == 0 && sz >= 16) {
+                    // Both decoders emit packed little-endian IEEE floats.
+                    if (h[22] != 32 || h[23] != 0 || !((h[8] == 3 && h[9] == 0) ||
+                        (h[8] == 0xfe && h[9] == 0xff && sz >= 40 && h[32] == 3 && h[33] == 0))) return false;
+                    channels = h[10] | (h[11] << 8);
+                    rate = int(uint32_t(h[12]) | (uint32_t(h[13]) << 8) | (uint32_t(h[14]) << 16) | (uint32_t(h[15]) << 24));
+                }
+                pos += 8 + sz + (sz & 1);
+            }
+            if (stopped) break;
+            if (!inData) {
+                if (buf.size() > 65536) return false;
+                continue;
+            }
+            if (channels < 1 || channels > 2 || rate <= 0 || rate > 768000) { stopped = true; break; }
+            pipe.gotHeader = true;
+            if (pipe.onFormat) pipe.onFormat(rate, channels);
+            buf.erase(buf.begin(), buf.begin() + pos);
+            pos = 0;
+        }
+        size_t frameBytes = size_t(4) * channels;
+        size_t frames = buf.size() / frameBytes;
+        if (frames) {
+            if (pipe.onAudio && !pipe.onAudio(reinterpret_cast<const float*>(buf.data()), frames)) { stopped = true; break; }
+            buf.erase(buf.begin(), buf.begin() + frames * frameBytes);
+        }
+    }
+    return !stopped && !stop && inData && buf.empty();
+}
+
 namespace {
 bool RunPcmOnce(const std::wstring& path, bool loudness, bool firstPair, double maxSeconds, const std::shared_ptr<ChildProc>& p,
                 const std::atomic<bool>& stop, PcmPipe& pipe) {
@@ -779,58 +839,11 @@ bool RunPcmOnce(const std::wstring& path, bool loudness, bool firstPair, double 
     }
     if (stop || !p->Start(ff, args, false, true)) return false;
     std::thread errThread([&] { pipe.err = p->ReadAllErr(); });
-    std::vector<uint8_t> buf;
-    buf.reserve(1 << 18);
-    std::vector<uint8_t> chunk(1 << 18);
-    size_t pos = 0;
-    int channels = 0, rate = 0;
-    bool inData = false, stopped = false;
-    // RIFF parsing: "RIFF" size "WAVE", then chunks until "data" (sizes of a streamed WAV are placeholders).
-    for (;;) {
-        size_t got = p->ReadSome(chunk.data(), chunk.size());
-        if (got == 0 || stop) break;
-        buf.insert(buf.end(), chunk.begin(), chunk.begin() + got);
-        if (!inData) {
-            for (;;) {
-                if (pos == 0) {
-                    if (buf.size() < 12) break;
-                    if (memcmp(buf.data(), "RIFF", 4) != 0 || memcmp(buf.data() + 8, "WAVE", 4) != 0) { stopped = true; break; }
-                    pos = 12;
-                }
-                if (buf.size() < pos + 8) break;
-                const uint8_t* h = buf.data() + pos;
-                uint32_t sz = uint32_t(h[4]) | (uint32_t(h[5]) << 8) | (uint32_t(h[6]) << 16) | (uint32_t(h[7]) << 24);
-                if (memcmp(h, "data", 4) == 0) {
-                    pos += 8;
-                    inData = true;
-                    break;
-                }
-                if (buf.size() < pos + 8 + sz) break;
-                if (memcmp(h, "fmt ", 4) == 0 && sz >= 16) {
-                    channels = h[10] | (h[11] << 8);
-                    rate = int(uint32_t(h[12]) | (uint32_t(h[13]) << 8) | (uint32_t(h[14]) << 16) | (uint32_t(h[15]) << 24));
-                }
-                pos += 8 + sz + (sz & 1);
-            }
-            if (stopped) break;
-            if (!inData) continue;
-            if (channels < 1 || channels > 2 || rate <= 0) { stopped = true; break; }
-            pipe.gotHeader = true;
-            if (pipe.onFormat) pipe.onFormat(rate, channels);
-            buf.erase(buf.begin(), buf.begin() + pos);
-            pos = 0;
-        }
-        size_t frameBytes = size_t(4) * channels;
-        size_t frames = buf.size() / frameBytes;
-        if (frames) {
-            if (pipe.onAudio && !pipe.onAudio(reinterpret_cast<const float*>(buf.data()), frames)) { stopped = true; break; }
-            buf.erase(buf.begin(), buf.begin() + frames * frameBytes);
-        }
-    }
-    if (stopped || stop) p->Kill();
+    const bool ok = ReadFloatWav([&](uint8_t* dst, size_t bytes) { return p->ReadSome(dst, bytes); }, stop, pipe);
+    if (!ok || stop) p->Kill();
     errThread.join();
     p->Wait(5000);
-    return true;
+    return ok || !pipe.gotHeader;   // no header can still retry with the first channel pair
 }
 } // namespace
 
@@ -941,8 +954,10 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
             a->musicDone = a->statsDone = true;
             if (notify) notify();
         };
-        if (FindTool(L"ffmpeg.exe").empty()) { fail(); return; }
-        auto p = std::make_shared<ChildProc>();
+        // The isolated viewer can't launch a helper. Never ask the broker
+        // to parse an untrusted file on its behalf.
+        const bool local = PreviewIsolated() || FindTool(L"ffmpeg.exe").empty();
+        auto p = local ? nullptr : std::make_shared<ChildProc>();
         {
             std::lock_guard<std::mutex> lk(a->mx);
             a->proc = p;
@@ -1036,7 +1051,17 @@ void StartAudioAnalysis(const std::shared_ptr<AudioAnalysis>& a, const std::wstr
             if (notify && now - lastNotify > 120) { lastNotify = now; notify(); }
             return true;
         };
-        if (!RunPcmPipe(path, false, 0, p, a->stop, pipe) || !pipe.gotHeader || sample == 0) {
+        bool decoded = !local && RunPcmPipe(path, false, 0, p, a->stop, pipe);
+        // Retry only before receiving PCM. Never append a second decode
+        // to an incomplete track or mix two sample rates.
+        if (!pipe.gotHeader && !a->stop) {
+            decoded = DecodePlayerAudio(path, a->stop, pipe);
+            if (decoded) {
+                pipe.err.clear();
+                if (local) a->loudDone = true;
+            }
+        }
+        if (!decoded || !pipe.gotHeader || sample == 0) {
             if (!a->stop) {
                 size_t cut = pipe.err.find_last_not_of("\r\n ");
                 size_t from = cut == std::string::npos ? cut : pipe.err.find_last_of('\n', cut);

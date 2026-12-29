@@ -44,11 +44,17 @@ struct Staging {
     struct Document { LONG number; std::wstring dir; std::vector<std::wstring> files; };
     std::vector<Document> documents;   // the last one is on screen
     // A folder of its own for the next document, which the viewer can only read.
-    bool Next(LONG number) {
-        documents.push_back({number, dir + L"\\input" + (number > 1 ? std::to_wstring(number) : L""), {}});
-        remaining = 1ll << 30;
+    unsigned folderSerial = 0;
+    DWORD Next(LONG number) {
+        // A cancelled request can reuse its order number while cleanup is
+        // still pending. Give each attempt a distinct directory we own.
+        ++folderSerial;
+        auto folder = dir + L"\\input" + (folderSerial > 1 ? std::to_wstring(folderSerial) : L"");
         SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
-        return CreateDirectoryW(documents.back().dir.c_str(), &sa) != FALSE;
+        if (!CreateDirectoryW(folder.c_str(), &sa)) return GetLastError();
+        documents.push_back({number, std::move(folder), {}});
+        remaining = 1ll << 30;
+        return ERROR_SUCCESS;
     }
     static bool Delete(Document& d) {
         while (!d.files.empty()) {
@@ -57,7 +63,11 @@ struct Staging {
         }
         return RemoveDirectoryW(d.dir.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
     }
-    void DropLast() { if (!documents.empty()) { Delete(documents.back()); documents.pop_back(); } }
+    void DiscardPending(LONG current) {
+        // Opening the next source can fail before Next(). Never throw away
+        // the current file. Keep busy copies for DropBefore to retry.
+        if (!documents.empty() && documents.back().number > current && Delete(documents.back())) documents.pop_back();
+    }
     void DropBefore(LONG number) {
         for (size_t i = 0; i < documents.size();)
             if (documents[i].number < number && Delete(documents[i])) documents.erase(documents.begin() + i);
@@ -132,8 +142,9 @@ struct Staging {
         SECURITY_ATTRIBUTES sa{sizeof sa, doc, FALSE};
         Handle out(CreateFileW(dest.c_str(), GENERIC_WRITE, 0, doc ? &sa : nullptr, CREATE_NEW,
                                FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, nullptr));
+        const DWORD opened = out.valid() ? ERROR_SUCCESS : GetLastError();
         if (doc) LocalFree(doc);
-        if (!out.valid()) return GetLastError();
+        if (opened) return opened;
         (document ? documents.back().files : created).push_back(dest);
         // Tiny documents and individual sequence frames need only a small buffer.
         // Larger sequential transfers amortize system calls without buffering the file.
@@ -443,6 +454,7 @@ DWORD Launch(View& v, const Active& r) {
         DWORD len = GetEnvironmentVariableW(key, value, _countof(value));
         if (len && len < _countof(value)) env += std::wstring(key) + L"=" + value + L'\0';
     }
+    if (r->test && _wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) env += std::wstring(L"PLUTO_TEST_ISOLATED_WAVE=1") + L'\0';
     if (!CategoryOn(L"Office")) env += std::wstring(L"PLUTO_OFFICE_OFF=1") + L'\0';
     v.bindings = keys::Get(L"quick_edit");
     std::wstring shortcut;
@@ -501,13 +513,17 @@ DWORD Prepare(const Active& r, Staging& stage, LONG number, Original& original) 
     original.path = path;
     source.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (!source.valid()) return GetLastError();
+    if (!source.valid()) {
+        const DWORD error = GetLastError();
+        LogError(L"protected viewer: source open failed (%lu)", error);
+        return error;
+    }
     if (GetFileType(source.h) != FILE_TYPE_DISK || !GetFileInformationByHandle(source.h, &info) ||
         info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return ERROR_NOT_SUPPORTED;
 
     auto name = path.substr(path.find_last_of(L'\\') + 1);
     if (name.empty() || name == L"." || name == L".." || name.find(L'/') != std::wstring::npos) return ERROR_BAD_PATHNAME;
-    if (!stage.Next(number)) return ERROR_ACCESS_DENIED;
+    if (DWORD error = stage.Next(number)) return error;
     const auto folder = stage.documents.back().dir + L"\\";
     // The private folder's path is longer than many originals'. A long name is shortened, its extension stays.
     if (folder.size() + 20 >= MAX_PATH) return ERROR_FILENAME_EXCED_RANGE;
@@ -687,10 +703,10 @@ struct Session::Work {
         auto original = std::make_unique<Original>();
         if (view && !alone && !view->alone && view->Alive()) {
             if (const DWORD err = Prepare(r, view->stage, view->order.file + 1, *original)) {
-                view->stage.DropLast();
+                view->stage.DiscardPending(view->order.file);
                 return err;
             }
-            if (r->cancelled) { view->stage.DropLast(); return ERROR_CANCELLED; }
+            if (r->cancelled) { view->stage.DiscardPending(view->order.file); return ERROR_CANCELLED; }
             view->original = std::move(original);
             view->gesture = {};
             Fill(*view, r);
@@ -956,10 +972,24 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         InterlockedExchange(&told.signs->ready, told.file);
         told.Say(told.signs->shown, told.file);
     };
+    if (test && _wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) {
+        CfgSetInt(L"mute", 1);
+        CfgSetInt(L"waveform.audio", 1);
+        CfgSetInt(L"waveform.video", 1);
+    }
     if (test) host.onReady = [] {
         const auto& name = host.CurrentPreviewerName();
         if (name.empty() || name == L"core.info" || name == L"files.info") PostQuitMessage(46);
-        else leave(places::End::Closed, 0);
+        else if (_wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) {
+            // A ready player does not mean it has decoded a waveform.
+            // The parent owns the hard timeout for this opt-in check.
+            if (!SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR timer, DWORD) {
+                const bool failed = host.ScriptStep(L"waitfor:waveform-failed") == 0;
+                if (!failed && host.ScriptStep(L"waitfor:waveform-drawn") != 0) return;
+                KillTimer(nullptr, timer);
+                PostQuitMessage(failed ? 48 : 0);
+            })) PostQuitMessage(49);
+        } else leave(places::End::Closed, 0);
     };
     Apply(host, first);
     host.Show({input}, 0, nullptr, !passive && !test);

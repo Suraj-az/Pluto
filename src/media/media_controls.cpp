@@ -13,6 +13,7 @@
 #include "core/deps.h"
 #include "core/keymap.h"
 #include "core/menu.h"
+#include "core/registry.h"
 #include "ui/flyout.h"
 #include "ui/overlay.h"
 #include <windowsx.h>
@@ -944,7 +945,7 @@ void MediaPreviewer::StartAnalysis() {
     analysisStarted_ = true;
     std::wstring path = file_.path;
     auto res = std::make_shared<std::shared_ptr<ProbeResult>>();
-    Async([this, path, res] { *res = RunProbe(path, [this] { return Cancelled(); }); },
+    if (!PreviewIsolated()) Async([this, path, res] { *res = RunProbe(path, [this] { return Cancelled(); }); },
           [this, res] {
               if (closed_ || !*res) return;
               probe_ = *res;
@@ -1021,7 +1022,7 @@ std::function<void()> MediaPreviewer::AnalysisNotify() {
 
 // EBU R128 after the peaks: music has a line for it on its card, a video only in the info panel's Advanced part.
 void MediaPreviewer::SyncLoudness() {
-    if (!audio_ || loudStarted_ || !audio_->statsDone || audio_->failed || !(WaveKindAudio() || infoWanted_)) return;
+    if (!audio_ || loudStarted_ || audio_->loudDone || !audio_->statsDone || audio_->failed || !(WaveKindAudio() || infoWanted_)) return;
     loudStarted_ = true;
     StartLoudness(audio_, file_.path, AnalysisNotify());
 }
@@ -1240,6 +1241,15 @@ void MediaPreviewer::DrawWave(ui::Painter& p, const ui::Slider& s, double frac) 
     p.FillRound(D2D1::RectF(xHead - 1.f, s.rect.top, xHead + 1.f, s.rect.bottom), 1.f, th.text);
 }
 
+bool MediaPreviewer::ScriptCondition(const std::wstring& name) const {
+    if (name == L"waveform") return waveReported_;
+    if (name == L"waveform-failed") return audio_ && audio_->failed;
+    if (name != L"waveform-drawn" || !waveReported_ || !barWave_ || !audio_) return false;
+    std::lock_guard lock(audio_->mx);
+    if (audio_->filled < 1 || audio_->seconds <= 0 || (dur_ > 0 && audio_->seconds + .2 < .95 * dur_)) return false;
+    return std::any_of(audio_->peaks.begin(), audio_->peaks.end(), [](float peak) { return peak > .001f; });
+}
+
 void MediaPreviewer::OnAnalysisProgress() {
     if (closed_ || !audio_) return;
     if (audio_->failed && barWave_) SyncWaveform();   // nothing to draw: back to the slider
@@ -1294,9 +1304,9 @@ void MediaPreviewer::BuildInfo(std::vector<InfoSection>& out) {
             out.push_back(std::move(a));
         }
         if (probe_ && !probe_->ok && !probe_->error.empty()) out.push_back({L"Details", {{L"Note", probe_->error}}});
-        else if (!probe_) out.push_back({L"Details", {{L"Note", L"Reading details…"}}});
+        else if (!probe_ && !PreviewIsolated()) out.push_back({L"Details", {{L"Note", L"Reading details…"}}});
     }
-    if (audio_ && (WaveKindAudio() || infoWanted_)) {
+    if (!PreviewIsolated() && audio_ && (WaveKindAudio() || infoWanted_)) {
         InfoSection l{L"Loudness (EBU R128)", {}};
         if (audio_->loudDone && !audio_->failed && !std::isnan(audio_->lufs)) {
             l.rows.push_back({L"Integrated", Format(L"%.1f LUFS", audio_->lufs)});
@@ -1313,7 +1323,7 @@ void MediaPreviewer::BuildInfo(std::vector<InfoSection>& out) {
     // signal statistics (advanced). A video's sound is only analysed once the Advanced part is open.
     bool music = WaveKindAudio();
     // Keyframes / bitrate mode of a video: a packet scan (no decoding) once the Advanced part is open.
-    if (kind_ == Kind::Av && HasPicture() && !IsStill() && analysisStarted_ && !gopReq_ && host.InfoAdvancedShown()) {
+    if (!PreviewIsolated() && kind_ == Kind::Av && HasPicture() && !IsStill() && analysisStarted_ && !gopReq_ && host.InfoAdvancedShown()) {
         gopReq_ = true;
         auto res = std::make_shared<InfoSection>();
         std::wstring path = file_.path;
@@ -1489,7 +1499,7 @@ void MediaPreviewer::PaintCard(HDC dc, const RECT& rc) {
     }
     // Loudness line (EBU R128), measured progressively on a worker.
     std::wstring loud;
-    if (audio_ && !audio_->failed) {
+    if (!PreviewIsolated() && audio_ && !audio_->failed) {
         if (audio_->loudDone && !std::isnan(audio_->lufs))
             loud = Format(L"%.1f LUFS  ·  %.1f dBTP  ·  LRA %.1f LU", audio_->lufs, audio_->truePeak, audio_->lra);
         else if (!audio_->loudDone) loud = L"Measuring loudness…";

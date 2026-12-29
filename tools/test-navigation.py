@@ -153,6 +153,25 @@ temp = out + r'\temp'; os.makedirs(temp); os.environ['TEMP'] = os.environ['TMP']
 def copies(): return [d for d in os.listdir(temp) if d.startswith('Pluto.View.') and not d.endswith('.engine')]
 
 w = Worker()
+if 'locked' in only or not only:
+    # One input is still being read while the next original is locked.
+    # The copy must stay tracked until it can be removed after recovery.
+    from pathlib import Path
+    assert w.show(web, 0) is not None
+    first = next(Path(temp).glob('Pluto.View.*/input*/*.jpg'))
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.restype = C.c_void_p
+    denied = kernel.CreateFileW(C.c_wchar_p(web[1]), 0x80000000, 0, None, 3, 0, None)
+    assert denied and denied != C.c_void_p(-1).value
+    try:
+        with first.open('rb'):
+            w.request(web, 1)
+            check(pump(6, lambda: 'source open failed (32)' in w.log()), 'locked download: sharing violation reported')
+    finally:
+        kernel.CloseHandle(C.c_void_p(denied))
+    check(w.show(web, 2) is not None, 'locked download: next preview opens')
+    check(pump(6, lambda: not first.exists()), 'locked download: released copy removed')
+    check(w.hide() and pump(6, lambda: not copies()), 'locked download: no abandoned stage')
 if 'own' in only or not only:
     check(w.show(own, 0) is not None, 'own pictures: the first one opens')
     t, watch = walk(w, own, [RIGHT] * 5 + [LEFT] * 5); report('own pictures', t, watch)

@@ -84,5 +84,14 @@ with concurrent.futures.ThreadPoolExecutor(3) as pool:
         ok = rc == 0 and got and abs(got[2] - length) < max(0.1, length * 0.01) and abs(got[3] - length) < max(0.3, length * 0.01) and got[4] > 0.3
         if ok and length > 1: ok = got[0] >= 700    # still fine enough for the bar
         check(bool(ok), f"{f.name}: a waveform over all of its {length} s" + ("" if ok else f" (got {got}, rc {rc})"))
+# Downloads run in a different process that cannot start ffmpeg. Playback
+# readiness alone used to pass even when analysis silently lost the waveform.
+for f, length, _ in cases:
+    if length is None:
+        continue
+    r = subprocess.run([exe, "--isolation-test", f], env=dict(env, PLUTO_TEST_ISOLATED_WAVE="1"),
+                       capture_output=True, timeout=55)
+    check(r.returncode == 0, f"{f.name}: protected preview has a full waveform (rc {r.returncode})")
+
 print(f"{checks} checks, {failed} failed")
 sys.exit(1 if failed else 0)

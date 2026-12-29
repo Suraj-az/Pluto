@@ -160,7 +160,7 @@ class MediaPreviewer final : public Previewer {
 public:
     MediaPreviewer(IHost& h, Kind k) : Previewer(h), kind_(k) {}
     ~MediaPreviewer() override;
-    bool ScriptCondition(const std::wstring& name) const override { return name == L"waveform" && waveReported_; }
+    bool ScriptCondition(const std::wstring& name) const override;
 
     void Open(const FileInfo& file) override;
     bool DrawsWithD2D() const override { return false; }
