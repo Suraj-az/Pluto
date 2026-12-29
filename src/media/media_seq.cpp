@@ -1,5 +1,9 @@
 // Pluto media module - image-sequence player. See media_seq.h.
 #include "media_seq.h"
+#include "media_seq_policy.h"
+#include "core/ready.h"
+#include "core/thumbs.h"
+#include "core/preview_temp.h"
 #include "media_proc.h"
 #include "core/config.h"
 #include "core/deps.h"
@@ -118,6 +122,11 @@ public:
         t0_ = NowMs();
     }
     ~FrameCache() {
+        if (folder_) {
+            auto path = folder_->path;
+            folder_.reset();
+            preview_temp::Remove(path);
+        }
         for (auto* p : px_) if (p) VirtualFree(p, 0, MEM_RELEASE);
         for (auto* p : free_) VirtualFree(p, 0, MEM_RELEASE);
     }
@@ -152,7 +161,10 @@ public:
     const uint8_t* Pin(int i) {
         std::lock_guard<std::mutex> lk(mx_);
         if (i < 0 || i >= n_ || st_[i] != Slot::Ready) return nullptr;
-        pinned_ = i;
+        if (pinned_ != i) {
+            pinned_ = i;
+            cv_.notify_all();   // a scrub may have made the previous pin the only recyclable slot
+        }
         return px_[i];
     }
     bool Available(int i) {   // ready or failed (a failed frame doesn't hold playback)
@@ -221,6 +233,7 @@ private:
         if (allocated_ < cap_) {
             auto* p = static_cast<uint8_t*>(VirtualAlloc(nullptr, frameBytes_, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
             if (p) ++allocated_;
+            else allocationFailed_ = true;
             return p;
         }
         // Recycle the decoded frame farthest outside the window.
@@ -259,6 +272,7 @@ private:
     }
 
 public:
+    bool AllocationFailed() const { return allocationFailed_; }
     int FailedCount() const { return failed_; }
 private:
     void Done(int i, bool ok) {
@@ -289,7 +303,13 @@ private:
         while (!stop_) {
             {
                 std::unique_lock<std::mutex> lk(mx_);
-                cv_.wait(lk, [&] { return stop_ || Claim(run, maxRun); });
+                cv_.wait(lk, [&] { return stop_ || allocationFailed_ || Claim(run, maxRun) || allocationFailed_; });
+                if (allocationFailed_) {
+                    lk.unlock();
+                    cv_.notify_all();
+                    if (notify_ && !stop_) notify_();
+                    return;
+                }
                 if (stop_) {
                     for (int i : run) Release(i);
                     return;
@@ -314,22 +334,19 @@ private:
         auto proc = std::make_unique<ChildProc>();
         // The concat list goes to a temp file: read from a pipe, ffmpeg's concat demuxer is ~6x slower
         // (measured 1.9 s vs 0.3 s for 6 small EXRs).
-        static std::atomic<int> counter{0};
-        wchar_t tmp[MAX_PATH] = {};
-        GetTempPathW(MAX_PATH, tmp);
-        std::wstring dir = std::wstring(tmp) + L"Pluto";
-        CreateDirectoryW(dir.c_str(), nullptr);
-        dir += L"\\seq";
-        CreateDirectoryW(dir.c_str(), nullptr);
-        std::wstring listPath = dir + Format(L"\\run-%lu-%d.ffconcat", GetCurrentProcessId(), ++counter);
-        {
+        // One leased folder per decoder cache. Older passes may still have
+        // an open concat list while a new layer starts.
+        std::call_once(folderOnce_, [this] { folder_ = preview_temp::NewLease(true); });
+        const std::wstring listPath = folder_ ? folder_->path + Format(L"\\run-%d.ffconcat", ++counter_) : L"";
+        bool written = false;
+        if (folder_) {
             std::string list = "ffconcat version 1.0\n";
             // A frame that is itself a list of files gets a name that isn't there, and counts as damaged.
             for (int i : run) list += "file " + ConcatPath(spec_.files[i] + (NamesOtherFiles(spec_.files[i]) ? L"?" : L"")) + "\n";
-            HANDLE h = CreateFileW(listPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+            HANDLE h = CreateFileW(listPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
             if (h != INVALID_HANDLE_VALUE) {
                 DWORD wr = 0;
-                WriteFile(h, list.data(), (DWORD)list.size(), &wr, nullptr);
+                written = WriteFile(h, list.data(), (DWORD)list.size(), &wr, nullptr) && wr == list.size();
                 CloseHandle(h);
             }
         }
@@ -342,7 +359,7 @@ private:
         bool started = false;
         {
             std::lock_guard<std::mutex> lk(mx_);
-            if (!stop_) { procs_.push_back(proc.get()); started = true; }
+            if (!stop_ && written) { procs_.push_back(proc.get()); started = true; }
         }
         double tStart = NowMs();
         if (started && proc->Start(spec_.ffmpeg, args, false, false, true)) {
@@ -362,7 +379,7 @@ private:
             proc->Kill();
             proc->Wait(2000);   // the list file stays open in ffmpeg until it exits
         }
-        DeleteFileW(listPath.c_str());
+        if (!listPath.empty()) DeleteFileW(listPath.c_str());
         bool broke = false;
         {
         std::lock_guard<std::mutex> lk(mx_);
@@ -387,11 +404,15 @@ private:
         if (broke && notify_ && !stop_) notify_();   // the player may be waiting for exactly this frame
     }
 
+    std::once_flag folderOnce_;
+    std::unique_ptr<preview_temp::Lease> folder_;
+    std::atomic<int> counter_{0};
     DecodeSpec spec_;
     int n_, cap_, back_ = 0, threads_;
     size_t frameBytes_ = 0;
     IWICImagingFactory* wic_;
     std::function<void()> notify_;
+    std::atomic<bool> allocationFailed_{false};
     std::atomic<int> failed_{0};
     std::mutex mx_;
     std::condition_variable cv_;
@@ -496,7 +517,7 @@ void SequencePreviewer::Open(const FileInfo& file) {
                 pr->error = L"sequence: could not read the frame list";
                 return;
             }
-            pr->fps = fps > 0 ? fps : 24.0;
+            pr->fps = std::isfinite(fps) && fps > 0 && fps <= 1000 ? fps : 24.0;
             for (auto& f : pr->files) {
                 // Frame number = trailing digits of the stem (shot_0042.exr -> 42, width 4).
                 size_t slash = f.find_last_of(L"\\/");
@@ -626,7 +647,9 @@ void SequencePreviewer::OnProbed(const std::shared_ptr<Probe>& pr) {
 }
 
 void SequencePreviewer::StartCache(int playhead) {
-    if (cache_) cache_->Stop();
+    ++cacheGeneration_;
+    if (cache_) { cache_->Stop(); cache_.reset(); }
+    if (files_.empty()) return;
     RECT rc = host.ContentRectPx();
     int bw = rc.right - rc.left, bh = rc.bottom - rc.top;
     if (bw < 160 || bh < 120) {
@@ -648,28 +671,37 @@ void SequencePreviewer::StartCache(int playhead) {
         decH_ = size.cy;
     }
 
-    // RAM budget: sequence.ram_mb, or min(2 GB, 40 % of the physical memory available right now).
-    size_t frameBytes = size_t(decW_) * size_t(decH_) * 4;
-    uint64_t budget;
-    int cfg = CfgInt(L"sequence.ram_mb", 0);
-    if (cfg > 0) budget = uint64_t(cfg) << 20;
-    else {
-        MEMORYSTATUSEX ms{sizeof ms};
-        GlobalMemoryStatusEx(&ms);
-        budget = std::min<uint64_t>(2ull << 30, uint64_t(ms.ullAvailPhys * 0.4));
+    MEMORYSTATUSEX ms{sizeof ms};
+    const bool known = GlobalMemoryStatusEx(&ms) != FALSE;
+    const bool isolated = PreviewIsolated();
+    const uint64_t used = isolated ? uint64_t(std::max(0., PrivateMemoryMB()) * seq_policy::MiB) : 0;
+    uint64_t budget = seq_policy::Budget(CfgInt(L"sequence.ram_mb", 0), isolated, !layers_.empty(),
+        known ? ms.ullAvailPhys : 192 * seq_policy::MiB, known ? ms.ullAvailPageFile : 192 * seq_policy::MiB, used);
+    if (retrySmall_) budget = std::min<uint64_t>(budget, 32 * seq_policy::MiB);
+    const auto wanted = std::min<size_t>(3, files_.size());
+    // Lower display resolution before violating the budget, including a
+    // user limit smaller than three frames. Keep the EXR renderer in sync.
+    auto frameSize = [&] { return size_t(decW_) * decH_ * 4; };
+    while (frameSize() > budget / wanted) {
+        if (std::max(decW_, decH_) < 64) {
+            host.Fail(L"sequence: not enough memory for playback");
+            return;
+        }
+        if (!spec.layer.empty()) {
+            spec.edge = std::max(decW_, decH_) / 2;
+            auto size = PassSize(srcW_, srcH_, spec.edge);
+            decW_ = size.cx;
+            decH_ = size.cy;
+        } else {
+            decW_ = std::max(1, decW_ / 2);
+            decH_ = std::max(1, decH_ / 2);
+        }
     }
-    if (cfg <= 0) budget = std::max<uint64_t>(budget, 64ull << 20);   // a limit set in Settings is kept as it is
-    // Never fewer than 3 (shown, next, being decoded), or the whole sequence when shorter.
-    uint64_t total = files_.size();
-    int capacity = (int)std::clamp<uint64_t>(budget / frameBytes, std::min<uint64_t>(3, total), total);
-
-    unsigned hw = std::max(2u, std::thread::hardware_concurrency());
-    // WIC decodes one frame per thread; each ffmpeg process uses 2 threads itself.
-    (void)hw;
-    int threads = SequenceThreads(wic_);
-
-    // A high-channel-count EXR also needs scratch space for the current compressed block.
+    const int capacity = int(std::min<uint64_t>(files_.size(), budget / frameSize()));
+    int threads = std::min(capacity, SequenceThreads(wic_));
     if (!layers_.empty()) threads = std::min(threads, 2);
+    if (retrySmall_ || budget < 96 * seq_policy::MiB || MemoryNow().tight) threads = 1;
+    else if (OnConstrainedPower() || thumbs::CpuBusy()) threads = std::min(threads, layers_.empty() ? 2 : 1);
     spec.files = files_;
     spec.w = decW_;
     spec.h = decH_;
@@ -680,13 +712,14 @@ void SequencePreviewer::StartCache(int playhead) {
     auto pending = std::make_shared<std::atomic<bool>>(false);
     std::weak_ptr<Previewer> weak = weak_from_this();
     IHost* h = &host;
-    auto notify = [pending, weak, h] {
+    auto notify = [pending, weak, h, gen = cacheGeneration_] {
         if (pending->exchange(true)) return;
-        h->Post([pending, weak] {
+        h->Post([pending, weak, gen] {
             pending->store(false);
             auto sp = weak.lock();
             if (!sp || sp->Cancelled()) return;
-            static_cast<SequencePreviewer*>(sp.get())->OnCacheProgress();
+            auto* self = static_cast<SequencePreviewer*>(sp.get());
+            if (self->cacheGeneration_ == gen) self->OnCacheProgress();
         });
     };
     cache_ = std::make_shared<FrameCache>(std::move(spec), capacity, threads, host.WIC(), notify);
@@ -714,31 +747,30 @@ int SequencePreviewer::Wrap(int i) const {
     return std::clamp(i, 0, n - 1);
 }
 
-// Frames decoded ahead before playback starts: ~5 s, or the whole sequence, or what the cache can hold.
-int SequencePreviewer::NeedToStart() const {
-    int n = (int)files_.size();
-    int need = std::min(n, (int)std::ceil(5 * fps_));
-    if (cache_ && !cache_->AllFit()) need = std::min(need, std::max(1, cache_->AheadCapacity() * 9 / 10));
-    if (!loop_) need = std::min(need, n - want_);
-    return std::max(1, need);
-}
-
-// After a stall: resume once ~2 s are ready again (never more than the window allows).
-int SequencePreviewer::NeedToResume() const {
-    int n = (int)files_.size();
-    int need = std::min(n, (int)std::ceil(2 * fps_));
-    if (cache_ && !cache_->AllFit()) need = std::min(need, std::max(1, cache_->AheadCapacity() * 3 / 4));
-    if (!loop_) need = std::min(need, n - want_);
-    return std::max(1, need);
+int SequencePreviewer::BufferTarget(bool resume) const {
+    if (!cache_) return 1;
+    int available = cache_->AheadCapacity();
+    if (!loop_) available = std::min(available, int(files_.size()) - want_);
+    return seq_policy::Buffer(fps_, cache_->DecodeFps(), available, st_.stalls, resume);
 }
 
 void SequencePreviewer::OnCacheProgress() {
     if (closed_ || !cache_) return;
+    if (cache_->AllocationFailed()) {
+        if (retrySmall_) {
+            cache_->Stop();
+            host.Fail(L"sequence: not enough memory for playback");
+        } else {
+            retrySmall_ = true;
+            StartCache(want_);
+        }
+        return;
+    }
     double now = NowMs();
     if (!IsReady()) {
         if (cache_->ReadyCount() == 0 && cache_->FailedCount() > 0) {
             // Only broken frames so far: give up after a few instead of showing an empty player.
-            if (cache_->FailedCount() >= std::min((int)files_.size(), 4)) host.Fail(L"sequence: the frames could not be decoded");
+            if (cache_->FailedCount() >= std::min(cache_->Capacity(), 4)) host.Fail(L"sequence: the frames could not be decoded");
             return;
         }
         if (cache_->Available(want_)) {
@@ -748,12 +780,13 @@ void SequencePreviewer::OnCacheProgress() {
             Log(L"seq: first frame after %.1f ms", now - t0Open_);
         }
     }
-    if (loading_ && cache_->ReadyAhead(want_, loop_, NeedToStart()) >= NeedToStart()) {
+    const int target = BufferTarget(buffering_);
+    if (loading_ && cache_->ReadyAhead(want_, loop_, target) >= target) {
         loading_ = false;
         Log(L"seq: %d frames buffered in %.0f ms (%.1f fps decode)", cache_->ReadyCount(), now - loadT0_, cache_->DecodeFps());
         if (CfgBool(L"autoplay", true) && !playing_ && IsReady()) Play();
     }
-    if (buffering_ && cache_->ReadyAhead(want_, loop_, NeedToResume()) >= NeedToResume()) {
+    if (buffering_ && cache_->ReadyAhead(want_, loop_, target) >= target) {
         buffering_ = false;
         st_.stallMs += now - stallAt_;
         st_.lastAt = 0;   // the wait is no frame interval: it is counted as a stall
@@ -941,6 +974,14 @@ void SequencePreviewer::OnTimer() {
         return;
     }
     if (shuttle_.rate) ShuttleTick();
+    if (cache_ && !retrySmall_ && now >= pressureCheckAt_) {
+        pressureCheckAt_ = now + 1500;
+        if (cache_->BytesInUse() > 64 * seq_policy::MiB && MemoryNow().tight) {
+            retrySmall_ = true;
+            StartCache(want_);
+            if (playing_) { buffering_ = true; stallAt_ = now; UpdatePacer(); }
+        }
+    }
     if (rescaleAt_ > 0 && now >= rescaleAt_) {
         rescaleAt_ = 0;
         Log(L"seq: window grew, decoding again at a bigger size");
@@ -962,7 +1003,7 @@ void SequencePreviewer::Play() {
     st_ = Stats{};
     if (cache_) cache_->SetPlayhead(want_, loop_);
     double now = NowMs();
-    if (cache_ && !cache_->Available(Wrap(want_ + 1)) && n > 1) {
+    if (cache_ && (!cache_->Available(want_) || !cache_->Available(Wrap(want_ + 1))) && n > 1) {
         buffering_ = true;
         ++st_.stalls;
         stallAt_ = now;
@@ -1058,7 +1099,8 @@ void SequencePreviewer::SeekFrame(int i, bool keepPlaying) {
     if (playing_ && keepPlaying) {
         Rebase(NowMs());
         st_.lastAt = 0;
-        if (cache_ && !cache_->Available(Wrap(want_ + 1))) { buffering_ = true; st_.lastAt = NowMs(); }
+        buffering_ = cache_ && (!cache_->Available(want_) || !cache_->Available(Wrap(want_ + 1)));
+        if (buffering_) stallAt_ = NowMs();
     }
     UpdatePacer();
     host.Invalidate();

@@ -50,7 +50,7 @@ inline bool DecodePass(const std::wstring& path, const std::wstring& key, int ed
         for (const auto& layer : doc.layers) {
             if (layer.key != key) { ++choice.layer; continue; }
             img::exr::Frame frame;
-            if (!img::exr::Render(doc, choice, edge, stop, frame) || stop()) return false;
+            if (stop() || !img::exr::Render(doc, choice, edge, stop, frame) || stop()) return false;
             const auto& pixels = frame.pixels;
             if (pixels.w != w || pixels.h != h || pixels.bgra.size() != size_t(w) * h * 4) return false;
             memcpy(dest, pixels.bgra.data(), pixels.bgra.size()); // already premultiplied

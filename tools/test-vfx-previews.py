@@ -201,6 +201,14 @@ def check(exe, work, samples, reference):
     snap(start, play + "menu:Beauty;click:65,25;wait:850;snap:seq-beauty.png;" + panel,
          "previewer=media.sequence", "EXR layer = Beauty")
     assert centre(work / "seq-beauty.png") == (255, 0, 0)
+    # Rapid switches, including multiple changes before old callbacks drain.
+    soak = os.environ.get("PLUTO_TEST_SEQUENCE_SOAK") == "1"
+    switches = "menu:Beauty;click:65,25;menu:Glow;click:65,25;" * (50 if soak else 10)
+    for cycle in range(5 if soak else 1):
+        shot = f"seq-last-{cycle}.png"
+        snap(start, play + switches + f"wait:650;snap:{shot};" + panel,
+             "previewer=media.sequence", "EXR layer = Glow")
+        assert centre(work / shot) == (0, 255, 0)
     pick = "menu:CryptoTree;rclick:50%,50%;wait:600;click:50%,50%;wait:650;"
     snap(layered, pick + "snap:matte.png;" + panel, "Showing = Canopy", "4 ranks")
     assert centre(work / "matte.png") == (128, 128, 128)

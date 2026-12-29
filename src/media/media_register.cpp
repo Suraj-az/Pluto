@@ -76,9 +76,9 @@ void RegisterMediaPreviewers() {
                   L"Image-sequence player: numbered frames (shot_0001.exr, render.0001.dpx, frame0001.png ...) play as a "
                   L"smooth clip from RAM - frames are decoded at display size on several threads (Windows Imaging for PNG / "
                   L"JPEG / TIFF / BMP / WebP, the EXR layer reader for supported passes and FFmpeg for other formats), "
-                  L"a progress bar shows the first seconds loading, playback never drops a frame (it waits for decoding "
-                  L"instead) and the seek bar shows which frames are cached. RAM budget: sequence.ram_mb (automatic: up to "
-                  L"2 GB / 40 % of free memory). Choose Play image sequence from More on a numbered frame (Ctrl+Enter). "
+                  L"the player buffers more when decoding is slow. The seek bar shows which frames are cached. "
+                  L"Pluto limits memory use automatically and can lower playback resolution when memory is tight. "
+                  L"Choose Play image sequence from More on a numbered frame (Ctrl+Enter). "
                   L"Use Layers to switch EXR passes while playing. Frame counter with the real frame numbers, frame "
                   L"rate 23.976-60 fps, loop, frame stepping, live scrubbing, copy / save the current frame."});
     AddPreviewer({L"media.still", kPrioMediaAlt, MatchStill, CreateStill, L"Images",

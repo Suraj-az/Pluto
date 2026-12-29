@@ -3,12 +3,12 @@
 // Pluto's own RAM player instead of mpv's mf:// demuxer (which decodes each frame on demand and stutters as
 // soon as one frame takes longer than its slot):
 //  - frames are decoded at DISPLAY size (never full res) on N worker threads: WIC for png / jpg / tif / bmp /
-//    webp, the still viewer’s native decoder for EXR passes, an ffmpeg pipe (concat list on stdin -> raw BGRA on stdout, sRGB transfer for linear EXR / HDR) for
+//    webp, the still viewer’s native decoder for EXR passes, an ffmpeg pipe (private concat list -> raw BGRA on stdout, sRGB transfer for linear EXR / HDR) for
 //    everything else; each ffmpeg process decodes a short run of frames to amortize its start-up;
-//  - frames live in a RAM cache with a budget (sequence.ram_mb, 0 = min(2 GB, 40 % of available RAM)); when the
+//  - frames live in a RAM cache with a budget (sequence.ram_mb, automatic with headroom for decoding); when the
 //    whole sequence doesn't fit, a window around the playhead is kept (mostly ahead of it, some behind for
 //    stepping back) and frames that fall out of it are recycled;
-//  - playback starts once ~5 s of frames (or all, or what fits) are decoded - a progress pill shows it - and the
+//  - playback starts after a short buffer adjusted to measured decoder throughput, and the
 //    decoders keep working ahead of the playhead;
 //  - the clock never skips a frame: every frame is presented in order; when the UI is late the clock slips
 //    instead, and when the next frame isn't decoded yet playback holds with a "Buffering" pill;
@@ -58,8 +58,12 @@ private:
     void Advance(double now);
     bool Present(int i);
     int Wrap(int i) const;
-    int NeedToStart() const;
-    int NeedToResume() const;
+    int BufferTarget(bool resume) const;
+    int NeedToStart() const { return BufferTarget(false); }
+    int NeedToResume() const { return BufferTarget(true); }
+    unsigned cacheGeneration_ = 0;
+    bool retrySmall_ = false;
+    double pressureCheckAt_ = 0;
     void Play();
     void Pause();
     void TogglePlay();
