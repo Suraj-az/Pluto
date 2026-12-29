@@ -427,8 +427,9 @@ mpv_handle* Engine::CreateCore(const InitOpts& o, std::string& err) {
     mpv_handle* h = a.mpv_create();
     if (!h) { err = "mpv_create failed"; return nullptr; }
     a.CoreCreated();
-    auto set = [&](const char* k, const std::string& v) {
+    auto set = [&](const char* k, const std::string& v, bool optionalScript = false) {
         int r = a.mpv_set_option_string(h, k, v.c_str());
+        if (optionalScript && r == MPV_ERROR_OPTION_NOT_FOUND) return;  // Lua-free builds have no script options
         if (r < 0) Log(L"media: option %S=%S rejected: %S", k, v.c_str(), a.mpv_error_string(r));
     };
     int64_t wid = (int64_t)(intptr_t)o.wid;
@@ -443,11 +444,11 @@ mpv_handle* Engine::CreateCore(const InitOpts& o, std::string& err) {
     set("input-media-keys", "no");          // don't grab the system's media keys while idle
     set("window-dragging", "no");
     set("input-builtin-dragging", "no");
-    set("osc", "no");
+    set("osc", "no", true);
     // Built-in scripts we don't use: each is a Lua state + thread (memory, startup time).
     for (const char* opt : {"load-stats-overlay", "load-console", "load-select", "load-positioning", "load-commands",
                             "load-context-menu", "load-auto-profiles", "ytdl"})
-        set(opt, "no");
+        set(opt, "no", true);
     set("keep-open", "yes");
     set("idle", "yes");
     set("force-window", "yes");              // keeps the VO warm between previews

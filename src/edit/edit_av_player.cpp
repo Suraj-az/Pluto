@@ -247,8 +247,9 @@ bool Player::StartImpl(const std::string& url, const std::string& fileOpts, std:
         auto& f = Fns();
         mpv_handle* h = f.mpv_create();
         if (!h) { fail(L"mpv_create failed"); return; }
-        auto set = [&](const char* k, const char* v) {
+        auto set = [&](const char* k, const char* v, bool optionalScript = false) {
             int r = f.mpv_set_option_string(h, k, v);
+            if (optionalScript && r == MPV_ERROR_OPTION_NOT_FOUND) return;  // Lua-free builds have no script options
             if (r < 0) Log(L"edit.av: mpv option %S=%S rejected: %S", k, v, f.mpv_error_string(r));
         };
         set("config", "no");
@@ -256,10 +257,11 @@ bool Player::StartImpl(const std::string& url, const std::string& fileOpts, std:
         set("input-default-bindings", "no");
         set("input-vo-keyboard", "no");
         set("input-media-keys", "no");
-        set("osc", "no");
+        set("osc", "no", true);
         for (const char* opt : {"load-stats-overlay", "load-console", "load-select", "load-positioning", "load-commands",
-                                "load-context-menu", "load-auto-profiles", "ytdl", "load-scripts"})
-            set(opt, "no");
+                                "load-context-menu", "load-auto-profiles", "ytdl"})
+            set(opt, "no", true);
+        set("load-scripts", "no");
         set("access-references", "no");      // a file plays itself, not other files it names (see LoadOptions)
         if (audioOnly) {
             set("vid", "no");

@@ -272,7 +272,9 @@
         clockBusy_ = true;
         clockPath_ = TempDir() + Format(L"\\clock-%lu-%llu.mp4", GetCurrentProcessId(), (unsigned long long)GetTickCount64());
         threads_.emplace_back([this, stop = bgStop_, file = clockPath_] {
-            std::vector<std::wstring> args{L"-nostdin", L"-v", L"error", L"-f", L"lavfi", L"-i", L"color=black:s=32x18:r=30",
+            // A 32x18 clock made some H.264 drivers fail hardware setup at every gap.
+            // Stay above their minimum dimensions while keeping this 16:9 clip small.
+            std::vector<std::wstring> args{L"-nostdin", L"-v", L"error", L"-f", L"lavfi", L"-i", L"color=black:s=128x72:r=30",
                 L"-f", L"lavfi", L"-i", L"anullsrc=r=48000:cl=stereo", L"-t", L"61", L"-threads", L"1",
                 L"-c:v", L"libx264", L"-preset", L"ultrafast", L"-g", L"30", L"-c:a", L"aac", L"-b:a", L"32k", file};
             auto r = RunProcess(FfmpegExe(), args, nullptr, [stop] { return stop->load(); }, true);
