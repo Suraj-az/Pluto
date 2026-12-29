@@ -73,7 +73,7 @@ public:
     // action ("model.full_scene": its key is sent to the previewer once it is ready).
     void RunWhenReady(const std::wstring& action);
 
-    // ---- scripted interaction (--script, see script.cpp). One step; returns ms to wait before the next.
+    // ---- scripted interaction (--script, see script.cpp). One step, returns delay in ms or -1 to poll again.
     int ScriptStep(const std::wstring& step);
     std::function<void(const std::wstring&)> scriptOut;    // where step results are printed
 
@@ -83,6 +83,7 @@ public:
     std::function<bool(const std::wstring&)> needsIsolation;
     // More > Remember page. The protected viewer gets both when it starts and reports them when it ends (core/places.h).
     struct { bool on = false, seen = false; int at = -1; } book;
+    std::function<void()> onSelectionStart;  // invalidate any pending handoff before resolving the new file
     std::function<void(const std::wstring&, bool passive, bool sequence)> onIsolate;
     // The isolated window owns no original paths. Only the coordinator can
     // change selection or authorize opening the original in an editor.
@@ -325,7 +326,11 @@ private:
 
     // "Open" split button - every app registered for the type, enumerated on the STA thread, cached per extension
     struct OpenApp { std::wstring name, id; HICON icon = nullptr; bool recommended = false, isDefault = false; };
-    struct OpenAppList { std::vector<OpenApp> apps; ~OpenAppList(); };
+    std::atomic<unsigned> trimEpoch_{0};
+    unsigned assocEpoch_ = 0;
+    ULONG assocNotify_ = 0;
+    void ResetOpenApps();
+    struct OpenAppList { ULONGLONG loaded = 0, used = 0; std::vector<OpenApp> apps; ~OpenAppList(); };
     std::map<std::wstring, std::shared_ptr<OpenAppList>> openApps_;   // UI thread; key = extension
     std::set<std::wstring> openAppsPending_;
     // Own STA thread for the handler list: extracting ~15 app icons can take a second and must not hold up the

@@ -4,6 +4,7 @@
 #include "ready.h"
 #include "registry.h"
 #include "util.h"
+#include "thumbs.h"
 
 namespace glimpse {
 
@@ -75,9 +76,11 @@ void PreviewHost::ReadAhead() {
     ahead_.Push([this, path, box, stop = aheadStop_, gen = selectionGen_.load()] {
         // Only what costs nothing to look at: not from a slow or sleeping drive, on battery, or when memory is short. A marked file isn't opened here at all.
         if (gen != selectionGen_ || *stop || path.size() < 4 || path[1] != L':' || GetDriveTypeW(path.substr(0, 3).c_str()) != DRIVE_FIXED ||
-            !MemoryNow().roomy || OnConstrainedPower() || (needsIsolation && needsIsolation(path))) return;
+            !MemoryNow().roomy || OnConstrainedPower() || thumbs::CpuBusy() || (needsIsolation && needsIsolation(path))) return;
+        if (gen != selectionGen_ || *stop) return;
         FileInfo f;
         if (!MakeFileInfo(path, f) || f.isDir || OnlineOnly(f) || (f.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return;
+        if (gen != selectionGen_ || *stop) return;
         const auto c = FindPreviewers(f, false);
         if (!c.empty() && c.front()->ahead) c.front()->ahead(&f, WIC(), box, [stop] { return stop->load(); });
     }, true);

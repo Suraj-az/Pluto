@@ -33,7 +33,7 @@ for f in ('Pluto.exe', 'pdfium.dll', 'libmpv-2.dll'):
         try: os.link(s, os.path.join(app, f))
         except OSError: shutil.copy2(s, app)
 def settings(extra=''):
-    open(app + r'\pluto.ini', 'w').write('[Pluto]\nonboarded=1\nautostart=0\nthumbs=0\nupdate.auto=0\nlog=1\nlog_level=2\n' + extra)
+    open(app + r'\pluto.ini', 'w').write('[Pluto]\nonboarded=1\nmute=1\nvolume=0\nautostart=0\nthumbs=0\nupdate.auto=0\nlog=1\nlog_level=2\n' + extra)
 
 from PIL import Image, ImageDraw
 def picture(name, w, h, colour, mark):
@@ -102,13 +102,16 @@ class Worker:
         self.p = subprocess.Popen([app + r'\Pluto.exe', '--worker', str(broker), '--test'], env=dict(os.environ, PLUTO_TEST_PROTECTED='1'))
         self.gen = 0; workers.append(self)
         assert pump(30, lambda: seen(HELLO)), 'the worker never said hello'
-        self.msg = struct.unpack('<QQI', seen(HELLO)[0][2])[0]
+        self.msg, self.host, _ = struct.unpack('<QQI', seen(HELLO)[0][2])
     def send(self, kind, data=b''):
         b = C.create_string_buffer(data, len(data)); c = COPY(kind, len(data), C.cast(b, C.c_void_p)); r = C.c_size_t()
         u.SendMessageTimeoutW(self.msg, 0x4A, broker, C.byref(c), 2, 5000, C.byref(r))
-    def show(self, items, index, passive=False):
-        self.gen += 1; n = len(events)
+    def request(self, items, index, passive=False):
+        self.gen += 1
         self.send(SHOW, struct.pack('<IIIQI', len(items), index, 8 if passive else 0, 0, self.gen) + b''.join((i + '\0').encode('utf-16le') for i in items))
+    def show(self, items, index, passive=False):
+        n = len(events)
+        self.request(items, index, passive)
         return self.ready(items[index], n)
     def ready(self, path, since, wait=20):
         t0 = time.perf_counter()
@@ -216,6 +219,42 @@ if 'held' in only or not only:
     check(drawn >= 5, f'held key: the files in between are seen ({drawn} of 7)')
     check(w.hide(), 'held key: the preview closes')
 w.quit()
+if only == 'stress':
+    # Opt-in soak. Exercise a real worker, including the transitions between
+    # isolated and ordinary files. Do not send input to a live Explorer.
+    w = Worker('trim_delay=5\n')
+    small = [picture(f'test{i}.jpg', 640, 400, colours[i], i >= 4) for i in range(8)]
+    for i in range(1000):
+        assert w.show(small[:4], i % 4) is not None and w.hide(), ('reopen', i)
+    check(True, '1000 ordinary hide/show cycles')
+    pump(5.6)
+    count = w.log().count('open with .jpg:')
+    assert w.show(small, 1) is not None
+    pump(.5)
+    check(count > 0 and w.log().count('open with .jpg:') == count, 'app list survives an ordinary trim')
+    # Deliver the same association notification as Explorer to our own test
+    # host. No change to the machine's actual default applications.
+    u.PostMessageW(w.host, 0x8000 + 103, 0, 0)
+    check(pump(8, lambda: w.log().count('open with .jpg:') > count), 'app list refreshes on association change')
+    for i in range(500):
+        assert w.show(small, 4 if i % 2 == 0 else 0) is not None, ('switch', i)
+    check('protected viewer: on screen' in w.log() and 'ended with' not in w.log(),
+          '500 switches including a working protected viewer')
+    for j in range(100):
+        for i in range(49):
+            w.request(small, (i + j) % 8)
+        index = (j + 3) % 8
+        since = len(events)
+        w.request(small, index)
+        def correct():
+            ready = seen(READY, since)
+            return ready and struct.unpack_from('<I', ready[-1][2], 16)[0] == w.gen
+        assert pump(5, correct), ('final generation', j)
+        pump(.075)
+        last = seen(READY)[-1][2][20:].decode('utf-16le').rstrip('\0')
+        assert last.lower() == small[index].lower(), ('stale result', j, last)
+    check(w.hide(), '5000 rapid selections land on the last item of every burst and close')
+    w.quit()
 if 'all' in only or not only:   # a viewer for every file, for those who chose that in 1.0.1
     w = Worker('preview.protection=all\n')
     check(w.show(web, 0) is not None, 'one viewer per file: the first one opens'); pump(.2)

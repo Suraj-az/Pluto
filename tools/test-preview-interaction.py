@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from PIL import Image
 
@@ -64,11 +65,6 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     for n in (1, 4):
         shutil.copyfile(image, folder / f"shot_{n:04}_beauty.png")
     shutil.copyfile(image, folder / "shot_0003_depth.png")
-    text, _ = snap("sequence", [frame], play)
-    assert "previewer=media.sequence" in text and "Play 3 frames (1 missing)" in text, text
-    first = Path(text.split("play sequence: ", 1)[1].splitlines()[0])
-    manifest = first.read_text(encoding="utf-8")
-    assert "index=1\n" in manifest and "_depth" not in manifest, manifest
     subprocess.run([exe, "--isolation-test", frame, "--sequence-test"], env=dict(os.environ, TEMP=str(out), TMP=str(out)),
                    check=True, timeout=55, capture_output=True)
     other = folder / "other"
@@ -76,10 +72,47 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     for n in (1, 2, 4):
         shutil.copyfile(image, other / f"shot_{n:04}_beauty.png")
         (folder / f"external{n}.exr").touch()
-    again, _ = snap("other", [other / frame.name], play)
-    second = Path(again.split("play sequence: ", 1)[1].splitlines()[0])
-    assert str(other) in second.read_text(encoding="utf-8")
-    assert first.read_text(encoding="utf-8") == manifest
+    # Manifests now belong to a live session. Inspect both while open and
+    # verify that closing one viewer never retires the other one's list.
+    def start(name, path, delay):
+        return subprocess.Popen([exe, "--snap", path, out / (name + ".png"),
+                                 "--script", play + f";wait:{delay}", "--wait", "400",
+                                 "--out", out / (name + ".txt")],
+                                env=dict(os.environ, TEMP=str(out), TMP=str(out)),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def manifest_for(path, process):
+        until = time.monotonic() + 8
+        while time.monotonic() < until and process.poll() is None:
+            for p in (out / "Pluto" / "seq").glob("p-*/*.gseq"):
+                try:
+                    body = p.read_text(encoding="utf-8")
+                    if str(path) in body and "count=3" in body:
+                        return p, body
+                except (PermissionError, FileNotFoundError):
+                    pass
+            time.sleep(.02)
+        raise AssertionError(f"No active manifest for {path}")
+
+    first_run = start("sequence", frame, 6800)
+    runs = [first_run]
+    try:
+        first, manifest = manifest_for(frame, first_run)
+        assert "index=1\n" in manifest and "_depth" not in manifest, manifest
+        second_run = start("other", other / frame.name, 250)
+        runs.append(second_run)
+        second, body = manifest_for(other / frame.name, second_run)
+        assert second.parent != first.parent and str(other) in body
+        assert second_run.wait(12) == 0 and not second.parent.exists()
+        assert first.read_text(encoding="utf-8") == manifest
+        assert first_run.wait(12) == 0 and not first.parent.exists()
+        text = (out / "sequence.txt").read_text(encoding="utf-8-sig")
+        assert "previewer=media.sequence" in text and "Play 3 frames (1 missing)" in text, text
+    finally:
+        for process in runs:
+            if process.poll() is None:
+                process.kill()
+                process.wait(5)
     unsupported = subprocess.run([exe, "--isolation-test", folder / "external1.exr", "--sequence-test"],
                                  env=dict(os.environ, TEMP=str(out), TMP=str(out)), timeout=30)
     assert unsupported.returncode == 775, unsupported.returncode  # ERROR_NOT_CAPABLE

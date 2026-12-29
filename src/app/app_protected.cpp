@@ -9,6 +9,7 @@
 #include "app/app_protected.h"
 #include "app/app.h"
 #include "core/config.h"
+#include "core/ready.h"
 #include "app/app_edit_gesture.h"
 #include "core/isolated_edit.h"
 #include "core/keymap.h"
@@ -70,14 +71,19 @@ struct Staging {
         if (sid) FreeSid(sid);
         if (!profile.empty()) DeleteAppContainerProfile(profile.c_str());
     }
-    bool Init() {
+    bool NewProfile() {
         GUID g{};
-        wchar_t id[48]{}, tmp[MAX_PATH + 1]{};
-        DWORD n = GetTempPathW(MAX_PATH, tmp);
-        if (!n || n >= MAX_PATH || FAILED(CoCreateGuid(&g)) || !StringFromGUID2(g, id, 48)) return false;
+        wchar_t id[48]{};
+        if (FAILED(CoCreateGuid(&g)) || !StringFromGUID2(g, id, 48)) return false;
         std::wstring name = L"Pluto.View." + std::wstring(id + 1, 36);
         if (FAILED(CreateAppContainerProfile(name.c_str(), L"Pluto", L"One protected preview", nullptr, 0, &sid))) return false;
-        profile = name;
+        profile = std::move(name);
+        return true;
+    }
+    bool Init() {
+        wchar_t tmp[MAX_PATH + 1]{};
+        DWORD n = GetTempPathW(MAX_PATH, tmp);
+        if (!n || n >= MAX_PATH || (!sid && !NewProfile())) return false;
         LPWSTR package = nullptr, user = nullptr;
         alignas(TOKEN_USER) BYTE token[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
         if (!GetTokenInformation(GetCurrentProcessToken(), TokenUser, token, sizeof token, &n) ||
@@ -91,7 +97,7 @@ struct Staging {
         LocalFree(package);
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(acl.c_str(), SDDL_REVISION_1, &sd, nullptr)) return false;
         SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
-        auto path = tmp + name;
+        auto path = tmp + profile;
         if (!CreateDirectoryW(path.c_str(), &sa)) return false;
         dir = path;
         return true;
@@ -373,7 +379,7 @@ void Fill(View& v, const Active& r) {
 constexpr const wchar_t* kGiven[] = {L"theme", L"style", L"accent.windows", L"accent", L"animations", L"on_top", L"window.pos", L"window.x", L"window.y",
     L"window.w", L"window.h", L"keep_size", L"fullscreen_video", L"title_details", L"info_panel", L"info.advanced", L"autoplay", L"volume",
     L"volume.last", L"remember_volume", L"mute", L"loop_short", L"waveform.audio", L"waveform.video", L"spectrogram", L"hwdec", L"software_render",
-    L"model.quality", L"json.tree"};
+    L"model.quality", L"json.tree", L"sequence.ram_mb"};
 
 std::wstring GivenSettings() {
     std::wstring all;
@@ -649,6 +655,17 @@ bool Known(DWORD code) {
 }
 } // namespace
 
+// The preview queue can create an empty identity between sessions. It has never
+// had a process, file, engine directory or handles. A used identity never comes back.
+static std::unique_ptr<View> nextViewer;
+
+void Session::PrepareNext() {
+    if (nextViewer || !KeepReady() || !MemoryNow().roomy || OnConstrainedPower()) return;
+    auto spare = std::make_unique<View>();
+    if (spare->stage.NewProfile()) nextViewer = std::move(spare);
+}
+void Session::ReleaseNext() { nextViewer.reset(); }
+
 struct Session::Work {
     Session& s;
     std::unique_ptr<View> view, leaving;   // leaving: the last viewer, on screen until the new one is
@@ -663,6 +680,8 @@ struct Session::Work {
         cur.reset();
     }
     DWORD Open(const Active& r) {
+        if (r->cancelled) return ERROR_CANCELLED;
+        const double start = NowMs();
         // Someone who asked for a viewer for every file (1.0.1) keeps one per file.
         const bool alone = r->sequence || r->test || CfgStr(L"preview.protection", L"downloads") == L"all";
         auto original = std::make_unique<Original>();
@@ -671,19 +690,28 @@ struct Session::Work {
                 view->stage.DropLast();
                 return err;
             }
+            if (r->cancelled) { view->stage.DropLast(); return ERROR_CANCELLED; }
             view->original = std::move(original);
             view->gesture = {};
             Fill(*view, r);
             view->link.Tell(view->order);
+            LogDebug(L"protected viewer: reuse, stage %.1f ms", NowMs() - start);
             return ERROR_SUCCESS;
         }
-        auto fresh = std::make_unique<View>();
+        const bool prepared = s.id && nextViewer != nullptr;
+        auto fresh = prepared ? std::move(nextViewer) : std::make_unique<View>();
         fresh->alone = alone;
         if (!fresh->stage.Init()) return ERROR_ACCESS_DENIED;
+        const double initialized = NowMs();
+        if (r->cancelled) return ERROR_CANCELLED;
         if (r->test && !fresh->stage.MakePrivateProbe()) return 47;
         if (const DWORD err = Prepare(r, fresh->stage, 1, *original)) return err;
         fresh->original = std::move(original);
+        if (r->cancelled) return ERROR_CANCELLED;
+        const double staged = NowMs();
         if (const DWORD err = Launch(*fresh, r)) return err;
+        LogDebug(L"protected viewer: prepared=%d init=%.1f stage=%.1f launch=%.1f ms",
+                 int(prepared), initialized - start, staged - initialized, NowMs() - staged);
         if (view) { leaving = std::move(view); left = GetTickCount64(); }
         view = std::move(fresh);
         return ERROR_SUCCESS;
@@ -726,8 +754,10 @@ struct Session::Work {
         for (;;) {
             if (s.Closed()) { Goodbye(); s.End(true); return; }
             const auto now = GetTickCount64();
-            // With an arrow key held down every picture is seen: the next one waits until this one is drawn, but not for long.
-            const bool busy = view && cur && view->link.s->ready != view->order.file && now - view->told < 100 && view->Alive();
+            // A superseded frame gets at most one display interval to finish.
+            // Don't make a held arrow wait 100 ms per outdated request.
+            const bool busy = view && cur && view->link.s->ready != view->order.file &&
+                              now - view->told < (cur->cancelled ? 16u : 100u) && view->Alive();
             Active r;
             bool rest = false;
             int index = 0, count = 0;

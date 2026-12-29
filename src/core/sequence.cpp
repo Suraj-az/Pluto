@@ -1,5 +1,6 @@
 // Pluto - numbered image sequence detection. See sequence.h.
 #include "sequence.h"
+#include "preview_temp.h"
 #include "util.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -161,20 +162,10 @@ std::string EncodeSequenceList(const SequenceInfo& s, double fps) {
 }
 
 std::wstring WriteSequenceList(const SequenceInfo& s, double fps) {
-    wchar_t tmp[MAX_PATH];
-    const auto len = GetTempPathW(MAX_PATH, tmp);
-    if (!len || len >= MAX_PATH) return L"";
-    std::wstring dir = std::wstring(tmp) + L"Pluto\\seq\\";
-    SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+    const auto dir = preview_temp::Create(true);
+    if (dir.empty()) return {};
     std::wstring name = s.Range();
     for (auto& c : name) if (wcschr(L"\\/:*?\"<>|", c)) c = L'_';
-    // Concurrent previews can have identical range names in different
-    // folders. No new manifest may replace one a player is about to read.
-    GUID id{};
-    wchar_t key[40]{};
-    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, key, _countof(key))) return L"";
-    dir += key;
-    if (!CreateDirectoryW(dir.c_str(), nullptr)) return L"";
     std::wstring file = dir + L"\\" + name + L".gseq";
     auto utf8 = EncodeSequenceList(s, fps);
     HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
@@ -184,7 +175,6 @@ std::wstring WriteSequenceList(const SequenceInfo& s, double fps) {
     CloseHandle(h);
     if (ok && w == utf8.size()) return file;
     DeleteFileW(file.c_str());
-    RemoveDirectoryW(dir.c_str());
     return L"";
 }
 

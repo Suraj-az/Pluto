@@ -10,11 +10,13 @@
 #include <dxgi1_3.h>
 #include "config.h"
 #include "ready.h"
+#include "preview_temp.h"
 #include "keymap.h"
 #include "menu.h"
 #include "places.h"
 #include "registry.h"
 #include "thumb_reg.h"
+#include "thumbs.h"
 #include "ui/overlay.h"
 #include "ui/ui_tree.h"
 #include <shellapi.h>
@@ -31,6 +33,7 @@
 namespace glimpse {
 
 namespace {
+constexpr UINT WM_HOST_ASSOC = WM_APP + 103;
 constexpr UINT WM_HOST_RUN = WM_APP + 100;
 constexpr UINT WM_HOST_FAIL = WM_APP + 101;
 constexpr UINT WM_HOST_INFO = WM_APP + 102;   // InfoChanged from any thread
@@ -71,17 +74,20 @@ wchar_t TitleIcon(const FileInfo& f) {
     default: return ui::Icon::Document;
     }
 }
+struct AppName { std::wstring text; ULONGLONG at; };
+thread_local std::map<std::wstring, AppName> g_appNames;
 std::wstring FriendlyAppFor(const FileInfo& f) {
-    static std::map<std::wstring, std::wstring> cache;
     if (f.isDir) return L"File Explorer";
     if (f.ext.empty() || f.ext == L"exe" || f.ext == L"lnk" || f.ext == L"bat" || f.ext == L"cmd") return {};
-    auto it = cache.find(f.ext);
-    if (it != cache.end()) return it->second;
+    const auto now = GetTickCount64();
+    auto it = g_appNames.find(f.ext);
+    if (it != g_appNames.end() && now - it->second.at < 300000) return it->second.text;
     wchar_t buf[256]; DWORD n = 256;
     std::wstring dotted = L"." + f.ext, name;
     if (SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_FRIENDLYAPPNAME, dotted.c_str(), nullptr, buf, &n)))
         name = buf;
-    cache[f.ext] = name;
+    if (g_appNames.size() >= 48) g_appNames.clear();
+    g_appNames[f.ext] = {name, now};
     return name;
 }
 void ActivatePreview(HWND hwnd, HWND requester) {
@@ -311,16 +317,22 @@ bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
 void PreviewHost::Destroy() {
     ReleasePreviewCapture(hwnd_);
     CloseCurrent();
+    if (aheadStop_) *aheadStop_ = true;
+    ahead_.RequestStop();
     metadata_.RequestStop();
     gridSta_.RequestStop();
     workers_.RequestStop();
     sta_.RequestStop();
     assoc_.RequestStop();
+    ahead_.Stop();
     metadata_.Stop();
     gridSta_.Stop();
     workers_.Stop();
     sta_.Stop();
     assoc_.Stop();
+    if (assocNotify_) { SHChangeNotifyDeregister(assocNotify_); assocNotify_ = 0; }
+    auto left = preview_temp::Retire();
+    preview_temp::Clean(left);
     titleSurf_ = {};
     canvasSurf_ = {};
     infoSurf_ = {};
@@ -489,6 +501,7 @@ void PreviewHost::Show(const std::vector<std::wstring>& items, int index, HWND e
     explorer_ = explorer;
     subStack_.clear();
     if (gridMode_ || !grid_.empty()) { gridMode_ = false; GridRelease(); grid_.clear(); }   // a single file: no grid session
+    ++trimEpoch_;
     KillTimer(hwnd_, TIMER_IDLE_TRIM);
     KillTimer(hwnd_, TIMER_GPU_DROP);
     mayStartFull_ = !visible_ && !pendingShow_ && !from_.on;
@@ -565,17 +578,23 @@ void PreviewHost::Hide() {
 }
 
 void PreviewHost::IdleTrim(bool dropGpu) {
-    // Runs once the preview has been hidden for a while. A big preview leaves driver texture
-    // pools behind the render targets (~30 MB after a 12000px image) and freed-but-committed
-    // heap from decoders; release both, then immediately rebuild the (small) render targets so
-    // the next Space press still doesn't pay for D3D device creation.
-    double t0 = NowMs();
-    // The D3D device behind our render targets (shared by D2D) keeps the driver's upload / staging pools alive -
-    // tens of MB after a photo. Hold it across the surface release, then let D2D and the driver free their caches.
+    const double t0 = NowMs();
+    const unsigned epoch = ++trimEpoch_;
+    const bool cold = dropGpu || !KeepReady() || !MemoryNow().roomy;
+    // Snapshot *before* queuing. The worker may run after the next Show.
+    if (subStack_.empty()) {
+        auto old = std::make_shared<preview_temp::Batch>(preview_temp::Retire());
+        if (!old->empty()) workers_.Push([old] { preview_temp::Clean(*old); });
+    }
+    if (cold) ResetOpenApps();
+    const auto size = canvasSurf_.rt ? canvasSurf_.rt->GetPixelSize() : D2D1_SIZE_U{};
+    const bool reset = cold || uint64_t(size.width) * size.height >= 8000000;
     ComPtr<ID2D1Device> dev;
     if (canvasSurf_.dc) canvasSurf_.dc->GetDevice(&dev);
     else if (titleSurf_.dc) titleSurf_.dc->GetDevice(&dev);
-    titleSurf_ = {};
+    // Keep just the small title target warm on a roomy PC. The large
+    // canvas and all content surfaces go away at every trim.
+    if (reset) titleSurf_ = {};
     canvasSurf_ = {};
     infoSurf_ = {};
     phBmp_.Reset();
@@ -590,49 +609,26 @@ void PreviewHost::IdleTrim(bool dropGpu) {
     // The GPU driver keeps its upload / staging pools for as long as the D3D device lives (~45 MB after one
     // photo), and Trim() doesn't return them. Nothing is open now, so start over with a fresh factory: its new
     // device is small, and creating it costs a few ms on the next paint, not on Space.
-    if (!softwareRender_) {
+    if (reset && !softwareRender_) {
         ComPtr<ID2D1Factory1> fresh;
         D2D1_FACTORY_OPTIONS fo{};
         if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), &fo,
                                         reinterpret_cast<void**>(fresh.GetAddressOf()))))
             d2d_ = fresh;
     }
-    // Temp files of sub-previews (archive entries) and sequence lists: nothing shows them now.
-    if (subStack_.empty()) workers_.Push([] {
-        wchar_t tmp[MAX_PATH];
-        if (!GetTempPathW(MAX_PATH, tmp)) return;
-        for (const wchar_t* sub : {L"Pluto\\preview", L"Pluto\\seq"}) {
-            std::wstring dir = std::wstring(tmp) + sub;
-            if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-            dir.push_back(L'\0');   // SHFileOperation wants a double-null-terminated list
-            SHFILEOPSTRUCTW op{};
-            op.wFunc = FO_DELETE;
-            op.pFrom = dir.c_str();
-            op.fFlags = FOF_NO_UI;
-            SHFileOperationW(&op);
-        }
+    // Release memory on a worker. Skip each optional stage if a new preview
+    // has arrived. Never enumerate process heaps while codecs can unload.
+    workers_.Push([this, epoch] {
+        if (trimEpoch_ != epoch) return;
+        const double start = NowMs();
+        CoFreeUnusedLibrariesEx(0, 0);
+        if (trimEpoch_ != epoch) return;
+        HEAP_OPTIMIZE_RESOURCES_INFORMATION ho{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0};
+        HeapSetInformation(nullptr, HeapOptimizeResources, &ho, sizeof ho);
+        LogDebug(L"idle background trim in %.1f ms", NowMs() - start);
     });
-    // Open-with lists (icons, IAssocHandler objects on the STA): cheap to enumerate again.
-    openApps_.clear();
-    openAppsPending_.clear();
-    if (assoc_.Started()) assoc_.Push([] { g_staHandlers.clear(); });
-    // Codec DLLs (WIC decoders, shell thumbnail extractors) loaded on the workers keep their buffers while loaded.
-    CoFreeUnusedLibrariesEx(0, 0);
-    workers_.Push([] { CoFreeUnusedLibrariesEx(0, 0); });
-    // Only our own heap: compacting every heap of the process raced with the DLLs being unloaded on the workers just
-    // above (a DLL destroys its private heap on unload -> access violation in RtlCompactHeap, three crash reports).
-    // HeapOptimizeResources asks the heap manager to give cached memory back for all heaps, under its own locks.
-    HEAP_OPTIMIZE_RESOURCES_INFORMATION ho{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0};
-    HeapSetInformation(nullptr, HeapOptimizeResources, &ho, sizeof ho);
-    HeapCompact(GetProcessHeap(), 0);
-    _heapmin();
-    if (dropGpu) {
-        Log(L"idle: graphics device released");   // ~30 MB; the next Space costs about 0.1 s more, once
-    } else {
-        EnsureSurface(canvas_, canvasSurf_);
-        EnsureSurface(title_, titleSurf_);
-        SetTimer(hwnd_, TIMER_GPU_DROP, 105000, nullptr);   // two minutes after closing
-    }
+    if (dropGpu) Log(L"idle: graphics device released");
+    else SetTimer(hwnd_, TIMER_GPU_DROP, 105000, nullptr);
     Log(L"idle trim in %.1f ms", NowMs() - t0);
 }
 
@@ -866,6 +862,7 @@ void PreviewHost::CloseCurrent() {
 }
 
 void PreviewHost::OpenCurrent(bool deferPreviewer) {
+    if (onSelectionStart) onSelectionStart();
     ui::Flyout::CloseAll();   // dropdowns belong to the file that is going away
     HoldPicture();
     CloseCurrent();
@@ -907,6 +904,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
     metadata_.Push([this, gen, initial, grid, deferPreviewer, simulateSlowRead, refused = refused_ != PreviewIssue::None]() mutable {
         if (gen != selectionGen_) return;
         if (simulateSlowRead) Sleep(900); // an uncancellable provider call on a worker
+        if (gen != selectionGen_) return;
         const auto path = initial.path;
         if (!grid && !refused && needsIsolation && needsIsolation(path)) {
             Post([this, gen, path] {
@@ -917,7 +915,9 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             });
             return;
         }
+        if (gen != selectionGen_) return;
         const DWORD error = MakeFileInfo(path, initial) ? ERROR_SUCCESS : GetLastError();
+        if (gen != selectionGen_) return;
         if (error && !refused) Log(L"preview: metadata lookup failed (Windows error %lu)", error);
         if (!error && !grid && !refused && gen == selectionGen_) ProbeAmbiguousType(initial);
         Post([this, gen, f = std::move(initial), grid, deferPreviewer, error]() mutable {
@@ -925,10 +925,12 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             selectionPending_ = false;
             file_ = std::move(f);
             if (error == ERROR_ACCESS_DENIED && previewIssue_ == PreviewIssue::None) previewIssue_ = PreviewIssue::AccessDenied;
-            if (!readOnlyPreview) AssocQueue().Push([this, gen, f = file_] {
+            if (!readOnlyPreview) AssocQueue().Push([this, gen, epoch = assocEpoch_, f = file_] {
                 if (gen != selectionGen_) return;
                 auto name = FriendlyAppFor(f);
-                Post([this, gen, name] { if (gen == selectionGen_) { openWith_ = name; Invalidate(); } });
+                Post([this, gen, epoch, name] {
+                    if (gen == selectionGen_ && epoch == assocEpoch_) { openWith_ = name; Invalidate(); }
+                });
             });
             if (grid) {
                 EnumOpenAppsAsync();
@@ -941,9 +943,16 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
 
 void PreviewHost::OpenResolved(bool deferPreviewer) {
     if (live_.reloading && !file_.attrs && RetryReload()) return;   // just being replaced
-    const bool metadataOnly = !file_.attrs || OnlineOnly(file_) || KeptClosed(previewIssue_);
+    bool metadataOnly = !file_.attrs || OnlineOnly(file_) || KeptClosed(previewIssue_);
     cands_ = FindPreviewers(file_, metadataOnly);
     candIdx_ = 0;
+    // An empty image has no pixels or thumbnail. Avoid dispatching it to a
+    // shell extension or starting a media engine to find that out.
+    if (!metadataOnly && !file_.isDir && !file_.size && PictureNext()) {
+        metadataOnly = true;
+        previewIssue_ = PreviewIssue::Empty;
+        cands_ = FindPreviewers(file_, true);
+    }
     contentSize_ = {};
     status_.clear();
     editor_ = metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
@@ -1089,7 +1098,10 @@ void PreviewHost::ResumeSelection(int delta) {
 
 void PreviewHost::Navigate(int delta, bool repeat) {
     if (readOnlyPreview && onIntent) {
-        if (!repeat || steadyIntents) onIntent(delta < 0 ? Intent::Previous : Intent::Next);
+        // Pace auto-repeat in the viewer that actually paints the frame.
+        // A fresh tap or a new Explorer selection still takes effect at once.
+        if (repeat && (!steadyIntents || (!CurrentReady() && NowMs() - openT0_ < 100))) return;
+        onIntent(delta < 0 ? Intent::Previous : Intent::Next);
         return;
     }
     if (items_.size() < 2) return;
@@ -1116,7 +1128,7 @@ void PreviewHost::Navigate(int delta, bool repeat) {
             next[dot] == L'.' && next.size() - dot <= 16) {
             const UINT gen = selectionGen_;
             AssocQueue().Push([this, gen, root = next.substr(0, 3), ext = ToLower(next.substr(dot + 1))] {
-                if (gen != selectionGen_ || !MemoryNow().roomy || OnConstrainedPower() ||
+                if (gen != selectionGen_ || !MemoryNow().roomy || OnConstrainedPower() || thumbs::CpuBusy() ||
                     GetDriveTypeW(root.c_str()) != DRIVE_FIXED) return;
                 FileInfo hint;
                 hint.ext = ext;
@@ -1744,13 +1756,29 @@ bool PreviewHost::HasOpenDropdown() const {
     return !ExtIn(file_.ext, {L"exe", L"lnk", L"bat", L"cmd", L"com", L"scr", L"msi", L"url", L"gseq"});
 }
 
+void PreviewHost::ResetOpenApps() {
+    ++assocEpoch_;
+    openApps_.clear();
+    openAppsPending_.clear();
+    if (assoc_.Started()) assoc_.Push([] { g_staHandlers.clear(); g_appNames.clear(); });
+}
+
 void PreviewHost::EnumOpenAppsAsync() {
     if (!HasOpenDropdown()) return;
     std::wstring ext = file_.ext;
-    if (openApps_.count(ext) || openAppsPending_.count(ext)) return;
+    if (!assocNotify_ && !testMode_) {
+        SHChangeNotifyEntry entry{nullptr, TRUE};
+        assocNotify_ = SHChangeNotifyRegister(hwnd_, SHCNRF_ShellLevel, SHCNE_ASSOCCHANGED, WM_HOST_ASSOC, 1, &entry);
+    }
+    const auto now = GetTickCount64();
+    if (auto it = openApps_.find(ext); it != openApps_.end()) {
+        if (now - it->second->loaded < 300000) { it->second->used = now; return; }
+        openApps_.erase(it);
+    }
+    if (openAppsPending_.count(ext) || openAppsPending_.size() >= 6) return;
     openAppsPending_.insert(ext);
     int iconPx = int(16 * scale_ + .5f);
-    AssocQueue().Push([this, ext, iconPx] {
+    AssocQueue().Push([this, ext, iconPx, epoch = assocEpoch_] {
         double t0 = NowMs();
         auto list = std::make_shared<OpenAppList>();
         auto& handlers = g_staHandlers[ext];
@@ -1806,9 +1834,21 @@ void PreviewHost::EnumOpenAppsAsync() {
         list->apps = std::move(apps2);
         handlers = std::move(h2);
         Log(L"open with .%s: %zu apps in %.1f ms", ext.c_str(), list->apps.size(), NowMs() - t0);
-        Post([this, ext, list] {
+        Post([this, ext, list, epoch] {
+            if (epoch != assocEpoch_) return;
             openAppsPending_.erase(ext);
+            if (openApps_.size() >= 12) {
+                auto oldest = std::min_element(openApps_.begin(), openApps_.end(),
+                    [](const auto& a, const auto& b) { return a.second->used < b.second->used; });
+                AssocQueue().Push([key = oldest->first] { g_staHandlers.erase(key); });
+                openApps_.erase(oldest);
+            }
+            list->loaded = list->used = GetTickCount64();
             openApps_[ext] = list;
+            if (file_.ext == ext && !list->apps.empty() && list->apps.front().isDefault && openWith_.empty()) {
+                openWith_ = list->apps.front().name;
+                InvalidateRect(title_, nullptr, FALSE);
+            }
         });
     });
 }
@@ -1818,6 +1858,7 @@ void PreviewHost::ShowOpenWithFlyout() {
     constexpr int kChoose = 1000;
     std::vector<ui::FlyoutItem> items;
     std::wstring ext = file_.ext, path = file_.path;
+    EnumOpenAppsAsync();
     auto it = openApps_.find(ext);
     if (it != openApps_.end()) {
         bool others = false;
@@ -1853,13 +1894,17 @@ void PreviewHost::ShowOpenWithFlyout() {
         for (auto& i : items) if (!i.separator) list += (list.empty() ? L"" : L"|") + i.text + (i.hint.empty() ? L"" : L" (" + i.hint + L")");
         scriptOut(L"open with list: [" + list + L"]");
     }
-    ui::Flyout::Show(*this, hwnd_, a, std::move(items), [this, ext, path](int id) {
+    // Keep the icons alive, but never dispatch an index into a replacement list.
+    auto shown = it != openApps_.end() ? it->second : nullptr;
+    ui::Flyout::Show(*this, hwnd_, a, std::move(items), [this, ext, path, shown](int id) {
+        if (path != file_.path) return;
         if (id == kChoose) {
             Hide();
             ShellOpenWith(path);
             return;
         }
-        if (id >= 1) InvokeOpenApp(ext, id - 1, path);
+        auto current = openApps_.find(ext);
+        if (id >= 1 && current != openApps_.end() && shown == current->second) InvokeOpenApp(ext, id - 1, path);
     });
 }
 
@@ -2503,7 +2548,16 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
     case WM_SIZING:
         userSized_ = sizing_ = true;
         break;
+    case WM_HOST_ASSOC:
+        ResetOpenApps();
+        if (IsVisible() && HasOpenDropdown()) {
+            openWith_.clear();
+            InvalidateRect(title_, nullptr, FALSE);
+            EnumOpenAppsAsync();
+        }
+        return 0;
     case WM_DPICHANGED: {
+        ResetOpenApps();
         scale_ = TestScale() > 0 ? TestScale() : HIWORD(w) / 96.f;
         auto* r = reinterpret_cast<RECT*>(l);
         titleSurf_ = {}; canvasSurf_ = {}; infoSurf_ = {}; phBmp_.Reset();

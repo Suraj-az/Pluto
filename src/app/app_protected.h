@@ -51,6 +51,9 @@ public:
     void Close() { std::lock_guard lock(mx_); closed_ = true; SetEvent(wake); }
     void Place(int index, int count) { std::lock_guard lock(mx_); index_ = index; count_ = count; placed_ = true; SetEvent(wake); }
     void Serve();
+    // Only the serial supervisor queue prepares or consumes the single unused identity.
+    static void PrepareNext();
+    static void ReleaseNext();   // also safe after the queue joins at shutdown
     const DWORD id;
     std::atomic<bool> sized{};    // the viewer's window has a size the user chose
 private:

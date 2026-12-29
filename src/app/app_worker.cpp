@@ -51,6 +51,7 @@ std::shared_ptr<protected_view::Session> g_session;    // its process. Kept whil
 DWORD g_isolationId = 0, g_sessionId = 0, g_viewerPid = 0;
 bool g_waiting = false;   // our own window still shows the last picture, until the protected viewer is on screen
 bool g_ourHide = false;
+WPARAM g_latestShow = 0;   // UI thread only, for replaceable requests still in the message queue
 
 void ToBroker(ULONG_PTR kind, const void* data, size_t bytes) {
     if (!ipc::Send(g_broker, kind, data, bytes, 1000)) LogDebug(L"worker: message 0x%llX to the broker not delivered", (unsigned long long)kind);
@@ -61,6 +62,8 @@ void CancelProtected() {
     if (g_session) LogDebug(L"protected viewer: closed");
     if (g_isolated) g_isolated->cancelled = true;
     g_isolated.reset();
+    g_waiting = false;
+    KillTimer(g_msg, TIMER_THAW);
     if (g_session) g_session->Close();
     g_session.reset();
     g_viewerPid = 0;
@@ -147,7 +150,10 @@ void StartProtected(const std::wstring& path, bool passive, bool sequence) {
                 session->Close();
                 request->result = ERROR_UNHANDLED_EXCEPTION;
                 PostMessageW(request->receiver, protected_view::kFinished, request->generation, 0);
+                return;
             }
+            // Run after the session releases all input. New opens replace queued warmup.
+            g_isolationQueue.Push(protected_view::Session::PrepareNext);
         }, true);
     }
     if (last) last->cancelled = true;   // after the offer: the session goes on with this file
@@ -162,8 +168,8 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!g_isolated->passive) AllowSetForegroundWindow(g_viewerPid);
         return 0;
     case protected_view::kShown:
+        if (!g_isolated || g_isolated->generation != w || g_isolated->cancelled) return 0;
         LogDebug(L"protected viewer: file %lu is on screen", DWORD(w));
-        if (!g_isolated || g_isolated->generation != w) return 0;
         if (g_waiting) HideOwn();
         if (const double ms = std::exchange(g_isolated->asked, 0); ms) {
             Log(L"protected viewer: on screen after %.0f ms", NowMs() - ms);
@@ -269,7 +275,13 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ipc::kShow: {
             auto msg = std::make_unique<ipc::ShowMsg>();
             if (!ipc::DecodeShow(cd->lpData, cd->cbData, *msg)) return FALSE;
-            PostMessageW(h, WM_W_SHOW, 0, (LPARAM)msg.release());
+            // Keep explicit actions, grids and list updates in order. Only a
+            // later full selection can replace an ordinary queued Show.
+            const bool replaceable = !msg->update && !msg->grid && msg->action.empty();
+            const WPARAM order = replaceable ? g_latestShow + 1 : 0;
+            if (!PostMessageW(h, WM_W_SHOW, order, (LPARAM)msg.get())) return FALSE;
+            msg.release();
+            if (replaceable) g_latestShow = order;
             return TRUE;
         }
         case ipc::kHide: {
@@ -308,6 +320,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_W_SHOW: {
         std::unique_ptr<ipc::ShowMsg> s(reinterpret_cast<ipc::ShowMsg*>(l));
+        if (w && w != g_latestShow) return 0;
         if (s->update && s->generation != g_generation) return 0;
         g_generation = s->generation;
         if (!s->update && s->grid) CancelProtected();
@@ -403,6 +416,18 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     if (!test || _wgetenv(L"PLUTO_TEST_PROTECTED")) {
         host.needsIsolation = protected_view::Required;
         host.onIsolate = StartProtected;
+        host.onSelectionStart = [] {
+            if (!g_isolated) return;
+            // Invalidate the old request before metadata resolution. If our
+            // own window never hid, there won't be a visibility transition
+            // to cancel the old viewer or its delayed hide timer.
+            g_isolated->cancelled = true;
+            if (g_waiting) {
+                g_waiting = false;
+                KillTimer(g_msg, TIMER_THAW);
+                RestProtected();
+            }
+        };
     }
     host.onVisibility = [](bool visible) {
         if (g_ourHide) return;
@@ -449,6 +474,7 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     int code = RunLoop();
     CancelProtected();
     g_isolationQueue.Stop();
+    protected_view::Session::ReleaseNext();
     KillTimer(g_msg, TIMER_BEAT);
     host.Destroy();
     OleUninitialize();

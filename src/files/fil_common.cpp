@@ -1,4 +1,5 @@
 #include "fil_common.h"
+#include "core/preview_temp.h"
 #include "core/file_drag.h"
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -291,59 +292,7 @@ std::wstring BaseName(const std::wstring& p) {
     return k == std::wstring::npos ? s : s.substr(k + 1);
 }
 
-namespace {
-void DeleteTree(const std::wstring& dir) {
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            std::wstring n = fd.cFileName;
-            if (n == L"." || n == L"..") continue;
-            std::wstring p = dir + L"\\" + n;
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
-                DeleteTree(p);
-            } else {
-                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
-                DeleteFileW(p.c_str());   // fails harmlessly while a preview still has it open
-            }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    RemoveDirectoryW(dir.c_str());
-}
-} // namespace
-
-std::wstring NewPreviewTempDir() {
-    wchar_t tmp[MAX_PATH + 1] = {};
-    GetTempPathW(MAX_PATH, tmp);
-    std::wstring base = std::wstring(tmp) + L"Pluto";
-    CreateDirectoryW(base.c_str(), nullptr);
-    base += L"\\preview";
-    CreateDirectoryW(base.c_str(), nullptr);
-    filedrag::SweepDragTemp();
-    // Sweep leftovers of earlier previews (older than an hour). Best effort: files in use stay.
-    FILETIME nowFt;
-    GetSystemTimeAsFileTime(&nowFt);
-    uint64_t now = (uint64_t(nowFt.dwHighDateTime) << 32) | nowFt.dwLowDateTime;
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((base + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
-            uint64_t t = (uint64_t(fd.ftCreationTime.dwHighDateTime) << 32) | fd.ftCreationTime.dwLowDateTime;
-            if (now > t && now - t > 36000000000ull) DeleteTree(base + L"\\" + fd.cFileName);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    LARGE_INTEGER q;
-    QueryPerformanceCounter(&q);
-    for (unsigned i = 0; i < 16; ++i) {
-        unsigned r = unsigned(q.QuadPart) * 2654435761u ^ (GetCurrentThreadId() << 12) ^ (i * 7919u);
-        std::wstring d = base + Format(L"\\%08x", r);
-        if (CreateDirectoryW(d.c_str(), nullptr)) return d;
-    }
-    return {};
-}
+std::wstring NewPreviewTempDir() { return preview_temp::Create(false); }
 
 std::wstring PickFolder(HWND owner, const wchar_t* title) {
     wchar_t env[MAX_PATH + 1] = {};

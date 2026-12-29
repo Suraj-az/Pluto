@@ -63,6 +63,7 @@ void PreviewHost::ShowGrid(const std::vector<std::wstring>& items, int index, HW
     index_ = std::clamp(index, 0, (int)items_.size() - 1);
     explorer_ = explorer;
     subStack_.clear();
+    ++trimEpoch_;
     KillTimer(hwnd_, 5 /*TIMER_IDLE_TRIM*/);
     KillTimer(hwnd_, 21 /*TIMER_GPU_DROP*/);
     GridRelease();

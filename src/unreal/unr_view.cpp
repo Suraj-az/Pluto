@@ -1,3 +1,4 @@
+#include "core/preview_temp.h"
 // Pluto "unreal" module - the previewer for .uasset / .umap, its info panel, right-click items and Explorer thumbnails.
 //
 // Texture2D (and other textures with a source picture): the imported picture decoded at display size on a worker, shown
@@ -324,16 +325,7 @@ HRESULT SavePng(IWICImagingFactory* wic, IWICBitmapSource* src, const std::wstri
     return hr;
 }
 
-std::wstring NewTempDir() {
-    wchar_t tmp[MAX_PATH + 1] = {};
-    GetTempPathW(MAX_PATH, tmp);
-    std::wstring d = std::wstring(tmp) + L"Pluto";
-    CreateDirectoryW(d.c_str(), nullptr);
-    d += L"\\preview";
-    CreateDirectoryW(d.c_str(), nullptr);
-    d += Format(L"\\unreal-%08X%04X", GetTickCount(), GetCurrentThreadId() & 0xFFFF);
-    return CreateDirectoryW(d.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS ? d : std::wstring();
-}
+std::wstring NewTempDir() { return preview_temp::Create(false); }
 
 // ---------------------------------------------------------------- previewer
 class UnrealPreviewer final : public img::ZoomView {

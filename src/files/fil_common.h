@@ -121,7 +121,7 @@ bool CopyText(HWND owner, const std::wstring& text);
 bool DryRun(const std::wstring& what);
 // Reveal a path in Explorer (selects it in its parent folder); folders can be opened instead.
 void RevealInExplorer(const std::wstring& path);
-// New empty folder %TEMP%\Pluto\preview\<random>; also deletes leftovers older than an hour.
+// New leased folder under %TEMP%\Pluto\preview.
 std::wstring NewPreviewTempDir();
 // Last path component ("a/b/c.txt" -> "c.txt").
 std::wstring BaseName(const std::wstring& p);
