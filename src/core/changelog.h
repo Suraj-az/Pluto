@@ -34,6 +34,27 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.8.0", L"29 December 2026", {
+            L"EXR layer playback. Switch between render passes while playing an EXR image sequence, without losing your position. Copy or save frames from the selected layer.",
+            L"Improved EXR compatibility. Multipart EXR files can now display readable layers even when other layers use unsupported compression.",
+            L"Audio waveforms now work in protected previews, including files downloaded from the internet.",
+            L"Faster repeated previews of downloaded files, with less background work when closing and reopening previews.",
+            L"More reliable arrow-key navigation when browsing quickly through folders containing different file types.",
+            L"Improved file detection across local drives, including drives containing another Windows installation.",
+            L"More reliable Space-to-preview behaviour when working with multiple File Explorer tabs.",
+            L"Image sequences automatically adjust memory usage and buffering to keep playback smooth on slower or heavily loaded computers.",
+            L"Faster thumbnail generation for Office documents without embedded cover images.",
+            L"Faster saving of smaller images while other applications are using the CPU.",
+            L"Damaged and unsupported image files display their file information more quickly.",
+            L"The Open With menu remembers recently loaded application lists for faster access.",
+            L"Opening Pluto while it is already running now opens Settings.",
+            L"Launching Pluto manually displays a notification confirming that it is running in the background. Automatic startup remains silent.",
+            L"Fixed a white flash when opening Settings and Guide.",
+            L"Improved automatic update checks after waking the computer from sleep or reconnecting to the internet.",
+            L"Fixed video editor playback issues around empty sections of the timeline.",
+            L"Improved temporary file cleanup when navigating between locked or unavailable files.",
+            L"Additional improvements to memory management, background processing and overall stability.",
+        }},
         {L"1.7.0", L"25 December 2026", {
             L"The arrow keys move from file to file without reloading the preview, also for downloaded files. The picture stays until the next one is ready, and the next picture is read ahead",
             L"Previews of downloaded files follow your settings: theme, accent colour, volume, autoplay and changed shortcuts",
