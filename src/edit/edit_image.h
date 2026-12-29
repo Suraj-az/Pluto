@@ -236,6 +236,7 @@ struct SaveJob {
     int encoder = 0;
     IStream* pngStream = nullptr;             // caller-owned only during a synchronous clipboard render
     int quality = 92;                         // JPEG / lossy quality 1..100
+    bool interactive = false;                 // a single Save in the image editor
     bool flattenWhite = false;                // opaque encoders that take a PNG intermediate
     bool keepMetadata = true;
     bool toSrgb = false;                      // the final file can't hold a colour profile: convert the pixels

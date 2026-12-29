@@ -2450,6 +2450,7 @@ protected:
         if (cropMode_) ApplyCrop();
         auto job = std::make_shared<SaveJob>();
         job->srcPath = srcPath_;
+        job->interactive = true;
         job->outPath = L"";   // set to the temp path by the work
         job->src = src_;
         job->st = st_;

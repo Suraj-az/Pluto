@@ -1668,7 +1668,10 @@ bool SaveFullResolution(IWICImagingFactory* f, const SaveJob& job, Job& prog, st
                 auto e = FfmpegEncodeArgs(E, q, alpha);
                 a.insert(a.end(), e.begin(), e.end());
                 a.push_back(out);
-                av::ProcResult r = av::RunProcess(av::FfmpegExe(), a, nullptr, [&prog] { return prog.Cancelled(); });
+                const auto size = OutSize(job.src, job.st.g);
+                const bool quick = job.interactive && !job.fitBytes && uint64_t(size.width) * size.height <= 12000000;
+                if (quick) a.insert(a.end() - 1, {L"-threads", L"2"});
+                av::ProcResult r = av::RunProcess(av::FfmpegExe(), a, nullptr, [&prog] { return prog.Cancelled(); }, quick);
                 if (!r.Ok()) err = r.cancelled ? L"cancelled" : av::FfmpegProblem(r);
                 return r.Ok();
             };
