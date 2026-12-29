@@ -103,27 +103,50 @@ private:
     ULONGLONG deadline_ = 0;
 };
 
-bool StartServer(const std::wstring& dir) {
-    std::wstring exe = dir + L"\\Pluto.exe", cmd = L"\"" + exe + L"\" --thumbs";
-    STARTUPINFOW si{sizeof si};
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, NORMAL_PRIORITY_CLASS, nullptr, dir.c_str(), &si, &pi)) return false;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
-}
+class ServerStart {
+public:
+    ServerStart() = default;
+    ServerStart(const ServerStart&) = delete;
+    ServerStart& operator=(const ServerStart&) = delete;
+    ~ServerStart() { if (process_) CloseHandle(process_); }
+
+    // Called only when the pipe is missing. If the child cannot join the
+    // resident's lifetime job it exits immediately. Give a concurrent winner
+    // a moment to publish its pipe, without waiting out a full render timeout.
+    bool WaitForPipe(const std::wstring& dir) {
+        if (!process_) {
+            std::wstring exe = dir + L"\\Pluto.exe", cmd = L"\"" + exe + L"\" --thumbs";
+            STARTUPINFOW si{sizeof si};
+            PROCESS_INFORMATION pi{};
+            if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, NORMAL_PRIORITY_CLASS, nullptr, dir.c_str(), &si, &pi)) return false;
+            CloseHandle(pi.hThread);
+            process_ = pi.hProcess;
+        }
+        if (exitedAt_) {
+            if (GetTickCount64() - exitedAt_ >= 250) return false;
+            Sleep(25);
+            return true;
+        }
+        DWORD result = WaitForSingleObject(process_, 25);
+        if (result == WAIT_OBJECT_0) exitedAt_ = GetTickCount64();
+        return result == WAIT_OBJECT_0 || result == WAIT_TIMEOUT;
+    }
+
+private:
+    HANDLE process_ = nullptr;
+    ULONGLONG exitedAt_ = 0;
+};
 
 HBITMAP Fetch(const std::wstring& dir, const std::wstring& path, UINT px, bool& alpha) {
     std::wstring name = PipeName(dir);
     const ULONGLONG deadline = GetTickCount64() + kTotalMs;
-    bool started = false, retried = false;
+    ServerStart server;
+    bool retried = false;
     while (GetTickCount64() < deadline && !DragButtonDown()) {
         Pipe p;
         if (!p.Open(name, deadline)) {
             if (DragButtonDown() || !ResidentAvailable(dir)) return nullptr;
-            if (!started && !StartServer(dir)) return nullptr;
-            started = true;
-            Sleep(25);
+            if (!server.WaitForPipe(dir)) return nullptr;
             continue;
         }
         Request rq{kMagic, px, uint32_t(path.size())};

@@ -462,6 +462,15 @@ public:
     }
 
     void OnTimer() override {
+        if (shellDeadline_) {
+            // A stale animation or zoom timer must not end the shell lookup early.
+            const double remaining = shellDeadline_ - NowMs();
+            if (remaining > 0) { host.StartTimer(UINT(remaining) + 1); return; }
+            host.StopTimer();
+            shellDeadline_ = 0;
+            host.Fail(shellError_ + L"; shell thumbnail timed out");
+            return;
+        }
         if (anim_) { AnimTick(); return; }
         host.StopTimer();   // hi-res debounce
         RequestHiRes();
@@ -470,6 +479,7 @@ public:
     void Close() override {
         ZoomView::Close();
         host.StopTimer();
+        shellDeadline_ = 0;
         anim_.reset();
         curFrame_ = AnimFrame{};
         baseWic_.Reset(); baseBmp_.Reset();
@@ -835,15 +845,28 @@ private:
     }
 
     // RAW / PSD without a WIC codec: Adobe or codec packs often register a thumbnail provider.
+    double shellDeadline_ = 0;
+    std::wstring shellError_;
     void TryShellThumbnail(const std::wstring& err) {
+        // Only the optional shell fallback has a time budget. A third-party
+        // provider can stay in COM long after the file details are ready.
+        constexpr UINT budgetMs = 1500;
+        shellError_ = err;
+        shellDeadline_ = NowMs() + budgetMs;
+        host.StartTimer(budgetMs);
         auto self = Self();
         auto bmp = std::make_shared<ComPtr<IWICBitmap>>();
         std::wstring path = file_.path;
         AsyncSta([path, bmp] { GetShellImage(path, 2048, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &*bmp); },
-                 [self, bmp, err] {
+                 [self, bmp] {
+                     // Fail posts a message. A late thumbnail can race that
+                     // message before the host cancels this previewer.
+                     if (!self->shellDeadline_) return;
+                     self->shellDeadline_ = 0;
+                     self->host.StopTimer();
                      UINT w = 0, h = 0;
                      if (!*bmp || FAILED((*bmp)->GetSize(&w, &h)) || !w || !h) {
-                         self->host.Fail(err + L"; no shell thumbnail either");
+                         self->host.Fail(self->shellError_ + L"; no shell thumbnail either");
                          return;
                      }
                      self->ShowSaved(*bmp, L"Shell thumbnail (no WIC codec for this format)");

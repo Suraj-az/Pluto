@@ -11,6 +11,19 @@ from pathlib import Path
 from type_samples import Storage
 
 
+def local_sent_date():
+    """The fixture is in UTC. Check the full Windows short date, including month and year."""
+    import ctypes
+    from datetime import datetime, timezone
+    local = datetime(2026, 12, 23, 10, 20, 30, tzinfo=timezone.utc).astimezone()
+    st = (ctypes.c_ushort * 8)(local.year, local.month, (local.weekday() + 1) % 7, local.day,
+                              local.hour, local.minute, local.second, 0)
+    buf = ctypes.create_unicode_buffer(128)
+    if not ctypes.windll.kernel32.GetDateFormatEx(None, 1, st, None, buf, len(buf), None):
+        raise ctypes.WinError()
+    return buf.value
+
+
 def u(s): return s.encode("utf-16-le")
 
 
@@ -125,7 +138,7 @@ CASES = {   # file: (viewer, words that must be there, words that must not)
     "rich.msg": (V, ["status = Outlook appointment", "para = Привет", "para = two"], []),
     "old.msg": (V, ["heading = Тест", "para = Тело"], []),
     "other.msg": (INFO, [], []),
-    "full.eml": (V, ["status = E-mail message  ·  ", "heading = Größe — 新しい見積もり " + "ä" * 60, "From | Zoë Example <zoe@example.com>", "To | Team <team@example.com>, Боб <bob@example.com>", "Cc | audit@example.com", "Sent | 23",
+    "full.eml": (V, ["status = E-mail message  ·  ", "heading = Größe — 新しい見積もり " + "ä" * 60, "From | Zoë Example <zoe@example.com>", "To | Team <team@example.com>, Боб <bob@example.com>", "Cc | audit@example.com", "Sent | " + local_sent_date(),
                      "para = Hello,↵second line", "para = Привет, 世界", "4 ATTACHMENTS", "Rechnung März.pdf | 20.0 KB", "list.csv | 4 bytes", "setup.exe | 200 bytes", "Message: Vorher | ", "Test 1.0"], ["only in the HTML", "inside"]),
     "html.eml": (V, ["para = Café & bar", "• one"], ["alert", "color", "track.png", "127.0.0.1", "para = no"]),
     "stub.eml": (V, ["para = What was written. What was"], ["Please use", "ATTACHMENT"]),

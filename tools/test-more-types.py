@@ -105,6 +105,11 @@ def main():
         m = re.search(r"previewer=(\S+)", text); seen = m[1] if m else "none"
         bad = [] if (seen.endswith(".info") if viewer == "info" else seen == viewer) else ["viewer " + seen]
         if p.returncode: bad.append("exit %d" % p.returncode)
+        # A missing thumbnail helper once left unreadable RAWs waiting for
+        # the full 23-second Explorer timeout. Allow ample time on busy PCs.
+        if name in ("other.x3f", "other.mos", "other.ori", "other.cr2", "other.cr3", "other.nef", "other.raf", "other.rw2"):
+            timing = re.search(r"ready_ms=(-?[\d.]+)", text)
+            if not timing or not 0 <= float(timing[1]) < 10000: bad.append("slow RAW fallback")
         if words and (out / (name + ".png")).exists() is False: bad.append("no picture")
         missing = [w for w in words if w not in text]
         if missing: bad.append("not in the report: %s" % missing)
