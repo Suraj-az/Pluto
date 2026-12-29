@@ -12,6 +12,7 @@ struct Pixels {
     int w = 0, h = 0;
     bool alpha = false;
     std::vector<uint8_t> bgra;   // premultiplied, top row first
+    bool noCover = false;        // Office ZIP directory read successfully, no embedded picture
 };
 
 // A type MakeThumb can draw.

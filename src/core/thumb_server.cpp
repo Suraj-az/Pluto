@@ -55,6 +55,7 @@ constexpr ULONGLONG kKeepNoneMs = 2000;                    // "no picture" is on
 struct Work {
     std::wstring path, ext, id, key;
     int px = 0;
+    uint64_t coverKey = 0;
     bool keep = false;
     Lane lane = Quick;
     ULONGLONG asked = 0;
@@ -125,6 +126,13 @@ public:
         w->key = w->id + Format(L"|%d", px);
         // Not kept: shares (no safe identity) and what is drawn differently for each size.
         w->keep = keep_ && w->lane != Remote && a.ftLastWriteTime.dwHighDateTime && how != Draw::Font && how != Draw::Svg && w->ext != L"ico" && w->ext != L"cur";
+        if (w->keep && how == Draw::Office) {
+            w->coverKey = MissingCovers::Key(path, a);
+            if (covers_.Contains(w->coverKey, w->asked)) {
+                SetEvent(w->done);
+                return w;
+            }
+        }
         std::shared_ptr<const Pixels> had;
         std::unique_lock<std::mutex> l(mx_);
         if (w->keep && Kept(*w, had)) {
@@ -169,6 +177,7 @@ private:
     struct Done { std::wstring id; int px = 0; ULONGLONG at = 0; std::shared_ptr<const Pixels> pic; };   // pic empty: there is no picture
     std::list<Done> done_;                // newest first
     size_t doneBytes_ = 0;
+    MissingCovers covers_{ExeDir(), false, true};
     bool keep_ = true;
 
     void Drop(std::list<Done>::iterator it) { if (it->pic) doneBytes_ -= it->pic->bgra.size(); done_.erase(it); }
@@ -274,7 +283,11 @@ private:
                 double(GetTickCount64() - w->asked) - (NowMs() - t0), w->path.c_str());
             l.lock();
             w->ok = ok;
-            if (w->keep && !gone) Keep(w);
+            if (w->keep && !gone && w->clients > 0 && GetTickCount64() <= end) {
+                if (!ok && w->out.noCover) covers_.Remember(w->coverKey, GetTickCount64());
+                // A failed read, decode error or cancelled Office request is retryable.
+                if (ok || !w->coverKey) Keep(w);
+            }
             q.since.erase(mine);
             Finish(w);
             cv_.notify_all();

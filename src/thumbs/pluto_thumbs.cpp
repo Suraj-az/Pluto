@@ -236,13 +236,24 @@ public:
         try {
             const std::wstring dir = DllDir();
             // Online-only files are never downloaded for a picture.
-            DWORD a = GetFileAttributesW(path_.c_str());
+            WIN32_FILE_ATTRIBUTE_DATA info{};
+            if (!GetFileAttributesExW(path_.c_str(), GetFileExInfoStandard, &info)) return E_FAIL;
+            DWORD a = info.dwFileAttributes;
             if (a == INVALID_FILE_ATTRIBUTES ||
                 (a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)))
                 return E_FAIL;
             bool alpha = false;
             const ULONGLONG t0 = GetTickCount64();
-            if (ResidentAvailable(dir)) *out = Fetch(dir, path_, std::clamp<UINT>(cx, 16, kMaxPx), alpha);
+            if (ResidentAvailable(dir)) {
+                // A verified absence saves starting a whole server. The
+                // previous provider still gets its normal chance below.
+                const auto dot = path_.find_last_of(L'.');
+                std::wstring ext = dot == std::wstring::npos ? L"" : path_.substr(dot + 1);
+                for (auto& ch : ext) ch = wchar_t(towlower(ch));
+                if (DrawOf(ext) != Draw::Office ||
+                    !MissingCovers(dir).Contains(MissingCovers::Key(path_, info), t0))
+                    *out = Fetch(dir, path_, std::clamp<UINT>(cx, 16, kMaxPx), alpha);
+            }
             *type = alpha ? WTSAT_ARGB : WTSAT_RGB;
             if (!*out && !DragButtonDown() && GetTickCount64() - t0 < 5000) *out = AskReplaced(path_, cx, *type);
         } catch (...) {}

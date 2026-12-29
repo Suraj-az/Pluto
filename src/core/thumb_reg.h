@@ -65,6 +65,58 @@ inline volatile LONG64* PreviewOpening(const std::wstring& dir) {
     return p;
 }
 
+// One 32 KiB, memory-only table per installation/session. The resident
+// keeps the mapping alive across thumbnail helper exits. No paths or image
+// bytes cross this boundary. A collision simply evicts a previous hint.
+class MissingCovers {
+    static constexpr unsigned count = 4096;
+    HANDLE owner_ = nullptr;
+    volatile LONG64* slots_ = nullptr;
+public:
+    explicit MissingCovers(const std::wstring& dir, bool owner = false, bool write = false) {
+        auto name = LifetimeName(dir) + L".Covers1";
+        DWORD access = write ? FILE_MAP_WRITE : FILE_MAP_READ;
+        constexpr DWORD bytes = count * sizeof(LONG64);
+        HANDLE m = owner ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, bytes, name.c_str())
+                         : OpenFileMappingW(access, FALSE, name.c_str());
+        if (m) {
+            slots_ = static_cast<volatile LONG64*>(MapViewOfFile(m, access, 0, 0, bytes));
+            if (owner) owner_ = m;   // keep the mapping name available to new helpers
+            else CloseHandle(m);
+        }
+    }
+    ~MissingCovers() {
+        if (slots_) UnmapViewOfFile(const_cast<LONG64*>(slots_));
+        if (owner_) CloseHandle(owner_);
+    }
+    MissingCovers(const MissingCovers&) = delete;
+    MissingCovers& operator=(const MissingCovers&) = delete;
+
+    static uint64_t Key(const std::wstring& path, const WIN32_FILE_ATTRIBUTE_DATA& a) {
+        if (path.size() < 4 || path[1] != L':' || !a.ftLastWriteTime.dwHighDateTime ||
+            (a.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_DIRECTORY |
+                                    FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return 0;
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](uint64_t x) { h = (h ^ x) * 1099511628211ull; };
+        for (wchar_t c : path) mix(c);
+        mix(a.ftLastWriteTime.dwLowDateTime);
+        mix(a.ftLastWriteTime.dwHighDateTime);
+        mix(a.nFileSizeLow);
+        mix(a.nFileSizeHigh);
+        return h;
+    }
+    // Store the fingerprint and time in one atomic word. The bucket changes
+    // every two minutes. Accept the previous bucket too, even at a boundary.
+    void Remember(uint64_t key, ULONGLONG now) {
+        if (slots_ && key) InterlockedExchange64(slots_ + key % count, LONG64(key ^ (now / 120000)));
+    }
+    bool Contains(uint64_t key, ULONGLONG now) const {
+        if (!slots_ || !key) return false;
+        const auto value = uint64_t(slots_[key % count]);   // aligned read, x64
+        return value && now / 120000 - (value ^ key) <= 1;
+    }
+};
+
 inline HANDLE CreateLifetime(const std::wstring& dir) {
     HANDLE job = CreateJobObjectW(nullptr, LifetimeName(dir).c_str());
     if (!job) return nullptr;
@@ -76,7 +128,10 @@ inline HANDLE CreateLifetime(const std::wstring& dir) {
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits)) return job;
+    if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits)) {
+        static MissingCovers covers(dir, true);
+        return job;
+    }
     DWORD error = GetLastError();
     CloseHandle(job);
     SetLastError(error);

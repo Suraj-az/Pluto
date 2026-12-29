@@ -1,6 +1,7 @@
 """The thumbnail process under awkward conditions: python test_thumb_service.py <build folder> <testdata> <work>
 Talks to the pipe like PlutoThumbs64.dll. Needs no registry and no Explorer; the process is in a job that ends with this test."""
 import ctypes as C, ctypes.wintypes as W, os, shutil, struct, subprocess, sys, threading, time
+import io, mmap, zipfile
 from PIL import Image
 k = C.WinDLL("kernel32", use_last_error=True); u = C.WinDLL("user32")
 k.CreateFileW.restype = k.CreateJobObjectW.restype = W.HANDLE; k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
@@ -14,6 +15,8 @@ def pipe_name():
     for c in bld.lower(): h = ((h ^ ord(c)) * 1099511628211) & (2**64 - 1)
     return r"\\.\pipe\PlutoThumbs.%d.%016x" % (s.value, h)
 NAME = pipe_name(); job = k.CreateJobObjectW(None, "Local\\" + NAME.rsplit("\\", 1)[1] + ".Resident")
+# Same anonymous mapping the resident keeps while short-lived servers come and go.
+covers = mmap.mmap(-1, 4096 * 8, tagname="Local\\" + NAME.rsplit("\\", 1)[1] + ".Resident.Covers1")
 lim = (C.c_ubyte * 144)(); struct.pack_into("I", lim, 16, 0x2000); k.SetInformationJobObject(job, 9, lim, 144)   # ends with us
 def stat(): b = (C.c_ubyte * 48)(); k.QueryInformationJobObject(job, 1, b, 48, None); t = struct.unpack("qqqqIIII", b); return t[5], t[6]   # started, active
 def connect(timeout=10):
@@ -65,9 +68,29 @@ for name, msg in (("nothing", b""), ("rubbish", b"x" * 40), ("a huge path length
     h = connect(); g = W.DWORD(); msg and k.WriteFile(h, msg, len(msg), C.byref(g), None); k.CloseHandle(h)
 check("rubbish on the pipe is ignored", ask(jpg)[0] and p.poll() is None)
 check("missing file, folder, unknown type: no picture", not any(ask(x)[0] for x in (work + r"\none.jpg", work, bld + r"\Pluto.exe", "x")))
+bad_zip, broken_cover, no_cover = [os.path.join(work, f + ".xlsx") for f in ("broken", "badpicture", "missing")]
+with open(bad_zip, "wb") as stream: stream.write(b"unreadable")
+with zipfile.ZipFile(broken_cover, "w") as z: z.writestr("docProps/thumbnail.png", b"broken")
+with zipfile.ZipFile(no_cover, "w") as z: z.writestr("xl/workbook.xml", "<workbook/>")
+check("unreadable archives and damaged pictures never enter the shared table",
+      not ask(bad_zip)[0] and not ask(broken_cover)[0] and not any(covers[:]))
+check("an Office file without a picture is remembered", not ask(no_cover)[0] and any(covers[:]))
 idle = [connect() for _ in range(16)]; t0 = time.time(); r = threading.Thread(target=lambda: res.__setitem__("late", ask(jpg))); r.start(); r.join(); [k.CloseHandle(h) for h in idle]
 check("16 silent connections don't block the process for good", res["late"][0] and res["late"][3] < 4000, "%.0f ms" % res["late"][3])
 t0 = time.time()
 while p.poll() is None and time.time() - t0 < 40: time.sleep(.2)
 check("the process leaves by itself", p.poll() == 0 and 18 < time.time() - t0 < 25, "after %.0f s" % (time.time() - t0))
+if p.poll() == 0:
+    next_server = start()
+    check("an unchanged coverless document after restart", not ask(no_cover)[0])
+    if os.environ.get("PLUTO_TEST_THUMB_SOAK") == "1":
+        before = stat()[0]
+        for i in range(5000):
+            assert not ask(no_cover, 64 + i % 4 * 64)[0]
+        check("5000 cover misses, no additional helpers", stat()[0] == before and next_server.poll() is None)
+    art = io.BytesIO()
+    Image.new("RGB", (90, 60), (0, 220, 0)).save(art, "PNG")
+    with zipfile.ZipFile(no_cover, "w") as z: z.writestr("docProps/thumbnail.png", art.getvalue())
+    check("a new embedded cover appears immediately after the document changes", ask(no_cover)[0])
+covers.close()
 k.CloseHandle(job); print("%d failed" % bad); sys.exit(bad)

@@ -429,6 +429,8 @@ bool PagesThumb(IWICImagingFactory* wic, const std::wstring& path, const std::ws
 }
 
 bool OfficeThumb(IWICImagingFactory* wic, const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    out.noCover = false;
+    bool found = false;
     zip::Archive z;   // a password-protected document isn't a ZIP: no picture
     if (!z.Open(path, 20000, nullptr, 16u << 20)) return false;
     for (const wchar_t* name : {L"docProps/thumbnail.jpeg", L"docProps/thumbnail.jpg", L"docProps/thumbnail.png", L"docProps/thumbnail.emf",
@@ -436,11 +438,14 @@ bool OfficeThumb(IWICImagingFactory* wic, const std::wstring& path, int px, cons
         if (cancelled && cancelled()) return false;
         const zip::Entry* e = z.Find(name);
         std::string data;
-        if (!e || e->usize > kMaxPicture || !z.Extract(*e, data, kMaxPicture) || data.size() < 32) continue;
+        if (!e) continue;
+        found = true;
+        if (e->usize > kMaxPicture || !z.Extract(*e, data, kMaxPicture) || data.size() < 32) continue;
         const std::wstring ext = std::wstring(name).substr(wcslen(name) - 3);
         if (ext == L"emf" || ext == L"wmf" ? DrawMetafile(data, ext == L"emf", px, out)
                                            : Decode(wic, reinterpret_cast<const uint8_t*>(data.data()), data.size(), px, out)) return true;
     }
+    out.noCover = !found && !(cancelled && cancelled());
     return false;
 }
 
