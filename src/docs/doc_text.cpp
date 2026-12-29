@@ -21,6 +21,7 @@ TextPrefs g_prefs;
 struct Loaded {
     TextBuf buf;
     std::vector<uint32_t> states;   // tokenizer state at the start of each entry (stateful langs)
+    std::wstring original;
     bool ok = false, pretty = false;
     TextStats stats;                // info panel (of the file as read, before JSON pretty-printing)
     TextStats whole;                // ... up to the last line break, at `wholeTo`: a log goes on after it
@@ -59,7 +60,7 @@ public:
         log_ = follow_ = IsLog(f.ext, ToLower(f.name));
         std::wstring lname = ToLower(f.name);
         lang_ = sniff_ ? LangPlain() : LangForFile(f.ext, lname);
-        prose_ = LangProse(lang_);
+        prose_ = LangProse(lang_) && !host.CanSwitchTextView();
         wrap_ = prose_ ? g_prefs.wrapProse : g_prefs.wrapCode;
         zoom_ = prose_ ? g_prefs.zoomProse : g_prefs.zoomCode;
         if ((f.ext == L"ipynb" || f.ext == L"dae" || f.content == FileInfo::Content::Motion || model::IsPathExt(f.ext)) && json::NotebookAnew(host, f.path)) {
@@ -93,7 +94,8 @@ public:
                     (b.logicalLines <= 3 || b.text.size() / std::max<uint32_t>(b.logicalLines, 1) > 300)) {
                     std::wstring pretty;
                     if (PrettyJson(b.text, pretty)) {
-                        b.text.swap(pretty);
+                        res->original = std::move(b.text);
+                        b.text = std::move(pretty);
                         BuildLineIndex(b);
                         res->pretty = true;
                     }
@@ -188,6 +190,7 @@ public:
         if (file_.ext == L"dae" && json::NotebookAs(file_.path) == json::As::Text) { m.Separator(); m.Add(kNotebook, L"Show as 3D model"); }
         if (model::IsPathExt(file_.ext) && json::NotebookAs(file_.path) == json::As::Text) { m.Separator(); m.Add(kNotebook, L"Show as tool path"); }
         m.Separator();
+        AddTextActions(m);
         AddFindItem(m);
         m.Separator();
         if (buf_ && buf_->truncated) {
@@ -235,6 +238,8 @@ public:
     }
 
 protected:
+    const std::wstring& SourceText() const override { return pretty_ ? original_ : buf_->text; }
+    bool PartialSource() const override { return buf_->truncated || buf_->begin != 0; }
     int Count() const override { return buf_ ? (int)buf_->Count() : 0; }
     float PadTop() const override { return prose_ ? 14.f : 6.f; }
     float PadBottom() const override { return prose_ ? 24.f : 16.f; }
@@ -619,6 +624,7 @@ private:
     }
     void SetWrap(bool on) {
         wrap_ = on;
+        if (bar_) bar_->Invalidate();
         (prose_ ? g_prefs.wrapProse : g_prefs.wrapCode) = on;
         if (fmt_) fmt_->SetWordWrapping(WrapMode());
         cache_.Clear();
@@ -634,6 +640,7 @@ private:
         if (!res->ok) { host.Fail(L"text: " + res->err); return; }
         Take(*res);
         pretty_ = res->pretty;
+        original_ = std::move(res->original);
         InitView();
         CreateFormats();
         // Window size: wide enough for the longest line (within reason), tall enough for short files.
@@ -657,6 +664,7 @@ private:
             ScrollToItem(std::max(0, selA_.line - int(viewH_ / lineH_ / 3)));
         }
         UpdateStatus();
+        InitTextBar(true, &wrap_);
         SetReady();
     }
 
@@ -825,6 +833,7 @@ private:
     bool sniff_;
     FileInfo file_;
     const LangInfo* lang_ = nullptr;
+    std::wstring original_;
     bool prose_ = false, pretty_ = false;
     std::shared_ptr<TextBuf> buf_;
     TextStats stats_, whole_;

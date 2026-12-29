@@ -186,6 +186,7 @@ public:
     // (a histogram, a font scan, the music analysis of a video's sound) only while this is true; BuildInfo is called
     // again when the user expands it.
     virtual bool InfoAdvancedShown() { return false; }
+    virtual bool CanSwitchTextView() const { return false; }
     // UI thread: a new number each time the preview opens. Choices that last until it closes compare it.
     virtual unsigned Session() { return 0; }
 };

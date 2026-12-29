@@ -783,6 +783,7 @@ public:
                 if (!res->ok) { host.Fail(L"markdown: " + res->err); return; }
                 blocks_ = std::make_shared<std::vector<Block>>(std::move(res->blocks));
                 stats_ = res->stats;
+                textMeta_.text = std::move(res->buf.text);
                 textMeta_.encoding = res->buf.encoding;
                 textMeta_.bom = res->buf.bom;
                 textMeta_.truncated = res->buf.truncated;
@@ -796,6 +797,7 @@ public:
                 host.SetContentSize(int(900 * s), int(800 * s));
                 InitView();
                 CreateFormats();
+                InitTextBar(false);
                 SetReady();
             });
     }
@@ -835,6 +837,7 @@ public:
         m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), HasSelection());
         m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), Count() > 0);
         m.Separator();
+        AddTextActions(m);
         AddFindItem(m);
         m.Separator();
         AddFontMenu(m);
@@ -916,6 +919,8 @@ public:
     }
 
 protected:
+    const std::wstring& SourceText() const override { return textMeta_.text; }
+    bool PartialSource() const override { return textMeta_.truncated; }
     int Count() const override { return blocks_ ? (int)blocks_->size() : 0; }
     float PadTop() const override { return 28.f; }
     float PadBottom() const override { return 40.f; }
@@ -930,6 +935,14 @@ protected:
         std::wstring st = status_;
         if (zoom_) st += Format(L" · %d%%", int(std::lround(Z() * 100)));
         host.SetStatus(st);
+    }
+
+    bool MeasureScrollExtent() const override {
+        if (!blocks_ || blocks_->size() > 128 || textMeta_.bytesRead > 32768) return false;
+        size_t cells = 0;
+        for (const Block& b : *blocks_)
+            if (b.table && (cells += b.table->rows.size() * b.table->cols) > 512) return false;
+        return true;
     }
 
     float ItemHeight(int i) override {
@@ -1558,7 +1571,7 @@ private:
 
     std::shared_ptr<std::vector<Block>> blocks_;
     TextStats stats_;
-    TextBuf textMeta_;   // encoding / size only (the text itself is dropped after parsing)
+    TextBuf textMeta_;   // retain the loaded Markdown for Copy, without the line index
     FileInfo file_;
     bool hasSel_ = false;
     MdPos selA_, selB_;

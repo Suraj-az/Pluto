@@ -43,6 +43,8 @@ inline const std::vector<ChangelogEntry>& Changelog() {
             L"Improved file detection across local drives, including drives containing another Windows installation.",
             L"More reliable Space-to-preview behaviour when working with multiple File Explorer tabs.",
             L"Image sequences automatically adjust memory usage and buffering to keep playback smooth on slower or heavily loaded computers.",
+            L"Switch between Preview and Source in Markdown and CSV or TSV tables. Copy the original text from the bottom bar, or toggle word wrap in text and code files.",
+            L"Fixed a jumping scrollbar in Markdown files with tall tables and short headings.",
             L"Faster thumbnail generation for Office documents without embedded cover images.",
             L"Faster saving of smaller images while other applications are using the CPU.",
             L"Damaged and unsupported image files display their file information more quickly.",

@@ -7,6 +7,81 @@
 namespace glimpse {
 namespace docs {
 
+void ScrollView::CopySource() {
+    if (!bar_) return;
+    const auto& text = SourceText();
+    if (text.empty()) { host.SetStatusNote(L"No text to copy"); return; }
+    if (text.find(L'\0') != std::wstring::npos) { host.SetStatusNote(L"Cannot copy text containing null characters"); return; }
+    if (!CopyTextToClipboard(host.Window(), text)) { host.SetStatusNote(L"Could not copy text"); return; }
+    host.SetStatusNote(PartialSource() ? L"Loaded part copied" : L"Source text copied");
+}
+
+void ScrollView::SwitchView() {
+    // Closing this viewer also destroys its overlay. Finish dispatching the click first.
+    host.Post([this, weak = weak_from_this()] {
+        if (auto p = weak.lock(); p && !p->Cancelled()) host.HostAction(L"doc.switch_view");
+    });
+}
+
+void ScrollView::AddTextActions(Menu& m) {
+    if (!bar_) return;   // still loading
+    m.Add(kCmdCopySource, PartialSource() ? L"Copy loaded part" : L"Copy source text", nullptr, !SourceText().empty());
+    if (switchable_) m.Add(kCmdSwitchView, sourceView_ ? L"Show preview" : L"Show source");
+}
+
+void ScrollView::InitTextBar(bool source, const bool* wrap) {
+    namespace Tok = ui::Tok;
+    sourceView_ = source;
+    switchable_ = host.CanSwitchTextView();
+    wrapState_ = wrap;
+    bar_ = host.CreateOverlay();
+    if (!bar_) return;
+    const int count = switchable_ ? 3 : wrap ? 2 : 1;
+    bar_->Place(ui::Anchor::BottomCenter, count * 102.f + 32, Tok::PillH + 16, Tok::S2);
+    bar_->onRender = [this, count](ID2D1RenderTarget* rt, D2D1_SIZE_F sz) {
+        ui::Painter p(rt, host.GetTheme(), host.DWrite());
+        p.Panel(D2D1::RectF(8, 5, sz.width - 8, 5 + Tok::PillH), Tok::Radius);
+        const float w = (sz.width - 32) / count;
+        float x = 16;
+        bool animating = false;
+        auto draw = [&](ui::Button& b, const wchar_t* label, wchar_t icon, bool active) {
+            b.rect = D2D1::RectF(x + 2, 5 + Tok::PillPad, x + w - 2, 5 + Tok::PillPad + Tok::Btn);
+            x += w;
+            b.toggled = active;
+            if (p.TextButtonWidth(label) > w - 4) p.IconButton(b, icon ? icon : ui::Icon::Text);
+            else p.TextButton(b, label, active ? ui::BtnKind::Primary : ui::BtnKind::Subtle,
+                              p.TextButtonWidth(label, icon) <= w - 4 ? icon : 0);
+            animating |= b.hoverAnim.Running();
+        };
+        if (switchable_) {
+            draw(previewBtn_, L"Preview", 0xE7B3, !sourceView_);
+            draw(sourceBtn_, L"Source", 0xE943, sourceView_);
+        } else if (wrapState_) draw(wrapBtn_, L"Wrap", 0, *wrapState_);
+        copyBtn_.enabled = !SourceText().empty();
+        draw(copyBtn_, PartialSource() ? L"Copy part" : L"Copy", ui::Icon::Copy, false);
+        return animating;
+    };
+    bar_->onControls = [this](std::vector<ui::Overlay::Control>& out) {
+        out.clear();
+        if (switchable_) {
+            out.push_back({&previewBtn_, L"Preview", true});
+            out.push_back({&sourceBtn_, L"Source", true});
+        } else if (wrapState_) out.push_back({&wrapBtn_, L"Word wrap", true});
+        out.push_back({&copyBtn_, PartialSource() ? L"Copy loaded part" : L"Copy source text"});
+    };
+    bar_->onMouse = [this](UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
+        if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) return ScrollView::OnMouse(msg, pt, wp);
+        bool preview = previewBtn_.Track(msg, pt), source = sourceBtn_.Track(msg, pt);
+        bool copy = copyBtn_.Track(msg, pt), wrap = wrapBtn_.Track(msg, pt);
+        bar_->Invalidate();
+        if (copy) CopySource();
+        if (wrap && wrapState_) OnMenu(kCmdWrap);
+        if (switchable_ && (sourceView_ ? preview : source)) SwitchView();
+        return msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK || msg == WM_MOUSEMOVE;
+    };
+    bar_->Poke();
+}
+
 void ScrollView::InitView() {
     RECT r = host.ContentRectPx();
     float s = host.Scale();
@@ -39,6 +114,12 @@ float ScrollView::ItemH(int i) {
 
 void ScrollView::ComputeMax() {
     int n = Count();
+    offsets_.clear();
+    if (n && MeasureScrollExtent()) {
+        offsets_.reserve(size_t(n) + 1);
+        offsets_.push_back(0);
+        for (int i = 0; i < n; ++i) offsets_.push_back(offsets_.back() + ItemH(i));
+    }
     maxTop_ = 0;
     maxOff_ = 0;
     float acc = 0;
@@ -70,6 +151,8 @@ void ScrollView::ClampBottom() {
     top_ = std::clamp(top_, 0, n - 1);
     if (top_ > maxTop_ || (top_ == maxTop_ && topOff_ > maxOff_)) { top_ = maxTop_; topOff_ = maxOff_; }
     if (topOff_ < 0) topOff_ = 0;
+    // A resize or zoom can shorten the Markdown block containing the saved anchor.
+    if (!offsets_.empty()) topOff_ = std::min(topOff_, offsets_[top_ + 1] - offsets_[top_]);
 }
 
 void ScrollView::ScrollBy(float dy) {
@@ -112,6 +195,7 @@ void ScrollView::ScrollX(float dx) {
 }
 
 float ScrollView::PosOf(int i, float off) {
+    if (!offsets_.empty()) return offsets_[i] + std::clamp(off, 0.f, offsets_[i + 1] - offsets_[i]);
     float h = std::max(1.f, ItemH(i));
     return i + std::min(off, h) / h;
 }
@@ -121,8 +205,14 @@ void ScrollView::SetPos(float pos) {
     if (n == 0) return;
     if (!maxValid_) ComputeMax();
     pos = std::clamp(pos, 0.f, PosOf(maxTop_, maxOff_));
-    top_ = std::clamp(int(pos), 0, n - 1);
-    topOff_ = (pos - top_) * ItemH(top_);
+    if (offsets_.empty()) {
+        top_ = std::clamp(int(pos), 0, n - 1);
+        topOff_ = (pos - top_) * ItemH(top_);
+    } else {
+        auto after = std::upper_bound(offsets_.begin(), offsets_.end(), pos);
+        top_ = std::clamp(int(after - offsets_.begin()) - 1, 0, n - 1);
+        topOff_ = pos - offsets_[top_];
+    }
     ClampBottom();
 }
 
@@ -149,7 +239,6 @@ void ScrollView::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
     ClampBottom();
     int n = Count();
     float y = -topOff_;
-    int vis = 0;
     seen_.clear();
     for (int i = top_; i < n && y < viewH_; ++i) {
         float h = ItemHeight(i);
@@ -157,7 +246,6 @@ void ScrollView::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
         DrawItem(dc, i, y + pt, h);
         seen_.push_back({i, y + pt});
         y += h + pt + (i == n - 1 ? PadBottom() : 0.f);
-        ++vis;
     }
     EndFrame(dc);
 
@@ -170,9 +258,12 @@ void ScrollView::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
         if (maxPos > 0.0001f) {
             vbarShown_ = true;
             float frac = std::clamp(PosOf(top_, topOff_) / maxPos, 0.f, 1.f);
-            float len = std::max(28.f, viewH_ * std::min(1.f, float(std::max(vis - 1, 1)) / n));
-            len = std::min(len, viewH_ - 8);
-            float ty = 4 + frac * (viewH_ - 8 - len);
+            // Use a fixed extent for both wheel scrolling and dragging. Counting visible blocks
+            // makes the thumb shrink over a tall table and move backwards as headings enter view.
+            const float total = offsets_.empty() ? float(n) : offsets_.back();
+            const float track = std::max(0.f, viewH_ - 8);
+            float len = std::clamp(track * (1.f - maxPos / total), std::min(28.f, track), track);
+            float ty = 4 + frac * (track - len);
             vthumb_ = D2D1::RectF(viewW_ - 9, ty, viewW_ - 3, ty + len);
             ui::DrawScrollThumb(dc, brush_.Get(), th, D2D1::RectF(viewW_ - 12, ty, viewW_, ty + len), barHot_ == 1 || drag_ == Drag::VBar);
         }
@@ -181,7 +272,7 @@ void ScrollView::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
         if (cw > avail + 0.5f && avail > 20) {
             hbarShown_ = true;
             float frac = std::clamp(scrollX_ / (cw - avail), 0.f, 1.f);
-            float len = std::max(28.f, avail * avail / cw);
+            float len = std::min(avail - 18.f, std::max(28.f, (avail - 18.f) * avail / cw));
             float tx = FixedLeft() + 4 + frac * (avail - 8 - len - 10);
             hthumb_ = D2D1::RectF(tx, viewH_ - 9, tx + len, viewH_ - 3);
             ui::DrawScrollThumb(dc, brush_.Get(), th, D2D1::RectF(tx, viewH_ - 12, tx + len, viewH_), barHot_ == 2 || drag_ == Drag::HBar, true);
@@ -259,7 +350,7 @@ bool ScrollView::OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
         lastPt_ = pt;
         if (find_) find_->SetFocus(false);
         if (HitVBar(pt)) {
-            if (pt.y >= vthumb_.top && pt.y <= vthumb_.bottom) { drag_ = Drag::VBar; dragGrab_ = pt.y - vthumb_.top; }
+            if (pt.y >= vthumb_.top && pt.y <= vthumb_.bottom) { pendingY_ = 0; drag_ = Drag::VBar; dragGrab_ = pt.y - vthumb_.top; }
             else { pendingY_ += (pt.y < vthumb_.top ? -1 : 1) * (viewH_ - LineStep() * 2); EnsureTimer(); }
             host.Invalidate();
             return true;
@@ -517,6 +608,8 @@ void ScrollView::AddFontMenu(Menu& m) {
 
 void ScrollView::OnMenu(UINT id) {
     switch (id) {
+    case kCmdCopySource: CopySource(); break;
+    case kCmdSwitchView: SwitchView(); return;
     case kCmdFind: OpenFind(); break;
     case kCmdFontLarger: Zoom(+1); break;
     case kCmdFontSmaller: Zoom(-1); break;

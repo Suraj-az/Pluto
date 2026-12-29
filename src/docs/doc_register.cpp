@@ -142,7 +142,8 @@ void RegisterDocPreviewers() {
     md.about = L"Rendered Markdown in a reading column: headings, lists and task lists, quotes, tables, fenced code with "
                L"syntax highlighting, inline styles. Links are clickable (web links open in your browser, #anchors "
                L"scroll, relative links to local files preview them in place - Backspace returns). Select and copy "
-               L"text, Find (Ctrl+F, F3 / Shift+F3), font size via right-click or Ctrl+Plus / Ctrl+Minus.";
+               L"text, Find (Ctrl+F, F3 / Shift+F3), font size via right-click or Ctrl+Plus / Ctrl+Minus. "
+               L"Use Preview and Source on the bottom bar to switch between reading and code. Copy keeps the original Markdown.";
     AddPreviewer(md);
     PreviewerDesc csv{L"docs.csv", kPrioDocument, MatchCsv, CreateCsvPreviewer};
     csv.category = L"Markdown & CSV";
@@ -152,7 +153,8 @@ void RegisterDocPreviewers() {
                 L"for a range, click a row number for whole rows; Ctrl+C copies the selection as tab-separated text "
                 L"(pastes straight into Excel). Click a column header to sort ascending / descending - numbers, sizes "
                 L"(\"700 MB\" < \"1.2 GB\"), percentages and currency sort numerically, text sorts naturally. Find "
-                L"(Ctrl+F) highlights matching cells. Right-click: Copy cell / row / selection, Sort, Find.";
+                L"(Ctrl+F) highlights matching cells. Right-click: Copy cell / row / selection, Sort, Find. "
+                L"Switch between Preview and Source on the bottom bar. Copy preserves the original order, quotes and separators.";
     AddPreviewer(csv);
     PreviewerDesc tree{L"docs.json", kPrioDocument, json::MatchTree, json::CreateTreePreviewer};   // only when it was chosen
     tree.category = L"Text & code";
@@ -166,6 +168,7 @@ void RegisterDocPreviewers() {
     text.exts = TextExtList();
     text.about = L"Plain text, logs, configuration files and source code with syntax highlighting for about 50 languages, line "
                  L"numbers and horizontal scrolling (prose formats such as .txt use a proportional font with word wrap). "
+                 L"The bottom bar can toggle wrapping and copy text. For long files, Copy part copies only the loaded section. "
                  L"Files are read up to 8 MB; encodings UTF-8 / UTF-16 / the system code page are detected; minified JSON "
                  L"is pretty-printed. Also matches files by name: Makefile, Dockerfile, Containerfile, LICENSE / LICENCE, "
                  L"README, COPYING, AUTHORS, CONTRIBUTORS, CHANGELOG, CHANGES, NEWS, NOTICE, TODO, INSTALL, Vagrantfile, "

@@ -569,6 +569,7 @@ void PreviewHost::Hide() {
     KillTimer(hwnd_, kTimerHold);
     ForgetAhead();
     ++session_;
+    textView_ = {};
     ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
     userSized_ = sizing_ = false;
@@ -941,10 +942,25 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
     }, true);
 }
 
+bool PreviewHost::CanSwitchTextView() const {
+    bool text = false, rendered = false;
+    for (auto* d : cands_) {
+        if (!wcscmp(d->name, L"docs.text")) text = true;
+        if (!wcscmp(d->name, L"docs.markdown") || !wcscmp(d->name, L"docs.csv")) rendered = true;
+    }
+    return text && rendered;
+}
+
 void PreviewHost::OpenResolved(bool deferPreviewer) {
     if (live_.reloading && !file_.attrs && RetryReload()) return;   // just being replaced
     bool metadataOnly = !file_.attrs || OnlineOnly(file_) || KeptClosed(previewIssue_);
     cands_ = FindPreviewers(file_, metadataOnly);
+    // Use only registered, enabled viewers for this selection, including in the protected host.
+    if (textView_.path != file_.path || !CanSwitchTextView()) textView_ = {};
+    if (textView_.source) {
+        auto text = std::find_if(cands_.begin(), cands_.end(), [](auto* d) { return !wcscmp(d->name, L"docs.text"); });
+        if (text != cands_.end()) std::rotate(cands_.begin(), text, text + 1);
+    }
     candIdx_ = 0;
     // An empty image has no pixels or thumbnail. Avoid dispatching it to a
     // shell extension or starting a media engine to find that out.
@@ -1200,7 +1216,7 @@ void PreviewHost::SetContentSize(int w, int h) {
     if (contentSize_.cx == w && contentSize_.cy == h) return;
     contentSize_ = {w, h};
     if (pendingShow_) { if (!from_.on) ShowNow(); }   // taking over: when it can be drawn
-    else if (live_.reloading) return;      // the same file, saved again: the window stays as it is
+    else if (live_.reloading || textView_.switching) return;      // the same file, saved again: the window stays as it is
     else if (fullscreen_) refit_ = true;   // another file or size: fitted when the window comes back
     else if (visible_ && !userSized_ && !IsZoomed(hwnd_)) {
         if (hold_.on && PictureNext()) { hold_.fit = true; return; }   // window and picture change together
@@ -1296,6 +1312,13 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     if (!live_.reloading) {
         const int at = readOnlyPreview ? std::exchange(book.at, -1) : p->Place() >= 0 ? places::Get(file_.path) : -1;
         if (at > 0) { try { p->GoToPlace(at); } catch (...) {} }
+    }
+    if (textView_.switching) {
+        textView_.switching = false;
+        if ((textView_.source && curName_ == L"docs.text") ||
+            (!textView_.source && (curName_ == L"docs.markdown" || curName_ == L"docs.csv"))) {
+            if (!textView_.restore.empty()) p->RestoreView(textView_.restore);
+        }
     }
     ReloadDone();
     ui::Announce(hwnd_, status_.empty() ? DisplayName() : DisplayName() + L", " + status_);
@@ -1609,6 +1632,15 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     }
     if (a == L"next") { Navigate(+1, repeat); return true; }
     if (a == L"prev") { Navigate(-1, repeat); return true; }
+    if (a == L"doc.switch_view" && cur_ && CanSwitchTextView()) {
+        textView_.path = file_.path;
+        textView_.source = curName_ != L"docs.text";
+        textView_.switching = true;
+        textView_.restore = std::move(textView_.other);
+        textView_.other = cur_->SaveView();
+        OpenCurrent(false);
+        return true;
+    }
     if (a == L"reload") { OpenCurrent(false); return true; }
     if (a == L"reload_live") { Reload(); return true; }   // the file on disk is another one now; the view stays where it is
     if (a == L"fullscreen") { ToggleFullscreen(); return true; }

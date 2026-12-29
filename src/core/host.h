@@ -155,6 +155,7 @@ private:
     void UpdateTitleAccent();   // Windows' accent title bars: the whole title bar in the accent while active (and DWM's caption + border)   // DWM backdrop behind the title bar only (never the content)
     void CreateTextFormats();
     void Layout();
+    bool CanSwitchTextView() const override;
     unsigned Session() override { return session_; }
     unsigned session_ = 1;
     RECT FitRect(bool again = false);   // again: also while the window already has the size the user chose
@@ -279,6 +280,12 @@ private:
     size_t candIdx_ = 0;
     std::shared_ptr<Previewer> cur_;
     std::wstring curName_;
+    // Only the current document. Keep a separate reading position in each view.
+    struct {
+        std::wstring path;
+        bool source = false, switching = false;
+        std::vector<double> other, restore;
+    } textView_;
     UINT serial_ = 0;          // bumps per previewer start; guards Fail
     double openT0_ = 0, readyMs_ = -1;
     SIZE contentSize_{};

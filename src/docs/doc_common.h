@@ -46,6 +46,7 @@ bool IsWordChar(wchar_t c);
 enum DocCmd : UINT {
     kCmdCopy = 1, kCmdSelectAll, kCmdFind, kCmdWrap, kCmdLineNumbers, kCmdFontSmaller, kCmdFontLarger, kCmdFontReset,
     kCmdCopyCell, kCmdCopyRow, kCmdSortAsc, kCmdSortDesc, kCmdSortNone, kCmdOpenLink, kCmdCopyLink,
+    kCmdCopySource, kCmdSwitchView,
     kCmdPdfGoTo = 100, kCmdPdfFitWidth, kCmdPdfFitPage, kCmdPdfZoomIn, kCmdPdfZoomOut, kCmdPdfPrevPage, kCmdPdfNextPage,
     kCmdPdfTwoPages, kCmdPdfCover, kCmdPdfOcr, kCmdPdfCopyOcr,
     kCmdPdfZoomPreset = 120,   // + index into the preset list
@@ -311,7 +312,7 @@ public:
     HCURSOR CursorAt(D2D1_POINT_2F pt) override;
     void OnTimer() override;
     void OnMenu(UINT id) override;
-    void Close() override { CloseFind(); }
+    void Close() override { bar_.reset(); CloseFind(); }
     void SayContent(std::vector<std::wstring>& lines) const override { for (auto [i, y] : seen_) if (i < Count()) SayItem(i, y, lines); }
     std::vector<double> SaveView() override { return {double(top_), topOff_, scrollX_}; }
     void RestoreView(const std::vector<double>& v) override {
@@ -356,6 +357,8 @@ protected:
     std::shared_ptr<std::atomic<uint64_t>> searchGen_ = std::make_shared<std::atomic<uint64_t>>(0);
 
     virtual int Count() const = 0;
+    // Small rich documents can be measured exactly. Long documents must remain virtual.
+    virtual bool MeasureScrollExtent() const { return false; }
     virtual float ItemHeight(int i) = 0;                       // DIPs; may build a layout
     virtual void DrawItem(ID2D1DeviceContext* dc, int i, float y, float h) = 0;
     virtual void SayItem(int i, float y, std::vector<std::wstring>& lines) const { (void)i; (void)y; (void)lines; }   // y: where it was drawn
@@ -375,6 +378,12 @@ protected:
     virtual bool InTextArea(D2D1_POINT_2F pt) { (void)pt; return false; }
 
     // Helpers for subclasses
+    // Source reads the active buffer, including the currently loaded part of a long file.
+    std::shared_ptr<ui::Overlay> bar_;
+    void InitTextBar(bool source, const bool* wrap = nullptr);
+    virtual const std::wstring& SourceText() const { static const std::wstring empty; return empty; }
+    virtual bool PartialSource() const { return false; }
+    void AddTextActions(Menu& m);
     void InitView();                 // read the content size from the host
     void ResetScrollCache() { maxValid_ = false; }
     bool AtTop() const { return top_ == 0 && topOff_ <= 0 && pendingY_ >= 0; }
@@ -398,14 +407,20 @@ protected:
     ComPtr<ID2D1SolidColorBrush> brush_;   // general purpose, recreated after device loss
 
 private:
+    ui::Button previewBtn_, sourceBtn_, copyBtn_, wrapBtn_;
+    bool sourceView_ = false, switchable_ = false;
+    const bool* wrapState_ = nullptr;
+    void CopySource();
+    void SwitchView();
     void ComputeMax();
     void ClampBottom();
-    float PosOf(int i, float off);   // fractional item position, for the scrollbar
+    float PosOf(int i, float off);   // DIPs for measured documents, fractional items otherwise
     void SetPos(float pos);
     bool HitVBar(D2D1_POINT_2F pt) const { return vbarShown_ && pt.x >= viewW_ - 14; }
     bool HitHBar(D2D1_POINT_2F pt) const { return hbarShown_ && pt.y >= viewH_ - 14; }
 
     std::vector<std::pair<int, float>> seen_;   // the items of the last frame and their y
+    std::vector<float> offsets_;   // cumulative heights when bounded, otherwise use item units
     bool maxValid_ = false;
     int maxTop_ = 0; float maxOff_ = 0;
     float pendingY_ = 0, pendingX_ = 0;

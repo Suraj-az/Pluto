@@ -86,6 +86,41 @@ t, _, _, _ = show(links, "key:f6;key:down;key:enter;key:down;key:enter;key:esc;k
 check("links by keyboard", "Link: https://example.com/a" in t, t)
 check("a link to another computer asks first", "Asks before opening \\\\127.0.0.1\\none\\x.txt" in t, t)
 
+# The vertical thumb must stay the same size and move forward over mixed-height blocks.
+table = "| A | B |\n|---|---|\n" + "".join(f"| {i} | value |\n" for i in range(27))
+mixed = write("sections.md", "# Title\n\n" + table + "\n## Short\n\nHello\n\n## Next\n\n" + table + "\nEnd\n")
+shots = [os.path.join(out, f"thumb{i}.png") for i in range(7)]
+script = "snap:" + shots[0] + "".join(f";wheel:25%,25%,-480;wait:460;snap:{name}" for name in shots[1:])
+show(mixed, script)
+thumbs = []
+for shot in shots:
+    with Image.open(shot) as image:
+        im = image.convert("RGB")
+        ys = [y for y in range(49, im.height - 2) if im.getpixel((im.width - 11, y))[0] > 100]
+        if ys: thumbs.append((min(ys), len(ys)))
+check("stable Markdown thumb", len(thumbs) == len(shots) and max(h for _, h in thumbs) - min(h for _, h in thumbs) <= 2, thumbs)
+tops = [t for t, _ in thumbs]
+check("scrolling forward never moves the thumb back", tops and tops == sorted(tops) and tops[-1] > tops[0], tops)
+
+def views(log):
+    return [line.split()[1:] for line in log.splitlines() if line.strip().startswith("view ")]
+
+t, _, _, _ = show(mixed, "view;drag:-10,20,-10,-4;wait:200;view;key:end;view;drag:-10,-20,-10,1;wait:200;view")
+v = views(t)
+check("thumb drag reaches both ends", len(v) == 4 and v[0] == v[3] and v[1] == v[2] and v[0] != v[1], v)
+# Test mode prints Copy instead of touching the desktop clipboard.
+for ext, body in [("md", "# Heading\n\n**bold**\n\n" + table), ("csv", 'a,b\n1,"two, three"\n'), ("tsv", "a\tb\n1\t2\n")]:
+    path = write("switch." + ext, body)
+    t, _, _, _ = show(path, "wheel:25%,25%,-360;wait:470;view;poke;wait:160;click:452,-43;click:50%,-43;wait:600;"
+                            "view;click:452,-43;click:248,-43;wait:600;view")
+    v = views(t)
+    check(ext + " source and preview preserve the reading position", len(v) == 3 and len(v[1]) == 5 and len(v[0]) == 3 and v[0] == v[2], v)
+    check(ext + " copies the original text in both views", t.replace("\r\n", "\n").count("copied = " + body) == 2)
+
+for ext, body in [("txt", "Example"), ("cpp", "int n = 2;"), ("json", '{"a":[1,2,3]}')]:
+    t, _, _, _ = show(write("plain." + ext, body), "poke;wait:160;click:401,-43")
+    check(ext + " copy from text bar", "copied = " + body in t)
+
 # Lists by keyboard: F6, arrows, Enter, Esc.
 tree = os.path.join(out, "tree.zip")
 with zipfile.ZipFile(tree, "w") as z:

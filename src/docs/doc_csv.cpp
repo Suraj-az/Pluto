@@ -18,7 +18,7 @@ struct CsvData {
     size_t cols = 0;
     uint64_t totalRows = 0;                        // data rows in the file part we read (estimate if capped)
     bool capped = false;
-    TextStats stats;                               // info panel (counted before the text is dropped)
+    TextStats stats;                               // info panel, counted before parsing
     wchar_t delim = L',';
     std::vector<float> widths;                     // DIPs at zoom 100%
     std::vector<bool> numeric;
@@ -137,8 +137,7 @@ public:
                     for (size_t k = stop; k < t.size(); ++k) more += t[k] == L'\n';
                     d->totalRows += more;
                 }
-                d->buf.text.clear();
-                d->buf.text.shrink_to_fit();
+                // Copy uses the original delimiters and quoting, even after sorting.
                 d->buf.starts.clear();
                 d->buf.starts.shrink_to_fit();
                 if (Cancelled()) return;
@@ -199,6 +198,7 @@ public:
         m.Add(kCmdCopyRow, L"Copy row", nullptr, hasSel_ && active_.row >= 0);
         m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), any);
         m.Separator();
+        AddTextActions(m);
         AddFindItem(m);
         int col = MenuCol();
         Menu& s = m.Sub(L"Sort", any && col >= 0);
@@ -266,6 +266,8 @@ public:
     }
 
 protected:
+    const std::wstring& SourceText() const override { return data_->buf.text; }
+    bool PartialSource() const override { return data_->buf.truncated; }
     int Count() const override { return data_ ? (int)data_->rows.size() - 1 : 0; }
     float ItemHeight(int) override { return kRowH * Z(); }
     float PadTop() const override { return kRowH * Z(); }       // room for the sticky header
@@ -643,6 +645,7 @@ private:
         float h = std::clamp((Count() + 1) * kRowH + PadBottom() + 12.f, 320.f, 800.f);
         host.SetContentSize(int(w * s), int(h * s));
         InitView();
+        InitTextBar(false);
         SetReady();
     }
 
