@@ -45,7 +45,7 @@ cases = [
     (make("v.mp4", *VIDEO, *SHORT, *X264), 10, ""), (make("v.mkv", *VIDEO, *SHORT, *X264), 10, ""),
     (make("pipe-video.mkv", *VIDEO, *SHORT, *X264, pipe="matroska"), 10, ""),
     (make("v.mov", *VIDEO, *SHORT, "-shortest", "-c:v", "prores", "-c:a", "pcm_s16le"), 10, ""),
-    (make("long.mp3", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(330*t):s=22050:d=3600", "-b:a", "32k"), 3600, "wait:6000"),
+    (make("long.mp3", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(330*t):s=22050:d=3600", "-b:a", "32k"), 3600, ""),
     (make("silent-video.mp4", *VIDEO, "-c:v", "libx264", "-pix_fmt", "yuv420p"), None, ""),
 ]
 env = dict(os.environ, PLUTO_TEST_NOLAUNCH="1")
@@ -53,7 +53,11 @@ env = dict(os.environ, PLUTO_TEST_NOLAUNCH="1")
 
 def run(case):
     f, length, script = case
-    r = subprocess.run([exe, "--snap", str(f), str(work / (f.name + ".png")), "--log", "--script", script or "wait:2500"],
+    # A silent file has no completion event. Observe it for an explicit
+    # negative check. All other files finish on the actual waveform signal.
+    step = "waitfor:waveform" if length is not None else "wait:2500"
+    r = subprocess.run([exe, "--snap", str(f), str(work / (f.name + ".png")), "--log",
+                        "--timeout", "60000", "--script", script or step],
                        capture_output=True, timeout=90, env=env)
     out = r.stdout.decode("utf8", "replace") + r.stderr.decode("utf8", "replace")
     (work / (f.name + ".txt")).write_text(out, encoding="utf8")

@@ -384,6 +384,18 @@ void CALLBACK TestTick(HWND, UINT, UINT_PTR, DWORD) {
             if (g_test.nextStepAt < 0) g_test.nextStepAt = g_test.readyAt + g_args.waitMs;
             if (now >= g_test.nextStepAt) {
                 int waitMs = g_host.ScriptStep(g_test.steps[g_test.stepIdx++]);
+                if (waitMs < 0) {   // waitfor: poll without blocking the UI or extending the test deadline
+                    if (timedOut) {
+                        Result(L"timed out: %s", g_test.steps[g_test.stepIdx - 1].c_str());
+                        KillTimer(g_msg, TIMER_TEST);
+                        g_exit = 2;
+                        PostQuitMessage(g_exit);
+                    } else {
+                        --g_test.stepIdx;
+                        g_test.nextStepAt = now + 50;
+                    }
+                    return;
+                }
                 g_test.nextStepAt = NowMs() + waitMs;
                 // The final snap waits for the last step's settle time, not --wait again.
                 if (g_test.stepIdx == g_test.steps.size()) g_test.readyAt = g_test.nextStepAt - g_args.waitMs;

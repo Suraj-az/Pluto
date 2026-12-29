@@ -53,6 +53,7 @@ $suites = @(
     @('playback-a11y',       'ps', @('src\media\tools\test-playback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\playback")),
     @('save',                'ps', @('src\edit\tools\test-save.ps1', '-Exe', $exe, '-OutParent', $out)),
     @('editor-preservation', 'py', @('src\edit\tools\test-editor-preservation.py', $exe, $TestData, "$out\edit")),
+    @('preview-resources',   'ps', @('tools\test-preview-resources.ps1')),
     @('damaged-walk',        'py', @('tools\test-damaged-walk.py', $exe, "$out\damaged-walk", $TestData)),
     @('killed-save',         'py', @('src\edit\tools\test-killed-save.py', $exe, $TestData, "$out\killed-save")),
     @('every-editor',        'py', @('src\edit\tools\test-every-editor.py', $exe, $TestData, "$out\every-editor")),
@@ -82,6 +83,7 @@ $suites = @(
     @('worksheets',          'py', @('tools\test-worksheets.py', $exe, "$out\worksheets")),
     @('documents',           'py', @('tools\test-documents.py', $exe, "$out\documents")),
     @('svg',                 'py', @('tools\test-svg.py', $build, "$out\svg")),
+    @('sequence-budget',     'py', @('tools\test-sequence-budget.py', $exe, "$out\sequence-budget")),
     @('waveform',            'py', @('tools\test-waveform.py', $exe, "$out\waveform")),
     @('xcf',                 'py', @('tools\test-xcf.py', $exe, "$out\xcf")),
     @('models',              'py', @('tools\test-models.py', $exe, "$out\models")),
@@ -144,7 +146,7 @@ $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $har
 # What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.
 $ciSuites = 'vendor-sources', 'format-inventory', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
             'ebooks', 'books', 'comics', 'databases', 'documents', 'worksheets', 'json', 'logs', 'calendars', 'more-types', 'programs', 'thumbnails',
-            'harness-build', 'parser-limits', 'damaged-walk', 'pdf-redact', 'pdf-forms', 'large-edits', 'model-fidelity', 'font-axes'
+            'harness-build', 'parser-limits', 'preview-resources', 'damaged-walk', 'pdf-redact', 'pdf-forms', 'large-edits', 'model-fidelity', 'font-axes'
 if ($Ci) {
     $missing = @($ciSuites | Where-Object { $_ -notin @($suites | ForEach-Object { $_[0] }) })
     if ($missing) { throw "unknown suites: $missing" }

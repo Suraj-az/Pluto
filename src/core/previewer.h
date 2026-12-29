@@ -222,6 +222,7 @@ public:
 
     // false while loading: the host draws the shell thumbnail / icon as a placeholder.
     virtual bool IsReady() const { return ready_; }
+    virtual bool ScriptCondition(const std::wstring&) const { return false; }   // --snap tests only
 
     // true if the previewer paints with Direct2D in Render(); false if it lives in
     // ContentWindow() (then Render is not called and the host doesn't paint the content area).

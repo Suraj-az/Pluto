@@ -48,7 +48,15 @@ def walk(n, types, patience=1500):
     late = p.poll() is None
     if late: [c.kill() for c in [*children.values(), p] if c.is_running()]
     errors = ["didn't finish"] if late else [f"exit code {p.returncode}"] if p.returncode else []
-    time.sleep(.5); errors += [f"still running: {c.name()}" for c in children.values() if c.is_running() and c.status() != psutil.STATUS_ZOMBIE]
+    # Shutdown can be asynchronous on a busy machine. Never wait for or
+    # terminate an unrelated process that inherited the same numeric PID.
+    _, alive = psutil.wait_procs([c for c in children.values() if c.is_running()], timeout=5)
+    for child in alive:
+        try:
+            if child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
+                errors.append(f"still running after 5 s: {child.name()}")
+        except psutil.NoSuchProcess:
+            pass
     if {q.name: sha256(q.read_bytes()).digest() for q in folder.iterdir()} != before: errors.append("a file in the folder changed")
     left = [str(q.relative_to(temp)) for q in temp.rglob("*") if q.is_file() and q.parent.name != "pluto-test-logs"]   # its own log, asked for here
     if left: errors.append(f"left in the temporary folder: {left[:5]}")

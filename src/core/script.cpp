@@ -4,6 +4,7 @@
 //
 // Steps (coordinates are relative to the content area; "50%" = percent, "-40" = from the far edge,
 // plain numbers = DIPs):
+//   waitfor:waveform               wait for completed analysis (bounded by --timeout)
 //   wait:<ms>                     move:<x>,<y>        click:<x>,<y>      dblclick:<x>,<y>
 //   rclick:<x>,<y>                drag:<x1>,<y1>,<x2>,<y2>               wheel:<x>,<y>,<delta>
 //   hzdrag:<x1>,<y1>,<x2>,<y2>,<ms>   (left drag back and forth with 1000 mouse moves per second, like a gaming mouse;
@@ -204,6 +205,7 @@ int PreviewHost::ScriptStep(const std::wstring& stepIn) {
                    file_.name.c_str(), CurrentReady() ? 1 : 0, handles));
         return 0;
     }
+    if (op == L"waitfor") return cur_ && cur_->ScriptCondition(arg) ? 0 : -1;
     if (op == L"wait") return std::max(0, _wtoi(arg.c_str()));
     if (op == L"view") {   // what live refresh would put back: zoom, page, scroll or playback position (Previewer::SaveView)
         std::wstring v;
