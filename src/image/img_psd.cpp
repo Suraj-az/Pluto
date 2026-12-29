@@ -241,11 +241,16 @@ std::wstring PsdBlendName(const char* k) {
     return w;
 }
 
-bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err) {
+bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err, bool* wrongSignature) {
+    if (wrongSignature) *wrongSignature = false;
     Mapped m;
     if (!m.Open(path)) { err = L"cannot read the file"; return false; }
     Reader r{m.p, m.size};
-    if (!r.Tag("8BPS")) { err = L"not a Photoshop document"; return false; }
+    if (!r.Tag("8BPS")) {
+        if (wrongSignature) *wrongSignature = true;
+        err = L"not a Photoshop document";
+        return false;
+    }
     r.Skip(4);
     uint32_t ver = r.U16();
     if (ver != 1 && ver != 2) { err = L"unknown Photoshop version"; return false; }

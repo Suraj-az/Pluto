@@ -54,7 +54,7 @@ struct PsdDoc {
 };
 
 // Header + layer records only (fast: no pixel data is touched). false + err for anything that isn't a readable PSD/PSB.
-bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err);
+bool ReadPsd(const std::wstring& path, PsdDoc& doc, std::wstring& err, bool* wrongSignature = nullptr);
 // The merged image (layer < 0) or doc.layers[layer] on a transparent document canvas, as 32bpp PBGRA of outW x outH.
 HRESULT DecodePsd(IWICImagingFactory* f, const std::wstring& path, const PsdDoc& doc, int layer, UINT outW, UINT outH,
                   const std::function<bool()>& cancelled, ComPtr<IWICBitmap>& out);

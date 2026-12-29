@@ -651,7 +651,7 @@ private:
         HRESULT hr = E_FAIL;
         std::wstring err;
         ComPtr<IWICBitmap> bmp;
-        bool anim = false, seeThrough = false;
+        bool anim = false, seeThrough = false, wrongPsdSignature = false;
         const wchar_t* saved = nullptr;   // bmp is a picture stored in the file, not the file's own content: what it is
     };
 
@@ -828,7 +828,9 @@ private:
             return;
         }
         if (r.hr == E_ABORT) return;
-        if (IsRaw(file_.ext) || IsPsd(file_.ext)) TryShellThumbnail(r.err);
+        // WIC still gets a chance with a renamed image. A PSD thumbnail
+        // provider can't help when even the Photoshop header is absent.
+        if (IsRaw(file_.ext) || (IsPsd(file_.ext) && file_.size >= 26 && !r.wrongPsdSignature)) TryShellThumbnail(r.err);
         else host.Fail(r.err);
     }
 
@@ -869,7 +871,10 @@ private:
         double t0 = NowMs();
         auto doc = std::make_shared<PsdDoc>();
         std::wstring err;
-        if (!ReadPsd(file_.path, *doc, err)) { Log(L"image.psd %s: %s", file_.name.c_str(), err.c_str()); return false; }
+        if (!ReadPsd(file_.path, *doc, err, &r.wrongPsdSignature)) {
+            Log(L"image.psd %s: %s", file_.name.c_str(), err.c_str());
+            return false;
+        }
         // The layer list is worth showing even when the pixels come from elsewhere. Handed to the UI thread through its
         // queue (before PostInfo's post), so the UI never reads psd_ while this worker writes it.
         {

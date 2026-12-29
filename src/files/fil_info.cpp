@@ -100,12 +100,16 @@ public:
                 if (!wic_) { wic_ = first->bmp; bmp_.Reset(); }
                 host.Invalidate();
             });
-        if (closed) return;
+        // A known failure already has a reason and an icon. Reopening the
+        // same damaged input through a shell provider can stall this queue
+        // for tens of seconds. Unrecognized files still get full extraction.
+        if (closed || (explained_ && host.FallbackIssue() != PreviewIssue::NotShown)) return;
         AsyncSta(
-            [res, path, px] {
-                // Full thumbnail extraction is fine here: nothing better is coming.
-                res->thumbnail = SUCCEEDED(GetShellImage(path, px, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &res->bmp)) && res->bmp;
-                if (!res->thumbnail)
+            [res, path, px, cachedOnly = explained_] {
+                int flags = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK;
+                if (cachedOnly) flags |= SIIGBF_INCACHEONLY;
+                res->thumbnail = SUCCEEDED(GetShellImage(path, px, flags, &res->bmp)) && res->bmp;
+                if (!res->thumbnail && !cachedOnly)
                     GetShellImage(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &res->bmp);
             },
             [this, res] {
