@@ -10,6 +10,7 @@
 // turns them into paths locally, binding the folder in our own process - so a 50 000-item folder is
 // a dozen cross-process calls, not 50 000.
 #include "shell/shell_internal.h"
+#include "shell/shell_view_identity.h"
 #include "shell/shell_dialog_proto.h"
 #include "core/util.h"
 #include <exdisp.h>
@@ -161,18 +162,24 @@ struct ViewInfo {
 
 // An inactive Windows 11 tab can precede the live tab in child-window order.
 // This runs on the shell worker, never in the keyboard hook.
-HWND ActiveTab(HWND explorer) {
+bool ActiveTab(HWND explorer, HWND& result) {
     HWND first = FindWindowExW(explorer, nullptr, L"ShellTabWindowClass", nullptr);
-    if (!first || !FindWindowExW(explorer, first, L"ShellTabWindowClass", nullptr)) return first;
+    result = first;
+    if (!first || !FindWindowExW(explorer, first, L"ShellTabWindowClass", nullptr)) return true;
     GUITHREADINFO info{sizeof info};
     const DWORD tid = GetWindowThreadProcessId(explorer, nullptr);
     HWND focus = tid && GetGUIThreadInfo(tid, &info) ? info.hwndFocus : nullptr;
-    HWND visible = nullptr;
+    TabChoice choice;
     for (HWND tab = first; tab; tab = FindWindowExW(explorer, tab, L"ShellTabWindowClass", nullptr)) {
-        if (focus && (focus == tab || IsChild(tab, focus))) return tab;
-        if (!visible && IsWindowVisible(tab)) visible = tab;
+        choice.Add(tab, IsWindowVisible(tab) != FALSE, focus && (focus == tab || IsChild(tab, focus)));
     }
-    return visible ? visible : first;
+    result = choice.Pick();
+    return result != nullptr;
+}
+
+bool StillCurrent(const ViewInfo& v) {
+    HWND current = nullptr;
+    return TopLevelKind(v.top) != ViewKind::Explorer || (ActiveTab(v.top, current) && current == v.tab);
 }
 
 class ViewFinder {
@@ -182,7 +189,8 @@ public:
         *lookupMs = 0;
         ViewKind kind = TopLevelKind(explorer);
         if (kind == ViewKind::None || !IsWindow(explorer)) return nullptr;
-        HWND tab = kind == ViewKind::Explorer ? ActiveTab(explorer) : nullptr;
+        HWND tab = nullptr;
+        if (kind == ViewKind::Explorer && !ActiveTab(explorer, tab)) return nullptr;
         for (int attempt = 0; attempt < 2; ++attempt) {
             bool cached = v_.browser && v_.top == explorer && v_.tab == tab;
             if (!cached) {
@@ -321,6 +329,14 @@ private:
                 SUCCEEDED(view->GetWindow(&viewWindow)) && viewWindow) {
                 if (IsChild(tab, viewWindow)) return b;
                 if (!IsWindowVisible(viewWindow)) continue;
+                // A different visible tab is never the shared-window fallback.
+                HWND parent = viewWindow;
+                while (parent && parent != explorer) {
+                    wchar_t cls[48]{};
+                    if (GetClassNameW(parent, cls, _countof(cls)) && !wcscmp(cls, L"ShellTabWindowClass")) break;
+                    parent = GetAncestor(parent, GA_PARENT);
+                }
+                if (parent != explorer) continue;
             }
             if (!first) first = b;
         }
@@ -526,12 +542,14 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
                 if (SUCCEEDED(fv->Item(focus, &p))) first.reset(p);
             }
             d3 = NowMs();
-            if (first && vf.ChildPath(*v, first.get(), path)) break;
-            if (vf.SelectionPath(*v, focus, nSel, path)) {
+            path.clear();
+            bool resolved = first && vf.ChildPath(*v, first.get(), path);
+            if (!resolved && vf.SelectionPath(*v, focus, nSel, path)) {
                 Log(L"shell: resolved selection #%u using the Explorer item (strategy %d)", job.id, v->strategy);
-                break;
+                resolved = true;
             }
-            reason = v->strategy == kNoFs ? L"virtual folder" : first ? L"no filesystem path" :
+            if (resolved && StillCurrent(*v)) break;
+            reason = resolved ? L"tab changed during selection" : v->strategy == kNoFs ? L"virtual folder" : first ? L"no filesystem path" :
                      nSel ? L"selected item unavailable" : focus >= 0 ? L"focused item unavailable" : L"no selection or focus";
         }
         // After a tab or folder change Explorer can briefly expose an old view or
@@ -643,6 +661,11 @@ void DoSelection(Worker& w, ViewFinder& vf, const Job& job) {
         s->items.insert(s->items.begin(), path);
         s->index = 0;
     }
+    if (!StillCurrent(*v)) {
+        Log(L"shell: selection #%u: discarded stale tab list", job.id);
+        fail(nSel);
+        return;
+    }
     double t2 = NowMs();
     int count = (int)s->items.size();
     if (!PostSelection(w, std::move(s))) return;
@@ -667,7 +690,7 @@ void DoSelect(Worker& w, ViewFinder& vf, const Job& job) {
     if (TopLevelKind(job.explorer) == ViewKind::Dialog) { DoDialogSelect(w, job); return; }
     double lookupMs = 0;
     ViewInfo* v = vf.Get(job.explorer, &lookupMs);
-    if (!v || v->strategy == kNoFs) return;
+    if (!v || v->strategy == kNoFs || !MatchesParent(v->folderPath, job.path) || !StillCurrent(*v)) return;
     // A simple PIDL needs no disk access; the view matches it by name (IShellFolder::CompareIDs).
     PIDLIST_ABSOLUTE abs = SHSimpleIDListFromPath(job.path.c_str());
     if (!abs) return;

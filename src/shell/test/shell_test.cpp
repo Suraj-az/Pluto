@@ -16,6 +16,7 @@
 // through, so no injected key ever reaches a real application. Untagged (real) keys are never touched,
 // and the shell hook is in test mode (it ignores untagged events and uses a fake foreground window).
 #include "shell/shell_internal.h"
+#include "shell/shell_view_identity.h"
 #include "app/app_selection.h"
 #include "core/config.h"
 #include "core/util.h"
@@ -46,6 +47,20 @@ void Check(bool ok, const wchar_t* what) {
 }
 
 void RequestTests() {
+    sd::TabChoice t;
+    auto a = reinterpret_cast<HWND>(1), b = reinterpret_cast<HWND>(2);
+    t.Add(a, false, true);
+    Check(!t.Pick(), L"hidden tab with stale focus is ignored");
+    t.Add(b, true, false);
+    Check(t.Pick() == b, L"visible second tab");
+    t.Add(a, true, false);
+    Check(!t.Pick(), L"ambiguous tab switch waits for retry");
+    t.Add(b, true, true);
+    Check(t.Pick() == b, L"visible focused tab wins");
+    Check(sd::MatchesParent(L"D:\\", L"d:\\image.jpg"), L"drive root item");
+    Check(sd::MatchesParent(L"D:\\Archive", L"d:\\archive\\image.jpg"), L"same local folder");
+    Check(!sd::MatchesParent(L"C:\\Archive", L"D:\\Archive\\image.jpg"), L"other drive with duplicate name");
+    Check(!sd::MatchesParent(L"D:\\A", L"D:\\AB\\image.jpg"), L"similarly named folder");
     using Result = app::SelectionRequests::Result;
     app::SelectionRequests r;
     r.Begin(false);
