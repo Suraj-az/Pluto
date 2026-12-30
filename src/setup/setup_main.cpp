@@ -136,6 +136,8 @@ struct App {
     int focus = -1;                          // index into ctls
     bool showFocus = false;                  // the 2 px ring appears once the keyboard is used
     bool tracking = false, animTimer = false;
+    std::vector<float> celebration;
+    double celebrationStart = 0;
 
     // progress
     float progTarget = 0, progShown = 0;
@@ -549,6 +551,7 @@ void Layout() {
 }
 
 void SetPage(Page p) {
+    g.celebration.clear();
     g.page = p;
     Layout();
     g.showFocus = false;
@@ -618,8 +621,23 @@ void DrawOpening(ID2D1RenderTarget* rt, ui::Painter& p, const D2D1_RECT_F& home,
     if (d > .2f) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(l + dc, o + dc), d, d), br.Get());
 }
 
+// A monitor-sized composition window can turn opaque on some display paths.
+// Setup owns only its client area. Reuse its render target and frame timer instead.
+bool CanCelebrate() {
+    return g.hwnd && GetForegroundWindow() == g.hwnd && IsWindowVisible(g.hwnd) && !IsIconic(g.hwnd);
+}
+
+void StartCelebration(bool foreground, bool motion) {
+    g.celebration.clear();
+    if (!foreground || !motion || g.page != Page::Done ||
+        (g.action != Action::Install && g.action != Action::Update)) return;
+    g.celebrationStart = NowMs();
+    g.celebration = ConfettiMake(GetTickCount(), kW, kH - kFoot, 90);
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
 // Draws the whole window into rt (DIP coordinates). Returns true while something is still animating.
-bool RenderMain(ID2D1RenderTarget* rt, ID2D1Bitmap* icon) {
+bool RenderMain(ID2D1RenderTarget* rt, ID2D1Bitmap* icon, float testBurst = -1.f) {
     const Skin& S = g.skin;
     const Theme& th = S.th;
     double now = NowMs();
@@ -627,6 +645,18 @@ bool RenderMain(ID2D1RenderTarget* rt, ID2D1Bitmap* icon) {
     g.lastFrame = now;
     bool animating = false;
     rt->Clear(g.offscreen ? th.bg : th.page);
+    if (!g.celebration.empty()) {
+        const float elapsed = testBurst >= 0 ? testBurst : float((now - g.celebrationStart) / 1000.0);
+        if (elapsed >= kConfettiDur || (testBurst < 0 && !CanCelebrate())) {
+            g.celebration.clear();
+        } else {
+            // Keep the actions clear and paint all text above the pieces.
+            rt->PushAxisAlignedClip(R(0, 0, kW, kH - kFoot), D2D1_ANTIALIAS_MODE_ALIASED);
+            ConfettiDraw(rt, g.celebration, elapsed);
+            rt->PopAxisAlignedClip();
+            animating = true;
+        }
+    }
     ui::Painter p(rt, th, g.dw.Get());
 
     // ---- the mark, then everything else (which fades in while the mark goes to its place)
@@ -1082,7 +1112,7 @@ void OnWorkDone(WorkResult* r) {
         std::wstring installed, target;
         NewsVersions(installed, target);
         SetChangelogVersions(installed, target);   // the changelog may be open since the progress page
-        if (g.action == Action::Install || g.action == Action::Update) ConfettiShow(g.hwnd);
+        StartCelebration(CanCelebrate(), ui::AnimationsEnabled() && ConfettiAllowed());
     } else {
         g.exitCode = 1;
         g.error = r->error.empty() ? L"Something went wrong." : r->error;
@@ -1186,7 +1216,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_ERASEBKGND: return 1;
+    case WM_ACTIVATE:
+        if (LOWORD(w) == WA_INACTIVE && !g.celebration.empty()) {
+            g.celebration.clear();
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        break;
     case WM_SIZE:
+        if (w == SIZE_MINIMIZED) g.celebration.clear();
         if (g.rt) g.rt->Resize(D2D1::SizeU(LOWORD(l), HIWORD(l)));
         return 0;
     case WM_DPICHANGED:
@@ -1194,6 +1231,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_SETTINGCHANGE: case WM_DWMCOLORIZATIONCOLORCHANGED: case WM_SYSCOLORCHANGE: case WM_POWERBROADCAST:
+        if (!g.celebration.empty() && (!ui::AnimationsEnabled() || !ConfettiAllowed())) {
+            g.celebration.clear();
+            InvalidateRect(h, nullptr, FALSE);
+        }
         // Dark mode, accent colour, transparency effects, high contrast, energy saver: the look follows Windows live.
         if (ui::IsLookChange(m, w, l)) {
             LoadTheme();
@@ -1451,8 +1492,9 @@ int RunUiTest(int argc, wchar_t** argv, int at) {
     ComPtr<ID2D1RenderTarget> rt;
     if (!MakeWicTarget(g.d2d.Get(), g.wic.Get(), int(std::lround(kW * scale)), int(std::lround(kH * scale)), 96.f * scale, bmp, rt)) return 1;
     ComPtr<ID2D1Bitmap> icon = MakeIconBitmap(rt.Get(), g.wic.Get(), g.inst, int(std::lround(kMark * scale)));
+    if (p == Page::Done && confetti >= 0) g.celebration = ConfettiMake(7, kW, kH - kFoot, 90);
     rt->BeginDraw();
-    RenderMain(rt.Get(), icon.Get());
+    RenderMain(rt.Get(), icon.Get(), confetti * kConfettiDur);
     if (FAILED(rt->EndDraw())) return 1;
     bool ok = WritePng(g.wic.Get(), bmp.Get(), png);
     std::vector<ui::Node> nodes;
@@ -1577,7 +1619,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         DispatchMessageW(&msg);
     }
     if (g.worker.joinable()) g.worker.join();
-    while (ConfettiRunning()) Sleep(20);   // the renderer exits when its setup window closes
     LogLine(L"exit " + std::to_wstring(g.exitCode));
     return g.exitCode;
 }

@@ -1,5 +1,5 @@
-// PlutoSetup - the confetti after an install or update: a short burst over the whole screen the setup is on.
-// A click-through, GPU-composed window on its own thread; it ends by itself and frees everything (see setup_confetti.cpp).
+// Setup draws directly into its own client area. Only the explicit shortcut and
+// standalone renderer tests need the screen-wide, click-through effect.
 #pragma once
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -18,7 +18,7 @@ void ConfettiShow(HWND over, bool asked = false);   // starts the burst on that 
                                                     // Every press adds a burst to the ones still in the air.
 bool ConfettiRunning();
 
-// Tests: draws the burst at `t` seconds for a screen of w x h DIPs.
+// Shared particles for the Setup client area and shortcut, in DIPs and seconds.
 constexpr float kConfettiDur = 4.2f;
 std::vector<float> ConfettiMake(unsigned seed, float w, float h, int pieces = 300);
 void ConfettiDraw(ID2D1RenderTarget* rt, const std::vector<float>& d, float t);

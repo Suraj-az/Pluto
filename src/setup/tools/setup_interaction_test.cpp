@@ -46,6 +46,14 @@ static void Pages(const std::wstring& out) {
             }
     g = App{};
     printf("PASS %d pages fit and are described\n", n);
+    for (auto phase : {L"0.15", L"1"}) {
+        g = App{};
+        std::vector<std::wstring> args = {L"--ui-test", L"done-update", out + L"\\celebration-" + phase + L".png", L"--confetti", phase};
+        std::vector<wchar_t*> argv;
+        for (auto& a : args) argv.push_back(a.data());
+        Require(RunUiTest(int(argv.size()), argv.data(), 0) == 0 && !ConfettiRunning(), "client-area celebration frame");
+        Require(g.celebration.empty() == !wcscmp(phase, L"1"), "celebration expires");
+    }
     for (int ms : {600, 1900, 3100, 3800, 4500}) {
         g = App{};
         std::wstring stamp = std::to_wstring(ms);
@@ -257,7 +265,16 @@ int wmain(int argc, wchar_t** argv) {
     SendMessageW(g.hwnd, WM_CLOSE, 0, 0);
     Require(IsWindow(g.hwnd) && g.busy && g.page == Page::Progress, "close stays blocked during update");
     OnWorkDone(new WorkResult{true, {}, 0, false});
-    Require(g.page == Page::Done && IsWindowVisible(news()) && !ConfettiRunning(), "background completion");
+    Require(g.page == Page::Done && IsWindowVisible(news()) && g.celebration.empty() && !ConfettiRunning(), "background completion");
+    StartCelebration(true, false);
+    Require(g.celebration.empty(), "reduced motion");
+    StartCelebration(true, true);
+    Require(!g.celebration.empty() && !ConfettiRunning(), "update draws in Setup without a monitor overlay");
+    SendMessageW(g.hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+    Require(g.celebration.empty(), "deactivation cancels celebration");
+    StartCelebration(true, true);
+    SendMessageW(g.hwnd, WM_SIZE, SIZE_MINIMIZED, 0);
+    Require(g.celebration.empty(), "minimizing cancels celebration");
     NewsVersions(installed, target);
     Require(installed == GLIMPSE_VERSION_WSTR && target.empty(), "after the update: this version is installed");
     g.action = Action::Uninstall;
