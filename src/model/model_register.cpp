@@ -4,6 +4,7 @@
 
 namespace glimpse {
 namespace model {
+void RegisterCloud();
 bool MatchModel(const FileInfo& f);
 std::shared_ptr<Previewer> NewModelPreviewer(IHost& h);
 } // namespace model
@@ -24,5 +25,6 @@ void RegisterModelPreviewers() {
               L"USD / USDZ, MAX and C4D are not previewed - proprietary or too heavy to parse in a quick "
               L"preview - and show the info card instead.";
     AddPreviewer(d);
+    model::RegisterCloud();
 }
 } // namespace glimpse
