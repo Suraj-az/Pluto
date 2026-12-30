@@ -726,7 +726,13 @@ def live_transition_matches_the_export(c):
     worst = {}
     for kind in ("dissolve", "black", "white", "slide", "wipe"):
         out = c.out / f"live-{kind}.mp4"
-        steps = joined(c, [f"x:transition 1 {kind} 1", "x:seek 1", "wait:4000", "snap:cal.png", "x:joins"])
+        # Under load an overlap may still be rendering while a dip is already
+        # visible. Check the rendered join is in the player before scoring pixels.
+        overlap = kind in ("dissolve", "slide", "wipe")
+        steps = joined(c, [f"x:transition 1 {kind} 1", "x:seek 1",
+                           "wait:8000" if overlap else "wait:4000", "snap:cal.png", "x:joins"])
+        if overlap:
+            steps.append("x:expect:joins 1")
         for k, n in frames.items():
             steps += [f"x:seek {n / FPS:.4f}", "wait:1200", f"snap:{k}.png"]
         s = c.session(f"live-{kind}", c.red, steps + [f"x:export 1 \"{out}\" gpu=0", "waitjob"])

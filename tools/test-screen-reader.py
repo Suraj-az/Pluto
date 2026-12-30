@@ -108,7 +108,7 @@ def picture_by_keys():
 
 
 def outside_preview():
-    steps = "wait:900;list;press:Button:Next page;wait:500;list;press:Button:Choose an application;wait:1200;list"
+    steps = "wait:900;list;press:Button:Next page;wait:500;list;press:Button:Choose an application;wait:120;list"
     log, (first, second, menu) = preview("outside", [data / "docs/sample.pdf"], ["wait:300", FOCUS, FOCUS, "wait:9000", "key:esc", "wait:400"], steps)
     page = lambda items: [i["value"] for i in items if i["type"] == "Custom" and i["name"] == "sample.pdf"][0]
     assert page(first).startswith("Page 1 of 6") and page(second).startswith("Page 2 of 6"), (page(first), page(second))
@@ -130,7 +130,8 @@ def content(name, make, steps, expected, hidden=()):
     """The lines a screen reader finds in a preview: what is on screen, in order, and nothing that is scrolled away"""
     work = root / f"made-{name}"; work.mkdir(); path = make(work)
     _, (items,) = preview(f"content-{name}", [path], ["size:900,600", "wait:900", *steps, "wait:7000"], "wait:1500;list")
-    lines = [i["name"] for i in items if i["type"] == "Text" and i["window"] == items[0]["window"]]; at = 0
+    # The floating toolbar can precede the document in window order.
+    lines = [i["name"] for i in items if i["type"] == "Text" and i["window"] == "PlutoHost"]; at = 0
     for e in expected:
         found = [n for n in range(at, len(lines)) if re.fullmatch(e, lines[n])]; assert found, (e, lines[at:at + 40]); at = found[0] + 1
     assert not [n for n in lines if any(re.fullmatch(h, n) for h in hidden)] and len(lines) <= 300 and max(map(len, lines)) <= 2100, lines[:40]
@@ -195,8 +196,12 @@ JOBS = {f"tools {n}": (tools, n) for n in every.EDITORS} | {
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     failed = 0
-    with ThreadPoolExecutor(4) as pool:
-        for name, job in [(n, pool.submit(*j)) for n, j in JOBS.items()]:
+    # Each external reader loads UI Automation and inspects a live window. Competing
+    # PowerShell startups can outlast the document before its last row is read.
+    with ThreadPoolExecutor(4) as pool, ThreadPoolExecutor(1) as readers:
+        jobs = [(n, (readers if j[0] in (content, outside_preview, outside_editor) else pool).submit(*j))
+                for n, j in JOBS.items()]
+        for name, job in jobs:
             try: print("PASS", name, "-", job.result(), flush=True)
             except Exception as e: failed += 1; print("FAIL", name, type(e).__name__, str(e)[-1400:], flush=True)
     print(f"{len(JOBS) - failed} of {len(JOBS)} passed"); sys.exit(bool(failed))

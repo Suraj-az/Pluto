@@ -27,12 +27,12 @@ $UIA = [Windows.Automation.AutomationElement]
 $any = [Windows.Automation.Condition]::TrueCondition
 function Get-Items {
     foreach ($w in [ReadScreen]::Windows($ProcessId)) {
-        $h, $class = $w -split '\|', 2
-        if ($Class -and $class -notlike $Class) { continue }
+        $h, $windowClass = $w -split '\|', 2
+        if ($Class -and $windowClass -notlike $Class) { continue }
         try {
             $root = $UIA::FromHandle([IntPtr][long]$h)
-            [pscustomobject]@{ Window = $class; Element = $root; Root = $true }
-            foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $any)) { [pscustomobject]@{ Window = $class; Element = $e; Root = $false } }
+            [pscustomobject]@{ Window = $windowClass; Element = $root; Root = $true }
+            foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $any)) { [pscustomobject]@{ Window = $windowClass; Element = $e; Root = $false } }
         } catch [Windows.Automation.ElementNotAvailableException] { }
     }
 }
@@ -64,6 +64,13 @@ function Find-Item($type, $name) {
         Start-Sleep -Milliseconds 60
     } while ($clock.ElapsedMilliseconds -lt $Timeout)
     throw "not found: $type '$name'"
+}
+# For transient windows the caller can warm up UI Automation before opening the window.
+if ($ProcessId -eq 0) {
+    $null = $UIA::RootElement
+    [Console]::WriteLine('READY')
+    $ProcessId = [int][Console]::ReadLine()
+    if ($ProcessId -le 0) { throw 'Expected a process ID on standard input' }
 }
 $clock = [Diagnostics.Stopwatch]::StartNew()
 while (-not [ReadScreen]::Windows($ProcessId).Count -and $clock.ElapsedMilliseconds -lt $Timeout) { Start-Sleep -Milliseconds 60 }

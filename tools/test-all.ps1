@@ -158,7 +158,7 @@ if ($Ci) {
 
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 # Builds come first: other suites need them. Suites that time something get the PC to themselves at the end.
-$alone = 'harness-build', 'idle', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
+$alone = 'video-editor', 'screen-reader', 'window-reader', 'harness-build', 'idle', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
 $suites = @($suites | Where-Object { $n = $_[0]; -not $Only.Count -or ($Only | Where-Object { $n -like "*$_*" }) })
 if ($Lanes -gt 1) {
     $suites = @($suites | Where-Object { $_[0] -like '*build*' }) + @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -notin $alone }) +
@@ -175,7 +175,7 @@ function Start-Suite($s) {
     $line = ($argList | ForEach-Object { Quote $_ }) -join ' '
     $p = Start-Process -FilePath $file -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     $null = $p.Handle   # keeps the process handle so ExitCode is available after the exit
-    $limit = if ($name -eq 'video-editor') { [Math]::Max($Timeout, 2400) } else { $Timeout }   # 50 cases, about 15 minutes
+    $limit = if ($name -eq 'video-editor') { [Math]::Max($Timeout, 2400) } else { $Timeout }   # 70 cases, about 15 minutes
     [pscustomobject]@{ Name = $name; Process = $p; Log = $log; Limit = $limit; Watch = [Diagnostics.Stopwatch]::StartNew(); Alone = $name -in $alone }
 }
 function Complete-Suite($r, $code) {

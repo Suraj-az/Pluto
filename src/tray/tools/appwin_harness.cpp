@@ -1217,7 +1217,9 @@ static int SelfTest() {
         Check(g->FindBlock(L"Video & audio") != nullptr && g->FindBlock(L"Change shortcuts\u2026") != nullptr,
               "Guide > Keyboard shortcuts generated from the keymap (+ Change shortcuts link)");
         g->Select(2); Pump(50);
-        Check(g->FindBlock(L"Info panel") != nullptr && g->FindBlock(L"Find an action") != nullptr, "Guide > Grid view & info panel");
+        const auto infoKey = keys::First(L"info.toggle");
+        const std::wstring infoLabel = infoKey.empty() ? L"Show file information" : L"Show file information (" + infoKey + L")";
+        Check(g->FindBlock(L"Info") && g->FindBlock(infoLabel) && g->FindBlock(L"Find an action"), "Guide > Browse and inspect has Info and its shortcut");
         g->Select(3); Pump(50);
         Check(g->FindBlock(L"Images") != nullptr && g->FindBlock(L"Limits") != nullptr, "Guide > Quick edit lists editors + Not editable");
         int pp = detail::GuidePageOf(L"Projects");
@@ -1448,7 +1450,7 @@ static int GuideSearch(const std::wstring& dir) {
 }
 
 // "said <dialog|menu|settings|guide>": the real window, left open for a screen reader client in another process (test-window-reader.py).
-static int Said(const std::wstring& what) {
+static int Said(const std::wstring& what, bool readerPipe) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -1480,7 +1482,14 @@ static int Said(const std::wstring& what) {
         if (what == L"guide") OpenGuide(); else OpenSettings();
         AppWindow* w = what == L"guide" ? detail::GuideWindow() : detail::SettingsWindow();
         if (!w) return 1;
-        for (const ULONGLONG end = GetTickCount64() + 12000; GetTickCount64() < end;) {   // answers at once, unlike Pump
+        // A long shortcuts list can still be enumerating when a fixed timer runs out.
+        // Keep answering until the reader signals completion or disconnects.
+        for (const ULONGLONG end = GetTickCount64() + (readerPipe ? 65000 : 12000); GetTickCount64() < end;) {
+            if (readerPipe) {
+                DWORD available = 0;
+                if (!PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), nullptr, 0, nullptr, &available, nullptr) || available)
+                    break;
+            }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
             MSG m;
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
@@ -2234,7 +2243,7 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring cmd = argv[1];
     int r = 2;
     if (cmd == L"shoot" && argc >= 3) r = Shoot(argv[2]);
-    else if (cmd == L"said" && argc >= 3) r = Said(argv[2]);
+    else if (cmd == L"said" && argc >= 3) r = Said(argv[2], argc >= 4 && !wcscmp(argv[3], L"--reader-pipe"));
     else if (cmd == L"guide-search") r = GuideSearch(argc > 2 ? argv[2] : L"");
     else if (cmd == L"guide" && argc >= 3) r = GuideTasks(argv[2]);
     else if (cmd == L"switches" && argc >= 3) {

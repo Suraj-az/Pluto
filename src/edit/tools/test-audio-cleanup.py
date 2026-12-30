@@ -20,7 +20,7 @@ level = lambda x: 20 * np.log10(np.sqrt(np.mean(np.square(x))) + 1e-12)
 def session(source, name, steps):
     """On a busy PC the first step can come before the sound is read. Pluto then says to wait, so wait and start over."""
     for wait in (0, 2000, 8000):
-        if wait: shutil.rmtree(root / name); (root / "heard.pcm").unlink(missing_ok=True)   # what "together" recorded too early
+        if wait: shutil.rmtree(root / name)
         log = one_session(source, name, ([f"wait:{wait}"] if wait else []) + steps)
         if "Still reading the sound" not in log: break
     return log
@@ -116,7 +116,8 @@ def refusals():
 def with_everything_else():
     """Cuts, speed, volume, a bleep and fades together; what "Listen here" plays is what the file gets"""
     a, quiet = speech(12); src = write("meeting.wav", [a + room(12, -45, 7), a * .5 + room(12, -45, 8)])
-    listen = root / "heard.pcm"
+    # Retries in the other parallel sessions must never remove this recording.
+    listen = root / "together" / "heard.pcm"
     session(src, "together", ["set:Start=1", "set:End=11"] + OPEN + CLEAN(2) + ["x:bleep_sound silence", "x:bleep 5 5.5", "set:Volume=-3", "set:Fade in=1", "x:mark_range 4 6", f"x:listen {listen}", "waitjob"] + SAVE("out"))
     x, _ = read(root / "together" / "out.wav"); assert len(x) == 10 * R, len(x)
     assert np.abs(x[int(4.01 * R):int(4.49 * R)]).max() == 0, "the bleep moved"

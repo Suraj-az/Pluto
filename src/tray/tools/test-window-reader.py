@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from threading import Timer
 
 harness, root = (Path(p).resolve() for p in sys.argv[1:3]); root.mkdir(parents=True)
 READER = Path(__file__).parents[3] / "tools/read-screen.ps1"
@@ -12,16 +13,29 @@ READER = Path(__file__).parents[3] / "tools/read-screen.ps1"
 
 def window(kind, steps, timeout=60):
     home = root / kind; home.mkdir(); exe = home / harness.name; shutil.copy2(harness, exe)   # its settings file is beside it
-    p = subprocess.Popen([str(exe), "said", kind], cwd=home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # Start UI Automation first. A background menu can close after 400 ms,
+    # before a new PowerShell process has even loaded the automation library.
+    reader = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(READER),
+                               "-ProcessId", "0", "-Class", "Pluto*", "-Steps", steps],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, encoding="utf-8")
+    timer = Timer(timeout, reader.kill)
+    timer.start()
+    p = None
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(READER), "-ProcessId", str(p.pid), "-Class", "Pluto*", "-Steps", steps],
-                           capture_output=True, text=True, encoding="utf-8", timeout=timeout)
-        assert r.returncode == 0, r.stderr[-900:]
-        out = p.communicate(timeout=30)[0].decode("utf-8", "replace")
+        if reader.stdout.readline().strip() != "READY":
+            raise RuntimeError("UI Automation did not start: " + reader.communicate(timeout=5)[1][-900:])
+        p = subprocess.Popen([str(exe), "said", kind, "--reader-pipe"], cwd=home, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stdout, stderr = reader.communicate(f"{p.pid}\n", timeout=timeout)
+        assert reader.returncode == 0, stderr[-900:]
+        out = p.communicate(input=b"done", timeout=30)[0].decode("utf-8", "replace")
     finally:
-        if p.poll() is None: p.kill(); p.wait()
+        timer.cancel()
+        if reader.poll() is None: reader.kill(); reader.wait()
+        if p is not None and p.poll() is None: p.kill(); p.wait()
     lists, now = [], []
-    for line in r.stdout.splitlines():
+    for line in stdout.splitlines():
         if not line.startswith("{"): continue
         item = json.loads(line)
         if "end" in item: lists.append([i for i in now if i["window"] != "PlutoSaidOwner"]); now = []
@@ -40,7 +54,7 @@ def dialog():
 
 
 def menu():
-    (first, second), out = window("menu", "wait:600;list;press:MenuItem:Turn;wait:500;list;press:MenuItem:Left")
+    (first, second), out = window("menu", "wait:20;list;press:MenuItem:Turn;wait:35;list;press:MenuItem:Left")
     names = {i["name"]: i for i in of(first, "MenuItem")}; assert set(names) == {"Open", "Paste", "Turn"} and not names["Paste"]["enabled"] and names["Open"]["keys"] == "Enter", names
     assert "Right" in [i["name"] for i in of(second, "MenuItem")], second; assert "result 21" in out, out; return "menu and submenu"
 
