@@ -459,6 +459,10 @@ mpv_handle* Engine::CreateCore(const InitOpts& o, std::string& err) {
     // Frame threading holds one decoded frame per thread: with "0" (=16 here) a 4K ProRes preview
     // used ~1.1 GB. 8 threads still play 4K ProRes in real time at ~25% less memory.
     set("vd-lavc-threads", "8");
+    // With audio-clock playback the output thread waits for presentation after it
+    // renders. A long lead can keep the next clip waiting almost a frame for stop.
+    // Leave a short GPU lead without changing timestamps, sync mode or vsync.
+    set("video-timing-offset", "0.010");
     set("osd-level", "0");                   // no OSD bars / messages (subtitles still render)
     set("osd-bar", "no");
     set("volume-max", "100");                // the volume slider maps 0..100

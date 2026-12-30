@@ -227,6 +227,7 @@ private:
     void BuildTrackMenus(Menu& m);
     // N7 / N9: metadata + audio analysis on workers (media_controls.cpp)
     void StartAnalysis();
+    void StartProbe();
     void OnAnalysisProgress();
     bool HasTimecode() const;
     std::wstring TimecodeAt(double t) const;
@@ -314,6 +315,7 @@ private:
     std::shared_ptr<ProbeResult> probe_;
     std::shared_ptr<AudioAnalysis> audio_;
     bool analysisStarted_ = false;
+    bool probePending_ = false, detailsRequested_ = false;
     bool tcMode_ = false;          // the bar's time readout shows source timecode
     bool loudReported_ = false;
     bool musicReported_ = false, statsReported_ = false;   // 2.2 music analysis results shown (card / info panel)

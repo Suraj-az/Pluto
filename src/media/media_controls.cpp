@@ -943,9 +943,25 @@ void MediaPreviewer::ShowMoreFlyout() {
 void MediaPreviewer::StartAnalysis() {
     if (analysisStarted_ || closed_) return;
     analysisStarted_ = true;
+    // The decoder already supplied the video header. Don't spawn an extra process for
+    // every clip we arrow past. The existing housekeeping timer covers a settled preview.
+    probePending_ = !PreviewIsolated();
+    if (detailsRequested_ || kind_ != Kind::Av || IsStill() || !HasPicture() || albumArt_ || Length() <= 0)
+        StartProbe();
+
+    // The waveform's peaks (+ the loudness of music). A video waits a moment, so that going through a folder with the
+    // arrow keys doesn't decode the sound of every file on the way.
+    waveAt_ = WaveKindAudio() ? 0 : NowMs() + 400;
+    SyncWaveform();
+}
+
+void MediaPreviewer::StartProbe() {
+    if (!probePending_ || closed_ || failed_ || Cancelled()) return;
+    probePending_ = false;
+    Log(L"media: starting metadata probe");
     std::wstring path = file_.path;
     auto res = std::make_shared<std::shared_ptr<ProbeResult>>();
-    if (!PreviewIsolated()) Async([this, path, res] { *res = RunProbe(path, [this] { return Cancelled(); }); },
+    Async([this, path, res] { *res = RunProbe(path, [this] { return Cancelled(); }); },
           [this, res] {
               if (closed_ || !*res) return;
               probe_ = *res;
@@ -970,10 +986,6 @@ void MediaPreviewer::StartAnalysis() {
               host.InfoChanged();
               if (bar_) bar_->Invalidate();
           });
-    // The waveform's peaks (+ the loudness of music). A video waits a moment, so that going through a folder with the
-    // arrow keys doesn't decode the sound of every file on the way.
-    waveAt_ = WaveKindAudio() ? 0 : NowMs() + 400;
-    SyncWaveform();
 }
 
 // The length grew or arrived after the file was open.
@@ -1281,6 +1293,8 @@ void MediaPreviewer::OnAnalysisProgress() {
 }
 
 void MediaPreviewer::BuildInfo(std::vector<InfoSection>& out) {
+    detailsRequested_ = true;
+    if (probePending_) StartProbe();
     if (probe_ && probe_->ok) {
         out.insert(out.end(), probe_->sections.begin(), probe_->sections.end());
     } else {

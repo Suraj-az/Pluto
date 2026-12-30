@@ -43,6 +43,7 @@ $pdf, $film = 'sample.pdf', 'h264.mp4' | ForEach-Object { "$(Get-ChildItem $Test
 # name, interpreter (py | ps), arguments
 $suites = @(
     @('media-tools',         'py', @('tools\test-media-tools.py', $bin)),
+    @('media-startup',       'py', @('src\media\tools\test-media-startup.py', $exe)),
     @('vendor-sources',      'py', @('tools\check-vendors.py')),
     @('format-inventory',    'py', @('tools\format-inventory.py', $exe, "$out\formats.json", '--check')),
     @('format-samples',      'py', @('tools\test-format-samples.py', $exe, $TestData, "$out\format-samples")),

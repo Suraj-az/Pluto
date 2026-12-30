@@ -187,6 +187,7 @@ void MediaPreviewer::Close() {
     if (attached_) Engine::Get().Detach(this);
     attached_ = false;
     if (audio_) { audio_->Stop(); audio_.reset(); }   // kills ffmpeg; the peaks go with the last reference
+    probePending_ = false;
     probe_.reset();
     gop_.reset();
 }
@@ -199,6 +200,7 @@ void MediaPreviewer::OnTimer() {
             if (NowMs() - lastHouse_ < 240) return;
         }
         lastHouse_ = NowMs();
+        if (probePending_) StartProbe();
         if (waveAt_ > 0 && lastHouse_ >= waveAt_) { waveAt_ = 0; SyncWaveform(); }
         // Light housekeeping while shown (250 ms): mpv may recreate its window (new VO after an
         // idle trim), the throttled seek may have a pending target, toasts expire.
