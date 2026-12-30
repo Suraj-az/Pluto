@@ -30,7 +30,7 @@ def session(folder, name, steps, stage=False, inject=None):
     script.write_text("\n".join(["waitjob", "testsize:1100,720", "theme:dark", *steps]), encoding="utf-8-sig")
     env = dict(os.environ, PLUTO_EDIT_TEST=f"{folder}|@{script}|{work}", PLUTO_EDITS_DIR=str(work/"edits"),
                PLUTO_TEST_STAGE_RENAME=str(folder) if stage else "", TEMP=str(work), TMP=str(work),
-               PLUTO_TEST_CLIPBOARD="1")
+               PLUTO_TEST_RENAME_HISTORY=str(folder.parent), PLUTO_TEST_CLIPBOARD="1")
     if inject:
         done = threading.Event()
 
@@ -169,4 +169,29 @@ log = session(folder, "apply", [*swap, "snap:ready.png", "wait:900", "x:undo_ren
               inject=lambda: dest.write_bytes(b"changed after review"))
 assert dest.read_bytes() == b"changed after review" and "File changed since the rename" in log, log[-1250:]
 assert (folder/"AB.txt").read_bytes() == b"BA.txt" and not (folder/report).exists()
+# Closing the editor loses the in-memory undo stack. Only an explicit opt-in
+# should carry it to a new process. Keep private storage in the fixture.
+for mode in ("undo", "replace", "corrupt", "forget", "off"):
+    folder, before = fixture("history-" + mode)
+    opts = [] if mode == "off" else ["set:Remember this batch=1"]
+    session(folder, "first", [*opts, *swap, "waitjob"])
+    saved = folder.parent/"last-rename.bin"
+    if mode == "off":
+        assert not saved.exists()
+        continue
+    secret = saved.read_bytes()
+    assert b"AB.txt" not in secret and "AB.txt".encode("utf-16le") not in secret
+    if mode == "replace":
+        (folder/"AB.txt").rename(folder.parent/"moved")
+        (folder/"AB.txt").write_bytes(b"replacement")
+    if mode == "corrupt":
+        saved.write_bytes(secret[:31])
+    expected = snapshot(folder)
+    steps = ["x:saved_rename", "press:Forget saved rename" if mode == "forget" else "x:undo_rename", "waitjob"]
+    log = session(folder, "second", steps)
+    assert ("remembered=0" if mode == "corrupt" else "remembered=1 items=2") in log, log[-1600:]
+    assert snapshot(folder) == (before if mode == "undo" else expected)
+    if mode in ("undo", "forget"):
+        assert not saved.exists()
+
 print("PASS staged, mixed, final, occupied, locked, replaced, changed, missing, malformed, legacy, finish and Undo")

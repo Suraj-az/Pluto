@@ -9,6 +9,8 @@
 // the last Apply the same way. Settings edits are ordinary undo steps; the folder itself is never rewritten.
 #include "edit/edit_doc.h"
 #include <shlwapi.h>
+#include <dpapi.h>
+#pragma comment(lib, "crypt32.lib")
 #include <algorithm>
 #include <map>
 #include <regex>
@@ -255,10 +257,11 @@ protected:
         recovery_.reset();
         if (!first) RebuildPanel();
         auto review = std::make_shared<RenameRecovery>();
+        auto history = std::make_shared<Map>();
         auto items = std::make_shared<std::vector<Item>>();
         auto hidden = std::make_shared<std::set<std::wstring>>();
         std::wstring dir = Path();
-        RunJob(L"Reading the folder", [items, hidden, dir, review](Job& job, std::wstring& e) {
+        RunJob(L"Reading the folder", [items, hidden, dir, review, history, first, test=TestMode()](Job& job, std::wstring& e) {
                 std::wstring base = dir;
                 if (base.back() != L'\\') base.push_back(L'\\');
                 if (GetFileAttributesW((base + kReport).c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -269,6 +272,7 @@ protected:
                     e = L"Could not check the folder for an earlier rename.";
                     return false;
                 }
+                if (first) *history = HistoryStore(test).Read(base);
                 size_t scanned = 0;
                 WIN32_FIND_DATAW fd;
                 HANDLE h = FindFirstFileExW((base + L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -300,7 +304,7 @@ protected:
                 });
                 return true;
             },
-            [this, items, hidden, first, review](bool ok, bool, const std::wstring& e) {
+            [this, items, hidden, first, review, history](bool ok, bool, const std::wstring& e) {
                 if (!ok) Note(L"Couldn't read " + FileName() + L": " + e, true);
                 loadError_ = ok ? L"" : e;
                 items_.clear();
@@ -314,6 +318,10 @@ protected:
                 reviewRow_ = 0;
                 reviewScroll_ = 0;
                 loaded_ = ok && !recovery_;
+                if (loaded_ && first && !history->empty()) {
+                    last_ = std::move(*history);
+                    remembered_ = true;
+                }
                 scroll_ = 0;
                 Recompute();
                 RebuildPanel();
@@ -487,6 +495,9 @@ protected:
         p.Buttons({{0, L"All", [this] { SetAll(1); }}, {0, L"None", [this] { SetAll(0); }}, {0, L"Invert", [this] { SetAll(2); }}});
         p.Label(L"Select a row to include or exclude it. Use arrows to move and Space to toggle. "
                 L"Pattern supports * for the name, ### for numbering, {date}, {time} and {parent}.");
+        p.Section(L"Undo after closing");
+        p.Toggle(L"Remember this batch", keepUndo_, [this](bool on) { keepUndo_ = on; RebuildPanel(); });
+        p.Label(L"Save one encrypted rename list for 7 days on this PC. Reopen this folder to undo. Replaces the previous saved list.");
         if (!last_.empty()) {
             p.Section(L"Last rename");
             resultRow_ = std::min(resultRow_, last_.size() - 1);
@@ -495,6 +506,7 @@ protected:
             p.Label(L"From · " + NameOf(last_[resultRow_].first));
             p.Label(L"To · " + NameOf(last_[resultRow_].second));
             p.Buttons({{ui::Icon::Undo, Format(L"Undo rename (%zu)", last_.size()), [this] { UndoRename(); }}});
+            if (remembered_) p.Buttons({{0, L"Forget saved rename", [this] { ForgetRename(); }}});
         }
     }
 
@@ -714,6 +726,7 @@ protected:
     }
 
 #include "edit_rename_recovery_ui.h"
+#include "edit_rename_history.h"
 
     static bool RenameAll(const Map& plan, Map& done, Job& job, std::wstring& err, bool testStop = false) {
         if (plan.empty() || plan.size() > kBatchLimit) { err = L"Select 1 to 20,000 items per batch."; return false; }
@@ -857,8 +870,16 @@ protected:
         wchar_t fixture[1024]{};
         DWORD len = TestMode() ? GetEnvironmentVariableW(L"PLUTO_TEST_STAGE_RENAME", fixture, DWORD(std::size(fixture))) : 0;
         bool testStop = len && len < std::size(fixture) && Path() == fixture;
-        return [plan, done, testStop](const std::wstring&, Job& job, std::wstring& e) {
-            return RenameAll(*plan, *done, job, e, testStop);
+        persisted_ = std::make_shared<bool>(false);
+        auto prior = remembered_ ? std::make_shared<Map>(last_) : nullptr;
+        return [plan, done, testStop, prior, test=TestMode(), keep=keepUndo_, saved=persisted_](const std::wstring&, Job& job, std::wstring& e) {
+            if (!RenameAll(*plan, *done, job, e, testStop)) return false;
+            if (keep || prior) {
+                HistoryStore store(test);
+                if (keep) *saved = store.Save(*done);
+                if (!*saved && prior) store.Forget(*prior);
+            }
+            return true;
         };
     }
 
@@ -866,9 +887,13 @@ protected:
         resultRow_ = 0;
         if (result_) last_ = *result_;
         result_.reset();
+        remembered_ = persisted_ && *persisted_;
+        const bool saveMissed = keepUndo_ && !remembered_;
+        keepUndo_ = false;
         Log(L"edit.folder: renamed %zu item(s) in %s", last_.size(), Path().c_str());
         Note(Format(L"Renamed %zu item%s", last_.size(), last_.size() == 1 ? L"" : L"s"));
         ResetAfterApply();
+        if (saveMissed) Note(L"Renamed. Undo is available only until you close this window.", true);
     }
 
     void ResetAfterApply() {
@@ -883,11 +908,17 @@ protected:
         auto back = std::make_shared<Map>();
         for (auto it = last_.rbegin(); it != last_.rend(); ++it) back->push_back({it->second, it->first, it->created, it->volume, it->id, it->stamp});
         auto done = std::make_shared<Map>();
-        RunJob(L"Undoing the rename", [back, done](Job& j, std::wstring& e) { return RenameAll(*back, *done, j, e); },
+        auto prior = remembered_ ? std::make_shared<Map>(last_) : nullptr;
+        RunJob(L"Undoing the rename", [back, done, prior, test=TestMode()](Job& j, std::wstring& e) {
+            if (!RenameAll(*back, *done, j, e)) return false;
+            if (prior) HistoryStore(test).Forget(*prior);
+            return true;
+        },
             [this, done](bool ok, bool, const std::wstring& e) {
                 if (!ok) { Note(L"Couldn't undo: " + e, true); return; }
                 Note(Format(L"Restored %zu name%s", done->size(), done->size() == 1 ? L"" : L"s"));
                 last_.clear();
+                remembered_ = false;
                 ResetAfterApply();
             });
     }
@@ -896,6 +927,7 @@ protected:
 
     std::wstring TestCommand(const std::wstring& cmd) override {
         if (cmd == L"recovery") return RecoveryState();
+        if (cmd == L"saved_rename") return Format(L"remembered=%d items=%zu", int(remembered_), last_.size());
         if (!loaded_) return L"Folder unavailable";
         auto setField = [&](int i, const std::wstring& v) { fields_[i].Set(v); FieldChanged(i); return Info(); };
         if (cmd.rfind(L"find=", 0) == 0) return setField(0, cmd.substr(5));
