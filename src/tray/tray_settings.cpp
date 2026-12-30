@@ -365,8 +365,8 @@ private:
                  CfgBool(L"follow_selection", true), [](bool on) { SetBool(L"follow_selection", on); });
         b.Toggle(0xE72C, L"Update when the file changes", L"Show the new content when the previewed file is saved again. Zoom, page and playback position stay",
                  CfgBool(L"live_refresh", true), [](bool on) { SetBool(L"live_refresh", on); });
-        Thumbnails(b, dev);
         Appearance(b);
+        Thumbnails(b, dev);
         b.Section(L"Your settings");
         b.Button(0xE74E, L"Export settings", L"Save your choices in all of Settings to a file. Shortcuts are exported separately", L"Export…", [this] {
             std::wstring path, err;
@@ -448,12 +448,13 @@ private:
             });
         }).detach();
     }
+    bool showThumbnailGroups_ = false;
     void Thumbnails(PageBuilder& b, bool dev) {
         using thumbs::Mode;
         using thumbs::Why;
         b.Section(L"File Explorer thumbnails");
         const bool on = CfgBool(L"thumbs", true);
-        std::wstring about = L"Pictures in File Explorer for types Windows has none for. Types another program already draws stay with it";
+        std::wstring about = L"Show preview pictures in File Explorer. Choose how Pluto works with other thumbnail providers.";
         if (const std::wstring blocked = thumbs::PolicyBlocks(); !blocked.empty()) about = blocked;
         else if (thumbs::RegNum(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"IconsOnly"))
             about = L"File Explorer is set to always show icons. Turn that off in its Options to see pictures";
@@ -466,10 +467,25 @@ private:
         b.Button(0xE9CE, L"Check a file", L"Find out why File Explorer shows an icon instead of a picture. Nothing is changed", checking_ ? L"Checking\u2026" : L"Choose file\u2026",
                  [this] { CheckThumbnail(); });
         if (!on) return;
-        bool all = true;
-        for (auto& g : thumbs::Groups()) all &= thumbs::GroupMode(g.key) == Mode::Always;
+        int always = 0, fill = 0, off = 0;
+        for (auto& g : thumbs::Groups()) {
+            const Mode mode = thumbs::GroupMode(g.key);
+            if (mode == Mode::Always) ++always;
+            else if (mode == Mode::Off) ++off;
+            else ++fill;
+        }
+        const bool all = !fill && !off;
+        std::wstring summary = !always && !off ? L"Pluto fills gaps. Existing thumbnail providers stay in place."
+                             : all ? L"Pluto is preferred for every supported group."
+                             : Format(L"Fill missing: %d   ·   Always use Pluto: %d   ·   Off: %d", fill, always, off);
+        // The closed summary needs only local preferences. Defer the provider inventory.
+        b.Button(0xE8B9, L"Thumbnail preferences", summary, showThumbnailGroups_ ? L"Hide groups" : L"Show groups", [this] {
+            showThumbnailGroups_ = !showThumbnailGroups_;
+            PostRebuild();
+        });
+        if (!showThumbnailGroups_) return;
         b.Toggle(0xE8B9, L"Use Pluto for all supported types",
-                 L"Also replaces the pictures Windows and other programs draw. Off: Pluto only fills in what is missing", all, [this](bool v) {
+                 L"Turn on to prefer Pluto over other providers for every group. Turn off to fill gaps in enabled groups.", all, [this](bool v) {
                      if (!v || ConfirmReplace(nullptr)) {
                          for (auto& g : thumbs::Groups()) if (v || thumbs::GroupMode(g.key) != Mode::Off) SetGroup(g.key, v ? Mode::Always : Mode::Fill);
                          ApplyThumbs(L"");
@@ -600,6 +616,7 @@ private:
 
     void Video(PageBuilder& b) {
         b.Title(msg::Get(msg::Id::SettingsMedia));
+        b.Para(L"These defaults apply when you open a preview. Use the player controls for the current file.", true);
         b.Toggle(0xE768, L"Play automatically", L"Start videos and music as soon as the preview opens",
                  CfgBool(L"autoplay", true), [](bool on) { SetBool(L"autoplay", on); });
         b.Slider(0xE767, L"Default volume", L"Volume a preview starts with", 0, 100, 5, std::clamp(CfgInt(L"volume", 80), 0, 100),
@@ -611,22 +628,25 @@ private:
                  });
         b.Toggle(0xE8EE, L"Loop short videos", L"Repeat videos shorter than 30 seconds",
                  CfgBool(L"loop_short", true), [](bool on) { SetBool(L"loop_short", on); });
+        b.Section(L"Seek bar");
         // the waveform takes the seek bar's place (media.waveform toggles it in the player; remembered per kind).
         std::wstring wk = keys::First(L"media.waveform");
         std::wstring wh = wk.empty() ? std::wstring() : L" (" + wk + L" in the player)";
-        b.Toggle(0xE9E9, L"Waveform for music", L"The seek bar of songs and other audio shows the sound" + wh,
+        b.Toggle(0xE9E9, L"Waveform for music", L"Show sound levels along the audio timeline" + wh,
                  CfgBool(L"waveform.audio", true), [](bool on) { SetBool(L"waveform.audio", on); });
-        b.Toggle(0xE9E9, L"Waveform for videos", L"The seek bar of videos shows their sound" + wh,
+        b.Toggle(0xE9E9, L"Waveform for videos", L"Show sound levels along the video timeline" + wh,
                  CfgBool(L"waveform.video", true), [](bool on) { SetBool(L"waveform.video", on); });
-        b.Section(L"Engine");
-        b.Toggle(0xE950, L"Hardware decoding", L"Decode video on the graphics card; falls back to the CPU automatically",
-                 CfgBool(L"hwdec", true), [](bool on) { SetBool(L"hwdec", on); });
-        b.Link(0xE945, L"Video engine memory", L"Keep it loaded, or free it after a few idle minutes: Settings > Performance",
-               [this] { Select(P_Perf); });
+        b.Section(L"Related");
+        b.Link(0xE945, L"Playback performance", L"Change hardware decoding and how long Pluto keeps the player ready.",
+               [this] {
+                   Select(P_Perf);
+                   if (auto* row = FindBlock(L"Hardware decoding")) ScrollTo(row->y - 12, false);
+               });
     }
 
     void Perf(PageBuilder& b) {
         b.Title(msg::Get(msg::Id::SettingsPerformance));
+        b.Section(L"While previewing");
         std::wstring pr = Lower(L"priority", L"high");
         b.Dropdown(0xE9D9, L"Priority while previewing", L"Keeps previews smooth while renders and exports use the CPU",
                    {L"High (recommended)", L"Above normal", L"Normal"}, pr == L"abovenormal" ? 1 : pr == L"normal" ? 2 : 0, [](int i) {
@@ -654,11 +674,13 @@ private:
                 PostRebuild();
             });
 #endif
+        b.Toggle(0xE950, L"Hardware decoding", L"Use the graphics card for video when available. If playback looks wrong, turn this off and reopen the video.",
+                 CfgBool(L"hwdec", true), [](bool on) { SetBool(L"hwdec", on); });
         b.Section(L"Memory while idle");
         static const int kTrim[] = {5, 15, 60, 300};
         int td = CfgInt(L"trim_delay", 15), sel = 1;
         for (int i = 0; i < 4; ++i) if (td == kTrim[i]) sel = i;
-        b.Dropdown(0xE916, L"Free memory after closing", L"How long the last preview's memory is kept for a quick reopen",
+        b.Dropdown(0xE916, L"Free memory after closing", L"Keep recently used memory briefly so the next preview opens faster.",
                    {L"After 5 seconds", L"After 15 seconds", L"After 1 minute", L"After 5 minutes"}, sel, [](int i) {
                        CfgSetInt(L"trim_delay", kTrim[std::clamp(i, 0, 3)]);
                        Changed();
@@ -710,6 +732,12 @@ private:
             b.Toggle(c.icon, c.name, desc, CategoryOn(c.name.c_str()), [key](bool on) { SetBool(key.c_str(), on); });
         }
         b.Section(L"Related");
+        b.Link(0xE91B, L"File Explorer thumbnails", L"Choose providers by file type or check why a picture is missing.",
+               [this] {
+                   showThumbnailGroups_ = true;
+                   Select(P_General);
+                   if (auto* row = FindBlock(L"File Explorer thumbnails")) ScrollTo(row->y - 12, false);
+               });
         if (CategoryOn(L"Office")) {
             b.Toggle(0xE8A5, L"Use installed Office preview handlers",
                      L"Show these files the way the installed app draws them. Pluto can read them without it.",
@@ -781,7 +809,7 @@ private:
     }
     void Deps(PageBuilder& b) {
         b.Title(msg::Get(msg::Id::SettingsDependencies));
-        b.Para(L"PlutoSetup takes care of these components. You can check the files here if a feature stops working.",true);
+        b.Para(L"Pluto Setup manages these components. If a feature stops working, check its files here.",true);
         if (!depsReady_ && !depsBusy_) InspectComponents(false);
         auto& s=deps_;
         if (s.items.empty()) {
@@ -794,15 +822,20 @@ private:
         b.Status(depsBusy_?Block::DotPending:s.issues?Block::DotWarn:Block::DotOk,depsBusy_?L"Checking files…":title,L"",summary,
             {{s.repairable?L"Verify files":L"Refresh",[this]{ InspectComponents(deps_.repairable); PostRebuild(); }}}).enabled=!depsBusy_;
         if (!depMessage_.empty()) b.Status(Block::DotWarn,L"Setup couldn’t start",L"",depMessage_);
+        for (const auto& row : s.items) if (!row.ok)
+            b.Status(Block::DotWarn, row.name, row.status, row.purpose);
         if (s.repairable) {
             b.Button(0xE90F,L"Reinstall components",L"Choose PlutoSetup " GLIMPSE_VERSION_WSTR L", then select Repair. Your settings and shortcuts stay. "
                 L"Don\u2019t have the file? Download it from GitHub (About > Pluto on GitHub).",L"Choose installer",[this]{ PickSetup(); }).enabled=!depsBusy_;
         } else b.Info(0xE90F,L"Reinstall components",L"This copy has no matching repair record. Open PlutoSetup "
             GLIMPSE_VERSION_WSTR L" (you can download it from GitHub) and choose Repair to restore bundled files and keep your settings.");
         for (bool system:{false,true}) {
-            b.Section(system?L"Provided by Windows":L"Included with Pluto");
-            for (auto& row:s.items) if (row.system==system)
-                b.Status(row.ok?Block::DotOk:Block::DotWarn,row.name,row.status,row.purpose);
+            bool first = true;
+            for (const auto& row : s.items) if (row.ok && row.system == system) {
+                if (first) b.Section(system ? L"Provided by Windows" : L"Included with Pluto");
+                first = false;
+                b.Status(Block::DotOk, row.name, row.status, row.purpose);
+            }
         }
     }
 
@@ -867,18 +900,18 @@ private:
     void Logs(PageBuilder& b) {
         if (!report_.sections.empty()) { Review(b); return; }
         b.Title(msg::Get(msg::Id::SettingsDiagnostics));
-        b.Para(L"Try the action that went wrong, then review a report to share with support. Nothing is sent automatically.",true);
+        b.Para(L"Choose what to include, then review the report before copying it. Nothing is sent automatically.",true);
         if (!logsReady_ && !reading_) ReadLogs();
         bool idle=logsReady_ && !reading_ && !preparing_;
         if (!logError_.empty()) b.Status(Block::DotWarn,L"Diagnostics unavailable",L"",logError_,{{L"Retry",[this]{ ReadLogs(); PostRebuild(); }}});
-        b.Button(0xE9F9,L"Support report",L"Includes system details, component checks, recent error counts and a crash summary.",
-                 preparing_?L"Preparing…":L"Review report",[this]{ ReadLogs(support::Cleanup::None,true); PostRebuild(); },true).enabled=idle;
         b.Dropdown(0xE71C,L"Problem area",L"Choose which logs to check. Leave All features selected if unsure.",
                    support::Areas(),area_,[this](int i){ area_=i; }).enabled=!preparing_;
         auto& priv=b.Toggle(0xE72E,L"Include paths and log text",
-            private_?L"Names, file paths and messages may appear. Check before sharing.":L"Off by default. Turn on only if support needs more detail.",
+            private_?L"Names, file paths and messages may appear. Check before sharing.":L"Off by default. Turn on only if you want to share file names, paths and recent messages.",
             private_,[this](bool v){ private_=v; PostRebuild(); });
         priv.enabled=!preparing_; priv.warn=private_;
+        b.Button(0xE9F9,L"Support report",L"Includes system details, component checks, recent error counts and a crash summary.",
+                 preparing_?L"Preparing…":L"Review report",[this]{ ReadLogs(support::Cleanup::None,true); PostRebuild(); },true).enabled=idle;
         b.Section(L"Activity logs");
         bool on=CfgBool(L"log",true);
         b.Toggle(0xE9D9,L"Record activity",on?L"Save events on this PC to help diagnose problems.":L"New activity won’t be logged. Existing files are kept.",
@@ -991,9 +1024,13 @@ private:
     }
 
     void ClearCache(CacheAction action,const std::wstring& title) {
-        if (sizing_ || !Confirm(Hwnd(),title.c_str(),
-            L"Pluto can recreate these files. Previews may take longer to open next time. Your files, recovery data and logs stay in place.",
-            L"Clear")) return;
+        if (sizing_) return;
+        auto bytes = action == CacheAction::ClearModels ? cache_.models :
+                     action == CacheAction::ClearVideo ? cache_.video : cache_.Used();
+        // Active previews may still be using some files when cleanup runs.
+        auto message = L"Free up to " + FormatSize(bytes) +
+                       L". Files in use, recovery data and recordings stay in place. The next preview may take longer.";
+        if (!Confirm(Hwnd(), title.c_str(), message.c_str(), L"Clear")) return;
         StorageWork(action);
         PostRebuild();
     }
@@ -1005,7 +1042,7 @@ private:
         bool ready=sized_ && !sizing_ && !cache_.unavailable;
         bool full=ready && bytes>=cap, nearLimit=ready && bytes>=cap-cap/20;
         std::wstring limit=LimitName(cap);
-        b.Para(L"Pluto keeps reusable previews on this PC so files open faster. One limit covers all cached files.", true);
+        b.Para(L"One limit covers reusable 3D scenes, materials and video playback files. Clearing the cache keeps your edits and recordings.", true);
         if (!ready) {
             if (sizing_) b.Status(Block::DotPending,L"Checking storage…",L"",L"").progress=-1;
             else b.Status(Block::DotWarn,L"Cache unavailable",L"",L"Pluto couldn’t check the cache folders. New cache writes may be paused.",
@@ -1049,7 +1086,7 @@ private:
                 L"Clear",[this]{ ClearCache(CacheAction::ClearVideo,L"Clear the playback cache?"); });
         }
         b.Section(L"Outside the cache limit");
-        b.Button(0xE72E,L"Protected files",L"Working files, editor recovery, logs and crash reports stay on disk when you clear the cache.",
+        b.Button(0xE72E,L"Working files and recovery",L"Working files, recovery copies, logs and crash reports are outside the limit. Clear all cache leaves them in place.",
             showProtected_?L"Hide details":L"Show details",[this] {
                 showProtected_=!showProtected_;
                 if (showProtected_) StorageWork();

@@ -387,7 +387,7 @@ static void StorageTests(AppWindow* s,const std::wstring& shots={}) {
     Check(meter && std::abs(meter->progress-1500.f/2048)<0.001f,"meter excludes recovery");
     Check(s->FindBlock(L"3D models") && s->FindBlock(L"Video playback"),"two active cache groups");
     snap(L"storage");
-    Check(s->TestClick(L"Protected files") && ready() && s->FindBlock(L"Video recovery  \u00b7  30.0 MB"),"protected size on demand");
+    Check(s->TestClick(L"Working files and recovery") && ready() && s->FindBlock(L"Video recovery  \u00b7  30.0 MB"),"protected size on demand");
     Check(s->FindBlock(L"Downloads  \u00b7  1.00 MB"),"storage lists pending downloads in protected files");
     s->TestClick(L"Video playback");
     Check(ready() && !exists(video) && exists(scene),"clear one group");
@@ -420,6 +420,11 @@ static void PerformanceTests(AppWindow* s,const std::wstring& shots={}) {
     bool old=false;
     for (const auto& n:s->NavItems()) old|=n.text==L"Your PC";
     Check(!old,"single Performance navigation entry");
+    s->Select(detail::kSetVideo); Pump(100);
+    Check(!s->FindBlock(L"Hardware decoding") && s->TestClick(L"Playback performance") &&
+          s->CurrentPage() == detail::kSetPerf && s->FindBlock(L"Hardware decoding"),
+          "video preferences link to hardware decoding");
+    s->Select(detail::kSetPerf); Pump(100);
     snap(L"performance");
     SetMenuTestChoice(L"Smoother edges");
     s->TestKey(VK_TAB); s->TestKey(VK_TAB); s->TestKey(VK_TAB); s->TestKey(VK_RETURN); Pump(150);
@@ -766,6 +771,11 @@ static void SupportSettingsTests(AppWindow* s,const std::wstring& shots={}) {
     snap(L"legacy");
     s->Select(detail::kSetLogs);
     Check(ready(L"Support report") && !show(L"Copy report"),"review required before copy");
+    auto* area = s->FindBlock(L"Problem area");
+    auto* privacy = s->FindBlock(L"Include paths and log text");
+    auto* review = s->FindBlock(L"Support report");
+    Check(area && privacy && review && area->y < privacy->y && privacy->y < review->y,
+          "diagnostics: scope and privacy precede review");
     snap(L"diagnostics");
     SetMenuTestChoice(L"Debug"); s->TestClick(L"Log detail"); Pump(130);
     Check(CfgInt(L"log_level",0)==2,"debug detail enabled");
@@ -850,6 +860,10 @@ static void ThumbnailSettingsTests(AppWindow* s, const std::wstring& shots = {})
     };
     s->Select(detail::kSetGeneral); Pump(300);
     detail::TakeTestLog();
+    Check(s->FindBlock(L"Thumbnail preferences") && s->FindBlock(L"Check a file") && !s->FindBlock(L"Photos and pictures"),
+          "thumbnails: general opens with a compact summary and a file check");
+    s->TestClick(L"Thumbnail preferences"); Pump(100);
+    Check(s->FindBlock(L"Photos and pictures") != nullptr, "thumbnails: groups expand on demand");
     shot(L"fill");
     auto always = [] {
         int n = 0;
@@ -872,6 +886,12 @@ static void ThumbnailSettingsTests(AppWindow* s, const std::wstring& shots = {})
     Check(always() == 0 && Ini(L"thumbs_photos") == L"1", "thumbnails: switching it off goes back to filling gaps");
     SetMenuTestChoice(L"Always use Pluto"); s->TestClick(L"Photos and pictures"); Pump(80);
     Check(Ini(L"thumbs_photos.always") == L"1" && always() == 1, "thumbnails: one group always uses Pluto");
+    s->TestClick(L"Thumbnail preferences"); Pump(100);
+    Check(!s->FindBlock(L"Photos and pictures") && always() == 1, "thumbnails: folding groups preserves overrides");
+    s->Select(detail::kSetTypes); Pump(100);
+    s->TestClick(L"File Explorer thumbnails"); Pump(120);
+    Check(s->CurrentPage() == detail::kSetGeneral && s->FindBlock(L"Photos and pictures") && always() == 1,
+          "thumbnails: File types opens group choices without changing them");
     SetMenuTestChoice(L"Fill missing"); s->TestClick(L"Photos and pictures"); Pump(80);
     Check(always() == 0, "thumbnails: and back");
     s->TestClick(L"Thumbnails for more file types"); Pump(80);
@@ -1113,9 +1133,10 @@ static int SelfTest() {
     Check(Ini(L"loop_short") == L"0", "loop_short=0 written");
     s->TestClick(L"Remember volume"); Pump(50);
     Check(Ini(L"remember_volume") == L"0", "remember_volume=0 written");
+    Check(!s->FindBlock(L"Hardware decoding") && s->TestClick(L"Playback performance") &&
+          s->CurrentPage() == detail::kSetPerf, "playback directs tuning to Performance");
     s->TestClick(L"Hardware decoding"); Pump(50);
     Check(Ini(L"hwdec") == L"0", "hwdec=0 written");
-    Check(s->FindBlock(L"Video engine memory") != nullptr, "Video & audio links to the engine memory settings");
 
     // Performance
     s->Select(detail::kSetPerf); Pump(50);

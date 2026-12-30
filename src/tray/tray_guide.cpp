@@ -595,7 +595,7 @@ private:
             b.TextCard(0xE8A5, L"What stays as it is", L"Charts, pivot tables, pictures and macros are kept in the file but edited only in Excel. "
                        L"A cell with several fonts gets a single one when its text changes.");
             b.Section(L"Word and PowerPoint");
-            b.Step(1, L"Find the right passage", L"Use Edit for text corrections. In Read, choose the section or slide. "
+            b.Step(1, L"Find the right passage", L"In Edit, choose Read and select a passage. Longer documents have a Passage box and may also have an Outline. "
                    L"Check headers, footers and speaker notes separately from the main text.");
             b.Step(2, L"Correct the text", L"Choose Correct passage for a single fix. For repeated text, review matches and select which to replace. "
                    L"Use the original app for layout.");
@@ -608,11 +608,11 @@ private:
             b.Step(3, L"Keep changes separate", L"Review added, removed and renamed entries and undo unwanted changes before saving. "
                    L"For a read-only format, choose a supported output type. Check the new archive before removing the old one.");
         } else if (cat == L"Folders & shortcuts") {
-            b.Step(1, L"Preview the names", L"Open a folder and choose Edit. Check only the items to rename. Set the pattern or replacement and check both name columns.");
-            b.Step(2, L"Apply in place", L"Resolve conflicts first. Apply changes renames real files. After an interruption reopen the same folder "
+            b.Step(1, L"Preview the names", L"Open a folder and choose Edit. Check the items to rename. Try Trip_### under Name pattern. Review changes counts all edits, even when you filter the list.");
+            b.Step(2, L"Apply in place", L"Use Next conflict to find names to fix. Apply changes renames real files. After an interruption reopen the same folder "
                    L"and review the recovery information before attempting another rename.");
             b.TextCard(0xE8A7, L"Repair a shortcut", L"Inspect the target and arguments first. For a local target choose Check locally. Browse to the intended file, "
-                       L"verify the working folder and save a copy. A saved target can be missing or offline.");
+                       L"verify the working folder and save a copy. A target can be offline. Leave Icon file blank to use the default icon.");
             Jump(b, P_Grid, 0xF0E2, L"Folder side preview", L"Inspect a file without leaving the list.");
         } else if (cat == L"Books") {
             b.TextCard(0xE82D, L"What a book shows", L"Text, pictures, tables, notes and links in reading order, in one long page. Zoom changes the size of the letters. "
@@ -627,7 +627,7 @@ private:
                    L"Coverage checks individual characters. Test shaping and spacing in your design app.");
             b.Step(2, L"Try a variable font", L"Choose a style or move the sliders for weight, width and the font's other axes. "
                    L"Compare with the default shows both. The setting is for the sample only: a saved font keeps all its axes.");
-            b.Step(3, L"Keep the original", L"Review family and style before exporting a copy. Metadata edits leave glyph outlines alone. "
+            b.Step(3, L"Keep the original", L"Use Show all font name fields to edit names and credits. Sample size and text affect only the preview. "
                    L"Collections and WOFF2 are for preview only.");
         } else if (cat == L"Design files") {
             b.Para(L"See what is in a drawing or project without opening its program. Pluto shows the picture the program saved in the file, so it can be small "
@@ -712,7 +712,7 @@ private:
             b.TextCard(0xE946, L"Unreal Engine", L"Look for saved asset details and artwork. Some package versions, cooked assets or missing thumbnails can limit the result.");
         } else if (cat == L"3D models") {
             b.Step(1, WithKey(L"model.find_links", L"Find missing textures"), L"Keep the model, materials and images together. Orbit and inspect the result before exporting.");
-            b.Step(2, L"Set the real size", L"In Edit choose File units before entering dimensions. Check the three axes. A model without units needs your choice.");
+            b.Step(2, L"Set the real size", L"In Edit, choose File units if the model has none. Change one dimension to resize proportionally, or pick a factor and choose Apply scale. Each application scales the current size.");
             b.Step(3, L"Review export", L"The review lists what this model loses in the chosen format. GLB keeps the most. Move companion files together. "
                    L"Use a snapshot for a single view or export a range for motion.");
             Setting(b, detail::kSetPerf, L"3D preview quality", L"Balance edge smoothing and movement for the next model.");
@@ -818,16 +818,16 @@ private:
         b.TextCard(0xF158, L"3D preview quality", L"Automatic adjusts edge smoothing to the load. Try Faster movement for a heavy model or Smoother edges "
                    L"for a still inspection. Reopen the model to see the change.");
         b.TextCard(0xE7F4, L"Check this PC", L"Expand About this PC for graphics, memory and display information. If video or windows draw incorrectly, try CPU rendering. "
-                   L"Check the same file again before changing other settings.");
+                   L"For video problems, check Hardware decoding in Performance and reopen the file.");
         Setting(b, detail::kSetPerf, L"Performance", L"Choose readiness, rendering and model quality.");
         b.Section(L"Free disk space");
         b.Step(1, L"Check the meter", L"Open Storage and choose Refresh. One cache limit covers reusable files such as 3D scenes, materials and video shaders. "
                L"The usual starting limit is 2 GB. A larger existing allowance can carry over.");
         b.Step(2, L"Choose what to clear", L"At 95% you may see a notice. Increase Cache limit, clear one activity or leave it alone. "
                L"At the limit Pluto removes older eligible files in batches. In-use files can delay cleanup.");
-        b.Step(3, L"Check protected files", L"Clear all cache leaves working files, recordings and recovery data alone. "
+        b.Step(3, L"Check working files and recovery", L"Clear all cache leaves working files, recordings and recovery data alone. "
                L"The next preview may take longer as files are rebuilt. Manage old logs and crash reports separately.");
-        Setting(b, detail::kSetStorage, L"Storage", L"See cache use and protected files.");
+        Setting(b, detail::kSetStorage, L"Storage", L"See cache use, working files and recovery copies.");
         Setting(b, detail::kSetLogs, L"Logs & diagnostics", L"Review logs and crash reports before removing them.");
     }
 
@@ -886,7 +886,7 @@ private:
         b.TextCard(0xE90F, L"Repair in place", L"Leave the current folder selected and use the matching Setup. After Repair, open the same file again. "
                    L"If the issue continues, review a diagnostic report.");
         b.Section(L"Make Explorer thumbnails useful");
-        b.TextCard(0xE8B9, L"Choose a provider", L"In General, Fill missing keeps existing providers. For more coverage, review Use Pluto for all supported types "
+        b.TextCard(0xE8B9, L"Choose a provider", L"In General under Thumbnail preferences, select Show groups. Fill missing keeps existing providers. Review Use Pluto for all supported types "
                    L"or choose Always use Pluto for one group. Off disables Pluto for that group. Windows policy and other apps can limit coverage. "
                    L"If a new picture does not appear, press F5 in the folder. Windows keeps older pictures and icons in its own cache.");
         b.TextCard(0xE790, L"Appearance", L"Use Transparency effects for subtle window backgrounds. Choose Animations to adjust transitions and switches. "
