@@ -131,6 +131,7 @@ Autodesk FBX: `fbx`<br>
 Wavefront OBJ: `obj`<br>
 3D printing & scans: `stl`, `3mf`, `ply`<br>
 Exchange formats: `dae`, `3ds`, `off`<br>
+Point clouds (sampled, text formats only) — `xyz`, `pts`, `pcd`<br>
 G-code: `gcode`, `gco`, `bgcode`, `nc`, `ngc`, `cnc`, `tap`
 
 **Projects**<br>
@@ -142,6 +143,8 @@ PureRef: `pur`<br>
 Houdini: `hip`, `hiplc`, `hipnc`
 
 **Design files**<br>
+Offline diagrams — `drawio`, `dio`<br>
+Offline routes — `gpx`, `kml`<br>
 Pluto shows the picture these programs save inside the file, and the layers of `kra`, `ora` and `xcf` (GIMP).<br>
 Painting & layout: `kra`, `ora`, `xcf`, `procreate`, `clip`, `pdn`, `cdr`, `afdesign`, `afphoto`, `afpub`, `af`, `indd`, `idml`<br>
 Interface design: `sketch`, `xd`, `fig`<br>

@@ -6,7 +6,10 @@
 
 namespace glimpse {
 
+void RegisterDiagramPreviewers();
+
 void RegisterFilePreviewers() {
+    RegisterDiagramPreviewers();
     RegisterHandlerPreviewer();
     RegisterOfficePreviewer();
     RegisterArchivePreviewer();
