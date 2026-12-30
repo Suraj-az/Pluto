@@ -1,4 +1,5 @@
 // Pluto - Quick Edit editor shell. See edit_shell.h for the API and the test driver.
+#include "ui/strings.h"
 #include "edit/edit_shell.h"
 #include "core/file_drag.h"
 #include "edit/edit_doc.h"
@@ -1035,10 +1036,10 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     const bool copies = HasPendingName() || !m_->canReplaceSource;
     // One button when both would save a copy.
     const bool separate = !SaveInPlace() && ((!NewCopyOnly() && (!copies || HasDrafts() || ExportTool() >= 0)) || EditsInProject());
-    const wchar_t* copy = ExportTool() >= 0 ? L"Export copy" : L"Save a copy…";
-    const wchar_t* save = EditsInProject() ? L"Save project" : NewCopyOnly() ? L"Save a copy…" :
+    const wchar_t* copy = ExportTool() >= 0 ? msg::Get(msg::Id::EditExportCopy) : msg::Get(msg::Id::EditSaveCopy);
+    const wchar_t* save = EditsInProject() ? msg::Get(msg::Id::EditSaveProject) : NewCopyOnly() ? msg::Get(msg::Id::EditSaveCopy) :
         HasDrafts() ? L"Save" : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes" :
-        copies ? L"Save a copy…" : L"Replace original";
+        copies ? msg::Get(msg::Id::EditSaveCopy) : msg::Get(msg::Id::EditReplace);
     m_->saveText = save;
     m_->copyText = copy;
     wchar_t glyph = EditsInProject() ? ui::Icon::Save : separate && HasDrafts() ? ui::Icon::ChevronDown : 0;
@@ -1641,7 +1642,7 @@ void EditorWindow::DrawOverlay(ui::Painter& p) {
     if (m_->jobFlags != JobFlags::NoCancel) {
         m_->cancelB.rect = {r.right - 24 - 96, r.bottom - 24 - 32, r.right - 24, r.bottom - 24};
         m_->cancelB.enabled = job_->CanCancel();
-        p.TextButton(m_->cancelB, job_->Cancelled() ? L"Cancelling…" : L"Cancel");
+        p.TextButton(m_->cancelB, job_->Cancelled() ? msg::Get(msg::Id::EditStopping) : msg::Get(msg::Id::EditCancel));
     }
 }
 

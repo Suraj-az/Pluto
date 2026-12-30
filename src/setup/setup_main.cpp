@@ -29,6 +29,7 @@
 //             move upgrade-move bad-folder fresh-confirm moving done-move done-fresh
 //     --open: the opening animation at that moment. --query: the install folder for the pages. The .txt report says fits=0 when
 //     the content would run into the buttons.
+#include "ui/strings.h"
 #include "setup/setup_changelog.h"
 #include "setup/setup_confetti.h"
 #include "setup/setup_engine.h"
@@ -373,7 +374,7 @@ void Build() {
         rowToggle(L"startmenu", g.tStartMenu);
         endCard();
         noteText(g.dirProblem, true);
-        foot = {{L"cancel", L"Cancel"}, {L"install", L"Install"}};
+        foot = {{L"cancel", msg::Get(msg::Id::SetupCancel)}, {L"install", msg::Get(msg::Id::SetupInstall)}};
         break;
     case Page::Migrate:
         location(L"New location");
@@ -382,7 +383,7 @@ void Build() {
         endCard();
         if (!g.dirProblem.empty()) noteText(g.dirProblem, true);
         else noteText(L"Glimpse is closed and removed. Its Start menu and startup shortcuts are made again for Pluto.");
-        foot = {{L"cancel", L"Cancel"}, {L"update", L"Update to Pluto"}};
+        foot = {{L"cancel", msg::Get(msg::Id::SetupCancel)}, {L"update", msg::Get(msg::Id::SetupUpgrade)}};
         break;
     case Page::Update:
         location(L"Installation location");
@@ -390,14 +391,14 @@ void Build() {
         if (!g.dirProblem.empty()) noteText(g.dirProblem, true);
         else if (g.old.Present()) noteText(L"The old Glimpse installation is removed as part of the update.");
         else if (g.inst_.ScriptInstall()) noteText(L"The script-based installation from version 1.0 is replaced by this one.");
-        foot = {{L"uninstall", L"Uninstall"}, {L"update", Moving() ? L"Update and move" : L"Update"}};
+        foot = {{L"uninstall", msg::Get(msg::Id::SetupUninstall)}, {L"update", Moving() ? msg::Get(msg::Id::SetupUpdateMove) : msg::Get(msg::Id::SetupUpdate)}};
         break;
     case Page::Maintain:
         location(L"Installation location");
         installed();
         if (!g.dirProblem.empty()) noteText(g.dirProblem, true);
         else if (g.old.Present()) noteText(L"The old Glimpse installation is removed too.");
-        foot = {{L"uninstall", L"Uninstall"}, {L"repair", Moving() ? L"Move" : L"Repair"}};
+        foot = {{L"uninstall", msg::Get(msg::Id::SetupUninstall)}, {L"repair", Moving() ? msg::Get(msg::Id::SetupMove) : msg::Get(msg::Id::SetupRepair)}};
         break;
     case Page::Fresh:   // the separate question: exactly what is lost, and what isn't
         begin();
@@ -407,7 +408,7 @@ void Build() {
         endCard();
         noteText(L"Kept: your files, editing drafts, recovery files, recordings and caches. A copy of the old settings is saved as " +
                  std::wstring(kResetBackup) + L" in Pluto's data folder.");
-        foot = {{L"cancel", L"Cancel"}, {L"reset", L"Start fresh"}};
+        foot = {{L"cancel", msg::Get(msg::Id::SetupCancel)}, {L"reset", msg::Get(msg::Id::SetupFresh)}};
         break;
     case Page::Newer:
         begin();
@@ -417,7 +418,7 @@ void Build() {
         row(kIconTag, L"Installed version", iv);
         endCard();
         noteText(L"To go back to " + ver + L", uninstall Pluto " + iv + L" first.");
-        foot = {{L"uninstall", L"Uninstall"}, {L"close", L"Close"}};
+        foot = {{L"uninstall", msg::Get(msg::Id::SetupUninstall)}, {L"close", msg::Get(msg::Id::SetupClose)}};
         break;
     case Page::Confirm:
         begin();
@@ -425,12 +426,12 @@ void Build() {
         row(kIconSettings, L"Keep my settings", L"Used again if you install Pluto later");
         rowToggle(L"keep", g.tKeep);
         endCard();
-        foot = {{L"cancel", L"Cancel"}, {L"uninstall", L"Uninstall"}};
+        foot = {{L"cancel", msg::Get(msg::Id::SetupCancel)}, {L"uninstall", msg::Get(msg::Id::SetupUninstall)}};
         break;
     case Page::Progress:
         g.progCard = R(kCardL, y, kCardR, y + 84);
         y += 84 + kGap;
-        if (CanStop()) foot = {{L"stop", L"Cancel"}};
+        if (CanStop()) foot = {{L"stop", msg::Get(msg::Id::SetupCancel)}};
         break;
     case Page::Done:
         begin();
@@ -438,7 +439,7 @@ void Build() {
             row(ui::Icon::Folder, L"Removed from", L"", 0, true);
             row(kIconSettings, L"Your settings", g.keptSettings ? L"Kept for a later reinstall" : L"Removed");
             endCard();
-            foot = {{L"close", L"Close"}};
+            foot = {{L"close", msg::Get(msg::Id::SetupClose)}};
         } else {
             row(ui::Icon::Folder, L"Installation location", L"", 0, true);
             endCard();
@@ -449,7 +450,7 @@ void Build() {
                 endCard();
             }
             if (g.leftovers) noteText(L"Windows still uses some old files in " + g.cameFrom + L". They can be deleted after a restart.");
-            foot = {{L"close", L"Close"}, {L"launch", L"Launch Pluto"}};
+            foot = {{L"close", msg::Get(msg::Id::SetupClose)}, {L"launch", msg::Get(msg::Id::SetupLaunch)}};
         }
         break;
     case Page::Error: {
@@ -457,8 +458,8 @@ void Build() {
         float ch = std::max(64.f, h + 32);
         g.errCard = R(kCardL, y, kCardR, y + ch);
         y += ch + kGap;
-        if (g.canRetry) foot = {{L"close", L"Close"}, {L"retry", L"Try again"}};
-        else foot = {{L"close", L"Close"}};
+        if (g.canRetry) foot = {{L"close", msg::Get(msg::Id::SetupClose)}, {L"retry", msg::Get(msg::Id::SetupRetry)}};
+        else foot = {{L"close", msg::Get(msg::Id::SetupClose)}};
         break;
     }
     }

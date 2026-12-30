@@ -3,6 +3,7 @@
 // the Guide can't drift from what the build really supports; the tables below only decide the
 // presentation (grouping, order, codec lists, tips) and are the fallback while a module's metadata
 // is missing.
+#include "ui/strings.h"
 #include "tray/tray_window.h"
 #include "core/config.h"
 #include "core/editor.h"
@@ -99,7 +100,7 @@ const std::vector<Category>& Table() {
                                               L"or step through them with N. The file isn't changed. A size without a unit means the file doesn't name one."},
           {0xE768, L"Animations", L"FBX and glTF / GLB files with baked animations play in the preview: a timeline and a clip picker "
                                   L"appear in the bar. The keys are listed under Animation above."},
-          {0xF158, L"Point clouds", L"XYZ, PTS and ASCII PCD show a sample of up to 150,000 points. Drag to rotate, Shift + drag to pan, scroll to zoom and double-click to reset."},
+          {0xF158, L"Point clouds", msg::Get(msg::Id::GuidePoint)},
           {0xE81E, L"G-code", L"Shows the moves of a 3D print or a milling program. Drag the slider under it, or press , and . to go through the layers. X shows one layer on its own, "
                               L"W the moves in between. The info panel names whatever a file asks for that isn't followed. Right-click for the text. Nothing is sent to a machine."},
           {0xE790, L"Textures", L"Use the link button to locate missing textures. Choose their folder, select files or drop them on the model. Pluto remembers the folder for nearby models."},
@@ -123,8 +124,8 @@ const std::vector<Category>& Table() {
          {{0xE946, L"The saved picture", L"These programs store a picture of the work inside the file. Pluto shows that one, at the size it was saved, and says so in the title bar. "
                                          L"A file saved without a picture shows its details."},
           {0xE81E, L"Layers", L"GIMP, Krita and OpenRaster files list their layers in the info panel. Right-click > Show layer shows one of them alone, without its masks and effects."},
-          {0xE8A5, L"Draw.io", L"View common shapes, labels and straight connectors. Right-click to select a page. Images and complex shapes use placeholders."},
-          {0xE707, L"Offline routes", L"GPX and KML show the route and approximate distance without loading a map. Drag to pan, scroll to zoom and double-click to fit."},
+          {0xE8A5, L"Draw.io", msg::Get(msg::Id::GuideDiagram)},
+          {0xE707, L"Offline routes", msg::Get(msg::Id::GuideRoute)},
           {0xE790, L"Palettes", L"Photoshop swatches and Adobe Swatch Exchange files show every colour with its name. Click one, then press Ctrl+C to copy its HEX code."},
           {0xE7B3, L"LUTs", L"A CUBE file is tried on a test chart: before on the left, after on the right. Drag the divider."}}},
         {L"PDF", 0xE7C3, L"PDF documents and Illustrator files",
@@ -178,7 +179,7 @@ const std::vector<Category>& Table() {
           {L"Linux packages", L"deb rpm"},
           {L"Other archives", L"7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4"},
           {L"Disc & installer images", L"iso cab"}},
-         {}, {{0xE8B7, L"Browse inside", L"Click a folder to expand it. Select a small picture or text file to preview it alongside the list. Double-click for the full preview."},
+         {}, {{0xE8B7, L"Browse inside", msg::Get(msg::Id::GuideArchive)},
              {0xE7B8, L"App packages", L"The line under the name shows the app, its version and its processor. Open the details for its publisher and what it asks for. Nothing is installed, and the publisher's name isn't checked."}}},
         {L"Fonts", 0xE8D2, L"TTF, OTF, TTC, WOFF, WOFF2",
          L"Check character coverage and edit font names.",

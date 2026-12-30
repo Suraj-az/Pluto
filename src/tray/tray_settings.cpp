@@ -5,6 +5,7 @@
 //   fullscreen_video [0]  title_details [1]  remember_volume [1]  loop_short [1]  trim_delay [15] (seconds)
 //   on_top [1]  ready [auto]  ready.minutes [10]  cache.limit_mb [2048]
 //   log [1]  log_level [1]
+#include "ui/strings.h"
 #include "tray/tray_window.h"
 #include "ui/dialog.h"
 #include "tray_support.h"
@@ -114,9 +115,9 @@ protected:
     SIZE DefaultSizeDip() const override { return SIZE{1000, 720}; }
 
     std::vector<NavItem> BuildNav() override {
-        return {{0xE713, L"General"}, {0xE7F4, L"Preview window"}, {0xE765, L"Shortcuts"}, {0xE714, L"Video & audio"},
-                {0xEC4A, L"Performance"}, {0xEDA2, L"Storage"}, {0xE8A5, L"File types"}, {0xEA86, L"Dependencies"}, {0xE9F9, L"Logs & diagnostics"},
-                {0xE81C, L"Changelog"}, {0xE946, L"About", false, !update::Now().version.empty()}};
+        return {{0xE713, msg::Get(msg::Id::SettingsGeneral)}, {0xE7F4, msg::Get(msg::Id::SettingsPreview)}, {0xE765, msg::Get(msg::Id::SettingsShortcuts)}, {0xE714, msg::Get(msg::Id::SettingsMedia)},
+                {0xEC4A, msg::Get(msg::Id::SettingsPerformance)}, {0xEDA2, msg::Get(msg::Id::SettingsStorage)}, {0xE8A5, msg::Get(msg::Id::SettingsFiles)}, {0xEA86, msg::Get(msg::Id::SettingsDependencies)}, {0xE9F9, msg::Get(msg::Id::SettingsDiagnostics)},
+                {0xE81C, msg::Get(msg::Id::SettingsChangelog)}, {0xE946, msg::Get(msg::Id::SettingsAbout), false, !update::Now().version.empty()}};
     }
 
     void BuildPage(int page, PageBuilder& b) override {
@@ -264,7 +265,7 @@ private:
     }
 
     void Shortcuts(PageBuilder& b) {
-        b.Title(L"Shortcuts");
+        b.Title(msg::Get(msg::Id::SettingsShortcuts));
         b.Para(L"Click a shortcut to change it, then press the new key combination. Esc cancels, Backspace removes it. "
                L"The key that opens previews from File Explorer is set in General.", true);
         b.Search(L"Search shortcuts", filter_, [this](const std::wstring& t) { filter_ = t; PostRebuild(); });
@@ -345,7 +346,7 @@ private:
     }
 
     void General(PageBuilder& b) {
-        b.Title(L"General");
+        b.Title(msg::Get(msg::Id::SettingsGeneral));
         bool dev = detail::IsDevBuild(detail::ExePath());
         b.Toggle(0xE7E8, L"Start with Windows",
                  dev ? L"Start Pluto in the background when you sign in (applies to the installed copy only)"
@@ -573,7 +574,7 @@ private:
     }
 
     void Preview(PageBuilder& b) {
-        b.Title(L"Preview window");
+        b.Title(msg::Get(msg::Id::SettingsPreview));
         std::wstring ot = keys::First(L"view.on_top");
         b.Toggle(0xE718, L"Preview window stays on top",
                  L"Keep the preview above other windows" + (ot.empty() ? std::wstring() : L" (" + ot + L" switches it for the open preview)"),
@@ -598,7 +599,7 @@ private:
     }
 
     void Video(PageBuilder& b) {
-        b.Title(L"Video & audio");
+        b.Title(msg::Get(msg::Id::SettingsMedia));
         b.Toggle(0xE768, L"Play automatically", L"Start videos and music as soon as the preview opens",
                  CfgBool(L"autoplay", true), [](bool on) { SetBool(L"autoplay", on); });
         b.Slider(0xE767, L"Default volume", L"Volume a preview starts with", 0, 100, 5, std::clamp(CfgInt(L"volume", 80), 0, 100),
@@ -625,7 +626,7 @@ private:
     }
 
     void Perf(PageBuilder& b) {
-        b.Title(L"Performance");
+        b.Title(msg::Get(msg::Id::SettingsPerformance));
         std::wstring pr = Lower(L"priority", L"high");
         b.Dropdown(0xE9D9, L"Priority while previewing", L"Keeps previews smooth while renders and exports use the CPU",
                    {L"High (recommended)", L"Above normal", L"Normal"}, pr == L"abovenormal" ? 1 : pr == L"normal" ? 2 : 0, [](int i) {
@@ -699,7 +700,7 @@ private:
     }
 
     void Types(PageBuilder& b) {
-        b.Title(L"File types");
+        b.Title(msg::Get(msg::Id::SettingsFiles));
         b.Para(L"Turn a category off to show only the file's info card for those types. Changes apply to the next preview.", true);
         b.Gap(4);
         for (auto& c : detail::FileCategories()) {
@@ -779,7 +780,7 @@ private:
         }).detach();
     }
     void Deps(PageBuilder& b) {
-        b.Title(L"Dependencies");
+        b.Title(msg::Get(msg::Id::SettingsDependencies));
         b.Para(L"PlutoSetup takes care of these components. You can check the files here if a feature stops working.",true);
         if (!depsReady_ && !depsBusy_) InspectComponents(false);
         auto& s=deps_;
@@ -865,7 +866,7 @@ private:
     }
     void Logs(PageBuilder& b) {
         if (!report_.sections.empty()) { Review(b); return; }
-        b.Title(L"Logs & diagnostics");
+        b.Title(msg::Get(msg::Id::SettingsDiagnostics));
         b.Para(L"Try the action that went wrong, then review a report to share with support. Nothing is sent automatically.",true);
         if (!logsReady_ && !reading_) ReadLogs();
         bool idle=logsReady_ && !reading_ && !preparing_;
@@ -933,7 +934,7 @@ private:
         return GLIMPSE_VERSION_WSTR;
     }
     void History(PageBuilder& b) {
-        b.Title(L"Changelog");
+        b.Title(msg::Get(msg::Id::SettingsChangelog));
         const std::wstring running = RunningVersion();
         for (auto& e : Changelog()) {
             Block& c = b.TextCard(0, e.version, L"");
@@ -998,7 +999,7 @@ private:
     }
 
     void Storage(PageBuilder& b) {
-        b.Title(L"Storage");
+        b.Title(msg::Get(msg::Id::SettingsStorage));
         if (!sized_) StorageWork();
         auto bytes=cache_.Used(), cap=storage::Limit();
         bool ready=sized_ && !sizing_ && !cache_.unavailable;
@@ -1061,7 +1062,7 @@ private:
                 b.Info(i.icon,std::wstring(i.name)+L"  \u00b7  "+(n?FormatSize(n):L"Empty"),i.about);
             }
         }
-        b.Link(0xE9F9,L"Logs & diagnostics",L"Review reports and clear old logs or crash files.",[this]{ Select(P_Logs); });
+        b.Link(0xE9F9,msg::Get(msg::Id::SettingsDiagnostics),L"Review reports and clear old logs or crash files.",[this]{ Select(P_Logs); });
     }
 
     struct HardwareSnapshot {
@@ -1143,7 +1144,7 @@ private:
 
     void About(PageBuilder& b) {
         const bool offer = !update::Now().version.empty();
-        b.Title(L"About");
+        b.Title(msg::Get(msg::Id::SettingsAbout));
         b.Hero(L"Pluto", L"by Suraj-az", L"Instant previews for File Explorer", [] { detail::OpenUrl(links::kCoffee); });
         b.Section(L"Updates");
         Updates(b);

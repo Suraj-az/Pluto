@@ -1,5 +1,6 @@
 // Pluto - popup menu. See popup_menu.h.
 #include "popup_menu.h"
+#include "menu_strings.h"
 #include "ui.h"
 #include "ui_tree.h"
 #include "core/util.h"
@@ -39,7 +40,7 @@ struct Res {
 
 struct Item {
     UINT id = 0;
-    std::wstring text, accel;
+    std::wstring text, accel, command;
     wchar_t mnemonic = 0, icon = 0;   // icon: Segoe Fluent glyph; text starts with "\x01<glyph>" (see edit::DropdownOption)
     bool enabled = true, checked = false, radio = false, sep = false, title = false;
     HMENU sub = nullptr;
@@ -98,7 +99,7 @@ std::vector<Item> ReadMenu(HMENU m) {
     for (int i = 0; i < n; ++i) {
         wchar_t buf[512] = {};
         MENUITEMINFOW mi{sizeof mi};
-        mi.fMask = MIIM_STRING | MIIM_SUBMENU | MIIM_FTYPE | MIIM_STATE | MIIM_ID;
+        mi.fMask = MIIM_STRING | MIIM_SUBMENU | MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA;
         mi.dwTypeData = buf;
         mi.cch = 511;
         if (!GetMenuItemInfoW(m, UINT(i), TRUE, &mi)) continue;
@@ -116,6 +117,9 @@ std::vector<Item> ReadMenu(HMENU m) {
                 }
                 it.text += s[k];
             }
+            if (auto label = msg::Command(mi.dwItemData)) {
+                for (; *label; ++label) if (*label != L'&') it.command += *label;
+            } else it.command = it.text;
             it.id = mi.wID;
             it.enabled = !(mi.fState & (MFS_DISABLED | MFS_GRAYED));
             it.checked = (mi.fState & MFS_CHECKED) != 0;
@@ -133,9 +137,9 @@ std::vector<Item> ReadMenu(HMENU m) {
 bool AddIcons(std::vector<Item>& v) {
     int n = 0, have = 0;
     for (auto& it : v) { if (it.sep || it.title) continue;
-        if (it.icon || it.radio) return false; ++n; have += IconOf(it.text) != 0; }
+        if (it.icon || it.radio) return false; ++n; have += IconOf(it.command) != 0; }
     if (have < 2 || have * 3 < n) return false;
-    for (auto& it : v) if (!it.sep && !it.title) it.icon = IconOf(it.text);
+    for (auto& it : v) if (!it.sep && !it.title) it.icon = IconOf(it.command);
     return true;
 }
 
@@ -237,7 +241,7 @@ public:
             if ((i == hot && it.enabled) || i == openSub) p.FillRound(row, Tok::RadiusSm, th.subtleHover);
             else if (choice && it.checked) p.FillRound(row, Tok::RadiusSm, th.subtlePressed);
             if (choice && it.checked) p.FillRound(D2D1::RectF(row.left, y + h / 2 - 8, row.left + 3, y + h / 2 + 8), 1.5f, th.accent);
-            D2D1_COLOR_F fg = it.title ? th.text : !it.enabled ? th.textDisabled : Destructive(it.text) ? th.critical : th.text;
+            D2D1_COLOR_F fg = it.title ? th.text : !it.enabled ? th.textDisabled : Destructive(it.command) ? th.critical : th.text;
             float x = row.left + (checkCol ? Tok::S2 : Tok::S3);
             if (checkCol) {
                 if (it.checked) p.Glyph(Icon::Check, D2D1::RectF(x, y, x + 16, y + h), 12.f, th.accent);

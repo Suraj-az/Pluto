@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "ui/menu_strings.h"
 #include "util.h"
 #include "ui/popup_menu.h"
 #include <uxtheme.h>
@@ -40,12 +41,15 @@ UINT Find(HMENU m, const std::wstring& want) {
     for (int i = 0; i < n; ++i) {
         wchar_t buf[256] = {};
         MENUITEMINFOW mi{sizeof mi};
-        mi.fMask = MIIM_STRING | MIIM_SUBMENU | MIIM_FTYPE | MIIM_ID | MIIM_STATE;
+        mi.fMask = MIIM_STRING | MIIM_SUBMENU | MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA;
         mi.dwTypeData = buf; mi.cch = 255;
         if (!GetMenuItemInfoW(m, i, TRUE, &mi) || (mi.fType & MFT_SEPARATOR)) continue;
         if (mi.hSubMenu) {
             if (UINT id = Find(mi.hSubMenu, want)) return id;
-        } else if (!(mi.fState & MFS_DISABLED) && _wcsicmp(Clean(buf).c_str(), want.c_str()) == 0) {
+        } else if (!(mi.fState & MFS_DISABLED)) {
+            const auto label = msg::Command(mi.dwItemData);
+            if (_wcsicmp(Clean(buf).c_str(), want.c_str()) &&
+                (!label || _wcsicmp(Clean(label).c_str(), want.c_str()))) continue;
             return mi.wID;
         }
     }
@@ -66,6 +70,11 @@ void Menu::Add(UINT id, const std::wstring& text, const wchar_t* accel, bool ena
     if (accel && *accel) t += L"\t" + std::wstring(accel);
     AppendMenuW(h_, MF_STRING | (enabled ? 0 : MF_GRAYED) | (checked ? MF_CHECKED : 0), id, t.c_str());
     lastWasSeparator_ = false;
+}
+
+void Menu::Add(UINT id, msg::Id key, const std::wstring& accel, bool enabled, bool checked) {
+    Add(id, msg::Get(key), accel.c_str(), enabled, checked);
+    msg::Tag(h_, id, key);
 }
 
 void Menu::Radio(UINT id, const std::wstring& text, bool selected, bool enabled) {

@@ -7,6 +7,7 @@
 // Apply (the Save button) renames in two phases (each item to a unique temporary name, then to its final name)
 // so swaps and chains like a->b, b->c work; a failure half-way rolls everything back. "Undo rename" reverses
 // the last Apply the same way. Settings edits are ordinary undo steps; the folder itself is never rewritten.
+#include "ui/strings.h"
 #include "edit/edit_doc.h"
 #include <shlwapi.h>
 #include <dpapi.h>
@@ -495,9 +496,9 @@ protected:
         p.Buttons({{0, L"All", [this] { SetAll(1); }}, {0, L"None", [this] { SetAll(0); }}, {0, L"Invert", [this] { SetAll(2); }}});
         p.Label(L"Select a row to include or exclude it. Use arrows to move and Space to toggle. "
                 L"Pattern supports * for the name, ### for numbering, {date}, {time} and {parent}.");
-        p.Section(L"Undo after closing");
-        p.Toggle(L"Remember this batch", keepUndo_, [this](bool on) { keepUndo_ = on; RebuildPanel(); });
-        p.Label(L"Save one encrypted rename list for 7 days on this PC. Reopen this folder to undo. Replaces the previous saved list.");
+        p.Section(msg::Get(msg::Id::RenameUndoTitle));
+        p.Toggle(msg::Get(msg::Id::RenameKeep), keepUndo_, [this](bool on) { keepUndo_ = on; RebuildPanel(); });
+        p.Label(msg::Get(msg::Id::RenameExplanation));
         if (!last_.empty()) {
             p.Section(L"Last rename");
             resultRow_ = std::min(resultRow_, last_.size() - 1);
@@ -505,8 +506,8 @@ protected:
                         [this](double n) { resultRow_ = size_t(n - 1); RebuildPanel(); }}});
             p.Label(L"From · " + NameOf(last_[resultRow_].first));
             p.Label(L"To · " + NameOf(last_[resultRow_].second));
-            p.Buttons({{ui::Icon::Undo, Format(L"Undo rename (%zu)", last_.size()), [this] { UndoRename(); }}});
-            if (remembered_) p.Buttons({{0, L"Forget saved rename", [this] { ForgetRename(); }}});
+            p.Buttons({{ui::Icon::Undo, msg::Count(msg::Id::RenameUndo, last_.size()), [this] { UndoRename(); }}});
+            if (remembered_) p.Buttons({{0, msg::Get(msg::Id::RenameForget), [this] { ForgetRename(); }}});
         }
     }
 
@@ -891,7 +892,7 @@ protected:
         const bool saveMissed = keepUndo_ && !remembered_;
         keepUndo_ = false;
         Log(L"edit.folder: renamed %zu item(s) in %s", last_.size(), Path().c_str());
-        Note(Format(L"Renamed %zu item%s", last_.size(), last_.size() == 1 ? L"" : L"s"));
+        Note(msg::Plural(msg::Id::RenameDoneOne, msg::Id::RenameDoneOther, last_.size()));
         ResetAfterApply();
         if (saveMissed) Note(L"Renamed. Undo is available only until you close this window.", true);
     }
@@ -916,7 +917,7 @@ protected:
         },
             [this, done](bool ok, bool, const std::wstring& e) {
                 if (!ok) { Note(L"Couldn't undo: " + e, true); return; }
-                Note(Format(L"Restored %zu name%s", done->size(), done->size() == 1 ? L"" : L"s"));
+                Note(msg::Plural(msg::Id::RenameUndoneOne, msg::Id::RenameUndoneOther, done->size()));
                 last_.clear();
                 remembered_ = false;
                 ResetAfterApply();

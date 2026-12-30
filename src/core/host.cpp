@@ -1,3 +1,4 @@
+#include "ui/strings.h"
 #include "ui/ui_accessible.h"
 #include "host.h"
 #include "core/isolated_edit.h"
@@ -1399,33 +1400,33 @@ void PreviewHost::ShowContextMenu(POINT pt) {
         try { cur_->BuildMenu(m); } catch (...) {}
     }
     m.Separator();
-    if (editor_) m.Add(kHmEdit, L"Quick Edit", keys::First(L"quick_edit"));
+    if (editor_) m.Add(kHmEdit, msg::Id::MenuQuickEdit, keys::First(L"quick_edit"));
     if (!file_.isDir && LooksLikeFrame(file_.path))
-        m.Add(kHmSequence, L"Play image sequence", keys::First(L"sequence_play"));
+        m.Add(kHmSequence, msg::Id::MenuSequence, keys::First(L"sequence_play"));
     if (!readOnlyPreview) {
         AddQuickActions(m);   // the Explorer menu's actions for this file (or the whole grid)
         m.Separator();
         // Shortcut hints are the live bindings (Settings > Shortcuts).
         const bool here = !Missing();
         m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"), here);
-        m.Add(kHmOpenWith, L"Open with…", keys::First(L"open_with"), here);
-        m.Add(kHmShowInFolder, L"Show in folder", keys::First(L"show_in_folder"), here);
+        m.Add(kHmOpenWith, msg::Id::MenuOpenWith, keys::First(L"open_with"), here);
+        m.Add(kHmShowInFolder, msg::Id::MenuShowInFolder, keys::First(L"show_in_folder"), here);
         m.Separator();
-        if (!selection) m.Add(kHmCopy, file_.isDir ? L"Copy folder" : L"Copy file", keys::First(L"copy_file"), here);
-        m.Add(kHmCopyPath, L"Copy path", keys::First(L"copy_path"));
+        if (!selection) m.Add(kHmCopy, file_.isDir ? msg::Id::MenuCopyFolder : msg::Id::MenuCopyFile, keys::First(L"copy_file"), here);
+        m.Add(kHmCopyPath, msg::Id::MenuCopyPath, keys::First(L"copy_path"));
     }
-    if (cur_ && cur_->IsReady()) m.Add(kHmCopyView, L"Copy view as image", keys::First(L"copy_view"));
-    if (!readOnlyPreview) m.Add(kHmProperties, L"Properties", keys::First(L"properties"), !Missing());
+    if (cur_ && cur_->IsReady()) m.Add(kHmCopyView, msg::Id::MenuCopyView, keys::First(L"copy_view"));
+    if (!readOnlyPreview) m.Add(kHmProperties, msg::Id::MenuProperties, keys::First(L"properties"), !Missing());
     m.Separator();
-    if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, L"Minimize");
-    m.Add(kHmFullscreen, fullscreen_ ? L"Exit full screen" : L"Full screen", keys::First(L"fullscreen"));
-    m.Add(kHmInfo, L"Info panel", keys::First(L"info.toggle"), true, infoOpen_);
-    m.Add(kHmInfoAdvanced, L"Advanced info", keys::First(L"info.advanced"), true, infoOpen_ && infoAdv_);
-    m.Add(kHmOnTop, L"Keep on top", keys::First(L"view.on_top"), true, onTop_);
-    m.Add(kHmCenter, L"Centre the window", keys::First(L"view.center"), visible_ && !fullscreen_);
-    m.Add(kHmKeepSize, L"Remember window size", keys::First(L"view.keep_size"), true, keepSize_);
-    if (cur_ && cur_->IsReady() && cur_->Place() >= 0) m.Add(kHmPlace, L"Remember page", nullptr, true, readOnlyPreview ? book.on : places::On());
-    m.Add(kHmClose, L"Close", keys::First(L"close"));
+    if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, msg::Id::MenuMinimize);
+    m.Add(kHmFullscreen, fullscreen_ ? msg::Id::MenuExitScreen : msg::Id::MenuFullScreen, keys::First(L"fullscreen"));
+    m.Add(kHmInfo, msg::Id::MenuInfo, keys::First(L"info.toggle"), true, infoOpen_);
+    m.Add(kHmInfoAdvanced, msg::Id::MenuAdvanced, keys::First(L"info.advanced"), true, infoOpen_ && infoAdv_);
+    m.Add(kHmOnTop, msg::Id::MenuPin, keys::First(L"view.on_top"), true, onTop_);
+    m.Add(kHmCenter, msg::Id::MenuCenter, keys::First(L"view.center"), visible_ && !fullscreen_);
+    m.Add(kHmKeepSize, msg::Id::MenuKeepSize, keys::First(L"view.keep_size"), true, keepSize_);
+    if (cur_ && cur_->IsReady() && cur_->Place() >= 0) m.Add(kHmPlace, msg::Id::MenuKeepPage, nullptr, true, readOnlyPreview ? book.on : places::On());
+    m.Add(kHmClose, msg::Id::MenuClose, keys::First(L"close"));
     UINT id = m.Show(hwnd_, pt);
     if (!id) return;
     if (id < kMenuHostBase) {

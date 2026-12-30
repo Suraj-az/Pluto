@@ -1,4 +1,5 @@
 // Pluto - notification-area icon and its menu.
+#include "ui/menu_strings.h"
 #include "tray/tray_internal.h"
 #include "tray_components.h"
 #include "tray_update.h"
@@ -225,17 +226,17 @@ HMENU BuildMenu() {
     hdr.fState = MFS_DEFAULT;   // bold; opens About
     hdr.dwTypeData = const_cast<wchar_t*>(L"\x01\x02Pluto\t" GLIMPSE_VERSION_WSTR);   // \x02: the app's own icon
     InsertMenuItemW(m, 0, TRUE, &hdr);
-    AppendMenuW(m, MF_STRING, ID_PAUSE, g_paused ? L"&Resume" : L"&Pause");
+    msg::Append(m, ID_PAUSE, g_paused ? msg::Id::TrayResume : msg::Id::TrayPause);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, ID_SETTINGS, L"&Settings");
-    AppendMenuW(m, MF_STRING, ID_SHORTCUTS, L"S&hortcuts");   // these two are pages of Settings
-    AppendMenuW(m, MF_STRING, ID_STORAGE, L"S&torage");
+    msg::Append(m, ID_SETTINGS, msg::Id::TraySettings);
+    msg::Append(m, ID_SHORTCUTS, msg::Id::TrayShortcuts);   // these two are pages of Settings
+    msg::Append(m, ID_STORAGE, msg::Id::TrayStorage);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, ID_GUIDE, L"&Guide");
-    AppendMenuW(m, MF_STRING, ID_TOUR, L"&Welcome tour");
-    AppendMenuW(m, MF_STRING, ID_CHANGELOG, L"&Changelog");
+    msg::Append(m, ID_GUIDE, msg::Id::TrayGuide);
+    msg::Append(m, ID_TOUR, msg::Id::TrayTour);
+    msg::Append(m, ID_CHANGELOG, msg::Id::TrayChangelog);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, ID_EXIT, L"E&xit");
+    msg::Append(m, ID_EXIT, msg::Id::TrayExit);
     return m;
 }
 

@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace glimpse {
+namespace msg { enum class Id : unsigned; }
 
 // Command ids: previewers use 1..9999, the host uses kMenuHostBase and up.
 constexpr UINT kMenuHostBase = 10000;
@@ -25,6 +26,10 @@ public:
     // accel from the keymap: menu.Add(id, L"Copy", keys::First(L"doc.copy"))
     void Add(UINT id, const std::wstring& text, const std::wstring& accel, bool enabled = true, bool checked = false) {
         Add(id, text, accel.c_str(), enabled, checked);
+    }
+    void Add(UINT id, msg::Id key, const std::wstring& accel = {}, bool enabled = true, bool checked = false);
+    void Add(UINT id, msg::Id key, std::nullptr_t, bool enabled = true, bool checked = false) {
+        Add(id, key, std::wstring{}, enabled, checked);
     }
     void Radio(UINT id, const std::wstring& text, bool selected, bool enabled = true);
     void Separator();
