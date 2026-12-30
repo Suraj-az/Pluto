@@ -638,14 +638,27 @@ protected:
         if (rebuild) RebuildPanel();
     }
 
+    bool moreNames_ = false;
+    int VisibleNames() const { return moreNames_ ? kNum : 3; }
     std::wstring PanelTitle() override { return L"Font"; }
     void BuildPanel(Panel& p) override {
         if (!loaded_ || failed_) return;
-        p.Section(L"Sample");
+        p.Section(L"Preview only");
         p.TextBox(L"Sample text", phrase_, [this](const std::wstring& s) { SetSample(s); });
         p.Buttons({{0, L"Reset", [this] { SetSample(kDefault); }},
                    {0, L"Languages", [this] { SetSample(L"Hello · नमस्ते · العربية · 日本語 · e\u0301"); }},
                    {0, L"Symbols", [this] { SetSample(L"€ ₹ ¥ © ™ → ♥ ★ ✓ 🌍 🎬"); }}});
+        p.Slider(L"Size", 12, 120, sampleSize_, [](float v) { return Format(L"%.0f px", v); },
+                 [this](float v, bool) { sampleSize_ = v; sampleScroll_ = 0; layouts_.clear(); Invalidate(); }, 1, 40);
+        p.Section(L"Font names");
+        p.Buttons({{0, moreNames_ ? L"Show fewer name fields" : L"Show all font name fields", [this] {
+            moreNames_ = !moreNames_;
+            if (focus_ >= VisibleNames()) Focus(-1);
+            drag_ = -1;
+            RebuildPanel(); Invalidate();
+        }}});
+        VariationPanel(p);
+        p.Section(L"Character coverage");
         if (checking_) p.Label(L"Checking characters…");
         else {
             p.Label(coverage_.Summary(), coverage_.available && !coverage_.missing);
@@ -655,11 +668,8 @@ protected:
                 if (coverage_.tofu) p.Label(L"Some characters still have no glyph.", false);
             }
         }
-        p.Label(L"Sample text stays in this window. Counts use the font’s character map before shaping.");
-        p.Slider(L"Size", 12, 120, sampleSize_, [](float v) { return Format(L"%.0f px", v); },
-                 [this](float v, bool) { sampleSize_ = v; layouts_.clear(); Invalidate(); }, 1, 40);
-        VariationPanel(p);
-        p.Section(L"File");
+        p.Label(L"Counts use the font’s character map before shaping.");
+        p.Section(L"File details");
         p.Label(Format(L"%s outlines · %zu tables · %s", font_.flavor == Tag("OTTO") ? L"CFF (OpenType)" : L"TrueType", font_.tables.size(),
                        IsWoff() ? L"WOFF" : L"uncompressed"));
         p.Label(L"Edit Windows English font names. Other languages and glyph outlines are preserved. "
@@ -681,13 +691,13 @@ protected:
         ui::Painter p(dc, th, DWrite());
         p.FillRound(rc, 0, th.bg);
         if (failed_) { p.Text(L"This font can't be edited", D2D1::RectF(0, 60, viewW_, 90), 14.f, th.textDim, 1); return; }
-        for (int i = 0; i < kNum; ++i) {
+        for (int i = 0; i < VisibleNames(); ++i) {
             D2D1_RECT_F r = FieldRect(i);
             p.Text(kFields[i].label, D2D1::RectF(r.left, r.top - 21, r.right, r.top - 2), 12.f, th.textDim);
             if (!fields_[i].focused) fields_[i].caret = fields_[i].anchor = 0;
             fields_[i].Draw(p, dc, DWrite(), r, L"");
         }
-        float y = FieldRect(kNum - 1).bottom + 28.f;
+        float y = FieldRect(VisibleNames() - 1).bottom + 28.f;
         p.FillRound(D2D1::RectF(kPad, y - 12, viewW_ - kPad, y - 11), 0, th.border);
         if (!sample_->Collection()) { p.Text(L"(no preview)", D2D1::RectF(kPad, y, viewW_, y + 30), ui::Tok::Body, th.textDim); return; }
         if (layouts_.empty()) BuildLayouts(rc.right - kPad * 2);
@@ -734,7 +744,7 @@ protected:
         }
     }
 
-    int FieldAt(D2D1_POINT_2F pt) const { for (int i = 0; i < kNum; ++i) if (ui::InRect(FieldRect(i), pt)) return i; return -1; }
+    int FieldAt(D2D1_POINT_2F pt) const { for (int i = 0; i < VisibleNames(); ++i) if (ui::InRect(FieldRect(i), pt)) return i; return -1; }
     void Focus(int i) { for (int k = 0; k < kNum; ++k) fields_[k].focused = k == i; focus_ = i; Invalidate(); }
     bool CanvasMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
         if (!loaded_ || failed_) return false;
@@ -750,7 +760,7 @@ protected:
     HCURSOR CanvasCursor(D2D1_POINT_2F pt) override { static HCURSOR beam = LoadCursorW(nullptr, IDC_IBEAM); return FieldAt(pt) >= 0 ? beam : nullptr; }
     bool OnKey(UINT vk, bool ctrl, bool shift) override {
         if (focus_ < 0) { if (vk == VK_TAB) { Focus(0); return true; } return false; }
-        if (vk == VK_TAB) { Focus((focus_ + (shift ? kNum - 1 : 1)) % kNum); fields_[focus_].SelectAll(); return true; }
+        if (vk == VK_TAB) { Focus((focus_ + (shift ? VisibleNames() - 1 : 1)) % VisibleNames()); fields_[focus_].SelectAll(); return true; }
         if (vk == VK_ESCAPE) { Focus(-1); return true; }
         if (ctrl && (vk == 'Z' || vk == 'Y' || vk == 'S')) return false;
         bool changed = false;
@@ -768,7 +778,13 @@ protected:
         return used;
     }
     void OnThemeChanged() override { layouts_.clear(); }
-    std::wstring StatusText() override { return failed_ || !loaded_ ? std::wstring() : sample_->Family() + L"  ·  " + vals_[1]; }
+    std::wstring StatusText() override {
+        if (failed_ || !loaded_) return {};
+        std::wstring status = sample_->Family() + L"  ·  " + vals_[1];
+        for (int i = VisibleNames(); i < kNum; ++i) if (vals_[i] != orig_[i])
+            return status + L"  ·  Additional name fields edited";
+        return status;
+    }
 
     std::vector<SaveFormat> SaveFormats() override {
         bool cff = font_.flavor == Tag("OTTO");

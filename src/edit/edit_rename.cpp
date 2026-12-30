@@ -463,7 +463,15 @@ protected:
             }
             return;
         }
-        p.Section(L"Preview");
+        p.Section(L"Review changes");
+        if (pending_) p.Label(L"Checking names…");
+        else if (!regexError_.empty()) p.Label(regexError_, false);
+        else if (Current()) {
+            p.Readouts({{L"Shown", Format(L"%zu / %zu", visible_.size(), items_.size())},
+                        {L"To rename", std::to_wstring(changes_)}, {L"Conflicts", std::to_wstring(conflicts_)}});
+            if (changes_ > int(kBatchLimit)) p.Label(L"Select up to 20,000 items per batch.", false);
+            if (conflicts_) p.Label(L"Resolve conflicts before applying changes.", false);
+        }
         p.Dropdown(L"Show", {L"All items", L"Changed only", L"Conflicts only"}, filter_,
                    [this](int mode) {
                        filter_ = mode;
@@ -472,20 +480,14 @@ protected:
                        UpdateRows();
                    });
         p.Buttons({{0, L"Next conflict", [this] { NextConflict(); }, false, Current() && conflicts_ > 0}});
-        if (pending_) p.Label(L"Checking names…");
-        else if (!regexError_.empty()) p.Label(regexError_, false);
-        else if (Current()) {
-            p.Label(Format(L"%zu shown of %zu · %d changed · %d conflicts", visible_.size(), items_.size(),
-                           changes_, conflicts_), conflicts_ == 0);
-            if (changes_ > int(kBatchLimit)) p.Label(L"Select up to 20,000 items per batch.", false);
-            if (filter_) p.Label(L"Filters change the view only. Apply includes all changed items.");
-        }
-        p.Section(L"Rules");
+        if (filter_) p.Label(L"Apply includes changed items hidden by this filter.", false);
+        p.Section(L"Find and replace");
         p.Toggle(L"Match case", o_.matchCase, [this](bool on) { Change(L"Match case", [on](Opts& o) { o.matchCase = on; }); });
         p.Toggle(L"Regular expression", o_.regex, [this](bool on) { Change(L"Regular expression", [on](Opts& o) { o.regex = on; }); });
         p.Dropdown(L"Letter case", {L"Unchanged", L"lower case", L"UPPER CASE", L"Title Case", L"Sentence case"}, o_.letterCase,
                    [this](int i) { Change(L"Letter case", [i](Opts& o) { o.letterCase = i; }); });
-        p.Section(L"Numbering (# in the pattern)");
+        p.Section(L"Name pattern and numbering");
+        p.Label(L"Use * for the name and # for a number. You can also use {date}, {time} and {parent}.");
         p.Dropdown(L"Order", {L"Name", L"Date modified", L"Date created", L"Size"}, o_.order,
                    [this](int i) { Change(L"Numbering order", [i](Opts& o) { o.order = i; }); });
         p.Numbers({{L"Start at", double(o_.start), 0, 999999, 0, L"", [this](double v) { Change(L"Counter start", [v](Opts& o) { o.start = (int)v; }); }},
@@ -494,8 +496,7 @@ protected:
         p.Toggle(L"Rename files", o_.files, [this](bool on) { Change(L"Files", [on](Opts& o) { o.files = on; }); });
         p.Toggle(L"Rename folders", o_.folders, [this](bool on) { Change(L"Folders", [on](Opts& o) { o.folders = on; }); });
         p.Buttons({{0, L"All", [this] { SetAll(1); }}, {0, L"None", [this] { SetAll(0); }}, {0, L"Invert", [this] { SetAll(2); }}});
-        p.Label(L"Select a row to include or exclude it. Use arrows to move and Space to toggle. "
-                L"Pattern supports * for the name, ### for numbering, {date}, {time} and {parent}.");
+        p.Label(L"Use the arrow keys to move and Space to include or exclude a row.");
         p.Section(msg::Get(msg::Id::RenameUndoTitle));
         p.Toggle(msg::Get(msg::Id::RenameKeep), keepUndo_, [this](bool on) { keepUndo_ = on; RebuildPanel(); });
         p.Label(msg::Get(msg::Id::RenameExplanation));
@@ -527,8 +528,8 @@ protected:
         viewH_ = rc.bottom;
         ui::Painter p(dc, th, DWrite());
         p.FillRound(rc, 0, th.bg);
-        static const wchar_t* labels[4] = {L"Find", L"Replace with", L"Rename to (pattern)", L"New extension"};
-        static const wchar_t* holders[4] = {L"text to find", L"replacement (empty = remove)", L"e.g.  Trip_###   or   {date} *", L"keep"};
+        static const wchar_t* labels[4] = {L"Find", L"Replace with", L"Name pattern", L"New extension"};
+        static const wchar_t* holders[4] = {L"text to find", L"Leave empty to remove matches", L"Example: Trip_###", L"Keep current extension"};
         for (int i = 0; i < 4; ++i) {
             D2D1_RECT_F r = FieldRect(i);
             p.Text(labels[i], D2D1::RectF(r.left, r.top - 21, r.right, r.top - 2), ui::Tok::Caption, th.textDim);

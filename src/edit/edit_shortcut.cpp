@@ -377,9 +377,12 @@ protected:
             p.Toggle(L"Run as administrator", l_.runAs, [this](bool on) { Change(L"Run as administrator", [on](Link& l) { l.runAs = on; }); });
         }
         if (!warn_.empty()) p.Label(warn_, false);
-        p.Label(IsUrl() ? L"Replace original writes the new address into the shortcut. Other settings in the file are kept."
-                        : L"Environment variables such as %USERPROFILE% are allowed. The shortcut keeps its other settings "
-                          L"(hotkey, compatibility flags).");
+        if (!IsUrl()) p.Label(L"Arguments are passed to the program. Start in sets its working folder. You can use %USERPROFILE% in a path.");
+        p.Section(L"Custom icon");
+        p.Label(L"Leave the icon file blank for the default icon. The first icon in a file has index 0.");
+        p.Section(L"Saving");
+        p.Label(IsUrl() ? L"Replace original updates this shortcut’s address and icon. It keeps other settings."
+                        : L"Saving changes the shortcut only. The target file, hotkey and compatibility settings stay intact.");
     }
 
     void BrowseTarget() {
@@ -414,8 +417,14 @@ protected:
 
     D2D1_RECT_F FieldRect(int i) const {
         float w = std::min(viewW_ - kPad * 2, 820.f);
-        float y = 34.f + i * kGap;
-        return D2D1::RectF(kPad, y, kPad + w, y + kFieldH);
+        const int icon = FieldCount() - 2;
+        float y = 34.f + std::min(i, icon) * kGap;
+        // Both icon fields share the same row and the same geometry for drawing and input.
+        if (i >= icon) y += 18.f;
+        if (i > icon + 1) y += kGap;
+        float left = i == icon + 1 ? kPad + w - 100.f : kPad;
+        float right = i == icon ? kPad + w - 100.f - kPad : kPad + w;
+        return D2D1::RectF(left, y, right, y + kFieldH);
     }
 
     void RenderCanvas(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
@@ -426,8 +435,11 @@ protected:
         p.FillRound(rc, 0, th.bg);
         for (int i = 0; i < FieldCount(); ++i) {
             D2D1_RECT_F r = FieldRect(i);
-            if (i == FieldCount() - 1) r.right = r.left + 120;   // icon index
-            p.Text(FieldLabel(i), D2D1::RectF(r.left, r.top - 21, r.right + 400, r.top - 2), ui::Tok::Caption, th.textDim);
+            if (i == FieldCount() - 2)
+                p.FillRound({r.left, r.top - 34, FieldRect(i + 1).right, r.top - 33}, 0, th.border);
+            auto label = i == FieldCount() - 2 ? L"Icon file (optional)" : FieldLabel(i);
+            p.Text(label, D2D1::RectF(r.left, r.top - 21, r.right, r.top - 2), ui::Tok::Caption,
+                   i == 0 ? th.text : th.textDim, 0, i == 0 ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
             fields_[i].Draw(p, dc, DWrite(), r, i == 0 && !IsUrl() ? L"C:\\path\\to\\program.exe" : L"");
         }
         if (!warn_.empty()) {
@@ -440,7 +452,6 @@ protected:
     int FieldAt(D2D1_POINT_2F pt) const {
         for (int i = 0; i < FieldCount(); ++i) {
             D2D1_RECT_F r = FieldRect(i);
-            if (i == FieldCount() - 1) r.right = r.left + 120;
             if (ui::InRect(r, pt)) return i;
         }
         return -1;

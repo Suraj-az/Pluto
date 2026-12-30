@@ -59,7 +59,10 @@ def run(ext, contents, sfnt):
              "set:Sample text=A\u200d🌎\ufe0f", "waitjob", "x:coverage",
              "press:Languages", "waitjob", "press:Symbols", "waitjob", "theme:light", "testsize:780,530",
              "snap:compact.png", "press:Reset", "waitjob", "expect:dirty=0", "x:info",
-             "x:Family=Pluto Metadata Test", "expect:dirty=1", "set:Sample text=Temporary brand phrase",
+             "press:Show all font name fields", "describe:all", "walk", "expect:dirty=0",
+             "x:Designer=Test designer", "press:Show fewer name fields", "expect:dirty=1",
+             "undo", "expect:dirty=0", "x:Family=Pluto Metadata Test", "expect:dirty=1",
+             "set:Sample text=Temporary brand phrase",
              "waitjob", "undo", "expect:dirty=0", "x:info"]
     if ext == "ttf":
         steps += save(ext, "converted.woff")
