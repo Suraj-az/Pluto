@@ -35,6 +35,12 @@
         const auto id = generation_.load();
         const int px = std::clamp(int(host.ContentRectPx().right * .45), 200, 960);
         auto result = std::make_shared<MemberPreview>();
+        if (!nativeZip_ && n.duplicate) {
+            result->text = L"These entries have the same name. Pluto cannot safely tell them apart in this archive.";
+            member_ = result;
+            host.Invalidate();
+            return;
+        }
         reading_ = true;
         Async([this, id, result, px, raw = n.raw, size = n.size, index = n.sourceIndex, crc = n.sourceCrc,
                path = file_.path, native = nativeZip_, ext = file_.ext] {
@@ -102,7 +108,10 @@
         float l = pane_.left + 14, r = pane_.right - 14, t = pane_.top + 12, b = pane_.bottom - 12;
         const auto& node = tree_->nodes[previewNode_];
         fil::DrawStr(dc, node.name, ui_.h2.Get(), {l,t,r,t+25}, ui_.br.Get(), th.text);
-        fil::DrawStr(dc, node.raw, ui_.cell.Get(), {l,t+27,r,t+49}, ui_.br.Get(), th.textDim);
+        auto detail = node.raw == node.name ? FormatSize(node.size) : node.raw;
+        if (node.duplicate && node.sourceIndex != SIZE_MAX)
+            detail = Format(L"Entry %zu  ·  ", node.sourceIndex + 1) + detail;
+        fil::DrawStr(dc, detail, ui_.cell.Get(), {l,t+27,r,t+49}, ui_.br.Get(), th.textDim);
         t += 60;
         if (t >= b) return;
         dc->PushAxisAlignedClip({l,t,r,b}, D2D1_ANTIALIAS_MODE_ALIASED);

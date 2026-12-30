@@ -368,6 +368,11 @@ bool ExtractForTransfer(zip::Archive* zip, const std::wstring& archive, const st
             if (!ok) err = L"could not copy or verify the complete archive entry";
             return ok;
         }
+        // The external fallback only accepts names. A duplicate could silently
+        // return a different item when the selected method needs that fallback.
+        if (std::count_if(entries.begin(), entries.end(), [&](const auto& other) {
+            return other.name == raw;
+        }) != 1) { err = L"Cannot distinguish these archive entries"; return false; }
     }
     if (single && ext == L"gz") {
         std::string data;
@@ -422,7 +427,7 @@ struct Tree {
     struct Node {
         std::wstring name, date, raw;   // raw: the entry's path as stored (files only)
         uint64_t size = 0;
-        bool dir = false, expanded = false;
+        bool dir = false, expanded = false, duplicate = false;
         size_t sourceIndex = SIZE_MAX;
         uint32_t sourceCrc = 0;
         std::vector<int> kids;
@@ -490,12 +495,20 @@ struct Tree {
         return s;
     }
     void Sort() {
-        for (auto& n : nodes)
+        for (auto& n : nodes) {
             std::sort(n.kids.begin(), n.kids.end(), [&](int a, int b) {
                 const Node &x = nodes[size_t(a)], &y = nodes[size_t(b)];
                 if (x.dir != y.dir) return x.dir;
-                return StrCmpLogicalW(x.name.c_str(), y.name.c_str()) < 0;
+                const int order = StrCmpLogicalW(x.name.c_str(), y.name.c_str());
+                return order ? order < 0 : a < b; // duplicate names stay in archive order
             });
+            for (size_t i = 1; i < n.kids.size(); ++i) {
+                auto& a = nodes[n.kids[i-1]];
+                auto& b = nodes[n.kids[i]];
+                if (!a.dir && !b.dir && !_wcsicmp(a.name.c_str(), b.name.c_str()))
+                    a.duplicate = b.duplicate = true;
+            }
+        }
     }
     // Visible rows: children of expanded folders only.
     void Flatten(int id, int depth, std::vector<fil::ListRow>& out) const {
@@ -812,7 +825,8 @@ public:
             if (scroll_.Wheel(wp)) { UpdateHover(pt); host.Invalidate(); }
             return true;
         }
-        if (previewNode_ > 0 && ui::InRect(pane_, pt) && pendingSingle_ < 0) {
+        if (previewNode_ > 0 && previewNode_ == sel_ && multi_.size() == 1 &&
+            ui::InRect(pane_, pt) && pendingSingle_ < 0) {
             if (msg == WM_LBUTTONDBLCLK) Activate(previewNode_);
             if (msg != WM_MOUSELEAVE) return msg != WM_RBUTTONDOWN;
         }
@@ -998,10 +1012,12 @@ private:
             host.SetStatusNote(L"Folder listing incomplete. Use Extract to… for the full archive.");
             return;
         }
+        bool ambiguous = false;
         std::vector<filedrag::DragEntry> out;
         std::set<std::wstring> tops;
         auto emit = [&](auto&& self, int id, const std::wstring& rel) -> void {
             const Tree::Node& n = tree_->nodes[size_t(id)];
+            if (!nativeZip_ && n.duplicate) { ambiguous = true; return; }
             filedrag::DragEntry e;
             e.rel = rel; e.dir = n.dir; e.size = n.dir ? 0 : n.size; e.raw = n.raw;
             e.sourceIndex = n.sourceIndex;
@@ -1024,6 +1040,7 @@ private:
             }
         };
         walk(walk, 0);
+        if (ambiguous) { host.SetStatusNote(L"Cannot distinguish identically named archive entries."); return; }
         if (out.empty()) return;
         std::wstring archive = file_.path, ext = file_.ext;
         bool zipFam = nativeZip_, single = single_;
@@ -1080,6 +1097,10 @@ private:
         if (!tree_ || node <= 0 || !busy_.empty()) return;
         const Tree::Node& n = tree_->nodes[size_t(node)];
         if (n.dir) return;
+        if (!nativeZip_ && n.duplicate) {
+            host.SetStatusNote(L"Cannot distinguish identically named archive entries.");
+            return;
+        }
         std::wstring raw = n.raw, name = n.name, archive = file_.path, ext = file_.ext;
         bool zipFam = nativeZip_, single = single_;
         filedrag::DragEntry entry;

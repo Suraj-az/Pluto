@@ -1,5 +1,5 @@
 """End-to-end checks with local synthetic data. Usage: test-vector-previews.py Pluto.exe fresh-output-dir"""
-import base64, io, os, subprocess, sys, zipfile, zlib
+import base64, io, os, subprocess, sys, tarfile, warnings, zipfile, zlib
 from pathlib import Path
 from urllib.parse import quote
 from PIL import Image, ImageChops
@@ -52,14 +52,40 @@ check("scan.pcd",pcd,"2 of 3 points")
 check("truncated.pts","4\n"+xyz,reject=" of 4 points")
 check("binary.pcd",pcd.replace("ascii","binary"),reject=" of 3 points")
 check("dense.xyz","".join(f"{i%600} {i//600} {i%81}\n" for i in range(180000)),"150000 of 180000 points")
-def archive():
+def archive(names=("one.png","two.png")):
     out=io.BytesIO()
     with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:
-        for name,col in (("one.png","red"),("two.png","blue")):
+        for name,col in zip(names,("red","blue")):
             b=io.BytesIO()
             Image.new("RGB",(45,45),col).save(b,"PNG")
             z.writestr(name,b.getvalue())
     return out.getvalue()
 im=check("pane.zip",archive(),steps="click:200,185;click:200,217;wait:700")
 assert sum(1 for r,g,b in im.getdata() if b>230 and r<20 and g<20)>5000
+# The second entry must be used for both the pane and full-size activation.
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore",message="Duplicate name:",category=UserWarning)
+    dupe=archive(("dupe.png","dupe.png"))
+im=check("duplicate.zip",dupe,steps="click:200,217;wait:700")
+assert sum(1 for r,g,b in im.getdata() if b>230 and r<20 and g<20)>5000
+im=check("activate.zip",dupe,steps="click:200,217;wait:350;dblclick:200,217;wait:1100")
+assert "image.wic" in (root/"activate.zip.log").read_text(encoding="utf8")
+assert sum(1 for r,g,b in im.getdata() if b>230 and r<20 and g<20)>1200
+# Use the private drag destination and verify bytes, without touching the real clipboard.
+dest=root/"drag"
+dest.mkdir()
+env["PLUTO_TEST_DRAG_DIR"]=str(dest)
+check("drag.zip",dupe,expected="hdrop 1 path(s)",steps="drag:200,217,300,217;wait:2600")
+with zipfile.ZipFile(io.BytesIO(dupe)) as z:
+    assert (dest/"dupe.png").read_bytes()==z.read(z.infolist()[1])
+del env["PLUTO_TEST_DRAG_DIR"]
+# The name-only fallback cannot choose between two same-name TAR members.
+tar=io.BytesIO()
+with tarfile.open(fileobj=tar,mode="w") as z:
+    for payload in (b"first",b"second"):
+        entry=tarfile.TarInfo("dupe.txt")
+        entry.size=len(payload)
+        z.addfile(entry,io.BytesIO(payload))
+check("dupe.tar",tar.getvalue(),"Tar archive","click:200,217;wait:350;dblclick:200,217;wait:350",reject="Plain text")
+check("oversize.kml", "<kml><LineString><coordinates>"+"2,1 "*100001+"</coordinates></LineString></kml>",reject="about ")
 print("PASS",file=log,flush=True)

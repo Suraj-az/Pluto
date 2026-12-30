@@ -72,6 +72,8 @@ $suites = @(
     @('features',            'py', @('tools\test-features.py', $exe, $TestData, "$out\features")),
     @('quick-jobs',          'ps', @('src\menu\tools\test-jobs.ps1', '-Build', $binRel, '-TestData', $TestData, '-Out', "$out\jobs-quick")),
     @('views',               'py', @('src\docs\tools\test-views.py', $exe, "$out\views")),
+    @('ui-catalog',          'py', @('tools\test-ui-catalog.py')),
+    @('vector-previews',     'py', @('src\files\tools\test-vector-previews.py', $exe, "$out\vector-previews")),
     @('archives',            'py', @('src\files\tools\test-archives.py', $exe, "$out\archives")),
     @('media-lists',         'py', @('tools\test-media-lists.py', $exe, "$out\media-lists")),
     @('navigation',          'py', @('tools\test-navigation.py', $exe, "$out\navigation", $pdf, $film)),
@@ -144,7 +146,7 @@ $suites += ,@('display',             'py', @('tools\test-display.py', $exe, $har
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 
 # What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.
-$ciSuites = 'vendor-sources', 'format-inventory', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
+$ciSuites = 'ui-catalog', 'vector-previews', 'vendor-sources', 'format-inventory', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
             'ebooks', 'books', 'comics', 'databases', 'documents', 'worksheets', 'json', 'logs', 'calendars', 'more-types', 'programs', 'thumbnails',
             'harness-build', 'parser-limits', 'preview-resources', 'damaged-walk', 'pdf-redact', 'pdf-forms', 'large-edits', 'model-fidelity', 'font-axes'
 if ($Ci) {
