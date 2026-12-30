@@ -1,6 +1,7 @@
 // Archives: zip-family listed natively from the central directory (no inflation); everything else
 // (7z, rar, tar.*, cab, iso...) listed by the bsdtar that ships with Windows (System32\tar.exe).
 #include "fil_common.h"
+#include "fil_picture.h"
 #include "fil_comic.h"
 #include "fil_zip.h"
 #include "fil_extract.h"
@@ -776,7 +777,15 @@ public:
         // Same header as the other document views: tile, name, kind (or the running action), summary chips.
         y = fil::DrawPageHeader(dc, ui_, th, host, m, rc.right - m, y, icon_.Get(), 0xE7B8, file_.name,
                                 busy_.empty() ? about_ : busy_, chips_);
-        cols_ = fil::ListCols::For(m, rc.right - m);
+        auto list = rc;
+        const auto* selected = SelNode();
+        const bool show = selected && !selected->dir && multi_.size() == 1 && W >= 560 && H >= 220;
+        SelectMember(show ? sel_ : -1);
+        if (show) {
+            pane_ = {std::max(W*.56f, W-460.f), std::clamp(y, 12.f, rc.bottom-160.f), rc.right-12, rc.bottom-12};
+            list.right = pane_.left - 8;
+        } else pane_ = {};
+        cols_ = fil::ListCols::For(m, show ? list.right - 10 : rc.right - m);
         if (y + fil::kRowH > rc.top) fil::DrawListHeader(dc, ui_, th, cols_, y);
         y += fil::kRowH + ui::Tok::S1;
         rowsTop_ = y - (rc.top - scroll_.y);   // content coordinates (mouse hit-testing)
@@ -791,7 +800,8 @@ public:
         if (rows_.empty())
             fil::DrawStr(dc, L"This archive is empty.", ui_.body.Get(), D2D1::RectF(m, top + ui::Tok::S2, rc.right - m, top + 40),
                          ui_.br.Get(), th.textDim);
-        scroll_.DrawBar(dc, rc, ui_.br.Get(), th);
+        scroll_.DrawBar(dc, list, ui_.br.Get(), th);
+        if (show) DrawMember(dc);
         float before = scroll_.y;
         scroll_.Clamp();
         if (scroll_.y != before) host.Invalidate();
@@ -801,6 +811,10 @@ public:
         if (msg == WM_MOUSEWHEEL) {
             if (scroll_.Wheel(wp)) { UpdateHover(pt); host.Invalidate(); }
             return true;
+        }
+        if (previewNode_ > 0 && ui::InRect(pane_, pt) && pendingSingle_ < 0) {
+            if (msg == WM_LBUTTONDBLCLK) Activate(previewNode_);
+            if (msg != WM_MOUSELEAVE) return msg != WM_RBUTTONDOWN;
         }
         int r = RowAtPt(pt);
         switch (msg) {
@@ -944,14 +958,16 @@ public:
         host.Invalidate();
     }
 
-    void OnDeviceLost() override { ui_.DropDevice(); icon_.Reset(); }
+    void OnDeviceLost() override { ui_.DropDevice(); icon_.Reset(); bitmap_.Reset(); }
     void Close() override {
+        ++generation_; member_.reset(); bitmap_.Reset();
         rows_.clear();
         rows_.shrink_to_fit();
         tree_.reset();
     }
 
 private:
+#include "fil_archive_pane.h"
     const Tree::Node* SelNode() const {
         return tree_ && sel_ > 0 && size_t(sel_) < tree_->nodes.size() ? &tree_->nodes[size_t(sel_)] : nullptr;
     }
@@ -1065,7 +1081,10 @@ private:
         const Tree::Node& n = tree_->nodes[size_t(node)];
         if (n.dir) return;
         std::wstring raw = n.raw, name = n.name, archive = file_.path, ext = file_.ext;
-        bool zipFam = zipFamily_, single = single_;
+        bool zipFam = nativeZip_, single = single_;
+        filedrag::DragEntry entry;
+        entry.raw = raw; entry.size = n.size;
+        entry.sourceIndex = n.sourceIndex; entry.sourceCrc = n.sourceCrc;
         busy_ = L"Extracting " + name + L"…";
         host.SetStatus(busy_);
         host.Invalidate();
@@ -1073,54 +1092,17 @@ private:
         auto err = std::make_shared<std::wstring>();
         Log(L"archive: extracting \"%s\" from %s", raw.c_str(), archive.c_str());
         Async(
-            [this, out, err, raw, name, archive, ext, zipFam, single] {
+            [this, out, err, entry, name, archive, ext, zipFam, single] {
+                if (Cancelled()) return;
+                zip::Archive za;
+                if (zipFam && entry.size > kMaxExtract) { *err = L"entry too large for preview"; return; }
+                if (zipFam && !za.Open(archive, kMaxEntries, err.get())) return;
                 std::wstring dir = fil::NewPreviewTempDir();
                 if (dir.empty()) { *err = L"cannot create a temp folder"; return; }
                 std::wstring target = dir + L"\\" + SafeName(name);
-                if (zipFam) {
-                    zip::Archive za;
-                    std::wstring e2;
-                    if (za.Open(archive, SIZE_MAX, &e2)) {
-                        if (const zip::Entry* e = za.Find(raw.c_str()); e && e->usize <= kMaxExtract) {
-                            std::string data;
-                            bool trunc = false;
-                            if (za.Extract(*e, data, kMaxExtract, &trunc) && !trunc && WriteAll(target, data)) {
-                                *out = target;
-                                return;
-                            }
-                        }
-                    }
-                    // Too big / unusual method / ZIP64 oddities: let bsdtar try (it reads zip too).
-                }
-                if (single) {
-                    std::string data;
-                    if (ext == L"gz" && Gunzip(archive, data, kMaxExtract, *err)) {
-                        if (WriteAll(target, data)) *out = target; else *err = L"cannot write the temp file";
-                        return;
-                    }
-                    if (ext == L"gz") return;
-                }
-                if (Cancelled()) return;
-                DWORD code = 1;
-                std::wstring why;
-                const libarc::Range part = ext == L"deb" ? fil::package::DebFiles(archive) : libarc::Range{};
-                std::wstring args = single ? L"-xf \"" + archive + L"\" -C \"" + dir + L"\""
-                                           : L"-xf \"" + archive + L"\" -C \"" + dir + L"\" -- \"" + raw + L"\"";
-                if (part.len ? !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, *err, part) : false) return;
-                if (!part.len && ((!single && !PlainForTar(raw)) || !RunTar(args, nullptr, 0, 60000, code, [this] { return Cancelled(); }, why) || code != 0)) {
-                    std::wstring lib;
-                    if (Cancelled() || single || !libarc::Extract(archive, dir, &raw, [this] { return Cancelled(); }, lib)) {
-                        *err = !lib.empty() ? lib : why.empty() ? Format(L"tar.exe could not extract it (exit %lu)", code) : why;
-                        return;
-                    }
-                }
-                std::wstring rel = raw;
-                for (auto& c : rel) if (c == L'/') c = L'\\';
-                while (rel.rfind(L".\\", 0) == 0) rel.erase(0, 2);
-                std::wstring p = dir + L"\\" + rel;
-                if (rel.empty() || GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) p = FindBelow(dir, fil::BaseName(raw));
-                if (p.empty()) *err = L"tar.exe extracted nothing";
-                else *out = p;
+                if (ExtractForTransfer(zipFam ? &za : nullptr, archive, ext, single, entry, target, *err,
+                                       [this] { return Cancelled(); })) *out = target;
+                else RemoveDirectoryW(dir.c_str());
             },
             [this, out, err, name] {
                 busy_.clear();
