@@ -34,6 +34,22 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"1.9.0", L"31 December 2026", {
+            L"Preview pictures and text inside archives as you move through the file list. In ZIP files, Pluto opens the exact entry you select even when two entries have the same name.",
+            L"Explore point clouds in XYZ, PTS and ASCII PCD files. Large scans use a sample of the points to keep the view responsive.",
+            L"Preview basic Draw.io diagrams and follow GPX and KML routes offline.",
+            L"Undo a batch rename after closing the editor. You can choose to keep an encrypted record of the last batch on this PC for up to seven days.",
+            L"Office puts corrections for the current passage first and hides unnecessary navigation in single-passage documents.",
+            L"The 3D editor groups dimensions and scale together. Choose a scale factor and apply it when you are ready.",
+            L"More room for font samples, clearer shortcut destinations and a warning when a filter hides files that will be renamed.",
+            L"One Info panel shows common properties and technical details. Both I and Shift+I open it.",
+            L"Appearance is easier to find in Settings. Expand thumbnail preferences to choose which file types Pluto handles in Explorer.",
+            L"Find hardware decoding under Performance and see how much space clearing the cache can free while keeping your edits.",
+            L"See which features need repair first and choose what to include before reviewing a support report.",
+            L"Switch between videos with less waiting. Pluto skips extra checks for clips you pass over quickly.",
+            L"More reliable previews when switching File Explorer tabs and browsing folders on different drives.",
+            L"Setup keeps the celebration inside its window to avoid covering the desktop on some displays.",
+        }},
         {L"1.8.0", L"29 December 2026", {
             L"EXR layer playback. Switch between render passes while playing an EXR image sequence, without losing your position. Copy or save frames from the selected layer.",
             L"Improved EXR compatibility. Multipart EXR files can now display readable layers even when other layers use unsupported compression.",
