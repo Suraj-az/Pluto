@@ -64,7 +64,7 @@
     }
     void BrowsePanel(Panel& p) {
         const auto& sections = outline_.sections;
-        if (!sections.empty()) {
+        if (sections.size() > 1) {
             size_t active = std::upper_bound(sections.begin(), sections.end(), current_) - sections.begin() - 1;
             size_t start = active / 32 * 32;
             std::vector<std::wstring> options;
@@ -76,13 +76,12 @@
             }
             p.Dropdown(L"Outline", std::move(options), int(active - start),
                        [this, start](int i) { Jump(int(outline_.sections[start + i])); });
-            if (sections.size() > 1)
-                p.Buttons({{0, L"Previous", [this, active] { if (active) Jump(int(outline_.sections[active - 1])); }, false, active > 0},
-                           {0, L"Next", [this, active] { if (active + 1 < outline_.sections.size()) Jump(int(outline_.sections[active + 1])); },
-                            false, active + 1 < sections.size()}});
+            p.Buttons({{0, L"Previous", [this, active] { if (active) Jump(int(outline_.sections[active - 1])); }, false, active > 0},
+                       {0, L"Next", [this, active] { if (active + 1 < outline_.sections.size()) Jump(int(outline_.sections[active + 1])); },
+                        false, active + 1 < sections.size()}});
         }
-        p.Section(L"Text view");
-        p.Label(L"Use the arrow keys to read passages. Open the original to see full layout, images and long passages.");
+        if (outline_.rows.size() > 1) p.Label(L"Use the arrow keys to move between passages.");
+        p.Gap();
         p.Buttons({{0, L"Open original in default app", [this] { OpenOriginal(); }}});
     }
     void DrawPassages(ui::Painter& p, ID2D1DeviceContext* dc) {

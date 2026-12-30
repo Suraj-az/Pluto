@@ -294,6 +294,11 @@ protected:
         if (!policy_.protectedContent) p.Dropdown(L"View", {L"Read", L"Find and replace", L"Properties"}, int(view_),
                    [this](int v) { SwitchView(View(v)); });
         if (policy_.CopyOnly()) p.Label(policy_.Message(), false);
+        if (view_ == View::Read) {
+            p.Label(DocKind() == Kind::Slides ? L"Slide text and speaker notes only. Open the original for the full presentation."
+                                               : L"Text only. Open the original for page layout and pictures.");
+            CurrentPassagePanel(p);
+        }
         if (view_ != View::Properties) SectionsPanel(p);
         if (view_ == View::Read) BrowsePanel(p);
         if (view_ == View::Replace) {
@@ -487,6 +492,8 @@ protected:
     }
     std::wstring StatusText() override {
         if (!loaded_ || failed_) return {};
+        if (view_ == View::Read)
+            return Format(L"%zu passage%s", outline_.rows.size(), outline_.rows.size() == 1 ? L"" : L"s");
         return Format(L"%zu part%s  ·  %zu passage%s  ·  %zu match%s", parts_.size(), parts_.size() == 1 ? L"" : L"s",
                       outline_.rows.size(), outline_.rows.size() == 1 ? L"" : L"s", matches_.size(), matches_.size() == 1 ? L"" : L"es");
     }

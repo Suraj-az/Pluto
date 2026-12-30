@@ -60,6 +60,7 @@
         });
         p.Label(Manifest(reviewFormat_, FileName()), false);
         p.Label(L"Choose the final format in Save a copy. Companion names follow the final filename.");
+        if (reviewFormat_ == kObj) p.Label(L"Use a fresh folder for the OBJ, material and any texture files.");
         if (!lastResult_.empty()) p.Label(lastResult_, false);
         if (!slots_.empty()) {
             reviewSlot_ = std::min(reviewSlot_, slots_.size() - 1);

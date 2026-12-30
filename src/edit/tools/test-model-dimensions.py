@@ -72,6 +72,20 @@ def check(file, expected):
     close([max(v)-min(v) for v in zip(*points)],expected)
 
 
+# Presets are relative, and just navigating the list must never resize the file.
+presets = [("Half size", .5), ("Double size", 2), ("One tenth", .1), ("Ten times", 10),
+           ("One thousandth", .001), ("One thousand times", 1000), ("25.4 times", 25.4)]
+steps = ["set:File units=mm", "testsize:780,550", "describe:all", "walk"]
+for label, factor in presets:
+    steps += ["set:Scale relative to current size=" + label, "expect:dirty=0", "press:Apply scale",
+              "x:dimensions", "undo", "expect:dirty=0"]
+steps += ["press:Apply scale", "press:Apply scale", "x:dimensions", "press:Reset transforms", "x:dimensions"]
+values = dims(session("presets", box, steps, "obj"))
+expected = [factor for _, factor in presets] + [25.4 ** 2, 1]
+assert len(values) == len(expected), values
+for row, factor in zip(values, expected):
+    close(row[:3], [n * factor for n in (10, 20, 30)])
+
 formats = ("obj","stl","glb","gltf","ply")
 log = session("box", box, ["x:dimensions","snap:unknown.png","set:File units=mm","x:dimensions",
     "set:Width=25.4","x:dimensions","set:Measure in=in","x:dimensions","snap:inches.png",
@@ -98,7 +112,7 @@ for fmt in ("obj","stl","glb"):
 
 bad = ["0","-23","12.3.4","NaN","infinity","1e999","123mm","1e-48","1e32"]
 log = session("invalid", box, ["set:File units=in", *["set:Width="+b for b in bad], "x:dimensions",
-    "expect:dirty=0","set:Width=1,5","x:dimensions","press:Reset all","x:dimensions","undo","x:dimensions",
+    "expect:dirty=0","set:Width=1,5","x:dimensions","press:Reset transforms","x:dimensions","undo","x:dimensions",
     *save("invalid","inch.glb")], "obj")
 assert len(dims(log))==4, log
 for v, expected in zip(dims(log),[(10,20,30),(1.5,3,4.5),(10,20,30),(1.5,3,4.5)]): close(v[:3],expected)

@@ -986,35 +986,35 @@ protected:
         CapturePanel(p);
         ExportReviewPanel(p);
         SizePanel(p);
+        ScalePanel(p);
         p.Section(L"Rotate 90°");
-        p.Buttons({{0, L"X −", [this] { Op(Xf::Rot(0, -1), L"Rotate X"); }}, {0, L"X +", [this] { Op(Xf::Rot(0, 1), L"Rotate X"); }},
-                   {0, L"Y −", [this] { Op(Xf::Rot(1, -1), L"Rotate Y"); }}, {0, L"Y +", [this] { Op(Xf::Rot(1, 1), L"Rotate Y"); }}});
-        p.Buttons({{0, L"Z −", [this] { Op(Xf::Rot(2, -1), L"Rotate Z"); }}, {0, L"Z +", [this] { Op(Xf::Rot(2, 1), L"Rotate Z"); }}});
+        for (int sign : {-1, 1}) {
+            std::vector<Panel::Btn> row;
+            for (int axis = 0; axis < 3; ++axis) {
+                std::wstring name(1, wchar_t(L'X' + axis));
+                row.push_back({0, name + (sign < 0 ? L" −" : L" +"), [this, axis, sign, name] {
+                    Op(Xf::Rot(axis, sign), L"Rotate " + name);
+                }, false, true, L"Rotate around " + name + (sign < 0 ? L" by −90°" : L" by +90°")});
+            }
+            p.Buttons(std::move(row));
+        }
         p.Buttons({{0, L"Z-up → Y-up", [this] { Op(Xf::Rot(0, -1), L"Z-up to Y-up"); }, false, true, L"Models from CAD / 3D printing are often Z-up"}});
         p.Section(L"Mirror");
         p.Buttons({{0, L"X", [this] { Op(Xf::Mirror(0), L"Mirror X"); }}, {0, L"Y", [this] { Op(Xf::Mirror(1), L"Mirror Y"); }},
                    {0, L"Z", [this] { Op(Xf::Mirror(2), L"Mirror Z"); }}});
         p.Section(L"Position");
         p.Buttons({{0, L"Centre", [this] { Center(); }}, {0, L"On the ground", [this] { Ground(); }}});
-        p.Section(L"Scale");
-        p.Buttons({{0, L"× 0.001", [this] { Resize(sizeScale_ * .001); }, false, true, L"Divide coordinates by 1,000"},
-                   {0, L"× 1,000", [this] { Resize(sizeScale_ * 1000); }},
-                   {0, L"× 25.4", [this] { Resize(sizeScale_ * 25.4); }}});
-        p.Buttons({{0, L"× 0.5", [this] { Resize(sizeScale_ * .5); }}, {0, L"× 2", [this] { Resize(sizeScale_ * 2); }},
-                   {0, L"× 10", [this] { Resize(sizeScale_ * 10); }}, {0, L"× 0.1", [this] { Resize(sizeScale_ * .1); }}});
-        p.Buttons({{ui::Icon::Undo, L"Reset all", [this] { ResetTransforms(); }, false, !xf_.Identity() || sizeScale_ != 1}});
+        p.Buttons({{ui::Icon::Undo, L"Reset transforms", [this] { ResetTransforms(); }, false, !xf_.Identity() || sizeScale_ != 1}});
         p.Section(L"View");
         p.Toggle(L"Wireframe", opts_.wireframe, [this](bool on) { opts_.wireframe = on; frameDirty_ = true; Invalidate(); });
-        p.Toggle(L"Grid", opts_.grid, [this](bool on) { opts_.grid = on; frameDirty_ = true; Invalidate(); });
+        if (!reviewing_) p.Toggle(L"Show grid", opts_.grid, [this](bool on) { opts_.grid = on; frameDirty_ = true; Invalidate(); });
         p.Buttons({{ui::Icon::FitPage, L"Fit", [this] { FitView(); }}});
         if (!orig_->anim || measuredPose_)
             p.Label(Format(L"Size %.6g × %.6g × %.6g (%s)", Measurement(0), Measurement(1), Measurement(2),
                            displayUnit_ ? units[displayUnit_].symbol : L"file units"));
         p.Label(Format(L"%llu triangles · %zu vertices · %zu materials", (unsigned long long)cur_->TriangleCount(),
                        cur_->VertexCount(), cur_->materials.size()));
-        p.Label(L"Drag to orbit, right-drag to pan, wheel to zoom, double-click to fit. Save a copy converts to GLB, glTF, OBJ, STL, "
-                L"PLY or a PNG snapshot. OBJ also writes a material (.mtl) file and may write texture images alongside it. "
-                L"Use a fresh folder for OBJ exports. STL stores geometry only.");
+        p.Label(L"Drag to orbit, right-drag to pan, wheel to zoom or double-click to fit.");
     }
 
     // ------------------------------------------------------------------ canvas

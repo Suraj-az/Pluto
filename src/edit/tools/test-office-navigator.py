@@ -15,6 +15,15 @@ def check(label, src, steps, expected):
     assert len(rows) == len(expected) and all(want in row for row, want in zip(rows, expected)), (rows, expected)
 
 
+short = Document()
+short.add_paragraph("Single passage")
+short.save(root/"short.docx")
+log = run("short", root/"short.docx", ["testsize:760,560", "describe:all", "walk", "press:Correct passage",
+          "type:Cancelled", "key:Escape", "expect:dirty=0", "x:navigator"])
+assert "| Passage |" not in log and "| Outline |" not in log
+assert "| Correct passage |" in log and "| Open original in default app |" in log
+assert "Single passage" in log
+
 word = Document()
 word.add_paragraph(" ")
 word.add_heading("Service agreement", 1)

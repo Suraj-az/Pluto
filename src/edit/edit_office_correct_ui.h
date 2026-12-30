@@ -56,9 +56,9 @@
             p.Label(L"Text shapes only. Grouped objects, charts, masters and automatic fields are omitted.");
         } else p.Dropdown(L"Section", {L"All sections", L"Body", L"Headers", L"Footers", L"Notes"}, int(section_),
                    [this](int n) { SetSection(Section(n)); });
-        if (view_ != View::Read || outline_.rows.empty()) return;
-        p.Numbers({{L"Passage", double(current_ + 1), 1, double(outline_.rows.size()), 0, L"",
-                    [this](double n) { Jump(int(n) - 1); }}});
+    }
+    void CurrentPassagePanel(Panel& p) {
+        if (outline_.rows.empty()) return;
         if (auto message = CorrectionBlock()) p.Label(message);
         else p.Buttons({{ui::Icon::Edit, L"Correct passage", [this] {
             if (CorrectionBlock()) return;
@@ -71,6 +71,13 @@
             passageScroll_ = 0;
             RebuildPanel(); Invalidate();
         }}});
+
+        // Keep the filter available even when it has no results.
+        if (outline_.rows.size() > 1) {
+            p.Section(L"Navigate");
+            p.Numbers({{L"Passage", double(current_ + 1), 1, double(outline_.rows.size()), 0, L"",
+                        [this](double n) { Jump(int(n) - 1); }}});
+        }
     }
     D2D1_RECT_F CorrectionRect() const { return D2D1::RectF(kPad, kPad, viewW_ - kPad, kPad + kFieldH); }
     void CorrectionPanel(Panel& p) {

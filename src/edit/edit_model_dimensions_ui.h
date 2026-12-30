@@ -107,6 +107,17 @@
             RebuildPanel(); Invalidate();
         });
     }
+    int factor_ = 0;
+    void ScalePanel(Panel& p) {
+        // Selecting a preset should never resize a model while browsing with the keyboard.
+        static constexpr double factors[] = {.5, 2., .1, 10., .001, 1000., 25.4};
+        p.Dropdown(L"Scale relative to current size", {
+            L"Half size\t× 0.5", L"Double size\t× 2", L"One tenth\t× 0.1", L"Ten times\t× 10",
+            L"One thousandth\t× 0.001", L"One thousand times\t× 1,000", L"25.4 times\t× 25.4"
+        }, factor_, [this](int i) { factor_ = i; RebuildPanel(); Invalidate(); });
+        p.Buttons({{0, L"Apply scale", [this] { Resize(sizeScale_ * factors[factor_]); }}});
+        if (sizeScale_ != 1) p.Label(Format(L"Current scale · %.8g× the original", sizeScale_), false);
+    }
     void SizePanel(Panel& p) {
         p.Section(L"Dimensions");
         std::vector<std::wstring> options;
