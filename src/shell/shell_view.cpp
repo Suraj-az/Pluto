@@ -179,7 +179,10 @@ bool ActiveTab(HWND explorer, HWND& result) {
 
 bool StillCurrent(const ViewInfo& v) {
     HWND current = nullptr;
-    return TopLevelKind(v.top) != ViewKind::Explorer || (ActiveTab(v.top, current) && current == v.tab);
+    if (!IsWindow(v.top)) return false;
+    const auto kind = TopLevelKind(v.top);
+    if (kind == ViewKind::None) return false;
+    return kind != ViewKind::Explorer || (ActiveTab(v.top, current) && current == v.tab);
 }
 
 class ViewFinder {

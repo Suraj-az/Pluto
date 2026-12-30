@@ -194,4 +194,21 @@ for mode in ("undo", "replace", "corrupt", "forget", "off"):
     if mode in ("undo", "forget"):
         assert not saved.exists()
 
-print("PASS staged, mixed, final, occupied, locked, replaced, changed, missing, malformed, legacy, finish and Undo")
+# Manufacture an expired encrypted record without changing the system clock.
+class Blob(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("ptr", ctypes.c_void_p)]
+
+
+folder, before = fixture("history-expired")
+raw = ctypes.create_string_buffer(("PlutoRename1\n1\n" + str(folder) + "\n").encode("utf-16le"))
+plain, protected = Blob(len(raw)-1, ctypes.addressof(raw)), Blob()
+assert ctypes.windll.crypt32.CryptProtectData(ctypes.byref(plain), None, None, None, None, 1,
+                                              ctypes.byref(protected))
+saved = folder.parent/"last-rename.bin"
+try:
+    saved.write_bytes(ctypes.string_at(protected.ptr, protected.size))
+finally:
+    ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(protected.ptr))
+log = session(folder, "expired", ["x:saved_rename"])
+assert "remembered=0" in log and not saved.exists() and snapshot(folder) == before
+print("PASS staged, mixed, final, occupied, locked, replaced, changed, missing, malformed, legacy, finish, undo and expiry")

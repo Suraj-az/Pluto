@@ -94,7 +94,7 @@ struct Box {
     String label;
     int parent=-1;
 };
-struct Edge { int from=-1,to=-1; String label; };
+struct Edge { int from=-1,to=-1; String label; bool arrow=true; };
 struct Page {
     String title;
     std::vector<Box> boxes;
@@ -195,7 +195,7 @@ bool Diagram(const Tree& tree,size_t root,size_t end,Page& page) {
     for (size_t i=root+1;i<end;++i) {
         auto& cell=tree[i];
         if (cell.name!=L"mxCell" || cell.Get(L"vertex")!=L"1") continue;
-        if (geometry[i-root]<0) { ++page.skipped; continue; }
+        if (cell.parent<int(root) || geometry[i-root]<0) { ++page.skipped; continue; }
         if (cells.size()>=2000) return false;
         const auto& g=tree[geometry[i-root]];
         auto& style=cell.Get(L"style");
@@ -238,7 +238,8 @@ bool Diagram(const Tree& tree,size_t root,size_t end,Page& page) {
         auto a=ids.find(n.Get(L"source")),b=ids.find(n.Get(L"target"));
         if (a==ids.end() || b==ids.end()) { ++page.skipped; continue; }
         if (page.edges.size()>=4000) return false;
-        page.edges.push_back({a->second,b->second,Label(n.Get(L"value"))});
+        page.edges.push_back({a->second,b->second,Label(n.Get(L"value")),
+                              n.Get(L"style").find(L"endArrow=none")==String::npos});
     }
     return !page.boxes.empty();
 }
@@ -335,6 +336,7 @@ public:
         });
     }
     void Render(ID2D1DeviceContext* dc,const D2D1_RECT_F& rc) override {
+        if (!document_) return;
         const auto& p=document_->pages[page_];
         const auto& th=host.GetTheme();
         ui::Painter paint(dc,th,host.DWrite());
@@ -366,16 +368,39 @@ public:
             dot(start,5);
             dot(last,4);
         }
+        // Intersect the centre line with each outline. Drawing centre-to-centre
+        // makes connectors show through translucent cards and obscure labels.
+        auto radius=[&](int i,float dx,float dy) {
+            const auto& box=p.boxes[i];
+            const float x=std::abs(dx)/std::max(0.01f,float((box.b.x-box.a.x)*.5*scale));
+            const float y=std::abs(dy)/std::max(0.01f,float((box.b.y-box.a.y)*.5*scale));
+            return 1.f/(box.kind==Box::Oval?std::hypot(x,y):box.kind==Box::Diamond?x+y:std::max(x,y));
+        };
         for (const auto& e:p.edges) {
             auto a=center(e.from),b=center(e.to);
-            dc->DrawLine(a,b,br.Get(),1.8f);
             float dx=b.x-a.x,dy=b.y-a.y,len=std::hypot(dx,dy);
-            if (len>24) {
+            if (len<1) continue;
+            dx/=len; dy/=len;
+            const auto start=radius(e.from,dx,dy),end=radius(e.to,dx,dy);
+            len-=start+end;
+            if (len<1) continue;
+            a.x+=dx*start; a.y+=dy*start;
+            b.x-=dx*end; b.y-=dy*end;
+            dc->DrawLine(a,b,br.Get(),1.8f);
+            if (e.arrow && len>12)
+                for (float side:{-4.f,4.f})
+                    dc->DrawLine(b,{b.x-8*dx-side*dy,b.y-8*dy+side*dx},br.Get(),2);
+            if (!e.label.empty() && len>24) {
                 float x=(a.x+b.x)/2,y=(a.y+b.y)/2;
-                dx/=len; dy/=len;
-                for (float side:{-4.f,4.f}) dc->DrawLine({x,y},{x-7*dx-side*dy,y-7*dy+side*dx},br.Get(),2);
-                if (!e.label.empty()) paint.Text(e.label,{x-65,y-28,x+65,y-6},12,th.text,1);
+                paint.Text(e.label,{x-65,y-28,x+65,y-6},12,th.text,1);
             }
+        }
+        ComPtr<IDWriteTextFormat> label;
+        if (!p.boxes.empty() && SUCCEEDED(host.DWrite()->CreateTextFormat(th.uiFont,nullptr,
+                DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,
+                float(std::clamp(scale*12.,10.,22.)),L"",&label))) {
+            label->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            label->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
         for (auto& b:p.boxes) {
             auto a=screen(b.a),z=screen(b.b);
@@ -408,11 +433,11 @@ public:
                 paint.FillRound(rect,radius,th.card);
                 paint.StrokeRound(rect,radius,b.kind==Box::Unsupported?th.textDim:th.accent,1.5f);
             }
-            if (z.x-a.x>22 && z.y-a.y>10 && !b.label.empty()) {
-                rect.left+=5; rect.right-=5;
-                dc->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
-                paint.Text(b.label,rect,float(std::clamp(scale*12.,10.,22.)),th.text,1,DWRITE_FONT_WEIGHT_NORMAL,true);
-                dc->PopAxisAlignedClip();
+            if (label && z.x-a.x>22 && z.y-a.y>10 && !b.label.empty()) {
+                float inset=b.kind==Box::Diamond?(z.x-a.x)*.22f:b.kind==Box::Oval?(z.x-a.x)*.13f:5.f;
+                rect.left+=inset; rect.right-=inset;
+                br->SetColor(th.text);
+                dc->DrawText(b.label.c_str(),UINT32(b.label.size()),label.Get(),rect,br.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         }
         if (w>230 && h>110) {
@@ -425,6 +450,7 @@ public:
         }
     }
     bool OnMouse(UINT msg,D2D1_POINT_2F pt,WPARAM wp) override {
+        if (!document_) return false;
         if (msg==WM_LBUTTONDOWN) { last_=pt; return true; }
         if (msg==WM_LBUTTONDBLCLK) Show(page_);
         else if (msg==WM_MOUSEWHEEL) {
