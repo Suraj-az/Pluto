@@ -42,7 +42,6 @@ const std::vector<Pref>& Prefs() {
             {L"fullscreen_video", P::Bool, L"0", L"", win},
             {L"title_details", P::Bool, L"1", L"", win},
             {L"info_panel", P::Bool, L"0", L"", win},
-            {L"info.advanced", P::Bool, L"0", L"", win},
 
             {L"autoplay", P::Bool, L"1", L"", av},
             {L"volume", P::Number, L"80", L"0 100", av},
@@ -102,6 +101,7 @@ const std::vector<LeftOut>& PrefsLeftOut() {
         {L"onboarded", L"history"}, {L"welcome_shown", L"history"}, {L"crash.seen", L"history"},
         {L"update.last", L"history"}, {L"update.available", L"history"}, {L"update.notified", L"history"}, {L"update.pending", L"history"},
         {L"preview.protection", L"legacy device-local isolation policy"},
+        {L"info.advanced", L"details are always included when Info opens"},
         {L"deps.autocheck", L"retired update setting"}, {L"deps.every", L"retired update setting"}, {L"deps.notify", L"retired update setting"},
         {L"deps.last", L"history"}, {L"deps.available", L"history"}, {L"deps.notified", L"history"},
     };

@@ -47,6 +47,11 @@ def check(exe, root):
         raise RuntimeError("Started a metadata process for a skipped clip")
     if preview("info", 0, "action:info.toggle").count(start) != 1:
         raise RuntimeError("Opening Info should request details immediately")
+    preview("details", 0, "menu:Info;rclick:50%,50%;wait:1500;info;skey:I;key:I")
+    details = (root / "details.txt").read_text(encoding="utf-8-sig")
+    if ("Advanced info" in details or details.count("info panel: open") != 2
+            or "info panel: closed" not in details or "info [Streams]" not in details):
+        raise RuntimeError("Info should expose streams directly and respond to both keyboard bindings")
     settled = preview("settled", 1600)
     if settled.count(start) != 1 or "media: ffprobe " not in settled or "tc 01:02:03:04" not in settled:
         raise RuntimeError("Expected one successful timecode probe for a settled clip")

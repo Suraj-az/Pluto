@@ -69,7 +69,7 @@ public:
     const std::wstring& Status() const { return status_; }
     bool HandingOff() const { return handingOff_; }   // onVisibility(false) during a hand-off to the editor
     void FileSaved(const std::wstring& path);          // a Quick Edit process saved path: reload if it is showing
-    // run a quick action once the current file is shown: "info" (info panel open), "info.advanced", or a previewer
+    // run a quick action once the current file is shown: "info" (open the full panel), or a previewer
     // action ("model.full_scene": its key is sent to the previewer once it is ready).
     void RunWhenReady(const std::wstring& action);
 
@@ -138,7 +138,7 @@ public:
     void PokeOverlays() override;
     void PreviewPath(const std::wstring& path) override;
     void InfoChanged() override { InvalidateInfo(); }
-    bool InfoAdvancedShown() override { return infoOpen_ && infoAdv_; }
+    bool InfoShown() override { return infoOpen_; }
     void InvalidateInfo();     // any thread: re-read BuildInfo soon (debounced)
 
 private:
@@ -395,10 +395,8 @@ private:
     D2DSurface infoSurf_;
     ComPtr<IDWriteTextFormat> fmtInfoKey_, fmtInfoVal_, fmtInfoMono_, fmtInfoHead_;
     bool infoOpen_ = false, infoTracking_ = false;
-    bool infoAdv_ = false;                   // the "Advanced" part is expanded (info.advanced)
-    void ToggleInfoAdvanced();
     std::vector<InfoSection> info_s_;        // normal sections first, then the advanced ones (RebuildInfo keeps that order)
-    struct InfoHit { D2D1_RECT_F rc; int sec, row; };   // sec = -1: the "Advanced" header
+    struct InfoHit { D2D1_RECT_F rc; int sec, row; };
     std::vector<InfoHit> infoHits_;
     float infoScroll_ = 0, infoContentH_ = 0;
     int infoHover_ = -1, infoSel_ = -1;      // hit indices

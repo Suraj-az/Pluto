@@ -37,8 +37,8 @@ function Snap([string]$name, [string[]]$files, [string]$script, [switch]$grid, [
     if (Test-Path $res) { Get-Content $res -Encoding utf8 | ForEach-Object { "   $_" } | Add-Content $report -Encoding utf8 }
 }
 
-# Preview of a video: the right-click menu with Quick actions, Advanced info, Waveform; pick Convert to > MP4 (reported only).
-Snap 'video-menu' @("$t\video\h264.mp4") "menusnap:$Out\video-menu-drawn.png;rclick:50%,50%;rclick:50%,50%;menu:MP4;rclick:50%,50%;menu:Advanced info;rclick:50%,50%;wait:300"
+# Preview of a video: the right-click menu with Quick actions, Info, Waveform; pick Convert to > MP4 (reported only).
+Snap 'video-menu' @("$t\video\h264.mp4") "menusnap:$Out\video-menu-drawn.png;rclick:50%,50%;rclick:50%,50%;menu:MP4;rclick:50%,50%;menu:Info;rclick:50%,50%;wait:300"
 # Music, an image, a PDF, an archive, a font, a 3D model: which quick actions each one shows.
 Snap 'audio-menu' @("$t\audio\tone.mp3") 'rclick:50%,50%;menu:Show key and BPM;rclick:50%,50%'
 Snap 'image-menu' @("$t\image\photo.jpg") 'rclick:50%,50%'

@@ -510,9 +510,9 @@ private:
         b.TextCard(0xE7B8, L"Inside a ZIP", L"Expand a folder. Right-click a file row and choose Copy, then paste in Explorer. "
                    L"Or drag the row into a folder. Using Copy file on the outer preview copies the archive itself.");
         b.TextCard(0xE72B, WithKey(L"back", L"Go back"), L"Return from a nested preview to the folder or archive.");
-        b.Section(L"Info panel");
+        b.Section(L"Info");
         b.TextCard(0xE946, WithKey(L"info.toggle", L"Show file information"), L"Check frame rate, camera settings, page count or encoding. "
-                   L"Expand Advanced for extra details. Check for private paths or GPS data before sharing copied values.");
+                   L"Scroll down for more details. Check for private paths or GPS data before sharing copied values.");
         b.Section(L"Give a preview more room");
         b.TextCard(0xE740, WithKey(L"fullscreen", L"Full screen"), L"The title bar stays available. Move the pointer to bring the playback controls back.");
         b.TextCard(0xE73F, WithKey(L"view.keep_size", L"Remember window size"),

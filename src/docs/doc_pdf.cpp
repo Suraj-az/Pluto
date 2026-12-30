@@ -793,7 +793,7 @@ public:
             if (!s.empty()) a.rows.push_back({L"Page sizes", s + (known < (int)pages_.size() ? Format(L" (%d pages measured)", known) : L"")});
         }
         if (!a.rows.empty()) out.push_back(std::move(a));
-        if (!fontsReq_ && session_ && host.InfoAdvancedShown()) {
+        if (!fontsReq_ && session_ && host.InfoShown()) {
             fontsReq_ = true;
             auto s = session_;
             PdfEngine::Get().Push([s] { FontsJob(s); }, true);
@@ -960,7 +960,7 @@ private:
         s->ToUi<PdfPreviewer>([info, adv](PdfPreviewer* p) { p->docAdv_ = std::move(*adv); p->OnInfo(std::move(*info)); });
     }
 
-    // 2.2 advanced, lazy (the info panel's Advanced part is open): fonts and form fields of the first pages.
+    // 2.2 advanced, lazy (the info panel is open): fonts and form fields of the first pages.
     static void FontsJob(std::shared_ptr<PdfSession> s) {
         if (s->cancelled || !s->doc) return;
         auto& api = PdfEngine::Get().api;

@@ -319,8 +319,8 @@ private:
     bool tcMode_ = false;          // the bar's time readout shows source timecode
     bool loudReported_ = false;
     bool musicReported_ = false, statsReported_ = false;   // 2.2 music analysis results shown (card / info panel)
-    bool infoWanted_ = false;            // a video's sound is analysed because the info panel's Advanced part asked for it
-    std::shared_ptr<InfoSection> gop_;   // 2.2 advanced: keyframes / bitrate mode (RunPacketProbe, once Advanced is open)
+    bool infoWanted_ = false;            // a video's sound is analysed because the info panel asked for it
+    std::shared_ptr<InfoSection> gop_;   // 2.2 advanced: keyframes / bitrate mode (RunPacketProbe, once Info is open)
     bool gopReq_ = false;
     bool barWave_ = false;               // the bar is placed with the waveform row
     bool specHidMpv_ = false, specClick_ = false;

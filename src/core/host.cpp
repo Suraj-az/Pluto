@@ -43,7 +43,7 @@ constexpr UINT_PTR TIMER_GPU_DROP = 21, TIMER_SHOW = 1, TIMER_PREV = 2, TIMER_LO
                    TIMER_OVERLAY_FRAME = 10;   // OverlayTick once per display frame while anything moves (ui::SetFrameTimer)
 enum HostMenu : UINT {
     kHmOpen = kMenuHostBase, kHmOpenWith, kHmShowInFolder, kHmCopy, kHmCopyPath, kHmProperties, kHmFullscreen, kHmClose,
-    kHmOnTop, kHmInfo, kHmInfoCopyValue, kHmInfoCopyRow, kHmInfoCopyAll, kHmCenter, kHmInfoAdvanced, kHmEdit, kHmSequence, kHmMinimize,
+    kHmOnTop, kHmInfo, kHmInfoCopyValue, kHmInfoCopyRow, kHmInfoCopyAll, kHmCenter, kHmEdit, kHmSequence, kHmMinimize,
     kHmCopyView, kHmKeepSize, kHmPlace,
 };
 constexpr UINT kInfoDebounceMs = 120;   // metadata often arrives in bursts (ffprobe, EXIF, ...)
@@ -261,7 +261,6 @@ bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
     wc.lpfnWndProc = ContentProc; wc.lpszClassName = L"PlutoContent"; RegisterClassExW(&wc);
     wc.lpfnWndProc = InfoProc;    wc.lpszClassName = L"PlutoInfo";    RegisterClassExW(&wc);
     infoOpen_ = CfgBool(L"info_panel", false);
-    infoAdv_ = CfgBool(L"info.advanced", false);
 
     onTop_ = CfgBool(L"on_top", true);
     keepSize_ = CfgBool(L"keep_size", false);
@@ -1421,7 +1420,6 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, msg::Id::MenuMinimize);
     m.Add(kHmFullscreen, fullscreen_ ? msg::Id::MenuExitScreen : msg::Id::MenuFullScreen, keys::First(L"fullscreen"));
     m.Add(kHmInfo, msg::Id::MenuInfo, keys::First(L"info.toggle"), true, infoOpen_);
-    m.Add(kHmInfoAdvanced, msg::Id::MenuAdvanced, keys::First(L"info.advanced"), true, infoOpen_ && infoAdv_);
     m.Add(kHmOnTop, msg::Id::MenuPin, keys::First(L"view.on_top"), true, onTop_);
     m.Add(kHmCenter, msg::Id::MenuCenter, keys::First(L"view.center"), visible_ && !fullscreen_);
     m.Add(kHmKeepSize, msg::Id::MenuKeepSize, keys::First(L"view.keep_size"), true, keepSize_);
@@ -1479,7 +1477,6 @@ void PreviewHost::RunHostMenuCommand(UINT id) {
         break;
     }
     case kHmInfo: ToggleInfo(); break;
-    case kHmInfoAdvanced: ToggleInfoAdvanced(); break;
     case kHmClose: Hide(); break;
     }
 }
@@ -1535,7 +1532,7 @@ void PreviewHost::Layout() {
 static const wchar_t* const kHostActions[] = {
     L"close", L"back", L"open_default", L"open_with", L"quick_edit", L"copy_path", L"show_in_folder",
     L"properties", L"menu", L"settings", L"next", L"prev", L"sequence_play", L"fullscreen", L"view.on_top", L"info.toggle",
-    L"view.grid", L"view.center", L"quick.search", L"info.advanced", L"fun.confetti", L"view.focus_controls", L"copy_view",
+    L"view.grid", L"view.center", L"quick.search", L"fun.confetti", L"view.focus_controls", L"copy_view",
     L"view.keep_size",
 };
 
@@ -1652,8 +1649,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (a == L"view.center") { CenterNow(); return true; }
     if (a == L"view.keep_size") { ToggleKeepSize(); return true; }
     if (a == L"fun.confetti") { setup::ConfettiShow(hwnd_, true); return true; }   // ui/ui_confetti.cpp
-    if (a == L"info.toggle") { ToggleInfo(); return true; }
-    if (a == L"info.advanced") { ToggleInfoAdvanced(); return true; }   // opens the panel too when it is closed
+    if (a == L"info.toggle" || a == L"info.advanced") { ToggleInfo(); return true; }
     if (CurrentPath().empty()) return false;
     if (a == L"open_with_list") { ShowOpenWithFlyout(); return true; }   // the Open button's dropdown (tests, keyboard)
     if (a == L"open_default") { RunHostMenuCommand(kHmOpen); return true; }

@@ -68,7 +68,7 @@ void PreviewHost::ToggleInfo() {
             Post([this, gen, t] { if (gen == infoGen_) { fileTypeName_ = t; RebuildInfo(); } });
         });
     }
-    if (!infoOpen_) { infoSurf_ = {}; info_s_.clear(); }
+    if (!infoOpen_) { infoSurf_ = {}; infoHits_.clear(); info_s_.clear(); }
     else { infoIn_.Jump(0.f); infoIn_.Set(1.f, ui::Tok::DurMax); }   // slide in (jumps when animations are off)
     // Grow / shrink the window by the panel so the content keeps its size (unless the user sized it or it's full screen).
     if (visible_ && !fullscreen_ && !IsZoomed(hwnd_)) {
@@ -89,6 +89,10 @@ void PreviewHost::ToggleInfo() {
 void PreviewHost::RebuildInfo() {
     KillTimer(hwnd_, 9 /*TIMER_INFO*/);
     if (!infoOpen_) return;
+    // Streams and font results can replace whole sections between paint and a click.
+    // Discard the old row indices before accepting input against the refreshed model.
+    infoHits_.clear();
+    infoHover_ = -1;
     info_s_.clear();
     if (!file_.path.empty()) {
         InfoSection f;
@@ -121,13 +125,11 @@ void PreviewHost::RebuildInfo() {
     for (auto& s : info_s_)
         s.rows.erase(std::remove_if(s.rows.begin(), s.rows.end(), [](const InfoRow& r) { return r.value.empty() && r.key.empty(); }), s.rows.end());
     info_s_.erase(std::remove_if(info_s_.begin(), info_s_.end(), [](const InfoSection& s) { return s.rows.empty(); }), info_s_.end());
-    // advanced sections go to the end (under the "Advanced" header), each group in the previewer's order.
+    // Keep common properties first, followed by all additional details in source order.
     std::stable_partition(info_s_.begin(), info_s_.end(), [](const InfoSection& s) { return !s.advanced; });
-    if (infoSel_ >= 0 && infoSel_ >= (int)infoHits_.size()) infoSel_ = -1;
     if (info_) {
         std::wstring description = L"File information";
         for (const auto& section : info_s_) {
-            if (section.advanced && !infoAdv_) continue;
             for (const auto& row : section.rows) {
                 if (description.size() >= 4096) break;
                 description += L"\n" + row.key + L": " + row.value.substr(0, 512);
@@ -165,33 +167,9 @@ void PreviewHost::PaintInfo() {
         if (f) dw_->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, w, 100000.f, &tl);
         return tl;
     };
-    bool advHeader = false;   // the "Advanced" header has been drawn (the sections after it are the advanced ones)
     for (int si = 0; si < (int)info_s_.size(); ++si) {
         const InfoSection& sec = info_s_[si];
-        if (sec.advanced && !advHeader) {
-            // One collapsible header for every advanced section: "Advanced" + a chevron at the right (like a Fluent
-            // expander). Collapsed by default; the click target is the whole row.
-            advHeader = true;
-            if (si > 0) {
-                y += ui::Tok::S2;
-                dc->FillRectangle(D2D1::RectF(kPad, y, W - kPad, y + 1.f / scale_), p.Brush(theme_.border));
-                y += ui::Tok::S2;
-            }
-            D2D1_RECT_F hr = D2D1::RectF(kPad - 6, y, W - kPad + 6, y + 32);
-            int hit = (int)infoHits_.size();
-            infoHits_.push_back({hr, -1, -1});
-            if (hit == infoHover_) p.FillRound(hr, ui::Tok::RadiusSm, theme_.subtleHover);
-            int n = (int)info_s_.size() - si;
-            p.Text(L"Advanced", D2D1::RectF(kPad, y, W - kPad - 28, y + 32), ui::Tok::Text, theme_.text, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-            float tw = p.MeasureText(L"Advanced", ui::Tok::Text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-            if (!infoAdv_)   // collapsed: say what is inside
-                p.Text(Format(L"%d %s", n, n == 1 ? L"section" : L"sections"), D2D1::RectF(kPad + tw + ui::Tok::S2, y, W - kPad - 28, y + 32),
-                       ui::Tok::Caption, theme_.textDim);
-            p.Glyph(infoAdv_ ? ui::Icon::ChevronDown : ui::Icon::Right, D2D1::RectF(W - kPad - 24, y, W - kPad, y + 32), 12.f, theme_.textDim);
-            y += 32;
-            if (!infoAdv_) break;
-            y += ui::Tok::S1;
-        } else if (si > 0) {
+        if (si > 0) {
             y += ui::Tok::S2;
             dc->FillRectangle(D2D1::RectF(kPad, y, W - kPad, y + 1.f / scale_), p.Brush(theme_.border));
             y += ui::Tok::S3;
@@ -222,6 +200,7 @@ void PreviewHost::PaintInfo() {
             y += rh + 2;
         }
     }
+    if (infoSel_ >= (int)infoHits_.size()) infoSel_ = -1;
     infoContentH_ = y + infoScroll_ + ui::Tok::S3;
     // thin scroll indicator when the sections don't fit
     if (infoContentH_ > H + 1) {
@@ -259,12 +238,9 @@ void PreviewHost::DescribeInfo(std::vector<ui::Node>& out) const {
             last = h.sec;
         }
         n.id = i + 1;
-        if (h.sec < 0) { n.role = ui::NodeRole::Button; n.name = infoAdv_ ? L"Hide advanced" : L"Show advanced"; }
-        else {
-            const InfoRow& r = info_s_[h.sec].rows[h.row];
-            n.role = r.link.empty() ? ui::NodeRole::Text : ui::NodeRole::Link;
-            n.name = r.key + L": " + r.value;
-        }
+        const InfoRow& r = info_s_[h.sec].rows[h.row];
+        n.role = r.link.empty() ? ui::NodeRole::Text : ui::NodeRole::Link;
+        n.name = r.key + L": " + r.value;
         n.focused = i == infoSel_ && GetFocus() == info_;
         out.push_back(std::move(n));
     }
@@ -298,36 +274,18 @@ std::wstring PreviewHost::InfoRowText(int hit, bool withKey) const {
 }
 
 std::wstring PreviewHost::InfoAllText() const {
-    // Everything, the advanced sections too (collapsed or not), under an "Advanced" line.
     std::wstring s;
-    bool adv = false;
     for (auto& sec : info_s_) {
         if (!s.empty()) s += L"\r\n";
-        if (sec.advanced && !adv) { adv = true; s += L"Advanced\r\n\r\n"; }
         s += sec.title + L"\r\n";
         for (auto& r : sec.rows) s += L"  " + r.key + L": " + r.value + L"\r\n";
     }
     return s;
 }
 
-void PreviewHost::ToggleInfoAdvanced() {
-    if (!infoOpen_) {   // the shortcut opens the panel already expanded
-        infoAdv_ = true;
-        if (!testMode_) CfgSetInt(L"info.advanced", 1);
-        ToggleInfo();
-        return;
-    }
-    infoAdv_ = !infoAdv_;
-    if (!testMode_) CfgSetInt(L"info.advanced", infoAdv_ ? 1 : 0);   // remembered (tests never write settings)
-    infoSel_ = -1;
-    RebuildInfo();   // previewers start their lazy advanced work now (IHost::InfoAdvancedShown)
-    if (scriptOut) scriptOut(infoAdv_ ? L"info advanced: expanded" : L"info advanced: collapsed");
-}
-
 void PreviewHost::InfoRowClicked(int hit) {
     if (hit < 0 || hit >= (int)infoHits_.size()) return;
     const auto& h = infoHits_[hit];
-    if (h.sec < 0) { ToggleInfoAdvanced(); return; }   // the "Advanced" header
     const InfoRow& r = info_s_[h.sec].rows[h.row];
     if (!r.link.empty()) {
         if (scriptOut) scriptOut(L"info link: " + r.link);
@@ -354,15 +312,12 @@ void PreviewHost::InfoContextMenu(POINT pt, int hit) {
     }
     m.Add(kMenuHostBase + 902, L"Copy all");
     m.Separator();
-    bool anyAdv = std::any_of(info_s_.begin(), info_s_.end(), [](const InfoSection& s) { return s.advanced; });
-    m.Add(kMenuHostBase + 904, L"Show advanced info", keys::First(L"info.advanced"), anyAdv, infoAdv_);
-    m.Add(kMenuHostBase + 903, L"Hide info panel", keys::First(L"info.toggle"));
+    m.Add(kMenuHostBase + 903, L"Hide Info", keys::First(L"info.toggle"));
     UINT id = m.Show(hwnd_, pt);
     if (id == kMenuHostBase + 900) CopyText(InfoRowText(hit, false));
     else if (id == kMenuHostBase + 901) CopyText(InfoRowText(hit, true));
     else if (id == kMenuHostBase + 902) CopyText(InfoAllText());
     else if (id == kMenuHostBase + 903) ToggleInfo();
-    else if (id == kMenuHostBase + 904) ToggleInfoAdvanced();
 }
 
 LRESULT PreviewHost::OnInfo(UINT m, WPARAM w, LPARAM l) {
@@ -391,8 +346,7 @@ LRESULT PreviewHost::OnInfo(UINT m, WPARAM w, LPARAM l) {
         case VK_RETURN: case VK_SPACE:
             if (infoSel_ >= 0 && infoSel_ < n) {
                 const auto hit = infoHits_[infoSel_];
-                if (hit.sec < 0) { const int at = infoSel_; ToggleInfoAdvanced(); infoSel_ = at; }
-                else if (!info_s_[hit.sec].rows[hit.row].link.empty()) InfoRowClicked(infoSel_);
+                if (!info_s_[hit.sec].rows[hit.row].link.empty()) InfoRowClicked(infoSel_);
                 else CopyText(InfoRowText(infoSel_, false));
             }
             return 0;

@@ -182,10 +182,8 @@ public:
     virtual void PreviewPath(const std::wstring& path) = 0;
     // Any thread: BuildInfo's answer changed (metadata arrived from a worker) - the info panel re-reads it.
     virtual void InfoChanged() = 0;
-    // UI thread: the info panel is open with its "Advanced" part expanded. Previewers start costlier advanced work
-    // (a histogram, a font scan, the music analysis of a video's sound) only while this is true; BuildInfo is called
-    // again when the user expands it.
-    virtual bool InfoAdvancedShown() { return false; }
+    // Start extra work (histograms, fonts, stream analysis) only while Info is open.
+    virtual bool InfoShown() { return false; }
     virtual bool CanSwitchTextView() const { return false; }
     // UI thread: a new number each time the preview opens. Choices that last until it closes compare it.
     virtual unsigned Session() { return 0; }
@@ -201,9 +199,7 @@ struct InfoRow {
 struct InfoSection {
     std::wstring title;       // "Video", "Color", "Camera", "Timecode" ...
     std::vector<InfoRow> rows;
-    // an expert section (all streams, encoder details, histogram, fonts, tables ...). The host lists every advanced
-    // section under one collapsible "Advanced" header at the bottom of the panel (collapsed by default, remembered as
-    // info.advanced); Copy all and the script "info" step always include them.
+    // Put detailed sections after common properties in the same scrollable panel.
     bool advanced = false;
 };
 

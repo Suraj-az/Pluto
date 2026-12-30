@@ -23,7 +23,7 @@
 //   flyout:<item text>            pick an item of the open flyout
 //   fkey:<key>                    press a key on the control with the keyboard focus; prints where the focus is then and if a list is open
 //   info                          print the info panel's sections and rows (panel must be open: action:info.toggle);
-//                                 advanced sections are printed too, marked "(advanced)" (action:info.advanced expands them)
+//                                 advanced sections are printed too, marked "(advanced)" for tests only
 #include "host.h"
 #include "menu.h"
 #include "ui/flyout.h"

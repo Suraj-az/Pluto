@@ -388,7 +388,7 @@ void Fill(View& v, const Active& r) {
 
 // How the user wants previews to look, play and answer to keys. The viewer can't read pluto.ini, and gets nothing else from it.
 constexpr const wchar_t* kGiven[] = {L"theme", L"style", L"accent.windows", L"accent", L"animations", L"on_top", L"window.pos", L"window.x", L"window.y",
-    L"window.w", L"window.h", L"keep_size", L"fullscreen_video", L"title_details", L"info_panel", L"info.advanced", L"autoplay", L"volume",
+    L"window.w", L"window.h", L"keep_size", L"fullscreen_video", L"title_details", L"info_panel", L"autoplay", L"volume",
     L"volume.last", L"remember_volume", L"mute", L"loop_short", L"waveform.audio", L"waveform.video", L"spectrogram", L"hwdec", L"software_render",
     L"model.quality", L"json.tree", L"sequence.ram_mb"};
 

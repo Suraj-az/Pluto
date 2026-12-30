@@ -35,8 +35,7 @@ void AddNodes(Menu& m, const std::vector<qa::Node>& nodes) {
 
 void PreviewHost::RunWhenReady(const std::wstring& action) {
     Log(L"quick action in the preview: %s", action.c_str());
-    if (action == L"info") { if (!infoOpen_) ToggleInfo(); return; }
-    if (action == L"info.advanced") { RunAction(L"info.advanced", false); return; }
+    if (action == L"info" || action == L"info.advanced") { if (!infoOpen_) ToggleInfo(); return; }
     pendingAction_ = action;
     pendingFor_ = CurrentPath();
     if (cur_ && cur_->IsReady()) RunPendingAction();

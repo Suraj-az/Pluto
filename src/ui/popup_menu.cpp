@@ -57,7 +57,7 @@ wchar_t IconOf(const std::wstring& text) {
         {L"Make a slideshow", 0xE786, false}, {L"Normalise loudness", 0xE767, false}, {L"Merge", 0xEA3C, true},
         {L"Show key and BPM", 0xEC4F, false}, {L"Combine into one PDF", 0xEA90, false}, {L"Batch rename", 0xE8AC, false},
         {L"Install", 0xE896, false}, {L"Load full scene", 0xF158, false}, {L"Back to the fast view", 0xF158, false},
-        {L"Waveform", 0xE9D9, false}, {L"Advanced info", 0xE946, false}, {L"Centre the window", 0xE7F4, false},
+        {L"Waveform", 0xE9D9, false}, {L"Centre the window", 0xE7F4, false},
         {L"Storage", 0xEDA2, false}, {L"More", 0xE712, false}, {L"Split into pages", 0xE8C6, false},
         // the video editor's clip / picture menus (same glyphs as its panel buttons)
         {L"Freeze frame", 0xE769, false}, {L"Detach audio", 0xE8D6, false}, {L"Clip settings", 0xE790, true}, {L"Add a marker", 0xE7C1, false},
@@ -68,7 +68,7 @@ wchar_t IconOf(const std::wstring& text) {
         {L"Insert another PDF", 0xE710, true},
         {L"Open with", 0xE7AC, true}, {L"Open in browser", 0xE774, false}, {L"Open link", 0xE71B, false}, {L"Open in Explorer", 0xE838, false},
         {L"Open target folder", 0xE838, false}, {L"Open the guide", 0xE82D, false}, {L"Open", 0xE8E5, true}, {L"Show in folder", 0xE838, false},
-        {L"Copy path", 0xE8C8, false}, {L"Copy", 0xE8C8, true}, {L"Properties", 0xE946, false}, {L"Info panel", 0xE946, false}, {L"Hide info panel", 0xE946, false},
+        {L"Copy path", 0xE8C8, false}, {L"Copy", 0xE8C8, true}, {L"Properties", 0xE946, false}, {L"Info", 0xE946, false}, {L"Hide Info", 0xE946, false},
         {L"Full screen", 0xE740, false}, {L"Keep on top", 0xE718, false}, {L"Close", 0xE711, false}, {L"Preview", 0xE8FF, true}, {L"Find", 0xE721, true},
         {L"Select all", 0xE8B3, true}, {L"Select text", 0xE8D2, true}, {L"Zoom in", 0xE8A3, false}, {L"Zoom out", 0xE71F, false}, {L"Zoom to fit", 0xE9A6, false}, {L"Actual size (100%)", 0xE8A7, false},
         {L"Zoom", 0xE71E, false}, {L"Fit to view", 0xE9A6, false}, {L"Fit page", 0xE9A6, false}, {L"Fit width", 0xE9A6, false}, {L"Rotate left", 0xE777, false}, {L"Rotate right", 0xE72C, false},

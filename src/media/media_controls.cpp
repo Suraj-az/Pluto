@@ -1032,7 +1032,7 @@ std::function<void()> MediaPreviewer::AnalysisNotify() {
     };
 }
 
-// EBU R128 after the peaks: music has a line for it on its card, a video only in the info panel's Advanced part.
+// EBU R128 after the peaks: music has a line for it on its card, a video only in the info panel.
 void MediaPreviewer::SyncLoudness() {
     if (!audio_ || loudStarted_ || audio_->loudDone || !audio_->statsDone || audio_->failed || !(WaveKindAudio() || infoWanted_)) return;
     loudStarted_ = true;
@@ -1043,7 +1043,7 @@ void MediaPreviewer::SyncWaveform() {
     if (closed_ || kind_ != Kind::Av || !infoDone_) return;
     bool want = WaveOn();
     // The analysis decodes the whole audio track once (below normal priority): music always (the card's loudness, key
-    // and tempo line), videos only while their waveform is shown or the info panel's Advanced part wants the music
+    // and tempo line), videos only while their waveform is shown or the info panel wants the music
     // analysis. Never before the first frame (analysisStarted_ is set then). An unknown length is fine.
     bool need = analysisStarted_ && !acodec_.empty() && (WaveKindAudio() || want || infoWanted_);
     if (need && !audio_ && !infoWanted_ && NowMs() < waveAt_) need = false;   // OnTimer calls again
@@ -1334,10 +1334,10 @@ void MediaPreviewer::BuildInfo(std::vector<InfoSection>& out) {
         out.push_back(std::move(l));
     }
     // 2.2 music analysis: key / tempo / tuning (a normal section for music, advanced for a video's sound) and the
-    // signal statistics (advanced). A video's sound is only analysed once the Advanced part is open.
+    // signal statistics (advanced). A video's sound is only analysed once Info is open.
     bool music = WaveKindAudio();
-    // Keyframes / bitrate mode of a video: a packet scan (no decoding) once the Advanced part is open.
-    if (!PreviewIsolated() && kind_ == Kind::Av && HasPicture() && !IsStill() && analysisStarted_ && !gopReq_ && host.InfoAdvancedShown()) {
+    // Keyframes / bitrate mode of a video: a packet scan (no decoding) once Info is open.
+    if (!PreviewIsolated() && kind_ == Kind::Av && HasPicture() && !IsStill() && analysisStarted_ && !gopReq_ && host.InfoShown()) {
         gopReq_ = true;
         auto res = std::make_shared<InfoSection>();
         std::wstring path = file_.path;
@@ -1346,7 +1346,7 @@ void MediaPreviewer::BuildInfo(std::vector<InfoSection>& out) {
     }
     if (gop_) out.push_back(*gop_);
     else if (gopReq_) out.push_back({L"Keyframes and bitrate", {{L"GOP length", L"Reading…"}}, true});
-    if (!music && kind_ == Kind::Av && HasPicture() && !acodec_.empty() && !infoWanted_ && host.InfoAdvancedShown()) {
+    if (!music && kind_ == Kind::Av && HasPicture() && !acodec_.empty() && !infoWanted_ && host.InfoShown()) {
         infoWanted_ = true;
         std::weak_ptr<Previewer> weak = weak_from_this();
         host.Post([weak] { if (auto sp = weak.lock(); sp && !sp->Cancelled()) static_cast<MediaPreviewer*>(sp.get())->SyncWaveform(); });

@@ -1088,8 +1088,8 @@ private:
 
 public:
     void BuildInfo(std::vector<InfoSection>& out) override {
-        // 2.2 advanced, lazy: the histogram needs a (small) decode, so only once the Advanced part is open.
-        if (!histReq_ && !thumbOnly_ && IsReady() && host.InfoAdvancedShown()) {
+        // 2.2 advanced, lazy: the histogram needs a (small) decode, so only once Info is open.
+        if (!histReq_ && !thumbOnly_ && IsReady() && host.InfoShown()) {
             histReq_ = true;
             auto self = Self();
             auto res = std::make_shared<InfoSection>();
