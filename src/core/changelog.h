@@ -34,6 +34,22 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"2.0.0", L"31 December 2026", {
+            L"Edit video on a full-width timeline. Trim, split, add media and change the project duration right above your clips.",
+            L"Select a clip, layer or title to see its settings. The timeline keeps your selection in view as you zoom and scroll.",
+            L"Save editable video and audio drafts under Project. Export copy shows the range, length and quality of the file you are about to make.",
+            L"Edit sound on one waveform. Adjust trim points, check recording levels and export a selection or the whole mix.",
+            L"The picture editor puts the selected object and clipboard first. Open Export to save a project, make smaller copies or combine pictures into a PDF.",
+            L"Switch between Pages, Mark up, Fill, Find pages and Export in the PDF editor. See which pages you are changing before you move or extract them.",
+            L"More room for spreadsheet cells. Open formatting, insertion or search tools when you need them.",
+            L"CSV editing separates import and cleanup from output settings. See when a saved file will include hidden rows.",
+            L"Keep writing, display and file options separate in the text editor. Check which subtitle cues will shift before applying a timing change.",
+            L"Browse and extract archive entries together. Switch to Edit to change the contents and review unsaved work.",
+            L"Shorter preview menus group related commands. Keep Edit in reach in narrow windows and remember window position and size independently.",
+            L"Clearer keyboard focus, shortcut hints and control names for screen readers. The Guide follows your shortcuts and groups file types under Supported files.",
+            L"Setup explains which preferences will be kept. About distinguishes the installed version from the result of the last update check.",
+            L"Audio files with cover art stay in the audio player instead of opening as videos.",
+        }},
         {L"1.9.0", L"31 December 2026", {
             L"Preview pictures and text inside archives as you move through the file list. In ZIP files, Pluto opens the exact entry you select even when two entries have the same name.",
             L"Explore point clouds in XYZ, PTS and ASCII PCD files. Large scans use a sample of the points to keep the view responsive.",
