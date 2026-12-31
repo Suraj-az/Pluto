@@ -430,16 +430,18 @@ private:
             PostRebuild();
         });
         if (query_.find_first_not_of(L' ') != std::wstring::npos) return Results(b);
-        b.Para(L"Try this with a picture in File Explorer. Keep the folder open so you can move between files.");
+        b.Para(L"Start with a picture in File Explorer. Select it once and leave the folder open.");
         b.Step(1, L"Select a file and press " + TriggerKey(), L"Click the file once. Move the pointer over the preview to see its controls.");
         b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the File Explorer selection enabled, click another file to switch previews. "
                L"To compare several files, select them together before opening the preview. Save or export the open file again and its preview updates by itself.");
         b.Step(3, WithKey(L"quick_edit", L"Choose Edit"), L"Try a crop. Choose Save a copy and a new name to keep the original. "
                L"No Edit button? See Supported files for the tools available for that format.");
-        b.Step(4, WithKey(L"close", L"Close the preview"), L"Esc and the close button work too. In a video Space plays and pauses, so press Esc.");
+        b.Step(4, WithKey(L"close", L"Close the preview"), WithKey(L"media.play_pause", L"Play or pause") + L" controls a video. Use the close button to leave it.");
         b.Section(L"Try another task");
         Jump(b, P_Grid, 0xF0E2, L"Browse a folder or ZIP", L"Look inside, copy one file or compare pictures.");
         Jump(b, P_Edit, 0xE70F, L"Choose an editor", L"Trim a video, mark up a PDF or fix a spreadsheet.");
+        Jump(b, P_Files, 0xE8E5, L"Find a file type", L"Expand the list of formats and see what each reader can do.");
+        Jump(b, TroublePage(), 0xE74E, L"Recover unsaved work", L"Find a draft, check the source and save a separate copy.");
         Jump(b, TroublePage(), 0xE90F, L"Preview did not open", L"Check the preview key, file type and components.");
         b.Section(L"Find Pluto later");
         b.Para(L"Right-click the Pluto icon near the clock to pause previews, replay the welcome tour, read the Changelog or exit.");
@@ -531,6 +533,9 @@ private:
                L"Changing the name here leaves the file on disk alone until you save.");
         b.Step(3, L"Choose the result", L"Use Save a copy or Export copy for a separate file. Replace original changes the source. "
                L"Look in More for commands that do not fit. Apply changes in a folder renames the checked items in place.");
+        b.Section(L"Save and export");
+        b.TextCard(0xE74E, L"Save a project", L"In video or audio, open Project to save your draft. In a picture, open Export and choose Image project. Keep the source files alongside the project.");
+        b.TextCard(0xE8B9, L"Make a file to share", L"Check the range and output format first. Export copy renders a playable file. Exporting leaves editable changes in the project, so save the draft before closing.");
         b.Section(L"Choose a task");
         // Resolve categories and extensions from this build, including editors that share a category.
         const auto& editors = AllEditors();
@@ -541,8 +546,7 @@ private:
                 })) Jump(b, CatPage(i), c.icon, c.name, c.editTask);
         }
         b.Section(L"Before closing");
-        b.TextCard(0xE74E, L"Keep an editable version", L"Save a video draft or image project separately from the finished export. "
-                   L"Keep the source files with it. A finished picture or movie cannot restore your layers.");
+        b.TextCard(0xE74E, L"Check the result", L"Preview the saved copy. Check transparency in pictures, page order in PDFs and the beginning and end of time selections.");
         b.TextCard(0xE946, L"Limits", L"An editor can open fewer formats than the preview. If the original is protected, choose a new name. "
                    L"After a cancelled export check the list of completed files before retrying.");
         Jump(b, TroublePage(), 0xE90F, L"Recover an edit", L"Reopen a draft or check a failed save.");
@@ -571,12 +575,13 @@ private:
             b.Step(1, WithKey(L"doc.find", L"Find a passage"), L"Choose Edit to change the text. Use line and column to go to an error. "
                    L"Turn on line numbers or syntax colours as needed. Right-click for Cut, Copy, Paste and Select all.");
             b.Step(2, L"Review replacements", L"Open Replace. Check case and whole-word options. Review the proposed changes and clear any matches to keep.");
-            b.Step(3, L"Keep the file readable", L"Review Encoding and Line endings before changing them. If characters cannot be represented, "
+            b.Step(3, L"Keep the file readable", L"Open File to review Encoding and Line endings or trim trailing spaces. If characters cannot be represented, "
                    L"keep the original encoding or save a separate UTF-8 copy.");
             b.TextCard(0xE943, L"Check JSON", L"Choose Validate to find a syntax error. Format adds indentation and Compact removes extra spacing. "
                        L"Check repeated keys yourself before using the result.");
             b.TextCard(0xE714, L"Time SRT or WebVTT subtitles", L"Open Cue list, choose a line and check its start and end. "
                        L"Choose media and Loop cue to hear it. Review shifted timings and any conversion warnings before saving a different format.");
+            b.TextCard(0xE916, L"Retime subtitles", L"In an SRT or VTT, open Cue list and check the current cue. Shift range starts with that cue. Review the start time, overlaps and last cue before Apply shift. Shift all timings and format conversion affect the whole file.");
             Jump(b, TroublePage(), 0xE74E, L"Protect unsaved text", L"Optional recovery for small local text files.");
         } else if (cat == L"Markdown & CSV") {
             b.TextCard(0xE8A5, L"Check Markdown while writing", L"Choose Edit, then Split to see formatting beside the source. "
@@ -588,13 +593,14 @@ private:
                    L"Check the filter before pasting a block. Review overwritten cells, blanks and expansion.");
             b.Step(3, L"Check changes", L"Select columns and choose Clean rows. With a filter on, choose the rows shown or all rows. Inspect the examples before trimming values or removing duplicates. "
                    L"Clear the filter and check the whole table before saving a copy.");
+            b.TextCard(0xE8B9, L"Export rows", L"Output controls the saved delimiter and quoting. Saving keeps all rows. For a subset, use Find and filter and choose Export visible rows.");
         } else if (cat == L"Office") {
             if (!CategoryOn(L"Office")) Setting(b, detail::kSetTypes, L"Office previews are off", L"Turn on Office in File types to preview these documents.");
             b.Section(L"Excel workbooks");
             b.TextCard(0xE80A, L"Edit in the grid", L"Choose Edit, click a cell and type. Start with = for a formula and click cells to use them in it. Results are worked out at once. "
                        L"A small corner marks a result Pluto can't work out: the last one stays, and Excel calculates it when it opens the file.");
             b.TextCard(0xE8C8, L"Copy, fill and arrange", L"Copy, cut and paste cells, also from other programs. Drag the small square at the corner of a selection to continue a series. "
-                       L"Right-click to insert or delete rows and columns. The panel changes bold, colours, borders and number formats.");
+                       L"Choose Format for colours, borders and number formats. Back to cells restores the whole grid. Use Insert for rows and columns.");
             b.TextCard(0xE8A5, L"What stays as it is", L"Charts, pivot tables, pictures and macros are kept in the file but edited only in Excel. "
                        L"A cell with several fonts gets a single one when its text changes.");
             b.Section(L"Word and PowerPoint");
@@ -608,7 +614,7 @@ private:
             b.Step(1, L"Locate the member", L"Open a folder in the archive. Double-click a file to preview it. For a long list use Edit, then Browse and search.");
             b.Step(2, L"Take just what you need", L"Copy the selected row or drag it to a folder. With the keyboard, press F6 to reach the list and use the arrow keys. To unpack several items, check the selection, "
                    L"destination and name conflicts before extraction. Encrypted or unsupported members may need another app.");
-            b.Step(3, L"Keep changes separate", L"Review added, removed and renamed entries and undo unwanted changes before saving. "
+            b.Step(3, L"Keep changes separate", L"Choose Edit in Archive tools to add, rename or remove entries. Review changes before saving. Browse lets you extract without rewriting the archive. "
                    L"For a read-only format, choose a supported output type. Check the new archive before removing the old one.");
         } else if (cat == L"Folders & shortcuts") {
             b.Step(1, L"Preview the names", L"Open a folder and choose Edit. Check the items to rename. Try Trip_### under Name pattern. Review changes counts all edits, even when you filter the list.");
@@ -646,7 +652,7 @@ private:
     void Workflow(PageBuilder& b, const std::wstring& cat) {
         if (cat == L"Video") {
             b.Step(1, L"Find the cut", L"Choose Edit. Drag the playhead to each end of the part you want. "
-                   L"Use Set in and Set out. Open Timing details for exact values or step a frame at a time.");
+                   L"Use Set in and Set out on the timeline. Step a frame at a time to check the cut.");
             b.Step(2, WithKey(L"edit.split", L"Split at the playhead"), L"Select a segment to delete it. Drag its edge to adjust the cut. "
                    L"On the main track, Ctrl-click separate clips or Shift-click a range to edit them together.");
             b.Step(3, L"Build the sequence", L"Use Add media or drop files on the timeline. Add track puts a layer above the main picture or adds sound. "
@@ -656,7 +662,7 @@ private:
             b.TextCard(0xE790, L"Adjust a layer", L"Select the upper clip to crop, turn or flip it. Check the first and last frames. "
                        L"Use the clip controls to adjust colour or speed. Detached audio can be returned to its clip.");
             b.Section(L"Finish the movie");
-            b.TextCard(0xE74E, L"Draft or export?", L"Use Save draft to continue later. For a playable file choose Export copy, "
+            b.TextCard(0xE74E, L"Draft or export?", L"Open Project and save a draft to continue later. For a playable file choose Export copy, "
                        L"check the range, format and size, then choose a new filename. Watch the joins and listen to the end.");
             b.TextCard(0xE946, L"Read the output mode", L"Original quality copies the stream when possible. Cuts can land on nearby keyframes. "
                        L"Process audio keeps the video stream. Re-encode renders changes such as overlays and precise cuts. Check again after choosing a format.");
@@ -666,14 +672,16 @@ private:
                        L"and the copy is deleted when you close the editor. Change this under Light copies for scrubbing in the timeline menu.");
             Setting(b, detail::kSetVideo, L"Video and audio settings", L"Set playback volume, looping and waveforms.");
         } else if (cat == L"Audio") {
-            b.Step(1, L"Pick a passage", L"In Edit, Shift-drag on the waveform. Check Start and End and choose Zoom to cut. "
+            b.Step(1, L"Pick a passage", L"In Edit, Shift-drag on the waveform. Use Zoom to selection to see the edges. "
                    L"Use Set in and Set out for the trim. Fit returns to the whole recording.");
-            b.Step(2, L"Adjust the sound", L"Open Fade and level to check levels and soften the ends. To hide a word, mark a range and use Bleep. "
+            b.Step(2, L"Adjust the sound", L"In Audio, open Mix to check the main track, fades and output channels. To hide a word, mark a range and use Bleep. "
                    L"Choose a tone or silence. Check the edges by ear.");
-            b.Step(3, L"Take away steady noise", L"Under Background noise choose Light, Medium or Strong for hiss, fans and hum. Pluto measures the quietest moment. "
+            b.Step(3, L"Take away steady noise", L"In Effects under Background noise choose Light, Medium or Strong for hiss, fans and hum. Pluto measures the quietest moment. "
                    L"To choose it yourself, mark a range where only the noise is heard. Cut low rumble removes sound below 80 Hz.");
             b.Step(4, L"Listen before exporting", L"Use Listen here and switch between Original and Edited. With extra tracks choose Listen to mix. "
                    L"Loop sample repeats up to five seconds. For longer sections or unavailable effects, export a test copy.");
+            b.TextCard(0xE720, L"Record a voice-over", L"Place the playhead, open Record and check the input. Start the take, wait for the count-in and watch the level. Stop keeps the take. Discard removes it.");
+            b.TextCard(0xE8B9, L"Export the mix", L"Check the contributing tracks and channels in Export. Choose Whole timeline for everything or Save range for one passage.");
             b.TextCard(0xE8D6, L"Save separate chapters", L"Add markers where chapters begin. Open Chapters, check names and output order, "
                        L"then choose an empty folder. For one excerpt, review the selected range before saving.");
             b.Keys({{Caps(keys::Get(L"media.mute")), L"Mute playback"}, {Caps(keys::Get(L"media.waveform")), L"Show or hide the preview waveform"}});
@@ -690,9 +698,9 @@ private:
                        L"Renumber the remaining steps after deleting one.");
             b.TextCard(0xE72E, L"Remove private details", L"Choose Hide details, then Find text. Zoom to each line and use Cover line. "
                        L"Draw opaque boxes over anything missed. Save a flattened copy and reopen it to inspect the result. Keep editable projects private.");
-            b.TextCard(0xE74E, L"Keep a project", L"Choose Image project in Select or Export. Save the project separately. "
+            b.TextCard(0xE74E, L"Keep a project", L"Open Export and choose Image project. Save the project separately. "
                        L"To resume, reopen the unchanged source picture and choose Image project, then Open project.");
-            b.TextCard(0xE8B9, L"Deliver copies", L"Use Share-ready copy to add more files and review size, transparency and names. "
+            b.TextCard(0xE8B9, L"Deliver copies", L"Under Export use Share-ready copy to add more files and review size, transparency and names. "
                        L"Choose a separate output folder. Use Create ordered PDF if you need pages in one document.");
             b.Keys({{Caps(keys::Get(L"edit.image_original")), L"Hold to compare with the original in Quick Edit"},
                     {Caps(keys::Get(L"edit.image_zoom_selection")), L"Zoom to the selection"},
@@ -720,9 +728,9 @@ private:
                    L"Use a snapshot for a single view or export a range for motion.");
             Setting(b, detail::kSetPerf, L"3D preview quality", L"Balance edge smoothing and movement for the next model.");
         } else if (cat == L"PDF") {
-            b.Step(1, L"Assemble pages", L"In Edit choose Organise and open Page overview. Select and reorder pages, rotate them or insert pages. "
-                   L"Use Create ordered PDF to combine pictures and documents.");
-            b.Step(2, L"Fill and mark up", L"Place text or a handwritten mark. Select markup to align or move it. A handwritten mark is visual only. "
+            b.Step(1, L"Assemble pages", L"In Edit choose Pages and open Page overview. Select and reorder pages, rotate them or insert pages. "
+                   L"Choose Export and then Create ordered PDF to combine saved pictures and documents.");
+            b.Step(2, L"Fill and mark up", L"Choose Fill for a check mark, date or handwriting. In Mark up add text, ink or highlights. A handwritten mark is visual only. "
                    L"Rebuilding a PDF can invalidate digital signatures and remove accessibility information.");
             b.Step(3, L"Verify the copy", L"In Export choose Review copy. Inspect generated pages, then save under a new name. "
                    L"Check page order and output names before splitting or exporting pictures.");
@@ -864,7 +872,7 @@ private:
         b.Section(L"Recover an edit");
         b.TextCard(0xE74E, L"Recover a video or an image", L"Reopen the source in Edit and check any recovery offer. For a saved project or draft, keep the original media available. "
                    L"Check missing items before you export. A project can still contain details hidden in the exported picture.");
-        b.TextCard(0xE943, L"Protect unsaved text", L"Turn this on in the Text panel for a local .txt file up to 1 MiB. It applies to this session. "
+        b.TextCard(0xE943, L"Protect unsaved text", L"Open File in Text tools to turn this on for a local .txt file up to 1 MiB. It applies to this session. "
                    L"After a crash, reopen the same path with the same Windows account. Inspect draft, then Recover as copy. Check the recovered UTF-8 text and line endings.");
         b.TextCard(0xE74E, L"Pluto or Windows stopped during a save", L"Start Pluto again. It finishes that save or leaves the earlier version, and removes the temporary folder beside the file. "
                    L"A drive that was unplugged is checked when it is back.");

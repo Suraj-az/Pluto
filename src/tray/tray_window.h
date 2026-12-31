@@ -222,6 +222,8 @@ private:
     float MaxScroll() const;
     D2D1_RECT_F ScrollTrack() const;
     D2D1_RECT_F ScrollThumb() const;
+    bool NavVisible(int i) const;
+    int NextNav(int step, bool wrap) const;
     D2D1_RECT_F NavItemRect(int i) const;
     float NavContentH() const;
     float ContentLeft() const;

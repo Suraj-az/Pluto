@@ -719,7 +719,7 @@ void Tour::DrawPreviewScene(ID2D1RenderTarget* rt, ui::Painter& p) {
         if (sel_ >= 0 && !opened_ && w < 1600) { animating_ = true; down = (w > 500 && w < 700) || (w > 1300 && w < 1500); }
     }
 
-    const float y = DrawHeading(p, L"Welcome to Pluto", L"Preview a file in Explorer without opening its app. Try it with the samples here.");
+    const float y = DrawHeading(p, L"Welcome to Pluto", L"Select a sample below and press the preview key. Try moving to the next file.");
     struct Step { const wchar_t* title; std::wstring shortcut; bool done; };
     Step steps[] = {{L"Select a sample", L"", picked_}, {L"Open a preview", key, opened_}, {L"Browse files", next.empty() ? L"Down" : next, browsed_}};
     for (int i = 0; i < 3; ++i) {
@@ -791,7 +791,7 @@ void Tour::DrawPreviewScene(ID2D1RenderTarget* rt, ui::Painter& p) {
 void Tour::DrawUseScene(ID2D1RenderTarget* rt, ui::Painter& p) {
     const Theme& th = theme_;
     const std::wstring copy = keys::First(L"copy_file"), edit = keys::First(L"quick_edit");
-    float y = DrawHeading(p, L"Share or edit a file", L"Drag the photo into the message, or try Quick Edit to mark up a copy.");
+    float y = DrawHeading(p, L"Keep the original", L"Choose Quick Edit, then Save a copy. You can also drag the photo into the sample message.");
     struct { const wchar_t* control; const wchar_t* title; const wchar_t* text; const std::wstring& keys; bool done; wchar_t glyph; } rows[] = {
         {L"Copy the file", L"Drag or copy", copied_ ? L"Attached to the sample message" : L"Attach the photo to the message", copy, copied_, ui::Icon::Copy},
         {L"Quick Edit", L"Quick Edit", saved_ ? L"The original stays as it was" : editing_ ? L"Now choose Save a copy" : L"Crop, mark up or trim, then save a copy", edit, saved_, ui::Icon::Edit}};
@@ -906,8 +906,8 @@ void Tour::DrawReady(ID2D1RenderTarget* rt, ui::Painter& p) {
         }
     }
     p.Divider(kPadX, kPadX + kColW, y + 78);
-    p.Text(L"Want to try again?", Rc(kPadX, y + 98, kColW, 24), ui::Tok::Body, th.text, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    p.Text(L"Right-click Pluto next to the clock and choose Welcome tour.", Rc(kPadX, y + 126, kColW, 44),
+    p.Text(L"Need a refresher?", Rc(kPadX, y + 98, kColW, 24), ui::Tok::Body, th.text, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    p.Text(L"Use the Guide for editing and recovery. Replay this tour from the tray menu.", Rc(kPadX, y + 126, kColW, 44),
            ui::Tok::Body, th.textDim, 0, DWRITE_FONT_WEIGHT_NORMAL, true);
 
     const auto card = Rc(kStageX, kTopY, kStageW, kStageH);

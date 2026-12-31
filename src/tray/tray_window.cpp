@@ -401,8 +401,9 @@ void AppWindow::Select(int page, bool keepScroll) {
     page_ = page;
     if (hwnd_) {   // a page chosen by a link or a key: its name is in the sidebar's view, with a neighbour
         RECT rc; GetClientRect(hwnd_, &rc);
-        const D2D1_RECT_F at = NavItemRect(page_);
         const float before = navScroll_, room = kNavItemH + kNavGap, high = rc.bottom / scale_, most = std::max(0.f, NavContentH() - high);
+        navScroll_ = std::min(navScroll_, most);
+        const D2D1_RECT_F at = NavItemRect(page_);
         if (at.bottom + room > high) navScroll_ = std::min(navScroll_ + at.bottom + room - high, most);
         if (at.top - room < kNavTop) navScroll_ = std::max(navScroll_ - (kNavTop - at.top + room), 0.f);
         oldY += before - navScroll_;
@@ -900,9 +901,30 @@ void AppWindow::DrawFocus(ui::Painter& p, const D2D1_RECT_F& r, float radius) {
     p.FocusRing(r, radius);
 }
 
+// Guide reference pages expand only while the user is in that section.
+// Keep page IDs stable for search, deep links and assistive technology.
+bool AppWindow::NavVisible(int i) const {
+    if (!nav_[i].child) return true;
+    int parent = i - 1;
+    while (parent >= 0 && nav_[parent].child) --parent;
+    if (page_ == parent) return true;
+    if (page_ < parent || page_ >= int(nav_.size())) return false;
+    for (int k = parent + 1; k <= page_; ++k) if (!nav_[k].child) return false;
+    return true;
+}
+int AppWindow::NextNav(int step, bool wrap) const {
+    const int count = int(nav_.size());
+    for (int i = 1; i <= count; ++i) {
+        int next = page_ + i * step;
+        if (wrap) next = (next + count) % count;
+        else if (next < 0 || next >= count) break;
+        if (NavVisible(next)) return next;
+    }
+    return page_;
+}
 D2D1_RECT_F AppWindow::NavItemRect(int i) const {
     float y = kNavTop - navScroll_;
-    for (int j = 0; j < i && j < (int)nav_.size(); ++j) y += (nav_[j].child ? kNavChildH : kNavItemH) + kNavGap;
+    for (int j = 0; j < i && j < (int)nav_.size(); ++j) if (NavVisible(j)) y += (nav_[j].child ? kNavChildH : kNavItemH) + kNavGap;
     float h = (i >= 0 && i < (int)nav_.size() && nav_[i].child) ? kNavChildH : kNavItemH;
     return {12.f, y, kNavW - 4.f, y + h};
 }
@@ -914,6 +936,7 @@ float AppWindow::NavContentH() const {
 void AppWindow::DrawNav(ui::Painter& p) {
     const Theme& t = theme_;
     for (int i = 0; i < (int)nav_.size(); ++i) {
+        if (!NavVisible(i)) continue;
         D2D1_RECT_F r = NavItemRect(i);
         if (navHover_[i].Running()) animating_ = true;
         const NavItem& n = nav_[i];
@@ -1478,6 +1501,7 @@ void AppWindow::Describe(std::vector<ui::Node>& out) {
     using ui::NodeRole;
     if (std::fabs(ContentWidth() - layoutW_) > 0.5f) Layout();
     for (int i = 0; i < (int)nav_.size(); ++i) {
+        if (!NavVisible(i)) continue;
         ui::Node n;
         n.id = 1 + i;
         n.role = NodeRole::Choice;
@@ -1601,6 +1625,7 @@ void AppWindow::Describe(std::vector<ui::Node>& out) {
 
 void AppWindow::ActOn(int id, ui::NodeAct act, double number, const std::wstring& text) {
     if (id >= 1 && id <= (int)nav_.size()) {
+        if (!NavVisible(id - 1)) return;
         focus_ = -1;
         if (id - 1 != page_) Select(id - 1);
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1789,7 +1814,7 @@ void AppWindow::OnMouse(UINT msg, D2D1_POINT_2F pt) {
     int hot = -1;
     if (inNav && !sbHit)
         for (int i = 0; i < (int)nav_.size(); ++i)
-            if (ui::InRect(NavItemRect(i), pt)) { hot = i; break; }
+            if (NavVisible(i) && ui::InRect(NavItemRect(i), pt)) { hot = i; break; }
     if (hot != navHot_) {
         if (navHot_ >= 0 && navHot_ < (int)navHover_.size()) navHover_[navHot_].Set(0.f);
         if (hot >= 0) navHover_[hot].Set(1.f);
@@ -1944,7 +1969,7 @@ bool AppWindow::OnKey(UINT vk) {
     switch (vk) {
     case VK_ESCAPE: PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true;
     case VK_TAB:
-        if (ctrl) { Select((page_ + (shift ? -1 : 1) + (int)nav_.size()) % (int)nav_.size()); return true; }
+        if (ctrl) { Select(NextNav(shift ? -1 : 1, true)); return true; }
         focusVisible_ = true;
         MoveFocus(shift ? -1 : 1);
         return true;
@@ -1954,8 +1979,8 @@ bool AppWindow::OnKey(UINT vk) {
     focusVisible_ = true;
     if (focus_ < 0) {
         switch (vk) {
-        case VK_UP: if (page_ > 0) Select(page_ - 1); return true;
-        case VK_DOWN: if (page_ + 1 < (int)nav_.size()) Select(page_ + 1); return true;
+        case VK_UP: if (page_ > 0) Select(NextNav(-1, false)); return true;
+        case VK_DOWN: if (page_ + 1 < (int)nav_.size()) Select(NextNav(1, false)); return true;
         case VK_HOME: if (ctrl) ScrollTo(0, true); else Select(0); return true;
         case VK_END: if (ctrl) ScrollTo(MaxScroll(), true); else Select((int)nav_.size() - 1); return true;
         case VK_RIGHT: case VK_RETURN: case VK_SPACE:
