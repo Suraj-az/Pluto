@@ -144,7 +144,9 @@ void ShowWelcomeOnce() {
     nid.hBalloonIcon = g_icon;
     nid.dwInfoFlags = NIIF_USER;
     wcsncpy_s(nid.szInfoTitle, L"Pluto is running in the background", _TRUNCATE);
-    wcsncpy_s(nid.szInfo, L"Select a file and press Space to preview it. Click here to open Settings.", _TRUNCATE);
+    const auto trigger = ToLower(CfgStr(L"trigger", L"space")) == L"ctrlspace" ? L"Ctrl+Space" : L"Space";
+    const auto tip = Format(L"Select a file in Explorer and press %s to preview it. Click here for Settings.", trigger);
+    wcsncpy_s(nid.szInfo, tip.c_str(), _TRUNCATE);
     if (Shell_NotifyIconW(NIM_MODIFY, &nid)) {
         g_manualNotice = false;
         if (!CfgBool(L"welcome_shown", false)) CfgSet(L"welcome_shown", L"1");

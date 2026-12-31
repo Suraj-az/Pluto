@@ -44,7 +44,7 @@ constexpr UINT_PTR TIMER_GPU_DROP = 21, TIMER_SHOW = 1, TIMER_PREV = 2, TIMER_LO
 enum HostMenu : UINT {
     kHmOpen = kMenuHostBase, kHmOpenWith, kHmShowInFolder, kHmCopy, kHmCopyPath, kHmProperties, kHmFullscreen, kHmClose,
     kHmOnTop, kHmInfo, kHmInfoCopyValue, kHmInfoCopyRow, kHmInfoCopyAll, kHmCenter, kHmEdit, kHmSequence, kHmMinimize,
-    kHmCopyView, kHmKeepSize, kHmPlace,
+    kHmCopyView, kHmKeepSize, kHmPlace, kHmKeepPosition,
 };
 constexpr UINT kInfoDebounceMs = 120;   // metadata often arrives in bursts (ffprobe, EXIF, ...)
 constexpr int kIdleTrimMs = 15000;   // default; Settings > Performance "trim_delay" (seconds)
@@ -693,7 +693,7 @@ void PreviewHost::SaveSpot(bool force) {
     spot_ = c;
     spotSet_ = true;
     Log(L"window: remembered spot %ld,%ld", c.x, c.y);
-    if (!testMode_) { CfgSetInt(L"window.x", c.x); CfgSetInt(L"window.y", c.y); }   // tests never write the user's settings
+    if (WritesSettings()) { CfgSetInt(L"window.x", c.x); CfgSetInt(L"window.y", c.y); }
 }
 
 void PreviewHost::CenterNow() {
@@ -1072,7 +1072,8 @@ std::wstring PreviewHost::DisplayName() const {
     auto clean = [](const std::wstring& s) {   // sequence lists show as "shot_[0001-0240].exr"
         return s.size() > 5 && _wcsicmp(s.c_str() + s.size() - 5, L".gseq") == 0 ? s.substr(0, s.size() - 5) : s;
     };
-    if (gridMode_) return Format(L"%d items", (int)grid_.size());
+    if (gridMode_ && gridSel_ >= 0 && gridSel_ < int(grid_.size()))
+        return clean(grid_[gridSel_].name);
     std::wstring n;
     for (auto& f : subStack_) n += clean(f.name) + L"  \u203A  ";
     return n + clean(file_.name);
@@ -1254,7 +1255,7 @@ float PreviewHost::TitleMinWidthDip() {
             (!wcscmp(cands_[candIdx_]->category, L"Video") || !wcscmp(cands_[candIdx_]->category, L"Audio")))
             w += measure(L" · Paused", Caption, DWRITE_FONT_WEIGHT_NORMAL);
     }
-    if (const auto [at, of] = Position(); of > 1) w += S3 + measure(Format(L"%d of %d", at, of), Caption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * S2 + 2;
+    if (const auto [at, of] = Position(); of > 1) w += S3 + measure(Format(gridMode_ ? L"Grid · %d of %d" : L"%d of %d", at, of), Caption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * S2 + 2;
     std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
     if (!readOnlyPreview) w += S3 + std::min(measure(openText, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3, 280.f) + (HasOpenDropdown() ? kOpenChevronDip : 0.f);
     auto button = [&](const std::wstring& t) { return S2 + measure(t, Body, DWRITE_FONT_WEIGHT_NORMAL) + 2 * S3 + ui::Tok::Icon + S2 + 2; };
@@ -1411,16 +1412,17 @@ void PreviewHost::ShowContextMenu(POINT pt) {
         AddQuickActions(m);   // the Explorer menu's actions for this file (or the whole grid)
         m.Separator();
         // Shortcut hints are the live bindings (Settings > Shortcuts).
+        auto& file = m.Sub(gridMode_ ? L"Selected file" : L"File");
         const bool here = !Missing();
-        m.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"), here);
-        m.Add(kHmOpenWith, msg::Id::MenuOpenWith, keys::First(L"open_with"), here);
-        m.Add(kHmShowInFolder, msg::Id::MenuShowInFolder, keys::First(L"show_in_folder"), here);
-        m.Separator();
-        if (!selection) m.Add(kHmCopy, file_.isDir ? msg::Id::MenuCopyFolder : msg::Id::MenuCopyFile, m.Shortcut(L"copy_file"), here);
-        m.Add(kHmCopyPath, msg::Id::MenuCopyPath, keys::First(L"copy_path"));
+        file.Add(kHmOpen, openWith_.empty() ? L"Open" : L"Open with " + openWith_, keys::First(L"open_default"), here);
+        file.Add(kHmOpenWith, msg::Id::MenuOpenWith, keys::First(L"open_with"), here);
+        file.Add(kHmShowInFolder, msg::Id::MenuShowInFolder, keys::First(L"show_in_folder"), here);
+        file.Separator();
+        if (!selection) file.Add(kHmCopy, file_.isDir ? msg::Id::MenuCopyFolder : msg::Id::MenuCopyFile, m.Shortcut(L"copy_file"), here);
+        file.Add(kHmCopyPath, msg::Id::MenuCopyPath, keys::First(L"copy_path"));
+        file.Add(kHmProperties, msg::Id::MenuProperties, keys::First(L"properties"), here);
     }
     if (cur_ && cur_->IsReady()) m.Add(kHmCopyView, msg::Id::MenuCopyView, keys::First(L"copy_view"));
-    if (!readOnlyPreview) m.Add(kHmProperties, msg::Id::MenuProperties, keys::First(L"properties"), !Missing());
     m.Separator();
     if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, msg::Id::MenuMinimize);
     m.Add(kHmFullscreen, fullscreen_ ? msg::Id::MenuExitScreen : msg::Id::MenuFullScreen, keys::First(L"fullscreen"));
@@ -1428,6 +1430,8 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     auto& window = m.Sub(L"Window options");
     window.Add(kHmOnTop, msg::Id::MenuPin, keys::First(L"view.on_top"), true, onTop_);
     window.Add(kHmCenter, msg::Id::MenuCenter, keys::First(L"view.center"), visible_ && !fullscreen_);
+    if (!readOnlyPreview)
+        window.Add(kHmKeepPosition, L"Remember window position", nullptr, !fullscreen_ && !IsZoomed(hwnd_), RememberPos());
     window.Add(kHmKeepSize, msg::Id::MenuKeepSize, keys::First(L"view.keep_size"), true, keepSize_);
     if (cur_ && cur_->IsReady() && cur_->Place() >= 0) window.Add(kHmPlace, msg::Id::MenuKeepPage, nullptr, true, readOnlyPreview ? book.on : places::On());
     m.Add(kHmClose, msg::Id::MenuClose, m.Shortcut(L"close"));
@@ -1478,6 +1482,15 @@ void PreviewHost::RunHostMenuCommand(UINT id) {
     case kHmFullscreen: ToggleFullscreen(); break;
     case kHmOnTop: ToggleOnTop(); break;
     case kHmCenter: CenterNow(); break;
+    case kHmKeepPosition:
+        if (!readOnlyPreview && !fullscreen_ && !IsZoomed(hwnd_) && WritesSettings()) {
+            const bool remember = !RememberPos();
+            CfgSet(L"window.pos", remember ? L"remember" : L"center");
+            if (remember) SaveSpot(true);
+            if (onSettingWritten) onSettingWritten();
+            SetStatusNote(remember ? L"Window position remembered" : L"New previews will open centred");
+        }
+        break;
     case kHmKeepSize: ToggleKeepSize(); break;
     case kHmPlace: {
         const bool on = readOnlyPreview ? (book.on = !book.on) : !places::On();
@@ -2097,11 +2110,17 @@ void PreviewHost::PaintTitle() {
     // "Open with <App>" split button: the main part opens in the default app, the chevron lists every app.
     const float bt = (H - ui::Tok::Ctl) / 2, bb = bt + ui::Tok::Ctl, mid = H / 2;
     constexpr float reserveName = 132.f;
-    if (!readOnlyPreview) {
+    const float editWidth = readOnlyPreview ? kIsolatedEditWidth : editor_ ? p.TextButtonWidth(L"Edit", ui::Icon::Edit) : 0.f;
+    // Keep the isolated Edit rectangle identical to the broker's hit test.
+    // Normal windows can move Open into More before sacrificing Edit.
+    const float beforeOpen = reserveName + (editor_ ? editWidth + ui::Tok::S2 : 0.f);
+    const float shortOpen = p.MeasureText(L"Open", ui::Tok::Body) + 2 * ui::Tok::S3 +
+                            (HasOpenDropdown() ? kOpenChevronDip : 0.f);
+    if (!readOnlyPreview && x - ui::Tok::S2 - shortOpen >= beforeOpen) {
         x -= ui::Tok::S2;
         std::wstring openText = openWith_.empty() ? L"Open" : L"Open with " + openWith_;
         // Leave room for a readable filename before allocating space to optional controls.
-        if (x - p.MeasureText(openText, ui::Tok::Body) - 2 * ui::Tok::S3 - kOpenChevronDip < reserveName)
+        if (x - p.MeasureText(openText, ui::Tok::Body) - 2 * ui::Tok::S3 - kOpenChevronDip < beforeOpen)
             openText = L"Open";
         float openW = std::min(p.MeasureText(openText, ui::Tok::Body) + 2 * ui::Tok::S3, 280.f);
         float chevW = HasOpenDropdown() ? kOpenChevronDip : 0.f;
@@ -2129,7 +2148,6 @@ void PreviewHost::PaintTitle() {
     } else btnRect_[1] = btnRect_[7] = RECT{};
 
     // Quick Edit button (pencil + "Edit") when an editor exists for this file type.
-    const float editWidth = readOnlyPreview ? kIsolatedEditWidth : editor_ ? p.TextButtonWidth(L"Edit", ui::Icon::Edit) : 0.f;
     if (editor_ && x - ui::Tok::S2 - editWidth >= reserveName) {
         ui::Button eb;
         eb.rect = D2D1::RectF(x - ui::Tok::S2 - editWidth, bt, x - ui::Tok::S2, bb);
@@ -2148,7 +2166,7 @@ void PreviewHost::PaintTitle() {
         left = handle.right + ui::Tok::S1;
     }
     if (const auto [at, of] = Position(); of > 1) {
-        std::wstring pos = Format(L"%d of %d", at, of);
+        std::wstring pos = Format(gridMode_ ? L"Grid · %d of %d" : L"%d of %d", at, of);
         if (right - p.BadgeWidth(pos) - ui::Tok::S3 >= reserveName) {
             right -= p.BadgeWidth(pos);
             p.Badge(D2D1::Point2F(right, mid), pos);
@@ -2160,6 +2178,10 @@ void PreviewHost::PaintTitle() {
         ui::Button sb;
         std::wstring label = SequenceLabel();
         float sw = p.TextButtonWidth(label, ui::Icon::Play);
+        if (right - sw < reserveName && seq_->missing > 0) {
+            label = Format(L"Play · %d missing", seq_->missing);
+            sw = p.TextButtonWidth(label, ui::Icon::Play);
+        }
         if (right - sw >= reserveName) {
             sb.rect = D2D1::RectF(right - sw, bt, right, bb);
             sb.hoverAnim = btnAnim_[6];

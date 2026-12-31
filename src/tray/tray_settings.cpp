@@ -624,7 +624,7 @@ private:
             Changed();
             PostRebuild();   // the description changes
         });
-        b.Toggle(0xE73F, L"Remember window size", L"Drag an edge of the preview to choose its size; every file then opens at that size. Off: the window fits each file",
+        b.Toggle(0xE73F, L"Remember window size", L"Resize a preview to set the size for future files. Turn this off to fit each file.",
                  CfgBool(L"keep_size", false), [](bool on) { SetBool(L"keep_size", on); });
         b.Toggle(0xE740, L"Open videos in full screen", L"Videos start in full screen; Esc returns to the window",
                  CfgBool(L"fullscreen_video", false), [](bool on) { SetBool(L"fullscreen_video", on); });
@@ -741,7 +741,7 @@ private:
 
     void Types(PageBuilder& b) {
         b.Title(msg::Get(msg::Id::SettingsFiles));
-        b.Para(L"Turn a category off to show only the file's info card for those types. Changes apply to the next preview.", true);
+        b.Para(L"Choose which files Pluto previews. Turning a category off leaves its file details available. Explorer thumbnails have separate settings.", true);
         b.Gap(4);
         for (auto& c : detail::FileCategories()) {
             std::wstring key = CategoryKey(c.name.c_str());
@@ -758,7 +758,7 @@ private:
                });
         if (CategoryOn(L"Office")) {
             b.Toggle(0xE8A5, L"Use installed Office preview handlers",
-                     L"Show these files the way the installed app draws them. Pluto can read them without it.",
+                     L"Prefer an installed Office viewer when available. Isolated previews use Pluto’s built-in reader.",
                      CfgBool(L"office.handlers", false), [](bool on) { SetBool(L"office.handlers", on); });
         }
         b.Link(0xE8A5, L"See every supported extension", L"The Guide lists the exact extensions and codecs per category",
@@ -843,10 +843,10 @@ private:
         for (const auto& row : s.items) if (!row.ok)
             b.Status(Block::DotWarn, row.name, row.status, row.purpose);
         if (s.repairable) {
-            b.Button(0xE90F,L"Reinstall components",L"Choose PlutoSetup " GLIMPSE_VERSION_WSTR L", then select Repair. Your settings and shortcuts stay. "
+            b.Button(0xE90F,L"Reinstall components",L"Choose PlutoSetup " GLIMPSE_VERSION_WSTR L", then select Repair. Leave Keep settings on to retain preferences and shortcuts. "
                 L"Don\u2019t have the file? Download it from GitHub (About > Pluto on GitHub).",L"Choose installer",[this]{ PickSetup(); }).enabled=!depsBusy_;
         } else b.Info(0xE90F,L"Reinstall components",L"This copy has no matching repair record. Open PlutoSetup "
-            GLIMPSE_VERSION_WSTR L" (you can download it from GitHub) and choose Repair to restore bundled files and keep your settings.");
+            GLIMPSE_VERSION_WSTR L" (you can download it from GitHub) and choose Repair with Keep settings on.");
         for (bool system:{false,true}) {
             bool first = true;
             for (const auto& row : s.items) if (row.ok && row.system == system) {
@@ -1268,17 +1268,17 @@ private:
             Online(b.Button(0xE896, newer + L" is available", L"This copy wasn\u2019t installed with PlutoSetup. Download the new version from GitHub.",
                    L"Download", [page] { detail::OpenUrl(page); }, true));
         else
-            b.Button(last.empty() ? 0xE895 : 0xE73E, last.empty() ? L"Look for a new version" : L"Pluto is up to date",
+            b.Button(last.empty() ? 0xE895 : 0xE73E, last.empty() ? L"Look for a new version" : L"No update found at last check",
                      last.empty() ? L"Pluto hasn\u2019t checked yet" : last, L"Check for updates", [] { update::Check(); });
-        b.Button(0xE946, L"Version " GLIMPSE_VERSION_WSTR, L"Include this number when you report a problem", L"Copy version", [this] {
+        b.Button(0xE946, L"Version " GLIMPSE_VERSION_WSTR, L"Currently running on this PC. Include this version in problem reports.", L"Copy version", [this] {
             if (CopyToClipboard(L"Pluto " GLIMPSE_VERSION_WSTR)) SetButtonLabel(FindBlock(L"Version " GLIMPSE_VERSION_WSTR), 0, L"Copied", 1500);
         }).buttonIcon = 0xE8C8;
         if (offer)   // this version's own list can't know it
-            Online(b.Button(0xE81C, L"What\u2019s new in " + s.version, L"See what changed before you update", L"Changelog", [page] { detail::OpenUrl(page); }));
+            Online(b.Button(0xE81C, L"Changelog for " + s.version, L"Open the release notes on GitHub before updating.", L"Changelog", [page] { detail::OpenUrl(page); }));
         else
-            b.Button(0xE81C, L"What\u2019s new in " GLIMPSE_VERSION_WSTR, L"See what changed in each version", L"Changelog", [this] { Select(P_New); });
+            b.Button(0xE81C, L"Changelog for " GLIMPSE_VERSION_WSTR, L"See what changed in each version", L"Changelog", [this] { Select(P_New); });
         if (update::Supported() && update::CanInstall())
-            b.Toggle(0xE895, L"Check for updates automatically", L"Once a day. Pluto only asks GitHub for the latest version number.",
+            b.Toggle(0xE895, L"Check for updates automatically", L"Check GitHub once a day. You choose when to download and install.",
                      CfgBool(L"update.auto", true), [this](bool on) { CfgSetInt(L"update.auto", on); Changed(); });
     }
 

@@ -222,7 +222,7 @@ Head Header() {
     switch (g.page) {
     case Page::Install: return {L"Pluto", L"Version " + ver, L"Preview files with Space in File Explorer."};
     case Page::Migrate: return {L"Glimpse is now Pluto", L"", L"Same app, new name. Your settings move over.", g.old.version, ver};
-    case Page::Update: return {L"Pluto", L"", g.tSettings.on ? L"An update is ready. Your settings are kept." : L"An update is ready. Pluto starts fresh.", iv, ver};
+    case Page::Update: return {L"Pluto", L"", g.tSettings.on ? L"Update keeps your settings and shortcuts." : L"Update resets settings and shortcuts.", iv, ver};
     case Page::Maintain: return {L"Pluto", Moving() ? L"Move your installation" : L"Manage your installation",
                                 Moving() ? L"Pluto will reopen from the new folder." : L"Repair replaces the app files in the folder below."};
     case Page::Fresh: return {L"Start fresh?", L"Pluto goes back to its default settings.", L"Your own files and projects aren't touched."};
@@ -246,7 +246,7 @@ Head Header() {
                           : L"Select a file in File Explorer and press Space.";
         return {title, L"Version " + ver + L" is installed", desc};
     }
-    default: return {L"Setup couldn't finish", L"This is what happened:", L""};
+    default: return {L"Setup couldn't finish", g.canRetry ? L"Check the details before retrying." : L"Setup stopped. See the details below.", L""};
     }
 }
 

@@ -1153,9 +1153,13 @@ std::wstring SequencePreviewer::FrameText(int i) const {
 
 void SequencePreviewer::UpdateStatus() {
     std::wstring s = Format(L"%d frames", (int)files_.size());
+    if (!layers_.empty()) s += L" · " + layers_[layer_].label;
+    if (!nums_.empty()) {
+        const auto gaps = nums_.back() - nums_.front() + 1 - (long long)files_.size();
+        if (gaps > 0) s += Format(L" · %lld missing", (long long)gaps);
+    }
     if (srcW_ > 0) s += Format(L" · %d × %d", srcW_, srcH_);
     s += L" · " + ext_;
-    if (!layers_.empty()) s += L" · " + layers_[layer_].label;
     if (!pixfmt_.empty() && wic_) s += L" · " + pixfmt_;
     std::wstring f = FpsText(fps_);
     s += L" · " + f;
@@ -1296,6 +1300,7 @@ void SequencePreviewer::BuildInfo(std::vector<InfoSection>& out) {
     if (files_.empty()) return;
     InfoSection g{L"Sequence", {}};
     g.rows.push_back({L"Frames", Format(L"%d", (int)files_.size())});
+    if (!layers_.empty()) g.rows.push_back({L"EXR layer", layers_[layer_].label});
     g.rows.push_back({L"Range", FrameText(0) + L" – " + FrameText((int)files_.size() - 1), true});
     long long span = nums_.back() - nums_.front() + 1;
     if (span > (long long)files_.size()) g.rows.push_back({L"Missing frames", Format(L"%lld", span - (long long)files_.size())});
@@ -1306,7 +1311,6 @@ void SequencePreviewer::BuildInfo(std::vector<InfoSection>& out) {
     v.rows.push_back({L"Format", ext_ + (pixfmt_.empty() ? L"" : L" · " + pixfmt_)});
     v.rows.push_back({L"Resolution", Format(L"%d × %d", srcW_, srcH_)});
     if (!layers_.empty()) {
-        v.rows.push_back({L"EXR layer", layers_[layer_].label});
         const auto output = PassSize(srcW_, srcH_, 4096);
         if (output.cx != srcW_ || output.cy != srcH_)
             v.rows.push_back({L"Layer copy size", Format(L"%ld × %ld", output.cx, output.cy)});

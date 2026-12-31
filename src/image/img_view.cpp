@@ -927,13 +927,14 @@ void ZoomView::BuildMenu(Menu& m) {
     if (SeeThrough()) FillBackgrounds(m.Sub(L"Background"));
     m.Separator();
     double z = CurrentZoom(), fz = FitZoom();
-    m.Add(kMiZoomIn, L"Zoom in", keys::First(L"zoom_in"), z < kMaxZoom - 1e-6);
-    m.Add(kMiZoomOut, L"Zoom out", keys::First(L"zoom_out"), z > fz * 1.0001);
-    m.Add(kMiFit, L"Zoom to fit", keys::First(L"zoom_fit"), true, fit_);
-    m.Add(kMiActual, L"Actual size (100%)", keys::First(L"zoom_100"), true, std::abs(z - 1.0) < 1e-6);
-    m.Separator();
-    m.Add(kMiRotL, L"Rotate left", keys::First(L"image.rotate_left"));
-    m.Add(kMiRotR, L"Rotate right", keys::First(L"image.rotate_right"));
+    auto& view = m.Sub(L"Zoom and rotate");
+    view.Add(kMiZoomIn, L"Zoom in", keys::First(L"zoom_in"), z < kMaxZoom - 1e-6);
+    view.Add(kMiZoomOut, L"Zoom out", keys::First(L"zoom_out"), z > fz * 1.0001);
+    view.Add(kMiFit, L"Zoom to fit", keys::First(L"zoom_fit"), true, fit_);
+    view.Add(kMiActual, L"Actual size (100%)", keys::First(L"zoom_100"), true, std::abs(z - 1.0) < 1e-6);
+    view.Separator();
+    view.Add(kMiRotL, L"Rotate left", keys::First(L"image.rotate_left"));
+    view.Add(kMiRotR, L"Rotate right", keys::First(L"image.rotate_right"));
     if (HasAnimation()) {
         m.Separator();
         m.Add(kMiPlay, AnimationPaused() ? L"Play animation" : L"Pause animation", keys::First(L"image.play_pause"));

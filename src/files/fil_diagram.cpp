@@ -469,9 +469,11 @@ public:
     void BuildMenu(Menu& m) override {
         if (!document_) return;
         m.Add(1,L"Fit to window");
-        if (document_->pages.size()>1)
+        if (document_->pages.size()>1) {
+            auto& pages = m.Sub(Format(L"Page %zu of %zu", size_t(page_)+1, document_->pages.size()));
             for (size_t i=0;i<document_->pages.size();++i)
-                m.Add(UINT(i+2),Format(L"Page %zu",i+1)+L"  "+document_->pages[i].title,nullptr,true,page_==i);
+                pages.Add(UINT(i+2),Format(L"Page %zu",i+1)+L"  "+document_->pages[i].title,nullptr,true,page_==i);
+        }
     }
     void OnMenu(UINT id) override {
         if (!document_) return;

@@ -2398,9 +2398,10 @@ void ModelPreviewer::BuildMenu(Menu& m) {
         m.Add(kMiWire, L"Wireframe", keys::First(L"model.wireframe"), true, g_wire);
         m.Add(kMiTex, L"Textures", keys::First(L"model.textures"), hasTextures_, hasTextures_ && g_tex);
     }
-    m.Add(kMiGrid, L"Grid", keys::First(L"model.grid"), true, g_grid);
-    m.Add(kMiTurn, L"Turntable", keys::First(L"model.turntable"), true, g_turn);
-    if (HasBones()) m.Add(kMiBones, L"Bones", keys::First(L"model.bones"), true, g_bones);
+    auto& display = m.Sub(L"Scene display");
+    display.Add(kMiGrid, L"Grid", keys::First(L"model.grid"), true, g_grid);
+    display.Add(kMiTurn, L"Turntable", keys::First(L"model.turntable"), true, g_turn);
+    if (HasBones()) display.Add(kMiBones, L"Bones", keys::First(L"model.bones"), true, g_bones);
     m.Add(kMiMeasure, L"Measure", keys::First(L"model.measure"), true, measuring_);
     menuPart_ = -1;
     if (!pieces_.empty()) {

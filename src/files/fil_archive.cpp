@@ -949,8 +949,9 @@ public:
         m.Add(kMiCopyName, L"Copy name", nullptr, n != nullptr);
         m.Separator();
         bool anyDir = tree_ && tree_->folders > 0;
-        m.Add(kMiExpandAll, L"Expand all", nullptr, anyDir);
-        m.Add(kMiCollapseAll, L"Collapse all", nullptr, anyDir);
+        auto& folders = m.Sub(L"Folders");
+        folders.Add(kMiExpandAll, L"Expand all", nullptr, anyDir);
+        folders.Add(kMiCollapseAll, L"Collapse all", nullptr, anyDir);
         if (fil::comic::IsComic(file_.ext) && file_.path == fil::comic::g_listed) { m.Separator(); m.Add(kMiPages, L"Read as pages"); }
         if (zipFamily_) {
             m.Separator();

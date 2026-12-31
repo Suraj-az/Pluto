@@ -960,16 +960,16 @@ static void AboutTests(AppWindow* s, const std::wstring& shots = {}) {
     CfgSet(L"update.last", Format(L"%04u-%02u-%02u 14:05", now.wYear, now.wMonth, now.wDay));
 
     show({}, L"current");
-    Block* b = s->FindBlock(L"Pluto is up to date");
+    Block* b = s->FindBlock(L"No update found at last check");
     Check(b && b->text.find(L"Last checked today at ") == 0 && !dot(), "About: up to date, checked today, no dot");
-    does(L"Pluto is up to date", L"update: check");
+    does(L"No update found at last check", L"update: check");
     does(L"Pluto", L"open url: https://buymeacoffee.com/suraj.az");
     does(L"Pluto on GitHub", L"open url: https://github.com/Suraj-az/Pluto");
     does(L"Report a problem", L"open url: https://github.com/Suraj-az/Pluto/issues/new/choose");
     auto width = [&](const wchar_t* title) { Block* x = s->FindBlock(title); return x ? x->ctlRect.right - x->ctlRect.left : 0.f; };
-    Check(width(L"Pluto is up to date") > 100 && width(L"Pluto is up to date") == width(L"Version " GLIMPSE_VERSION_WSTR) &&
+    Check(width(L"No update found at last check") > 100 && width(L"No update found at last check") == width(L"Version " GLIMPSE_VERSION_WSTR) &&
           width(L"Guide") == width(L"Welcome tour") && width(L"Log folder") == width(L"Reset all settings"), "About: the buttons of a card are equally wide");
-    s->TestClick(L"What\u2019s new in " GLIMPSE_VERSION_WSTR); Pump(60);
+    s->TestClick(L"Changelog for " GLIMPSE_VERSION_WSTR); Pump(60);
     Check(s->CurrentPage() == detail::kSetNew, "About: Changelog opens the page");
     s->Select(detail::kSetAbout); Pump(60);
     const bool was = CfgBool(L"update.auto", true);
@@ -983,7 +983,7 @@ static void AboutTests(AppWindow* s, const std::wstring& shots = {}) {
     b = s->FindBlock(L"Pluto 1.10.0 is available");
     Check(b && b->accent && b->text.find(L"77 MB.") == 0 && dot() && !s->FindBlock(L"Guide")->accent, "About: an update is offered, with size and dot");
     does(L"Pluto 1.10.0 is available", L"update: install");
-    does(L"What\u2019s new in 1.10.0", L"open url: https://github.com/Suraj-az/Pluto/releases/tag/v1.10.0");
+    does(L"Changelog for 1.10.0", L"open url: https://github.com/Suraj-az/Pluto/releases/tag/v1.10.0");
     st.step = Step::Downloading; st.updating = true; st.done = st.size / 2;
     show(st, L"downloading");
     b = s->FindBlock(L"Downloading Pluto 1.10.0");

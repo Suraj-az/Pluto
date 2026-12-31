@@ -201,9 +201,10 @@ public:
             sub.Add(kPartAfter, L"After this", nullptr, more);
             sub.Add(kPartLast, L"End", keys::First(L"doc.bottom").c_str(), more);
         }
-        if (buf_ && !pretty_) m.Add(kFollow, L"Follow new lines", nullptr, true, follow_);
-        m.Add(kCmdWrap, L"Word wrap", nullptr, true, wrap_);
-        m.Add(kCmdLineNumbers, L"Line numbers", nullptr, !prose_, !prose_ && g_prefs.lineNumbers);
+        auto& display = m.Sub(L"Text display");
+        if (buf_ && !pretty_) display.Add(kFollow, L"Follow new lines", nullptr, true, follow_);
+        display.Add(kCmdWrap, L"Word wrap", nullptr, true, wrap_);
+        display.Add(kCmdLineNumbers, L"Line numbers", nullptr, !prose_, !prose_ && g_prefs.lineNumbers);
         AddFontMenu(m);
     }
 
