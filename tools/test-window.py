@@ -1,4 +1,4 @@
-"""Remembered window size and full screen with its title bar.
+"""Independent window size and position preferences, and full screen with its title bar.
 python test-window.py <folder with Pluto.exe> <testdata> <new output folder>"""
 import os, re, subprocess, sys
 from pathlib import Path
@@ -88,6 +88,16 @@ check(near(w[1]["size"], (777, 555)) and w[1]["keep"] == "1" and value("keep_siz
 settings(keep_size=0)
 w, _ = run(image, ["wait:300", "size:700,500", "menu:Remember window size", "rclick:50%,50%", "wait:400", "window", "window:reopen", "wait:300", "window"])
 check(near(w[-1]["size"], (700, 500)) and value("keep_size") == "1", "the menu item keeps the size in front of the user", w)
+
+settings(keep_size=0, window__pos="center")
+toggle_position = ["wait:300", "menu:Remember window position", "rclick:50%,50%", "wait:300", "window"]
+w, _ = run(image, toggle_position)
+check(value("window.pos") == "remember" and all(value(f"window.{axis}") is not None for axis in "xy")
+      and value("keep_size") == "0" and value("window.w") is None,
+      "remembering the position stores a point without opting into a fixed size", w)
+w, _ = run(pdf, toggle_position)
+check(value("window.pos") == "center" and value("keep_size") == "0" and w[-1]["inside"] == "1",
+      "a new process can switch back to centred placement independently of size", w)
 
 settings(keep_size=1, window__w=777, window__h=555)
 for f, name in ((image, "image"), (pdf, "PDF"), (video, "video"), (audio, "audio"), (data, "folder"), (model, "3D"), (other, "unknown file")):
