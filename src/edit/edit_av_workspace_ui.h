@@ -153,7 +153,7 @@
         fitView_ = false;
     }
     void DrawProjectEnd(ID2D1DeviceContext* dc, ui::Painter& p) {
-        if (!HasPicture() || !TracksUsable()) return;
+        if (!TracksUsable()) return;
         if (RangeOk()) {
             float l = std::max(ruler_.left, TimeToX(rangeA_)), r = std::min(ruler_.right, TimeToX(rangeB_));
             if (r > l) {
@@ -161,6 +161,7 @@
                 dc->FillRectangle({l, ruler_.bottom - 2, r, ruler_.bottom}, p.Brush(p.theme.accent));
             }
         }
+        if (!HasPicture()) return;
         float end = TimeToX(endDrag_ >= 0 ? endDrag_ : Dur());
         if (end < ruler_.left || end > ruler_.right + 1) return;
         dc->DrawLine({end, ruler_.bottom}, {end, tl_.bottom - 10}, p.Brush(p.theme.textDim), 1);
@@ -205,17 +206,18 @@
     bool WorkspaceMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
         if (msg == WM_CANCELMODE) return CancelWorkspaceDrag();
         if (!TracksUsable()) return false;
-        if (msg == WM_LBUTTONDOWN && std::fabs(pt.y - tl_.top) <= 5) {
+        if (!IsAudioFile() && msg == WM_LBUTTONDOWN && std::fabs(pt.y - tl_.top) <= 5) {
             drag_ = Drag::Divider; dragStart_ = pt; startHeight_ = tl_.bottom - tl_.top; return true;
         }
-        if (HasPicture() && msg == WM_LBUTTONDOWN && ui::InRect({ruler_.left, ruler_.top, ruler_.right + 7, ruler_.bottom}, pt)) {
+        if ((HasPicture() || IsAudioFile()) && msg == WM_LBUTTONDOWN && ui::InRect({ruler_.left, ruler_.top, ruler_.right + 7, ruler_.bottom}, pt)) {
             if (wp & MK_SHIFT) {
+                if (IsAudioFile()) StopListening();
                 oldA_ = rangeA_; oldB_ = rangeB_;
                 drag_ = Drag::Range;
-                rangeAnchor_ = std::clamp(SnapFrame(XToTime(pt.x)), 0.0, Dur());
+                rangeAnchor_ = SoundSource() ? SoundTime(XToTime(pt.x)) : std::clamp(SnapFrame(XToTime(pt.x)), 0.0, Dur());
                 return true;
             }
-            if (std::fabs(TimeToX(Dur()) - pt.x) < 7) {
+            if (HasPicture() && std::fabs(TimeToX(Dur()) - pt.x) < 7) {
                 drag_ = Drag::End; endDrag_ = Dur(); return true;
             }
         }
@@ -306,13 +308,13 @@
             return nullptr;
         }
         if (full) return L"The timeline has reached its clip limit";
-        double t = ed_.multi ? CurTime() : SnapFrame(CurTime());
+        double t = ed_.multi ? CurTime() : EditPoint();
         int i = ed_.multi ? ed_.ClipAt(t) : SegAt(t);
         if (i < 0) return L"Move the playhead over a clip";
         double from = ed_.multi ? ClipStartT(i) : ed_.clips[i].in;
         double to = ed_.multi ? from + ed_.clips[i].Len() : ed_.clips[i].out;
-        double frame = ed_.multi ? 1.0 / SeqFps(ed_) : FrameDur();
-        return t - from < frame * 0.99 || to - t < frame * 0.99 ? L"Move the playhead away from the edge" : nullptr;
+        double minimum = RangeMinimum();
+        return t - from < minimum || to - t < minimum ? L"Move the playhead away from the edge" : nullptr;
     }
     Panel::Btn ActionButton(Intent op) {
         auto c = CommandFor(op);
@@ -352,7 +354,7 @@
             const auto why = TrimUnavailable();
             n.enabled = !why;
             n.help = why ? why : start ? L"Trim start to the playhead" : L"Trim end to the playhead";
-            if (CurrentTool() != kAudio) n.keys = keys::First(start ? L"edit.mark_in" : L"edit.mark_out");
+            if (CurrentTool() != kAudio || (IsAudioFile() && !BleepPage())) n.keys = keys::First(start ? L"edit.mark_in" : L"edit.mark_out");
         };
         trim(33, inB_, true);
         trim(34, outB_, false);
@@ -368,6 +370,13 @@
             auto& n = CanvasNode(out, 30, ui::NodeRole::Toggle, L"Snap to nearby edges", snapB_.rect);
             n.on = snapOn_;
             n.keys = keys::First(L"edit.snap");
+        }
+        if (IsAudioFile()) {
+            button(35, recordB_, RecordAction());
+            button(36, markB_, L"Add or remove marker", L"edit.marker");
+            button(37, loopB_, loopRange_ ? L"Stop looping" : L"Loop range");
+            button(38, focusB_, L"Zoom to selection");
+            button(39, fitB_, L"Fit timeline");
         }
         button(29, moreB_, L"More timeline tools");
         if (outputB_.enabled) {
@@ -502,58 +511,115 @@
         p.Text(outputLength_, {row.right - reserve, row.top, row.right, row.bottom}, font, th.text, 2);
     }
 
+    ui::Button recordB_, markB_, loopB_, focusB_, fitB_;
+    enum class SoundPage { Mix, Effects, Bleep, Record };
+    SoundPage audioPage_ = SoundPage::Mix;
+    bool BleepPage() const { return audioPage_ == SoundPage::Bleep; }
+    const wchar_t* RecordAction() const {
+        return voPhase_ == 2 ? L"Stop recording" : voPhase_ == 1 ? L"Cancel count-in" : L"Voice-over";
+    }
+    void OpenRecording() {
+        if (voPhase_) { StopVoiceOver(true); return; }
+        StopListening();
+        audioPage_ = SoundPage::Record;
+        SetTool(kAudio);
+        RebuildPanel(); Invalidate();
+    }
+    void FocusSelection() {
+        if (!IsAudioFile()) return;
+        if (!RangeOk()) { FocusSound(std::max(0, selSeg_)); return; }
+        viewDur_ = std::clamp(1.15 * (rangeB_ - rangeA_), std::min(.02, Dur()), Dur());
+        viewStart_ = std::clamp((rangeB_ + rangeA_ - viewDur_) / 2, 0., Dur() - viewDur_);
+        fitView_ = viewDur_ >= Dur();
+        Invalidate();
+    }
+    void LoopSelection() {
+        if (!RangeOk()) return;
+        StopListening();
+        loopRange_ = !loopRange_;
+        if (loopRange_) SeekTo(rangeA_, true);
+        RebuildPanel(); Invalidate();
+    }
+
+    // Keep the clock and recording stop button stable. Put edits directly
+    // above the ruler, dropping labels before moving tools into More.
     void LayoutActions(float width) {
         if (!IsAudioFile()) { LayoutVideoActions(width); return; }
         using namespace ui::Tok;
         ui::Painter p(nullptr, GetTheme(), DWrite());
         p.buttonTextSize = Body * transportText_;
-        const float top = playB_.rect.top, limit = width - kPad;
-        float x = playB_.rect.right + S1;
         auto text = [&](const wchar_t* label, wchar_t icon = 0) { return p.TextButtonWidth(label, icon); };
-        float more = text(L"More tools", ui::Icon::ChevronDown);
-        // Reserve a whole time format, independent of playback position.
-        float clock = std::ceil(p.MeasureText(Dur() >= 3599.99 ? L"88:88:88.8 / 88:88:88.8" : L"88:88.88 / 88:88.88", p.buttonTextSize)) + S2;
-        float result = std::ceil(p.MeasureText(L"Output 88:88:88.8", Caption * transportText_, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + S2;
-        auto needed = [&](Intent op) { auto c = CommandFor(op); return text(c.label, c.icon) + S1; };
-        float frequent = needed(Intent::Add) + needed(Intent::Split);
-        shortClock_ = x + clock + more + frequent + S3 > limit;
-        if (shortClock_) clock = std::ceil(p.MeasureText(L"88:88:88.8", p.buttonTextSize)) + S2;
-        shortMore_ = x + clock + more + frequent + S3 > limit;
-        if (shortMore_) more = text(L"More");
-        clock = std::clamp(clock, 0.f, std::max(0.f, limit - x - S3 - more));
-        clockRect_ = {x, top, x + clock, playB_.rect.bottom};
-        x += clock + S3;
-        auto set = [&](ui::Button& b, float left, float w, bool show) {
-            if (!show || !TracksUsable() || cinema_) { b = {}; b.enabled = false; return; }
+        const float limit = width - kPad, height = playB_.rect.bottom - playB_.rect.top;
+        float x = playB_.rect.right + S1, top = playB_.rect.top;
+        auto put = [&](ui::Button& b, float w) {
+            if (w <= 0 || !TracksUsable() || cinema_ || x + w > limit + .01f) {
+                b = {}; b.enabled = false; return;
+            }
             b.enabled = true;
-            b.rect = {left, top, left + w, playB_.rect.bottom};
+            b.rect = {x, top, x + w, top + height};
+            x += w + S1;
         };
-        float primary = frequent + needed(Intent::Delete);
-        bool showOutput = x + primary + more + S3 + result <= limit;
-        set(outputB_, limit - result, result, showOutput);
+        auto cmd = [&](Intent op) { auto c = CommandFor(op); return text(c.label, c.icon); };
+        float clock = std::ceil(p.MeasureText(Dur() >= 3599.99 ? L"88:88:88.8 / 88:88:88.8" : L"88:88.88 / 88:88.88", p.buttonTextSize)) + S2;
+        const float result = std::ceil(std::max(p.MeasureText(L"Output 88:88:88.8", Caption * transportText_, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+                                                p.MeasureText(L"Original quality", Caption * transportText_))) + S2;
+        const float record = std::max({text(L"Voice-over", 0xE720), text(L"Cancel", 0xE71A), text(L"Stop", 0xE71A)});
+        float more = text(L"More tools", ui::Icon::ChevronDown);
+        const float minButtons = 2 * (Ctl + S1);
+        shortMore_ = x + clock + S3 + cmd(Intent::Add) + record + 2 * S1 + more > limit;
+        if (shortMore_) more = text(L"More");
+        shortClock_ = x + clock + S3 + minButtons + more > limit;
+        if (shortClock_) clock = std::ceil(p.MeasureText(L"88:88:88.8", p.buttonTextSize)) + S2;
+        clock = std::min(clock, std::max(0.f, limit - x - S3 - minButtons - more));
+        clockRect_ = {x, top, x + clock, top + height};
+        x += clock + S3;
+        bool labels = x + cmd(Intent::Add) + record + 2 * S1 + more <= limit;
+        put(mediaB_, labels ? cmd(Intent::Add) : Ctl);
+        put(recordB_, labels ? record : Ctl);
+        const bool showOutput = x + more + S3 + result <= limit;
+        const float room = limit - more - (showOutput ? S3 + result : 0);
+        float add = text(L"Add track"), snap = std::max(text(L"Snap on"), text(L"Snap off"));
+        put(addTrackB_, x + add + S1 <= room ? add : 0);
+        put(snapB_, ed_.multi && x + snap + S1 <= room ? snap : 0);
+        put(moreB_, more);
+        x = limit - result;
+        put(outputB_, showOutput ? result : 0);
         if (outputB_.enabled) { outputB_.rect.top -= S1; outputB_.rect.bottom += S1; }
-        const float end = showOutput ? limit - result - S3 : limit;
-        float snap = std::max(text(L"Snap on"), text(L"Snap off"));
-        bool pinSnap = x + primary + snap + more + S1 <= end;
-        const float room = end - more - (pinSnap ? snap + S1 : 0);
-        bool overflow = false;
-        auto next = [&](ui::Button& b, float w, bool wanted = true) {
-            if (wanted && x + w + S1 > room) overflow = true;
-            set(b, x, w, wanted && !overflow);
-            if (wanted && !overflow) x += w + S1;
+        for (auto b : {&endB_, &aspectB_, &titleB_, &audioB_}) put(*b, 0);
+
+        x = kPad - 4;
+        top += height + 4;
+        const float count = 6.f;
+        briefTrim_ = x + text(L"Set in") + text(L"Set out") + S1 + count * (Ctl + S1) > limit;
+        put(inB_, text(briefTrim_ ? L"In" : L"Set in"));
+        put(outB_, text(briefTrim_ ? L"Out" : L"Set out"));
+        float mark = text(L"Marker", 0xE7C1), loop = text(L"Loop", ui::Icon::Repeat);
+        float focus = text(L"Zoom", ui::Icon::ZoomIn), fit = text(L"Fit", ui::Icon::FitPage);
+        const float edits = cmd(Intent::Split) + cmd(Intent::Delete) + mark + loop + focus + fit;
+        const bool full = x + edits + count * S1 <= limit;
+        put(splitB_, full ? cmd(Intent::Split) : Ctl);
+        put(removeB_, full ? cmd(Intent::Delete) : Ctl);
+        put(markB_, full ? mark : Ctl);
+        put(loopB_, full ? loop : Ctl);
+        put(focusB_, full ? focus : Ctl);
+        put(fitB_, full ? fit : Ctl);
+    }
+
+    void DrawSoundActions(ui::Painter& p) {
+        auto draw = [&](ui::Button& b, const wchar_t* label, wchar_t icon, const wchar_t* hint, bool on = false) {
+            if (b.rect.right <= b.rect.left) return;
+            if (on) p.FillRound(b.rect, ui::Tok::RadiusSm, p.theme.selection);
+            if (b.rect.right - b.rect.left <= ui::Tok::Ctl) p.IconButton(b, icon);
+            else p.TextButton(b, label, ui::BtnKind::Subtle, icon);
+            if (b.hover) p.Tooltip(hint, {(b.rect.left + b.rect.right) * .5f, b.rect.top});
         };
-        const bool icons = x + frequent > room;
-        next(mediaB_, icons ? Ctl : needed(Intent::Add) - S1);
-        next(splitB_, icons ? Ctl : needed(Intent::Split) - S1);
-        next(removeB_, needed(Intent::Delete) - S1);
-        next(addTrackB_, text(L"Add track"));
-        next(audioB_, text(L"Audio", ui::Icon::Volume), !IsSeq());
-        next(endB_, text(L"Duration", ui::Icon::ChevronDown), HasPicture());
-        next(aspectB_, text(L"Original", 0xE799), HasPicture());
-        next(titleB_, text(L"Text", ui::Icon::Edit), HasPicture());
-        set(snapB_, x, snap, pinSnap);
-        if (pinSnap) x += snap + S1;
-        set(moreB_, x, more, true);
+        draw(recordB_, voPhase_ == 2 ? L"Stop" : voPhase_ ? L"Cancel" : L"Voice-over", voPhase_ ? 0xE71A : 0xE720, RecordAction(), voPhase_ != 0);
+        draw(markB_, L"Marker", 0xE7C1, L"Add or remove a marker at the playhead");
+        loopB_.enabled = loopB_.rect.right > 0 && RangeOk();
+        draw(loopB_, L"Loop", ui::Icon::Repeat, !RangeOk() ? L"Shift-drag a range to loop" : loopRange_ ? L"Stop looping" : L"Loop selected range", loopRange_);
+        focusB_.enabled = focusB_.rect.right > 0 && (RangeOk() || SoundSource());
+        draw(focusB_, L"Zoom", ui::Icon::ZoomIn, RangeOk() ? L"Zoom to range" : ed_.multi ? L"Shift-drag on the ruler to select a range" : L"Zoom to cut");
+        draw(fitB_, L"Fit", ui::Icon::FitPage, L"Fit timeline");
     }
 
     void DrawActions(ui::Painter& p) {
@@ -566,20 +632,21 @@
             else p.TextButton(b, c.label, ui::BtnKind::Subtle, c.icon);
             if (b.hover) p.Tooltip(ActionButton(op).Help(), {(b.rect.left + b.rect.right) / 2, b.rect.top});
         };
-        if (!IsAudioFile() && TracksUsable()) {
+        if (TracksUsable()) {
             auto trim = [&](ui::Button& b, bool start) {
                 const auto why = TrimUnavailable();
                 b.enabled = !why;
                 p.TextButton(b, start ? (briefTrim_ ? L"In" : L"Set in") : (briefTrim_ ? L"Out" : L"Set out"), ui::BtnKind::Subtle);
                 if (b.hover && !why) {
                     std::wstring label = start ? L"Trim start to playhead" : L"Trim end to playhead";
-                    if (CurrentTool() != kAudio) label += L"  " + keys::First(start ? L"edit.mark_in" : L"edit.mark_out");
+                    if (CurrentTool() != kAudio || (IsAudioFile() && !BleepPage())) label += L"  " + keys::First(start ? L"edit.mark_in" : L"edit.mark_out");
                     p.Tooltip(label, {b.rect.left, b.rect.top});
                 }
             };
             trim(inB_, true);
             trim(outB_, false);
-            DrawVideoContext(p);
+            if (IsAudioFile()) DrawSoundActions(p);
+            else DrawVideoContext(p);
         }
         draw(mediaB_, Intent::Add);
         draw(splitB_, Intent::Split);
@@ -618,7 +685,14 @@
     }
     void WorkspaceMenu() {
         Menu m;
-        if (IsAudioFile()) ActionEntry(m, 1, Intent::Add);
+        if (IsAudioFile()) {
+            ActionEntry(m, 1, Intent::Add);
+            m.Add(19, L"Add or remove marker", keys::First(L"edit.marker"));
+            if (SoundSource() || ed_.multi) {
+                m.Add(25, loopRange_ ? L"Stop looping" : L"Loop range", nullptr, RangeOk());
+                m.Add(26, RangeOk() ? L"Zoom to range" : L"Zoom to cut", nullptr, SoundSource() || RangeOk());
+            }
+        }
         else {
             m.Add(1, L"Append media…", keys::First(L"edit.add_clips"), !Unavailable(Intent::Add));
             m.Add(17, L"Insert at playhead…", keys::First(L"edit.insert_clip"), !Unavailable(Intent::Add));
@@ -670,6 +744,9 @@
         if (id == 6) AddText(kTextTitle);
         if (id == 7) SetTool(kAudio);
         if (id == 8) { snapOn_ = !snapOn_; CfgSetInt(L"edit.av.snap", snapOn_); }
+        if (id == 19) ToggleMarker();
+        if (id == 25) LoopSelection();
+        if (id == 26) FocusSelection();
         if (id == 9) FitView();
         if (id >= 10 && id <= 12) { preferredRow_ = id == 10 ? 32.f : id == 11 ? 60.f : 84.f; panelHeight_ = 0; }
         if (id == 14) ToggleCinema();
@@ -685,7 +762,8 @@
 
     bool ActionMouse(UINT msg, D2D1_POINT_2F pt) {
         if (drag_ != Drag::None || !TracksUsable()) return false;
-        for (auto* b : {&inB_, &outB_, &mediaB_, &splitB_, &endB_, &moreB_, &removeB_, &titleB_, &audioB_, &snapB_, &outputB_}) {
+        for (auto* b : {&inB_, &outB_, &mediaB_, &splitB_, &endB_, &moreB_, &removeB_, &titleB_, &audioB_, &snapB_, &outputB_, &recordB_, &markB_, &loopB_, &focusB_, &fitB_}) {
+            if (b->rect.right <= b->rect.left) continue;
             if (!b->enabled) {
                 if (b->rect.right > b->rect.left) {
                     bool over = msg != WM_MOUSELEAVE && ui::InRect(b->rect, pt);
@@ -696,6 +774,11 @@
             }
             bool hover = b->hover;
             if (b->Track(msg, pt)) {
+                if (b == &recordB_) OpenRecording();
+                if (b == &markB_) ToggleMarker();
+                if (b == &loopB_) LoopSelection();
+                if (b == &focusB_) FocusSelection();
+                if (b == &fitB_) FitView();
                 if (b == &inB_) MarkIn();
                 if (b == &outB_) MarkOut();
                 if (b == &mediaB_) AskAddClips(false);

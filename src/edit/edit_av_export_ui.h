@@ -241,7 +241,45 @@
         return !e.clips.empty();
     }
 
-    struct XOutcome { bool ok = false, copies = false, all = false; double secs = 0, exact = 0, early = 0, bytes = 0; std::wstring why; };
+    struct XOutcome {
+        bool ok = false, copies = false, all = false;
+        double secs = 0, exact = 0, early = 0, bytes = 0;
+        std::wstring why, mix;
+        int channels = 0;
+    };
+    // Summarize the sliced edits used by the encoder. Tracks outside the
+    // marked range must disappear from both the summary and the size hint.
+    void DescribeMix(const Edits& e, XOutcome& out) const {
+        int input = 0;
+        for (const auto& c : e.clips) {
+            if (c.gap || c.mute || e.mute || c.src < 0 || c.src >= int(srcs_.size())) continue;
+            const auto& s = srcs_[c.src];
+            if (!s.hasAudio) continue;
+            out.mix = L"Main track";
+            input = s.channels;
+            break;
+        }
+        const bool layered = e.tr.HasAudible();
+        if (layered) {
+            std::vector<bool> used(e.tr.tracks.size());
+            for (const auto& it : e.tr.items)
+                if (!it.Visual() && it.track >= 0 && it.track < int(used.size())) used[it.track] = true;
+            for (size_t i = 0; i < used.size(); ++i) {
+                const auto& tr = e.tr.tracks[i];
+                if (!used[i] || tr.off) continue;
+                if (!out.mix.empty()) out.mix += L" + ";
+                out.mix += tr.name;
+                if (tr.level == 0) out.mix += L" (silent)";
+            }
+        }
+        if (out.mix.empty()) {
+            out.ok = false;
+            out.why = L"No audio in this selection. Unmute a track or change the range.";
+            return;
+        }
+        out.channels = out.all ? input : e.channels == kChMono ? 1 :
+            e.channels != kChKeep || layered || e.multi ? 2 : input;
+    }
     // What comes out: how long, about how big, and how far copied video starts before its cuts.
     XOutcome XResult(const ExportFormat& f, const Settings& st) {
         XOutcome o;
@@ -270,6 +308,7 @@
                 if (at == fileBytes_.end() || s.duration <= 0) { o.bytes = 0; break; }
                 o.bytes += double(at->second) * std::min(1.0, (cl.out - cl.in) / s.duration);
             }
+        if (IsAudioFile()) DescribeMix(e, o);
         return o;
     }
 
@@ -342,7 +381,8 @@
             outputMode_ = f.label;
             outputHint_ = L"Exports the frame at the playhead.";
         } else if (out.ok) OutputSummary(out.secs, out.all, out.copies, out.why, out.exact);
-        else outputHint_ = L"The marked range holds no footage.";
+        else outputHint_ = !out.why.empty() ? out.why :
+            IsAudioFile() ? L"The marked range contains no audio." : L"The marked range holds no footage.";
         const double secs = std::max(0.01, out.secs);
         int w, h;
         XSize(f, w, h);
@@ -350,6 +390,32 @@
         if (fps <= 0) fps = wave ? 30 : Fps();
         const bool withAudio = f.Audio() ? true : f.target.Audio() && (AnyAudio() || ed_.tr.HasAudible());
         std::wstring est = XEstimate(f, st, out, w, h, fps, withAudio);
+        if (IsAudioFile()) {
+            p.Section(L"Export copy");
+            if (RangeOk())
+                p.Segmented(L"Length", {{0, L"Whole timeline", L"All retained audio"}, {0, L"Marked range", TimeText(rangeA_) + L" – " + TimeText(rangeB_)}},
+                            exportRange_ ? 1 : 0, [this](int i) { exportRange_ = i == 1; RebuildPanel(); });
+            if (!out.ok) p.Label(outputHint_, false);
+            else {
+                std::wstring span = XRange(f) ? L"Range " + TimeText(rangeA_) + L" – " + TimeText(rangeB_) : L"Whole timeline";
+                p.Label(span + L"  ·  " + TimeText(out.secs), false);
+                std::wstring channels = out.channels == 1 ? L"Mono" : out.channels == 2 ?
+                    (ed_.channels == kChSwap ? L"Stereo (swapped)" : L"Stereo") :
+                    out.channels > 0 ? Format(L"%d channels", out.channels) : L"Source channels";
+                p.Label(out.mix + L"  ·  " + channels, false);
+                p.Label(f.label + L"  ·  " + (est.empty() ? L"Size unknown" : est), false);
+                if (out.all) p.Label(L"Copies the original audio without re-encoding.");
+                else if (orig && ed_.precise) p.Label(L"Re-encodes for exact cuts.");
+                else if (x.fmt == 0 && !origWhy_.empty()) p.Label(L"Re-encoding · " + origWhy_);
+                else p.Label(f.lossless ? L"Encodes in a lossless format." : L"Re-encodes using the selected quality.");
+                if (ed_.normalize) p.Label(L"Loudness target · " + Fmt(ed_.loudI, 1) + L" LUFS");
+                p.Label(XName(f) + L"  ·  " + XDir());
+                p.Label(L"Use Export copy above to choose the name and folder. Project saves an editable draft.");
+            }
+            if (orig) p.Toggle(L"Precise (re-encode)", ed_.precise, [this](bool on) {
+                Change(L"Precise cuts", [on](Edits& e) { e.precise = on; });
+            });
+        }
         if (!IsAudioFile()) {
             p.Section(L"Export copy");
             if (!out.ok) p.Label(outputHint_, false);
@@ -411,7 +477,7 @@
         if (hasOrig && orig_.group == f.group) addFormat(orig_);
         for (auto& c : ExportFormats()) if (c.group == f.group && XUsable(c)) addFormat(c);
         p.Dropdown(L"Format", names, fsel, [this, ids](int i) { X().fmt = ids[i]; X().preset = -1; RebuildPanel(); });
-        if (x.fmt == 0 && !orig && !origWhy_.empty()) p.Label(L"The original can't be copied (" + origWhy_ + L"), so it is encoded.");
+        if (!IsAudioFile() && x.fmt == 0 && !orig && !origWhy_.empty()) p.Label(L"The original can't be copied (" + origWhy_ + L"), so it is encoded.");
 
         if (!wave && !orig && (picture || f.frame)) {
             std::vector<std::wstring> ro;
@@ -445,17 +511,15 @@
                                                          {0, L"Stretch", L"Distort to the new shape"}},
                             sel.fit, [this, f](int i) { XSelFor(f).fit = i; RebuildPanel(); });
         }
-        if (!f.frame) {
+        if (!IsAudioFile() && !f.frame) {
             if (RangeOk())
                 p.Segmented(L"Length", {{0, L"Whole timeline", L""}, {0, L"Marked range", TimeText(rangeA_) + L" – " + TimeText(rangeB_)}},
                             exportRange_ ? 1 : 0, [this](int i) { exportRange_ = i == 1; RebuildPanel(); });
             else if (HasPicture()) p.Label(L"To export only a part, Shift-drag on the timeline's ruler.");
         }
 
-        p.Section(IsAudioFile() ? L"Result" : L"Output details");
-        if (!out.ok) {
-            if (IsAudioFile()) p.Label(L"The marked range holds no footage.", false);
-        } else {
+        if (!IsAudioFile() && out.ok) {
+            p.Section(L"Output details");
             std::wstring what = f.label;
             if (picture && !f.frame) what += Format(L" · %d × %d · ", orig ? ow : w, orig ? oh : h) + Fmt(fps, std::fabs(fps - std::round(fps)) < 0.01 ? 0 : 2) + L" fps";
             else if (f.frame) what += Format(L" · %d × %d", w, h);
@@ -463,17 +527,15 @@
             std::wstring len = f.frame ? L"The frame at " + TimeText(CurTime()) : XRange(f) ? TimeText(rangeA_) + L" – " + TimeText(rangeB_) + L" · " + TimeText(secs) : TimeText(secs);
             p.Label(len + (est.empty() ? L"" : L" · " + est), false);
         }
-        if (XCopies(f) && out.ok) {
+        if (!IsAudioFile() && XCopies(f) && out.ok) {
             if (out.all) p.Label(L"Copied without encoding: fast, and nothing is lost.");
             else if (out.copies) p.Label(L"The video is copied without encoding, the sound is processed.");
             else if (ed_.precise) p.Label(L"Encoded in the same format, so every cut is exact.");
             else if (f.target.remux) p.Label(L"Encoded for MP4" + (out.why.empty() ? std::wstring() : L" (" + out.why + L")") + L".");
             if (out.copies && out.early > 0.05) p.Label(L"Copied video can only start at a keyframe: a cut begins up to " + Fmt(out.early, 1) + L" s early.");
-            if (IsAudioFile() && (out.early > 0.05 || (ed_.precise && HasPicture())))
-                p.Toggle(L"Cut exactly (encodes the video)", ed_.precise, [this](bool on) { Change(L"Precise cuts", [on](Edits& e) { e.precise = on; }); });
         }
         XWarnings(p, f, out);
-        if (SoundSource() && f.Audio()) {
+        if (SoundSource() && f.Audio() && (ed_.fadeIn || ed_.fadeOut || x.splitMode == kSplitMarkers)) {
             Edits e;
             if (XEdits(f, e)) {
                 p.Label(Format(L"Fades · %.2f s in · %.2f s out", e.fadeIn, e.fadeOut));
@@ -489,16 +551,13 @@
                 ShowChapter(p, f, e, points);
             else p.Label(Format(L"Split into %zu files.", points.size() + 1));
         }
-        if (IsAudioFile()) {
-            p.Label(XName(f) + L" in " + (NameOf(XDir()).empty() ? XDir() : NameOf(XDir())) + L". You can change both next.");
-            p.Buttons({{ui::Icon::Export, L"Export copy…", [this] { DoExport(); }, true, out.ok, L"Choose the name and folder, then make the new file"}});
-        }
         if (HasPicture() && !f.frame) p.Buttons({{ui::Icon::Picture, L"Save frame as PNG…", [this] { AskExtractFrame(); }, false, probed_, L"The frame under the playhead, with crop / rotate / resize"}});
 
         // ---- everything else
         p.Buttons({{x.more ? ui::Icon::Up : ui::Icon::Down, L"All settings", [this] { X().more = !X().more; RebuildPanel(); }, false, true,
                     L"Presets, quality, file size, frame rate, sound, splitting, metadata and codec options"}});
         if (x.more) XMore(p, f, out);
+        else if (IsAudioFile()) p.Label(L"Adjust loudness, sample rate, splitting, metadata and encoding in All settings.");
     }
 
     std::map<std::wstring, double> effort_;
@@ -532,6 +591,7 @@
         if (single && src_.srate > 0) hint.rate = src_.srate;
         hint.lossy = single && !src_.acodec.starts_with("pcm") && src_.acodec != "flac" && src_.acodec != "alac";
         hint.channels = ed_.channels == kChMono ? 1 : ed_.channels != kChKeep || !single ? 2 : std::max(1, src_.channels);
+        if (out.channels) hint.channels = out.channels;
         if (f.group == FormatGroup::Video && !f.lossless) {   // of a sequence: by the time each clip fills
             double sum = 0, time = 0;
             for (const auto& c : ed_.clips) if (!c.gap) { sum += SourceEffort(c.src) * c.Len(); time += c.Len(); }
@@ -637,7 +697,7 @@
         }
 
         // ---- audio
-        if ((f.Audio() || f.target.Audio()) && AnyAudio() && !ed_.mute) {
+        if ((f.Audio() || f.target.Audio()) && ((AnyAudio() && !ed_.mute) || (IsAudioFile() && ed_.tr.HasAudible()))) {
             p.Section(L"Sound");
             LoudnessDropdown(p);
             if (!orig) {
@@ -698,7 +758,8 @@
         const ExportFormat* fp = probed_ ? XFormat() : nullptr;
         if (!fp || JobRunning()) return;
         if (FfmpegExe().empty()) { Note(MissingDepText(Dep::Ffmpeg), true); return; }
-        if (!XResult(*fp, XSettings(*fp)).ok) { Note(L"The marked range holds no footage.", true); return; }
+        const auto result = XResult(*fp, XSettings(*fp));
+        if (!result.ok) { Note(result.why.empty() ? L"The marked range is empty." : result.why, true); return; }
         if (TestMode()) { Note(L"(test) use x:export <path>"); return; }
         const ExportFormat f = *fp;
         std::wstring out;
@@ -709,12 +770,12 @@
 
     // The range alone (Timeline panel, project menu): opens the Export panel set to it. With a path (tests) it exports at once.
     void ExportRange(std::wstring out = {}) {
-        if (!RangeOk() || (!HasPicture() && !SoundSource())) return;
+        if (!RangeOk() || (!HasPicture() && !IsAudioFile())) return;
         if (SoundSource() && out.empty()) { SoundExport(false); return; }
-        if (SoundSource()) X().splitMode = kSplitOff;
+        if (IsAudioFile()) X().splitMode = kSplitOff;
         exportRange_ = true;
         if (out.empty()) { if (CurrentTool() == kExport) RebuildPanel(); else SetTool(kExport); return; }
-        const ExportFormat* f = FindFormat(SoundSource() ? 19 : 1);
+        const ExportFormat* f = FindFormat(IsAudioFile() ? 19 : 1);
         if (f && FormatAvailable(*f)) RunPanelExport(*f, out);
     }
 

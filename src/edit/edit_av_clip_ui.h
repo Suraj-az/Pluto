@@ -22,6 +22,7 @@
     ui::Button aspectB_;
     // voice-over
     std::shared_ptr<VoiceRecorder> vo_ = std::make_shared<VoiceRecorder>();
+    std::wstring voInput_, voError_;
     int voPhase_ = 0;                                        // 0 idle, 1 count-in, 2 recording
     double voStartMs_ = 0, voAt_ = 0;
     std::wstring voPath_;
@@ -230,7 +231,7 @@
 
     // ================================================================================== Clip tool panel
     void PanelClip(Panel& p) {
-        if (!IsAudioFile() && SelItem()) {
+        if (SelItem()) {
             p.Label(L"Clip settings apply to the main track.");
             p.Buttons({{0, L"Selected layer settings", [this] { ShowLayerTarget(); }}});
             return;
@@ -784,7 +785,14 @@
         voPath_ = dir + Format(L"\\Voice-over %04d-%02d-%02d %02d.%02d.%02d.%03d-%lu-%u.wav", t.wYear, t.wMonth, t.wDay,
                                t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentProcessId(), ++take);
         std::wstring err;
-        if (!vo_->Start(voPath_, err)) { Note(L"Can't record: " + err, true); return; }
+        voError_.clear();
+        voInput_.clear();
+        if (!vo_->Start(voPath_, err)) { voError_ = err; Note(L"Can't record: " + err, true); RebuildPanel(); return; }
+        StopListening();
+        if (IsAudioFile()) {
+            audioPage_ = SoundPage::Record;
+            if (CurrentTool() != kAudio) SetTool(kAudio);
+        }
         if (!player_.St().paused) player_.SetPause(true);
         voPhase_ = 1;
         voStartMs_ = NowMs();
@@ -792,11 +800,13 @@
         BTimers()[Hwnd()] = this;
         SetTimer(Hwnd(), kVoTimer, 50, &AvEditor::BTimerProc);
         if (!voCountIn_) VoBegin();
-        Invalidate();
+        else Note(L"Counting in. Press Esc to cancel.");
+        RebuildPanel(); Invalidate();
     }
     void VoBegin() {
         vo_->Arm();
         voPhase_ = 2;
+        Note(L"Recording voice-over. Press Space to stop.");
         voStartMs_ = NowMs();
         voAt_ = CurTime();
         player_.SetMute(true);   // the speakers must not end up in the microphone
@@ -806,7 +816,13 @@
         if (!voPhase_) { KillTimer(Hwnd(), kVoTimer); return; }
         std::wstring e = vo_->Error();
         if (!e.empty()) { StopVoiceOver(true); return; }
-        if (voPhase_ == 1 && NowMs() - voStartMs_ >= 3000) VoBegin();
+        const auto input = vo_->InputName();
+        const bool begin = voPhase_ == 1 && NowMs() - voStartMs_ >= 3000;
+        if (begin) VoBegin();
+        if (begin || input != voInput_) {
+            voInput_ = input;
+            if (CurrentTool() == kAudio) RebuildPanel();
+        }
         Invalidate();
     }
     void PrepareForClose() override {
@@ -838,7 +854,7 @@
         }, [this, res, at = voAt_, rec, length](bool ok, bool, const std::wstring& err) {
             if (ok) AddVoiceItem(*res, at, *length);
             else if (err.empty()) Note(rec ? L"Nothing was recorded" : L"Recording cancelled", rec);
-            if (!err.empty()) Note(err, true);
+            if (!err.empty()) { voError_ = err; Note(err, true); }
             RebuildPanel(); Invalidate();
         }, JobFlags::NoCancel);
         RebuildPanel(); Invalidate();
@@ -865,7 +881,7 @@
         if (!voPhase_) return;
         (void)dc;
         const Theme& th = p.theme;
-        if (voPhase_ == 1) {
+        if (voPhase_ == 1 && preview_.bottom - preview_.top >= 190 && preview_.top >= 0) {
             int n = 3 - (int)((NowMs() - voStartMs_) / 1000);
             D2D1_RECT_F r{(preview_.left + preview_.right) / 2 - 48, (preview_.top + preview_.bottom) / 2 - 48, (preview_.left + preview_.right) / 2 + 48,
                           (preview_.top + preview_.bottom) / 2 + 48};
@@ -873,13 +889,15 @@
             p.Text(std::to_wstring(std::max(1, n)), r, ui::Tok::Title, th.text, 1, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         }
         // recording pill: red dot, time, level meter
-        D2D1_RECT_F pill{preview_.left + 12, preview_.top + 12, preview_.left + 232, preview_.top + 44};
+        const auto& area = IsAudioFile() ? allTracks_ : preview_;
+        D2D1_RECT_F pill{area.left + 8, area.top + 8, std::min(area.left + 268.f, area.right - 4), area.top + 40};
         p.Panel(pill, ui::Tok::Radius);
         D2D1_COLOR_F red = th.critical;
         if (voPhase_ == 2) p.FillRound({pill.left + 12, pill.top + 11, pill.left + 22, pill.top + 21}, 5, red);
-        std::wstring t = voPhase_ == 2 ? L"Recording " + TimeText(vo_->Seconds(), false) : L"Get ready…";
-        p.Text(t, {pill.left + 30, pill.top, pill.left + 140, pill.bottom}, ui::Tok::Caption, th.text);
-        D2D1_RECT_F m{pill.left + 140, pill.top + 13, pill.right - 12, pill.top + 19};
+        std::wstring t = voPhase_ == 2 ? L"Recording " + TimeText(vo_->Seconds(), false) :
+            Format(L"Starting in %d…", std::max(1, 3 - int((NowMs() - voStartMs_) / 1000)));
+        p.Text(t, {pill.left + 30, pill.top, pill.right - 84, pill.bottom}, ui::Tok::Caption, th.text);
+        D2D1_RECT_F m{pill.right - 76, pill.top + 13, pill.right - 12, pill.top + 19};
         p.FillRound(m, 3, th.controlStrong);
         float lv = std::clamp(std::sqrt(vo_->Level()), 0.f, 1.f);
         if (lv > 0.01f) p.FillRound({m.left, m.top, m.left + (m.right - m.left) * lv, m.bottom}, 3, lv > 0.9f ? red : th.accent);

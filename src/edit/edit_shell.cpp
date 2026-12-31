@@ -1075,8 +1075,8 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     // One button when both would save a copy.
     const bool separate = !SaveInPlace() && (m_->videoWorkspace || (!NewCopyOnly() && (!copies || HasDrafts() || ExportTool() >= 0)) || EditsInProject());
     const wchar_t* copy = ExportTool() >= 0 ? msg::Get(msg::Id::EditExportCopy) : msg::Get(msg::Id::EditSaveCopy);
-    const wchar_t* save = m_->videoWorkspace ? L"Project" : EditsInProject() ? msg::Get(msg::Id::EditSaveProject) : NewCopyOnly() ? msg::Get(msg::Id::EditSaveCopy) :
-        HasDrafts() ? L"Save" : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes" :
+    const wchar_t* save = HasDrafts() ? L"Project" : EditsInProject() ? msg::Get(msg::Id::EditSaveProject) : NewCopyOnly() ? msg::Get(msg::Id::EditSaveCopy) :
+        CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes" :
         copies ? msg::Get(msg::Id::EditSaveCopy) : msg::Get(msg::Id::EditReplace);
     m_->saveText = save;
     m_->copyText = copy;
@@ -1086,7 +1086,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     // Keep the save-a-copy action and filename. On narrow windows the secondary
     // command and history share a menu. Clear hidden buttons, including capture state.
     float space = right - 48 - sw - (separate ? cw + S2 : 0) - 2 * Ctl - S1 - 2 * S3;
-    bool compact = space < (m_->videoWorkspace ? 92 : 320);
+    bool compact = space < (HasDrafts() ? 92 : 320);
     auto place = [&](ui::Button& b, float w, float gap = S2) {
         b.rect = {right - w, (kCmdH - Ctl) / 2, right, (kCmdH + Ctl) / 2};
         right -= w + gap;
@@ -2315,7 +2315,7 @@ void EditorWindow::RequestClose() {
             if (a < 0) return;
             if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
         } else {
-            int a = Ask(L"Save your edit?", L"A draft keeps the clips, cuts and titles so you can continue later. The video itself stays as it is.",
+            int a = Ask(L"Save your edit?", L"A draft keeps your cuts, tracks and settings so you can continue later. Your original file stays as it is.",
                         {L"&Save draft", SaveReplaces() ? L"&Replace original" : L"Save a &copy…", L"Do&n't save"}, L"", nullptr, 2, FileName());
             if (a < 0) return;
             if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
@@ -2608,7 +2608,7 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
         }
         std::wstring ks = keys::First(L"edit.save"), ka = keys::First(L"edit.save_as");
         bool sa = track(m_->saveAsB, ExportTool() >= 0 ? std::wstring(tool_ == ExportTool() ? L"Export with these settings" : L"Choose export settings for a new copy") : L"Choose the name, folder and format for a copy" + (ka.empty() ? L"" : L" (" + ka + L")"), 0);
-        const std::wstring saveTip = m_->videoWorkspace ? std::wstring(L"Save or reopen an editable project draft") :
+        const std::wstring saveTip = HasDrafts() ? std::wstring(L"Save or reopen an editable project draft") :
             EditsInProject() ? std::wstring(L"Save the editable image project") : HasDrafts() ? std::wstring(L"Save or open a draft, or replace the original") : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes to " + FileName()
             : HasPendingName() ? L"Save a copy named " + m_->renameTo
             : m_->canReplaceSource ? L"Replace " + FileName() : std::wstring(L"Choose the name, folder and format for a copy");
@@ -2621,8 +2621,8 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
             menu.Add(2, L"Redo", kr, m_->redoB.enabled);
             if (m_->saveB.rect.bottom <= 0) {
                 menu.Separator();
-                menu.Add(3, m_->videoWorkspace ? L"Project" : MenuLiteral(saveTip),
-                         m_->videoWorkspace ? std::wstring() : ks, m_->saveB.enabled);
+                menu.Add(3, HasDrafts() ? L"Project" : MenuLiteral(saveTip),
+                         HasDrafts() ? std::wstring() : ks, m_->saveB.enabled);
             }
             POINT at{LONG(m_->commandsB.rect.left * scale_), LONG((m_->commandsB.rect.bottom + 4) * scale_)};
             ClientToScreen(hwnd_, &at);

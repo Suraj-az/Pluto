@@ -839,6 +839,7 @@ public:
     double Seconds() const;            // recorded (armed) seconds
     bool Running() const;
     std::wstring Error() const;
+    std::wstring InputName() const;
     struct Impl;
 private:
     std::shared_ptr<Impl> m_;

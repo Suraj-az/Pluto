@@ -7,6 +7,7 @@
 #include "edit/edit_av.h"
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <algorithm>
 #include <cmath>
 
@@ -19,7 +20,7 @@ struct VoiceRecorder::Impl {
     std::atomic<uint64_t> frames{0};
     std::atomic<int> rate{48000};
     mutable std::mutex mx;
-    std::wstring error, path;
+    std::wstring error, path, input;
     HANDLE file = INVALID_HANDLE_VALUE;
     int outCh = 2;
     uint64_t dataBytes = 0;
@@ -67,6 +68,7 @@ struct VoiceRecorder::Impl {
     }
 
     void RunInjected(const std::wstring& spec) {
+        { std::lock_guard<std::mutex> lock(mx); input = L"Test input"; }
         std::vector<float> wav;
         int ch = 2, r = 48000;
         double hz = 0;
@@ -131,6 +133,17 @@ struct VoiceRecorder::Impl {
         ComPtr<IAudioCaptureClient> cap;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) ||
             FAILED(en->GetDefaultAudioEndpoint(eCapture, eConsole, &dev))) { Fail(L"no microphone found"); return; }
+        // Ask for the endpoint name only after the user starts a take. Device
+        // properties are optional, and never queried on the window thread.
+        ComPtr<IPropertyStore> properties;
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &properties))) {
+            PROPVARIANT name{};
+            if (SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR && name.pwszVal) {
+                std::lock_guard<std::mutex> lock(mx);
+                input = name.pwszVal;
+            }
+            PropVariantClear(&name);
+        }
         if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(ac.GetAddressOf())))) { Fail(L"the microphone can't be opened"); return; }
         WAVEFORMATEX* wf = nullptr;
         if (FAILED(ac->GetMixFormat(&wf)) || !wf) { Fail(L"the microphone has no format"); return; }
@@ -243,6 +256,7 @@ void VoiceRecorder::Cancel() {
 float VoiceRecorder::Level() const { return m_->level.load(); }
 double VoiceRecorder::Seconds() const { int r = m_->rate.load(); return r > 0 ? double(m_->frames.load()) / r : 0; }
 bool VoiceRecorder::Running() const { return m_->running.load(); }
+std::wstring VoiceRecorder::InputName() const { std::lock_guard<std::mutex> l(m_->mx); return m_->input; }
 std::wstring VoiceRecorder::Error() const { std::lock_guard<std::mutex> l(m_->mx); return m_->error; }
 
 } // namespace glimpse::edit::av

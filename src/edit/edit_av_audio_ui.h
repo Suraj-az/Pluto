@@ -234,7 +234,7 @@
         double start = std::clamp(at - .5 * speed, first, std::max(first, last - span)), end = start + span;
         // A marked passage takes precedence. Include a quarter-second of
         // context at both ends, within the five-second monitor budget.
-        bool bleep = CurrentTool() == kAudio && bleepFirst_ && BleepRangeOk();
+        bool bleep = CurrentTool() == kAudio && BleepPage() && BleepRangeOk();
         if (!fromStart && (bleep || RangeOk())) {
             double a = std::max(first, bleep ? bRangeA_ : rangeA_);
             double b = std::min(last, bleep ? bRangeB_ : rangeB_);
@@ -422,23 +422,31 @@
     }
 
     void PanelAudioW1(Panel& p) {
-        p.Section(L"Loudness and channels");
+        if (IsAudioFile()) {
+            PanelFades(p);
+            p.Label(L"Fades, loudness and channels apply to the output mix.");
+        }
+        p.Section(IsAudioFile() ? L"Output mix" : L"Loudness and channels");
         LoudnessDropdown(p);
         if (ed_.normalize) p.Label(L"Export ceiling · " + Fmt(LoudTP(ed_.loudI), 1) + L" dBTP. Fades can lower loudness.");
         p.Segmented(L"Channels", {{0, L"Keep", L"As they are"}, {0, L"Mono", L"Both channels mixed into one"}, {0, L"Stereo", L"Two channels (mono is doubled)"},
                                   {0, L"Swap", L"Swap left and right"}},
                     ed_.channels, [this](int i) { Change(i == 0 ? L"Channels as they are" : i == 1 ? L"Mono" : i == 2 ? L"Stereo" : L"Swap channels", [i](Edits& e) { e.channels = i; }); });
         LevelPanel(p);
+        if (IsAudioFile()) { ListenPanel(p); return; }
         PanelFades(p);
         CleanPanel(p);
         ListenPanel(p);
+        SilencePanel(p);
+        BleepControls(p);
+    }
+    void SilencePanel(Panel& p) {
         p.Section(L"Silence at the ends");
         static const int ths[] = {-60, -50, -40, -30};
         int ts = 1;
         for (int i = 0; i < 4; ++i) if (ths[i] == silenceDb_) ts = i;
         p.Dropdown(L"Quieter than", {L"−60 dB", L"−50 dB", L"−40 dB", L"−30 dB"}, ts, [this](int i) { silenceDb_ = ths[i]; CfgSetInt(L"edit.av.silence_db", silenceDb_); RebuildPanel(); });
         p.Buttons({{ui::Icon::Cut, L"Remove silence", [this] { TrimSilence(silenceDb_); }, false, probed_ && AnyAudio(), L"Move the in / out points to the first and last sound"}});
-        if (!SoundSource()) BleepControls(p);
     }
     void BleepControls(Panel& p) {
         p.Section(L"Bleep");
@@ -463,7 +471,7 @@
         if (cmd == L"levels") return LevelInfo();
         if (cmd == L"clean") { if (!arg.empty()) SetNoise(int(num(0))); return CleanInfo(); }
         if (cmd == L"rumble") { const bool on = num(0) != 0; Change(L"Rumble", [on](Edits& e) { e.clean.rumble = on; }); return CleanInfo(); }
-        if (cmd == L"wave_state") return Format(L"wave fine=%d span=%.5f cols=%zu", int(waveBig_.fine), viewDur_, waveBig_.cols.size());
+        if (cmd == L"wave_state") return Format(L"wave fine=%d span=%.5f cols=%zu", int(waveTl_.fine), viewDur_, waveTl_.cols.size());
         if (cmd == L"mix_state") return Format(L"mixed=%d available=%d", int(MixedSample()), int(CanAudition()));
         if (cmd == L"audition" || cmd == L"listen") {
             if (!CanAudition() || JobRunning() || arg.empty()) return L"FAIL audition unavailable";

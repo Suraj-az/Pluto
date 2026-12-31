@@ -1,7 +1,7 @@
 // Large waveform for single-source audio. Use the existing timeline clock,
 // capture, trim history and waveform buckets. No second decoder or timer.
     D2D1_RECT_F soundRect_{};
-    bool soundDrag_ = false, bleepFirst_ = false;
+    bool soundDrag_ = false;
 
     bool SoundSource() const { return IsAudioFile() && probed_ && !failed_ && !ed_.multi && src_.hasAudio && Dur() > 0; }
     double SoundTime(double seconds) const {
@@ -139,14 +139,13 @@
                    {L"End", c.out, 0, Dur(), 4, L"s", [this, id = c.id](double v) { SoundEdge(id, false, v); }, .01}});
         p.Buttons({{0, L"Zoom to cut", [this, i] { FocusSound(i); }, false, true, L"Zoom to the selected segment"},
                    {0, L"Fit", [this] { FitView(); }}});
-        p.Buttons({{0, L"Fade and level", [this] { bleepFirst_ = false; SetTool(kAudio); }},
-                   {0, L"Bleep", [this] { bleepFirst_ = true; SetTool(kAudio); }}});
+        p.Buttons({{0, L"Fade and level", [this] { audioPage_ = SoundPage::Mix; SetTool(kAudio); }},
+                   {0, L"Bleep", [this] { audioPage_ = SoundPage::Bleep; SetTool(kAudio); }}});
     }
     void SoundRangePanel(Panel& p) {
         if (!SoundSource() || ed_.clips.empty()) return;
         const auto& c = ed_.clips[std::clamp(selSeg_, 0, int(ed_.clips.size()) - 1)];
-        ListenPanel(p);
-        p.Section(L"Save a range");
+        p.Section(L"Playback and export range");
         if (RangeOk()) {
             p.Numbers({{L"Range start", rangeA_, 0, Dur(), 5, L"s", [this](double v) { SelectSound(v, rangeB_); }, .01},
                        {L"Range end", rangeB_, 0, Dur(), 5, L"s", [this](double v) { SelectSound(rangeA_, v); }, .01}});
@@ -156,54 +155,30 @@
             p.Label(L"Shift-drag on the waveform to select a range, or start with the current cut.");
             p.Buttons({{0, L"Select cut", [this, a = c.in, b = c.out] { SelectSound(a, b); }}});
         }
+        ListenPanel(p);
     }
-    void DrawSound(ID2D1DeviceContext* dc, ui::Painter& p, D2D1_RECT_F r) {
-        soundRect_ = r;
-        if (viewDur_ <= 0 || r.right <= r.left) return;
-        const auto& th = p.theme;
-        dc->PushAxisAlignedClip({r.left - 5, r.top - 5, r.right + 5, r.bottom + 5}, D2D1_ANTIALIAS_MODE_ALIASED);
-        DrawWaveOf(dc, p, r, 0, viewStart_, viewStart_ + viewDur_, waveBig_, .85f);
+    void DrawSoundState(ID2D1DeviceContext* dc, ui::Painter& p) {
+        const auto& r = wave_;
+        if (RangeOk()) {
+            const float l = std::max(r.left, TimeToX(rangeA_)), h = std::min(r.right, TimeToX(rangeB_));
+            if (h > l) {
+                dc->FillRectangle({l, r.top, h, r.bottom}, p.Brush(WithAlphaC(p.theme.accent, .22f)));
+                auto edge = p.Brush(p.theme.text);
+                for (double at : {rangeA_, rangeB_}) {
+                    float x = TimeToX(at);
+                    dc->DrawLine({x, r.top}, {x, r.bottom}, edge, 1.5f);
+                }
+            }
+        }
         bool missing, complete;
         {
             std::lock_guard<std::mutex> lock(sh_->mx);
-            missing = sh_->peaks.empty();
+            missing = sh_->peaks.empty() && !waveTl_.fine;
             complete = sh_->waveDone;
         }
-        if (missing && r.bottom - r.top > 54) {
+        if (missing && r.bottom - r.top > 54)
             p.Text(complete ? L"Waveform unavailable" : L"Reading waveform…",
-                   {r.left + 8, r.top + 12, r.right - 8, r.top + 36}, ui::Tok::Caption, th.textDim, 1);
-        }
-        auto shade = [&](double a, double b, D2D1_COLOR_F color) {
-            float l = std::max(r.left, SoundX(a)), h = std::min(r.right, SoundX(b));
-            if (h > l) dc->FillRectangle({l, r.top, h, r.bottom}, p.Brush(color));
-        };
-        double last = 0;
-        for (auto& c : ed_.clips) {
-            shade(last, c.in, WithAlphaC(th.panel, .78f));
-            last = c.out;
-        }
-        shade(last, Dur(), WithAlphaC(th.panel, .78f));
-        for (const auto& b : ed_.bleeps) shade(b.a, b.b, WithAlphaC(th.textDim, .28f));
-        if (RangeOk()) shade(rangeA_, rangeB_, WithAlphaC(th.accent, .20f));
-        for (double m : ed_.markers) {
-            float x = SoundX(m);
-            if (x >= r.left && x <= r.right)
-                dc->FillRectangle({x - 1, r.top, x + 1, r.top + 16}, p.Brush(th.accent));
-        }
-        if (BleepRangeOk()) shade(bRangeA_, bRangeB_, WithAlphaC(th.accent, .25f));
-        for (int i = 0; i < int(ed_.clips.size()); ++i) {
-            auto& c = ed_.clips[i];
-            auto color = i == std::max(0, selSeg_) ? th.accent : th.textDim;
-            for (float x : {SoundX(c.in), SoundX(c.out)}) {
-                if (x < r.left - 1 || x > r.right + 1) continue;
-                float y = (r.top + r.bottom) * .5f;
-                p.FillRound({x - 1, r.top, x + 1, r.bottom}, 1, color);
-                p.FillRound({x - 4, y - 12, x + 4, y + 12}, 4, color);
-            }
-        }
-        float x = SoundX(CurTime());
-        if (x >= r.left && x <= r.right) dc->FillRectangle({x - 1, r.top - 4, x + 1, r.bottom + 4}, p.Brush(th.text));
-        dc->PopAxisAlignedClip();
+                   {r.left + 8, r.top + 12, r.right - 8, r.top + 36}, ui::Tok::Caption, p.theme.textDim, 1);
     }
     std::wstring SoundInfo() const {
         if (!SoundSource() || ed_.clips.empty()) return L"no audio range";
@@ -216,9 +191,10 @@
         if (!SoundSource() || soundRect_.bottom <= soundRect_.top || soundRect_.right <= soundRect_.left) return false;
         bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
         bool inside = pt.x >= soundRect_.left - 5 && pt.x <= soundRect_.right + 5 &&
-                      pt.y >= soundRect_.top && pt.y <= soundRect_.bottom;
+                      pt.y >= std::max(soundRect_.top, allTracks_.top) && pt.y <= std::min(soundRect_.bottom, allTracks_.bottom);
         if (drag_ == Drag::None) soundDrag_ = false;
         if (inside && msg == WM_MOUSEWHEEL) {
+            if (maxScroll_ > 0 && !(GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) return false;
             auto delta = GET_WHEEL_DELTA_WPARAM(wp);
             if (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) ZoomTimeline(delta > 0 ? .8 : 1.25, TimelineX(pt.x));
             else if (viewDur_ < Dur()) {
@@ -241,7 +217,7 @@
                 rangeAnchor_ = SoundTime(XToTime(x));
                 return true;
             }
-            if (CurrentTool() == kAudio && bleepFirst_ && BleepMouseDown({std::clamp(x, ruler_.left, ruler_.right),
+            if (CurrentTool() == kAudio && BleepPage() && BleepMouseDown({std::clamp(x, ruler_.left, ruler_.right),
                     (wave_.top + wave_.bottom) / 2})) return true;
             float nearest = 9;
             dragSeg_ = -1;
@@ -254,6 +230,7 @@
             wasPlaying_ = !player_.St().paused;
             if (wasPlaying_) player_.SetPause(true);
             selId_ = 0;
+            selectedItems_.clear();
             if (dragSeg_ >= 0) selSeg_ = dragSeg_;
             else {
                 drag_ = Drag::Scrub;
