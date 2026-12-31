@@ -1,26 +1,28 @@
-<p align="center"><img src="docs/images/header.webp" width="100%" alt="Pluto. See what’s in any file. Just press Space."></p>
+<p align="center"><img src="docs/images/header.webp" width="100%" alt="Pluto for Windows. Select a file in Explorer and press Space to preview. Press E to edit supported files."></p>
 
 <p align="center"><a href="https://github.com/Suraj-az/Pluto/releases/latest"><img src="docs/images/download.svg" width="280" alt="Download Pluto for Windows"></a></p>
 
 <p align="center">Free for 64-bit Windows 10 and 11. No administrator rights needed.</p>
 
-<p align="center"><a href="#install">Install help</a> · <a href="https://github.com/Suraj-az/Pluto/releases">What’s new</a> · <a href="#build-it-yourself">Build it yourself</a> · <a href="#support-pluto">Support Pluto</a></p>
+<p align="center"><a href="#install">Install help</a> · <a href="https://github.com/Suraj-az/Pluto/releases">Changelog</a> · <a href="#build-it-yourself">Build it yourself</a> · <a href="#support-pluto">Support Pluto</a></p>
 
 <p align="center"><img src="docs/images/tile-native.svg" width="33.33%" alt="Native. C++ and Direct2D. No browser inside."><img src="docs/images/tile-private.svg" width="33.33%" alt="Private. Your files never leave your PC."><img src="docs/images/tile-safe.svg" width="33.33%" alt="Careful. Editing saves a copy. Replacing asks first."></p>
 
-<p align="center"><img src="docs/images/video.webp" width="100%" alt="Video. A coastline plays in the preview. Press E and the same clip opens in the editor, on a timeline with more clips and a title."></p>
+<p align="center"><img src="docs/images/video.webp" width="100%" alt="Preview a sunrise clip, press E, trim the clip, add two more shots and open Export."></p>
 
 <details>
-<summary>Everything for video</summary>
+<summary>Video controls and editing steps</summary>
 <br>
+
+Select a clip in File Explorer and press <kbd>Space</kbd> to preview it. Press <kbd>E</kbd> to edit. Drag a clip edge to trim, then use <b>Add media</b> to add another shot. Use <b>Project</b> to keep an editable draft or <b>Export copy</b> to save the finished video.
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Plays at once, with no codec packs to install</li><li>Step through frames, or use J, K and L like in an editing app</li><li>Switch audio tracks and subtitles</li><li>Copy the current frame as a picture</li><li>Info on codec, frame rate, colour and timecode</li></ul></td><td valign="top"><ul><li>Trim, split and join clips on a timeline with several tracks, smooth with large clips too</li><li>Titles, subtitles, layers, transitions, zoom and pan</li><li>Colour, speed, reverse, freeze frame, crop and rotate</li><li>Voice-over, music that dips under speech, volume and fades</li><li>Save a draft, or export MP4, MOV (ProRes), MKV, WebM or GIF</li><li>Simple cuts can keep the original quality</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Plays at once, with no codec packs to install</li><li>Step through frames, or use J, K and L like in an editing app</li><li>Switch audio tracks and subtitles</li><li>Copy the current frame as a picture</li><li>Info on codec, frame rate, colour and timecode</li></ul></td><td valign="top"><ul><li>Trim, split and join clips on a full-width timeline with multiple tracks</li><li>Titles, subtitles, layers, transitions, zoom and pan</li><li>Colour, speed, reverse, freeze frame, crop and rotate</li><li>Voice-over, music that dips under speech, volume and fades</li><li>Export a selected range or the whole project as MP4, MOV (ProRes), MKV, WebM or GIF</li><li>Simple cuts can keep the original quality</li></ul></td></tr>
 </table>
 </details>
 
-<p align="center"><img src="docs/images/pictures.webp" width="100%" alt="Pictures. A photo of mountains mirrored in a lake in the preview, with the picture editor behind it."></p>
+<p align="center"><img src="docs/images/pictures.webp" width="100%" alt="Adjusting contrast in the picture editor, with a histogram beside a twilight illustration."></p>
 
 <details>
 <summary>Everything for pictures</summary>
@@ -28,11 +30,11 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Zoom to the pixel and pan</li><li>Select and copy text inside a picture</li><li>Pick a colour and copy its hex value</li><li>Show one Photoshop layer at a time</li><li>Look through EXR passes, channels and Cryptomatte masks</li><li>See into the dark and bright parts of FITS, HDR and EXR pictures</li><li>Play Lottie animations and Aseprite sprites, frame by frame if you like</li><li>Compare two pictures side by side</li></ul></td><td valign="top"><ul><li>Crop, straighten, fix perspective, resize</li><li>Light and colour, with a histogram</li><li>Arrows, callouts, numbered steps and text</li><li>Find and cover private details</li><li>Backgrounds, margins and round corners</li><li>Save as JPEG, PNG, WebP, AVIF or TIFF, or fit a file size</li><li>Make smaller copies of many pictures without location data</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Zoom to the pixel and pan</li><li>Select and copy text inside a picture</li><li>Pick a colour and copy its hex value</li><li>Show one Photoshop layer at a time</li><li>Look through EXR passes, channels and Cryptomatte masks</li><li>See into the dark and bright parts of FITS, HDR and EXR pictures</li><li>Play Lottie animations and Aseprite sprites, frame by frame if you like</li><li>Compare two pictures side by side</li></ul></td><td valign="top"><ul><li>Crop, straighten, fix perspective, resize</li><li>Light and colour, with a histogram</li><li>Arrows, callouts, numbered steps and text</li><li>Find and cover private details</li><li>Backgrounds, margins and round corners</li><li>Save as JPEG, PNG, WebP, AVIF or TIFF, or fit a file size</li><li>Use Export to make smaller copies without location data or combine pictures into an ordered PDF</li></ul></td></tr>
 </table>
 </details>
 
-<p align="center"><img src="docs/images/pdf.webp" width="100%" alt="PDF. Two pages of a guide side by side in the preview, with the page editor behind it."></p>
+<p align="center"><img src="docs/images/pdf.webp" width="100%" alt="The PDF editor with page thumbnails, the first page of Field notes and actions for the selected page."></p>
 
 <details>
 <summary>Everything for PDF</summary>
@@ -40,13 +42,13 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>One page or two side by side</li><li>Find, select and copy text</li><li>Read text from a scanned page</li></ul></td><td valign="top"><ul><li>Reorder, rotate, duplicate, insert and extract pages</li><li>Combine or split documents</li><li>Fill forms, add text, highlights, shapes and a handwritten mark</li><li>Cover private parts and remove them for good in a new copy</li><li>Search scans and make smaller copies of them</li></ul></td></tr>
+<tr><td valign="top"><ul><li>One page or two side by side</li><li>Find, select and copy text</li><li>Read text from a scanned page</li></ul></td><td valign="top"><ul><li>Use Pages to reorder, rotate, duplicate, insert and extract selected pages</li><li>Combine or split documents</li><li>Fill forms, add text, highlights, shapes and a handwritten mark</li><li>Cover private parts and remove them for good in a new copy</li><li>Search scans and make smaller copies of them</li></ul></td></tr>
 </table>
 </details>
 
-<p align="center"><img src="docs/images/model.webp" width="50%" alt="3D models. A leather flight helmet in the preview."><img src="docs/images/audio.webp" width="50%" alt="Audio. A large waveform in the audio editor."></p>
+<p align="center"><img src="docs/images/model.webp" width="50%" alt="A shaded 3D knot in the model viewer."><img src="docs/images/audio.webp" width="50%" alt="The full recording waveform with trim points and playback range controls."></p>
 
-<p align="center"><img src="docs/images/code.webp" width="50%" alt="Code and text. A C++ file with syntax colours."><img src="docs/images/archive.webp" width="50%" alt="Archives. The folders inside a ZIP file."></p>
+<p align="center"><img src="docs/images/code.webp" width="50%" alt="A C++ function with syntax highlighting and line numbers."><img src="docs/images/archive.webp" width="50%" alt="The folders, documents and file sizes inside a hiking ZIP archive."></p>
 
 <details>
 <summary>Everything for 3D models</summary>
@@ -64,7 +66,7 @@
 
 <table>
 <tr><th width="50%" align="left">In the preview</th><th width="50%" align="left">In the editor</th></tr>
-<tr><td valign="top"><ul><li>Waveform or spectrogram you can click to jump</li><li>Cover art, tags, loudness, musical key and tempo</li></ul></td><td valign="top"><ul><li>Trim, split, fade and change speed without changing pitch</li><li>Reduce hiss, fan noise, hum and rumble</li><li>Set loudness for streaming or broadcast, bleep a word</li><li>Save chapters as separate files</li><li>Export MP3, WAV, AAC, FLAC or OGG</li></ul></td></tr>
+<tr><td valign="top"><ul><li>Waveform or spectrogram you can click to jump</li><li>Cover art, tags, loudness, musical key and tempo</li></ul></td><td valign="top"><ul><li>Set trim points on the waveform, split clips, add fades or change speed without changing pitch</li><li>Reduce hiss, fan noise, hum and rumble</li><li>Set loudness for streaming or broadcast, bleep a word</li><li>Record a voice-over, export a range or save chapters as separate files</li><li>Export MP3, WAV, AAC, FLAC or OGG</li></ul></td></tr>
 </table>
 </details>
 
@@ -76,14 +78,16 @@
 | --- | --- | --- |
 | **Text and code** | Syntax colours, find, line numbers; long logs open at their end and follow new lines; JSON as a tree with the path of each value; Jupyter notebooks with their saved results; invitations in their time zone and yours | Edit, review each replacement, check and format JSON, change encoding and line endings, shift subtitle timing |
 | **Markdown** | Formatted page | Write with the preview beside it |
-| **CSV tables** | Table with columns and rows | Edit cells, sort, filter, clean rows, remove duplicates. Keeps leading zeros |
+| **CSV tables** | Table with columns and rows | Edit cells, sort, filter and remove duplicates. Review which rows to save under Output. Keep leading zeros |
 | **Word, Excel, PowerPoint** | Formatted documents, workbooks with every sheet, slides with charts, also the old `doc`, `xls` and `ppt` files. Select, copy and find. Also Outlook messages, rich text and contacts | Excel: type values and formulas in the grid, copy, fill, format, insert rows and columns. Word and PowerPoint: fix a passage or speaker note. Find and replace, edit or clear personal info |
 | **E-books and comics** | EPUB, Kindle (MOBI, AZW3) and FB2 with chapters, notes and pictures; CBZ and CBR page by page, one or two at a time | Preview only |
 | **SQLite databases** | Every table and view, 20,000 rows at a time, read only | Preview only |
 | **GIMP** | Its layers put together, with folders, masks and blend modes; one layer alone | Preview only |
+| **Diagrams and maps** | Browse draw.io pages and inspect GPX or KML routes offline | Preview only |
+| **Point clouds** | Inspect sampled text-based XYZ, PTS and PCD files in 3D | Preview only |
 | **CAD drawings** | `dxf` with its layers, layouts and colours, sharp at any zoom; `dwg` shows the picture saved in it | Preview only |
 | **Krita, Sketch, XD, Figma, SketchUp and more** | The picture saved in the file | Preview only |
-| **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Add, rename and remove files, extract a selection, save as ZIP, 7z or TAR |
+| **Archives** | Browse, preview and copy out single files; name, version and processor of app packages | Browse and extract a selection, or switch to Edit to add, rename and remove files. Save as ZIP, 7z or TAR |
 | **Folders** | Contents, with a side preview of each file | Rename many files at once, with a preview and undo |
 | **Fonts** | Your own sample text, every style | Check languages and symbols, try the axes of a variable font, edit font names, convert TTF, OTF and WOFF |
 | **Shortcuts** | Target and start folder | Repair the target, change the icon |
@@ -214,7 +218,7 @@ Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
 Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a viewer. Other readable text can open even without a known extension. HEIC, AVIF and JPEG XL work with or without the codecs from the Microsoft Store. Camera RAW can use embedded previews. PSD and PSB show the composite and supported layers. Saved artwork, extracted text and an interactive viewer offer different levels of detail.
 </details>
 
-<p align="center"><img src="docs/images/keys.svg" width="100%" alt="Space opens and closes the preview. Left and right arrows go to the next file. E edits, I shows file info, F is full screen, Tab shows a grid."></p>
+<p align="center"><img src="docs/images/keys.svg" width="100%" alt="Space previews a selection. Esc closes the preview. Left and right arrows move between files. E edits, I shows file info, F is full screen, Tab shows a grid."></p>
 
 <details>
 <summary>More that works in every preview</summary>
@@ -227,8 +231,8 @@ Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a
 - **Follows your work.** Save or render the file again and the open preview updates. Zoom, page and playback position stay.
 - **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal, books and comics, sound recordings and more.
 - **Info panel.** Press I for camera settings, codecs, page counts and everything else about the file.
-- **Your originals are safe.** Editing saves a copy unless you choose Replace original.
-- **Your keys.** Change any shortcut in Settings.
+- **Choose where changes go.** Save or export a copy to keep the original. Replacing a file requires confirmation. Folder renames apply to the checked items in place.
+- **Your keys.** Rebind shortcuts in Settings. The Guide shows your current keys.
 - **Two more keys.** `Enter` opens the file in its usual app. `Ctrl+Shift+P` finds any action.
 </details>
 
