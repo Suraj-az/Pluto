@@ -1106,7 +1106,8 @@
                 D2D1_RECT_F d = JointDiamond(i);
                 if (pt.x >= d.left - 3 && pt.x <= d.right + 3) {
                     selJoint_ = (int)i; selClip_ = 0; selId_ = 0;
-                    if (CurrentTool() != kTrim) SetTool(kTrim); else RebuildPanel();
+                    if (!IsAudioFile()) ShowTarget(kTrim);
+                    else if (CurrentTool() != kTrim) SetTool(kTrim); else RebuildPanel();
                     Invalidate();
                     return true;
                 }
@@ -1115,7 +1116,8 @@
         int k = ClipIndexAtX(pt.x);
         if (k >= 0 && (ctrl || shift)) {
             PickMain(k, ctrl, shift);
-            if (CurrentTool() != kTrim) SetTool(kTrim); else RebuildPanel();
+            if (!IsAudioFile()) ShowTarget(kTrim);
+            else if (CurrentTool() != kTrim) SetTool(kTrim); else RebuildPanel();
             Invalidate();
             return true;
         }
@@ -1143,18 +1145,22 @@
             selectedMain_.clear();
             drag_ = left ? Drag::ClipTrimA : Drag::ClipTrimB;
             rollTrim_ = (GetKeyState(VK_MENU) & 0x8000) != 0 || testAlt_;
-            RebuildPanel();
+            if (!IsAudioFile()) ShowTarget(kTrim); else RebuildPanel();
             Invalidate();
             return true;
         }
-        if (k < 0) return false;
+        if (k < 0) {
+            if (!IsAudioFile()) ClearVideoTarget();
+            return false;
+        }
         PickMain(k, false, false);
         dragClip_ = selClip_;
         dragMoved_ = false;
         dragGrabX_ = pt.x - ClipX0(k);
         insertAt_ = k;
         drag_ = Drag::ClipMove;
-        if (CurrentTool() != kTrim) SetTool(kTrim); else RebuildPanel();
+        if (!IsAudioFile()) ShowTarget(kTrim);
+        else if (CurrentTool() != kTrim) SetTool(kTrim); else RebuildPanel();
         Invalidate();
         return true;
     }
@@ -1434,7 +1440,18 @@
     bool DropHover(D2D1_POINT_2F pt, bool over) {
         if (over && pt.y >= ruler_.top && pt.x >= ruler_.left && pt.x <= ruler_.right) EdgeScroll(pt.x);
         DropSite d = over ? DropSiteAt(pt) : DropSite{};
-        bool redraw = hoverRow_ >= 0 || dropInsert_ >= 0 || dropInsertSingle_ >= 0 || over;
+        bool redraw = !dropHint_.empty() || hoverRow_ >= 0 || dropInsert_ >= 0 || dropInsertSingle_ >= 0 || over;
+        dropHint_.clear();
+        if (over && !IsAudioFile()) {
+            const auto* row = d.row >= 0 && d.row < (int)ed_.tr.tracks.size() ? &ed_.tr.tracks[d.row] : nullptr;
+            if (d.blocked) dropHint_ = row && row->locked ? row->name + L" is locked" : L"Choose an available track";
+            else if (row) dropHint_ = row->name + L"  ·  Drop at " + TimeText(d.at);
+            else if (d.insert < 0) dropHint_ = L"New layer at " + TimeText(d.at);
+            else if (d.inside >= 0) dropHint_ = L"Insert or replace on main track at " + TimeText(d.at);
+            else if (d.padUntil >= 0) dropHint_ = L"Leave a gap and insert at " + TimeText(d.at);
+            else if (d.insert == int(ed_.clips.size())) dropHint_ = L"Append to main track";
+            else dropHint_ = L"Insert on main track at " + TimeText(d.at);
+        }
         hoverRow_ = d.row;
         hoverAt_ = d.at;
         dropInsert_ = Multi() ? d.insert : -1;
@@ -1454,19 +1471,33 @@
     }
 
     // ================================================================================== panel (sequence mode)
+    void InsertControls(Panel& p, bool room) {
+        p.Buttons({{0, L"Append…", [this] { AskAddClips(false); }, false, room, L"Add media at the end of the main track"},
+                   {0, L"Insert at playhead…", [this] { AskAddClips(true); }, false, room, L"Split here and insert media on the main track"}});
+    }
     void PanelClips(Panel& p) {
         int n = (int)ed_.clips.size();
-        p.Section(L"Clips");
-        p.Readouts({{L"Clips", std::to_wstring(n)}, {L"Duration", TimeText(Dur())}});
-        if (!SelClip()) p.Label(L"Select a clip to duplicate or delete it.");
-        bool room = n < kMaxClips && TracksUsable();
-        p.Buttons({ActionButton(Intent::Add),
-                   {0, L"Insert at playhead", [this] { AskAddClips(true); }, false, room, L"Split the clip under the playhead and put new clips there (" + keys::First(L"edit.insert_clip") + L")"}});
         const Clip* c = SelClip();
-        p.Buttons({ActionButton(Intent::Split),
-                   {ui::Icon::Copy, L"Duplicate", [this] { DuplicateClip(); }, false, c != nullptr && room, L"Duplicate the selected clip (" + keys::First(L"edit.duplicate") + L")"},
-                   ActionButton(Intent::Delete)});
-        p.Toggle(L"Snapping", snapOn_, [this](bool on) { snapOn_ = on; CfgSetInt(L"edit.av.snap", on ? 1 : 0); });
+        const bool room = n < kMaxClips && TracksUsable();
+        if (IsAudioFile()) {
+            p.Section(L"Clips");
+            p.Readouts({{L"Clips", std::to_wstring(n)}, {L"Duration", TimeText(Dur())}});
+            if (!SelClip()) p.Label(L"Select a clip to duplicate or delete it.");
+            p.Buttons({ActionButton(Intent::Add),
+                       {0, L"Insert at playhead", [this] { AskAddClips(true); }, false, room, L"Split the clip under the playhead and put new clips there (" + keys::First(L"edit.insert_clip") + L")"}});
+            p.Buttons({ActionButton(Intent::Split),
+                       {ui::Icon::Copy, L"Duplicate", [this] { DuplicateClip(); }, false, c != nullptr && room, L"Duplicate the selected clip (" + keys::First(L"edit.duplicate") + L")"},
+                       ActionButton(Intent::Delete)});
+            p.Toggle(L"Snapping", snapOn_, [this](bool on) { snapOn_ = on; CfgSetInt(L"edit.av.snap", on ? 1 : 0); });
+        } else {
+            if (selJoint_ >= 1 && selJoint_ < n) { PanelTransition(p); return; }
+            p.Section(c ? SelectionCaption() : L"Main track");
+            if (c && !MainGroup()) {
+                p.Buttons({{0, L"Clip settings", [this] { ShowTarget(kClip); }, false, !c->gap},
+                           {ui::Icon::Copy, L"Duplicate", [this] { DuplicateClip(); }, false, room}});
+            }
+            InsertControls(p, room);
+        }
         if (MainGroup()) {
             p.Label(Format(L"%zu clips selected", selectedMain_.size()), false);
             p.Buttons({{ui::Icon::Left, L"Move left", [this] { StepMainGroup(-1); }},
@@ -1475,7 +1506,7 @@
                        {0, L"Select only this clip", [this] { selectedMain_.clear(); RebuildPanel(); Invalidate(); }}});
             return;
         }
-        p.Label(L"Ctrl-click for separate clips or Shift-click for a range. Alt-drag a join to roll it.");
+        if ((!c && selJoint_ < 0) || IsAudioFile()) p.Label(L"Ctrl-click for separate clips or Shift-click for a range. Alt-drag a join to roll it.");
         if (c && c->gap) {
             p.Section(L"Selected gap");
             p.Numbers({{L"Length", c->Len(), FrameDur(), 86400, 3, L"s", [this](double v) {
@@ -1502,9 +1533,11 @@
             }
             if (s.hasVideo) {
                 int fit = c->fit >= 0 ? c->fit : ed_.seq.fit;
-                p.Segmented(L"In the frame", {{0, L"Fit", L"Show all of it (bars where it does not fill)"}, {0, L"Fill", L"Cover the frame (crops the edges)"},
+                p.Segmented(!IsAudioFile() && c->fit < 0 ? L"Frame fit (from project)" : L"In the frame", {{0, L"Fit", L"Show all of it (bars where it does not fill)"}, {0, L"Fill", L"Cover the frame (crops the edges)"},
                                               {0, L"Stretch", L"Distort to the frame"}},
                             fit, [this](int i) { SetClipField(L"Clip fit", [i](Clip& x) { x.fit = i; }); });
+                if (c->fit >= 0 && !IsAudioFile())
+                    p.Buttons({{0, L"Use project fit", [this] { SetClipField(L"Use project fit", [](Clip& x) { x.fit = -1; }); }}});
             }
             p.Buttons({{ui::Icon::Left, L"Move left", [this, k] { MoveClip(k, k - 1); }, false, k > 0, L"Swap with the clip before"},
                        {ui::Icon::Right, L"Move right", [this, k] { MoveClip(k, k + 1); }, false, k + 1 < n, L"Swap with the clip after"}});
@@ -1705,10 +1738,16 @@
             return L"relinking";
         }
         if (cmd == L"drop_choice") { testInsertMode_ = (int)num(0); return L"drop mode"; }
-        if (cmd == L"drop") {   // drop <u> <v> <path>: files dropped at a point of the timeline area
+        if (cmd == L"drop" || cmd == L"drop_hint") {   // drop <u> <v> <path>: files dropped at a point of the timeline area
             D2D1_RECT_F a = tl_;
             D2D1_POINT_2F pt{a.left + float(num(0)) * (a.right - a.left), a.top + float(num(1)) * (a.bottom - a.top)};
-            DropHover(pt, true);
+            const bool accepted = DropHover(pt, true);
+            if (cmd == L"drop_hint") {
+                auto hint = dropHint_;
+                DropHover({}, false);
+                if (!dropHint_.empty()) return L"FAIL stale drop feedback";
+                return (accepted ? L"accept " : L"reject ") + hint;
+            }
             int line = Multi() ? dropInsert_ : dropInsertSingle_;
             std::vector<std::wstring> files;
             std::wstring paths = rest(2);

@@ -347,6 +347,7 @@ private:
         srcPath_ = Path();
         src_.path = srcPath_;
         src_.ext = Ext();
+        if (!IsAudioFile()) UseVideoWorkspace();
         set_.quality = std::clamp(CfgInt(L"edit.av.quality", 70), 0, 100);
         set_.gpu = CfgBool(L"edit.av.gpu", true);
         set_.gifWidth = CfgInt(L"edit.av.gif_width", 480);
@@ -804,9 +805,9 @@ private:
         }
     }
 
-    // The sound alone, taken from a film: the film and its timeline are still what is being edited.
+    // A rendered copy cannot carry the editable timeline or its undo history.
     bool RetainSourceAfterCopy(const SaveRequest& r) const override {
-        return AnyVideo() && !TargetFor(r.format, r.option, r.path).Video();
+        return !IsAudioFile() || (AnyVideo() && !TargetFor(r.format, r.option, r.path).Video());
     }
 
     void OnSaved(const SaveRequest& r) override {
@@ -1144,11 +1145,15 @@ private:
             })) {
             selClip_ = id;
             if (start) SeekTo(ClipStartT(k), true);
+            if (!IsAudioFile()) ShowTarget(kTrim);
             Note(start ? L"Trimmed the clip's start to the playhead" : L"Trimmed the clip's end to the playhead");
         }
     }
 
     void MarkIn() {
+        if (!IsAudioFile()) {
+            if (auto why = TrimUnavailable()) { Note(why); return; }
+        }
         if (ed_.multi) { TrimToPlayhead(true); return; }
         double t = SnapFrame(CurTime());
         if (!ed_.clips.empty() && t >= ed_.clips.back().out - FrameDur()) { Note(L"The in point must be before the out point", true); return; }
@@ -1161,6 +1166,9 @@ private:
     }
 
     void MarkOut() {
+        if (!IsAudioFile()) {
+            if (auto why = TrimUnavailable()) { Note(why); return; }
+        }
         if (ed_.multi) { TrimToPlayhead(false); return; }
         double t = SnapFrame(CurTime());
         if (!ed_.clips.empty() && t <= ed_.clips.front().in + FrameDur()) { Note(L"The out point must be after the in point", true); return; }
@@ -1190,6 +1198,7 @@ private:
                 e.clips.insert(e.clips.begin() + i + 1, s);
             })) {
             selSeg_ = i + 1;
+            if (!IsAudioFile()) ShowTarget(kTrim);
             Note(L"Split at " + TimeText(t) + L" - " + keys::First(L"edit.delete") + L" deletes the selected part");
             Invalidate();
         }
@@ -1495,17 +1504,24 @@ private:
         int nTr = (int)ed_.tr.tracks.size();
         float tlh = nTr ? std::min(kTimelineH + nTr * 30.f + 6, std::max(150.f, h * 0.62f)) : std::min(kTimelineH, std::max(120.f, h * 0.45f));
         if (nTr) tlh = std::min(172.f + nTr * (preferredRow_ + 2), std::max(156.f, h * 0.59f));
-        if (panelHeight_ > 0) tlh = std::clamp(panelHeight_, 152.f, std::max(152.f, h - 112));
         // Only the transport grows. The ruler and tracks retain their time coordinates.
         transportText_ = std::min(ControlScale(), std::max(1.f, w / 245.f));
         float extra = std::ceil(32 * (transportText_ - 1));
-        tlh = std::min(tlh + extra, std::max(120.f, h - 40));
+        const float summary = IsAudioFile() ? 0.f : std::ceil(23 * transportText_);
+        tlh = std::min(tlh + extra + summary, std::max(120.f, h - 40));
+        if (panelHeight_ > 0) tlh = std::clamp(panelHeight_, 146.f + extra + summary, std::max(146.f + extra + summary, h - 112));
         if (cinema_) tlh = 0;
-        preview_ = {0, 0, w, std::max(40.f, h - tlh)};
+        // Keep the same coordinate origin when a tool opens or the divider moves.
+        if (!cinema_ && !IsAudioFile()) {
+            // Reserve room for a full track even in a short window at 200% text.
+            const float minimum = std::clamp(h - (132.f + extra + summary), 56.f * ControlScale(), 96.f * ControlScale());
+            tlh = std::min(tlh, std::max(120.f, h - minimum));
+        }
+        preview_ = DockAboveTimeline(std::max(40.f, h - tlh));
         tl_ = {0, preview_.bottom, w, h};
         float x0 = kPad + (nTr ? kHdrW : 0.f), x1 = w - kPad;
         playB_.rect = {kPad - 4, tl_.top + 8, kPad + 28, tl_.top + 40 + extra};
-        ruler_ = {x0, tl_.top + 46 + extra, x1, tl_.top + 64 + extra};
+        ruler_ = {x0, tl_.top + 46 + extra + summary, x1, tl_.top + 64 + extra + summary};
         bool vid = HasPicture();
         bool seqView = ed_.multi && transPreview_.empty();
         float trackTop = ruler_.bottom + 4;
@@ -2101,6 +2117,7 @@ private:
                         drag_ = isA ? Drag::TrimA : Drag::TrimB;
                         dragSeg_ = best;
                         selSeg_ = best;
+                        if (!IsAudioFile()) { selId_ = 0; selectedItems_.clear(); ShowTarget(kTrim); }
                         wasPlaying_ = !player_.St().paused;
                         if (wasPlaying_) player_.SetPause(true);
                         Invalidate();
@@ -2108,7 +2125,8 @@ private:
                     }
                     selSeg_ = SegAt(XToTime(pt.x));
                     selId_ = 0;
-                    RebuildPanel();
+                    if (!IsAudioFile()) { selectedItems_.clear(); ShowTarget(kTrim); }
+                    else RebuildPanel();
                 }
                 if (GetKeyState(VK_SPACE) & 0x8000) { drag_ = Drag::Pan; panStart_ = viewStart_; return true; }
                 drag_ = Drag::Scrub;
@@ -2221,6 +2239,10 @@ private:
         if (CurrentTool() == kAudio && keys::Is(L"edit.mark_out", vk, ctrl, shift)) { RangeOut(); return true; }
         // Esc while playing stops the playback - it closes the editor only when nothing plays
         if (vk == VK_ESCAPE && (!player_.St().paused || shuttle_.rate)) { if (shuttle_.rate) ShuttleStop(); else player_.SetPause(true); Invalidate(); return true; }
+        if (vk == VK_ESCAPE && !IsAudioFile() && (selId_ || selClip_ || selSeg_ >= 0 || selJoint_ >= 0)) {
+            ClearVideoTarget();
+            return true;
+        }
         if (keys::Is(L"edit.marker", vk, ctrl, shift)) { ToggleMarker(); return true; }
         if (keys::Is(L"edit.marker_next", vk, ctrl, shift)) { JumpMarker(1); return true; }
         if (keys::Is(L"edit.marker_prev", vk, ctrl, shift)) { JumpMarker(-1); return true; }
@@ -2311,7 +2333,11 @@ private:
         return {};
     }
 
-    void OnToolChanged(int, int) override { StopListening(); compareLook_ = false; Invalidate(); }
+    void OnToolChanged(int, int next) override {
+        if (next != kText) textEdit_ = 0;
+        if (next != kTrim) durationFirst_ = false;
+        StopListening(); compareLook_ = false; Invalidate();
+    }
 
     void BuildPanel(Panel& p) override {
         if (failed_) { p.Label(L"This file can't be read by FFmpeg."); return; }
@@ -2333,7 +2359,7 @@ private:
         }
     }
 
-    bool trimDetails_ = false;
+    bool trimDetails_ = false, durationFirst_ = false, projectDetails_ = false;
     void PanelTrim(Panel& p) {
         Target st = SaveTarget();
         CopyInfo ci = probed_ ? CopyStatus(srcs_, ed_, st) : CopyInfo{};
@@ -2342,6 +2368,8 @@ private:
         bool snap = ci.video && AnyVideo() && st.Video() && (ed_.multi || !src_.intraOnly);
         if (probed_) OutputSummary(OutputDuration(ed_, snap, kfs), ci.lossless, ci.video, ci.why);
         PanelRecovery(p);
+        const bool inspecting = !IsAudioFile() && (SelClip() || selSeg_ >= 0 || selJoint_ >= 0);
+        if (durationFirst_) ProjectPanel(p);
         if (animation_.animated || src_.seq) {
             p.Section(src_.seq ? L"Image sequence" : L"Animation");
             p.Label(src_.seq ? Format(L"%zu frames · ", src_.seqFiles.size()) + Fmt(Fps(), 3) +
@@ -2358,18 +2386,26 @@ private:
         const int index = total ? std::clamp(selSeg_, 0, total - 1) : 0;
         if (total > 1) p.Section(Format(L"Segment %d of %d", index + 1, total));
         else if (SoundSource()) p.Section(L"Selection");
+        else p.Section(inspecting ? L"Selected segment" : L"Source clip");
         SoundPanel(p);
         if (probed_ && total && !SoundSource()) {
             const auto& clip = ed_.clips[index];
             p.Readouts({{L"In", TimeText(clip.in)}, {L"Out", TimeText(clip.out)}, {L"Length", TimeText(clip.out - clip.in)}});
         }
-        p.Buttons({{0, L"Set in", [this] { MarkIn(); }, false, true, L"Set the in point at the playhead (" + keys::First(L"edit.mark_in") + L")"},
-                   {0, L"Set out", [this] { MarkOut(); }, false, true, L"Set the out point at the playhead (" + keys::First(L"edit.mark_out") + L")"}});
-        p.Buttons({ActionButton(Intent::Split), ActionButton(Intent::Delete)});
+        if (IsAudioFile()) {
+            p.Buttons({{0, L"Set in", [this] { MarkIn(); }, false, true, L"Set the in point at the playhead (" + keys::First(L"edit.mark_in") + L")"},
+                       {0, L"Set out", [this] { MarkOut(); }, false, true, L"Set the out point at the playhead (" + keys::First(L"edit.mark_out") + L")"}});
+            p.Buttons({ActionButton(Intent::Split), ActionButton(Intent::Delete)});
+        }
+        if (!IsAudioFile() && total && probed_) {
+            if (inspecting) p.Buttons({{0, L"Clip settings", [this] { ShowTarget(kClip); }},
+                                       {0, L"Clear selection", [this] { ClearVideoTarget(); }}});
+            InsertControls(p, total < kMaxClips && TracksUsable());
+        }
         if (ed_.clips.size() != 1 || (Dur() > 0 && (ed_.clips[0].in > 0 || ed_.clips[0].out < Dur() - 1e-3)))
             p.Buttons({{0, L"Reset cuts", [this] { Change(L"Reset cuts", [this](Edits& e) { e.clips.clear(); e.AddClip(0, 0, Dur()); }); }, false, true, L""}});
-        if (total <= 1) p.Label(L"Split to remove a segment. Drag its edges to trim.");
-        else if (selSeg_ < 0) p.Label(L"Select a segment to delete it.");
+        if (total <= 1 && IsAudioFile()) p.Label(L"Drag an edge to trim. Split first to remove a middle section.");
+        else if (total > 1 && selSeg_ < 0) p.Label(L"Select a segment to delete it.");
         if (src_.hasVideo)
             p.Buttons({{0, L"−1 frame", [this] { StepFrames(-1); }, false, true, L"Previous frame"},
                        {0, L"+1 frame", [this] { StepFrames(1); }, false, true, L"Next frame"}});
@@ -2380,7 +2416,7 @@ private:
             if (src_.hasVideo) p.Label(L"One frame lasts " + Fmt(FrameDur() * 1000, 2) + L" ms.");
             p.Label(L"Hold Ctrl and scroll to zoom the timeline.");
         }
-        if (probed_ && !failed_) {
+        if (IsAudioFile() && probed_ && !failed_) {
             p.Section(L"Clips");
             bool room = TracksUsable();
             p.Buttons({ActionButton(Intent::Add),
@@ -2389,7 +2425,13 @@ private:
         }
         }
         if (!ed_.multi) SoundRangePanel(p);
-        ProjectPanel(p);
+        if (!durationFirst_) ProjectPanel(p);
+        if (!IsAudioFile()) {
+            p.Buttons({{projectDetails_ ? ui::Icon::Up : ui::Icon::ChevronDown,
+                        projectDetails_ ? L"Hide project controls" : L"Markers, speed and fades",
+                        [this] { projectDetails_ = !projectDetails_; RebuildPanel(); }}});
+            if (!projectDetails_) return;
+        }
         p.Section(ed_.markers.empty() ? L"Markers" : Format(L"Markers · %zu", ed_.markers.size()));
         p.Buttons({{(wchar_t)0xE7C1, L"Marker", [this] { ToggleMarker(); }, false, true, L"Add / remove a marker at the playhead (" + keys::First(L"edit.marker") + L")"},
                    {ui::Icon::Left, L"", [this] { JumpMarker(-1); }, false, !ed_.markers.empty(), L"Previous marker (" + keys::First(L"edit.marker_prev") + L")"},
@@ -2399,12 +2441,12 @@ private:
             p.Buttons({{ui::Icon::Cut, L"Split at markers", [this] { SplitAtMarkers(); }, false, true, L"Split at every marker (" + keys::First(L"edit.split_markers") + L")"},
                        {ui::Icon::Delete, L"Remove all", [this] { Change(L"Remove markers", [](Edits& e) { e.markers.clear(); }); }, false, true, L"Remove every marker"}});
         }
-        p.Section(L"Speed");
+        p.Section(IsAudioFile() ? L"Speed" : L"Project speed");
         p.Slider(L"Playback rate", 0.25f, 4.f, (float)ed_.speed, [](float v) { return Fmt(v, 2) + L"×"; },
                  [this](float v, bool) { double s = std::round(v * 20) / 20; Change(L"Speed", [s](Edits& e) { e.speed = s; }, L"speed"); },
                  0.05f, 1.f);
         PanelFades(p);
-        p.Section(L"Export");
+        p.Section(IsAudioFile() ? L"Export" : L"Original format");
         if (!probed_) p.Label(L"Reading the file…");
         else if (ci.lossless) {
             std::wstring l = snap ? L"Original quality · Cuts start at keyframes." : L"Original quality · No re-encoding.";
@@ -2413,18 +2455,22 @@ private:
                 double worst = 0;
                 for (auto& s : ed_.clips) if (s.src < (int)kfs.size()) worst = std::max(worst, s.in - SnapToKeyframe(kfs[s.src], s.in));
                 if (!kf.empty() && worst > 0.05)
-                    p.Label(L"A cut moves " + Fmt(worst, 1) + L" s back to the nearest keyframe. Turn on Precise for frame-exact cuts.");
+                    p.Label(L"A cut moves " + Fmt(worst, 1) + L" s back to the nearest keyframe. Use exact cuts to avoid the extra footage.");
                 else if (kf.empty() && (ed_.clips.size() > 1 || ed_.clips[0].in > 0)) p.Label(L"Finding keyframes…");
             }
         } else if (ci.video) p.Label(snap ? L"Copies video from keyframes and processes audio." : L"Copies video and processes audio.", false);
         else p.Label(L"Re-encodes" + (ci.why.empty() ? std::wstring() : L" (" + ci.why + L")"), false);
-        p.Toggle(L"Precise (re-encode)", ed_.precise, [this](bool on) { Change(L"Precise cuts", [on](Edits& e) { e.precise = on; }); });
+        if (IsAudioFile())
+            p.Toggle(L"Precise (re-encode)", ed_.precise, [this](bool on) { Change(L"Precise cuts", [on](Edits& e) { e.precise = on; }); });
+        else if (keyframePadding_ <= .005 && !ed_.precise) ExactCutControl(p);
     }
 
     void PanelFrame(Panel& p) {
         int W = 0, H = 0;
         RotatedSize(Geo(), ed_, W, H);
-        p.Section(L"Crop");
+        if (auto* it = SelItem(); it && it->Visual() && !it->IsText())
+            p.Buttons({{0, L"Edit layer transform", [this] { ShowTarget(kTracks); }}});
+        p.Section(L"Project crop");
         std::vector<std::wstring> opts;
         for (auto& a : Aspects()) opts.push_back(a.label);
         p.Dropdown(L"Aspect", opts, ed_.aspect, [this](int i) { SetAspect(i); });
@@ -2506,7 +2552,7 @@ private:
                          [this](int v) { bleepFirst_ = v == 2; if (!v) SetTool(kTrim); else { RebuildPanel(); Invalidate(); } });
             if (bleepFirst_) { BleepControls(p); ListenPanel(p); return; }
         }
-        p.Section(L"Levels");
+        p.Section(IsAudioFile() ? L"Levels" : L"Main track levels");
         p.Toggle(L"Mute", ed_.mute, [this](bool on) { Change(on ? L"Mute" : L"Unmute", [on](Edits& e) { e.mute = on; }); });
         if (ed_.mute) p.Label(ed_.tr.HasAudible() ? L"Main audio muted. Other tracks still play." : L"The audio track is removed from the export.");
         p.Slider(L"Volume", -30, 20, (float)ed_.volumeDb, [](float v) { return v == 0 ? std::wstring(L"0 dB") : (v > 0 ? L"+" : L"") + Fmt(v, 1) + L" dB"; },
@@ -2677,6 +2723,7 @@ private:
             else CanvasMouse(WM_LBUTTONUP, {SoundX(num(1)), y}, 0);
             return SoundInfo();
         }
+        if (cmd == L"target") return L"target [" + SelectionCaption() + L"]";
         if (cmd == L"workspace") return Format(L"view %.3f %.3f row %.0f height %.0f endX %.4f rulerY %.4f", viewStart_, viewDur_, rowH_, tl_.bottom - tl_.top, TimeToX(Dur()) / tl_.right, (ruler_.bottom - 9 - tl_.top) / (tl_.bottom - tl_.top));
         if (cmd == L"ends") return Format(L"main %.6f content %.6f minimum %.6f end %.6f output %.6f",
             ed_.MainEnd(), ed_.ContentEnd(), ed_.minEnd, Dur(), OutputDuration(ed_, false, {}));
@@ -2719,8 +2766,24 @@ private:
             return s;
         }
         if (cmd == L"toolbar") {
+            if (!IsAudioFile()) {
+                const auto size = CanvasSize();
+                if (std::abs(tl_.right - size.width) > 0.1f || tl_.left != 0 ||
+                    preview_.bottom != tl_.top || ruler_.right != size.width - kPad ||
+                    ruler_.left != kPad + (ed_.tr.tracks.empty() ? 0.f : kHdrW) ||
+                    allTracks_.bottom - allTracks_.top < 47.9f)
+                    return L"FAIL docked timeline bounds";
+                for (float x : {ruler_.left, (ruler_.left + ruler_.right) * .5f, ruler_.right})
+                    if (std::abs(TimeToX(XToTime(x)) - x) > .5f) return L"FAIL timeline hit test";
+            }
             float last = clockRect_.right;
-            for (auto b : {&mediaB_, &splitB_, &removeB_, &addTrackB_, &audioB_, &endB_, &aspectB_, &titleB_, &snapB_, &moreB_, &outputB_}) {
+            std::vector<const ui::Button*> order = {&mediaB_, &splitB_, &removeB_, &addTrackB_, &audioB_, &endB_, &aspectB_, &titleB_, &snapB_, &moreB_, &outputB_};
+            if (!IsAudioFile()) {
+                order = {&inB_, &outB_, &splitB_, &mediaB_, &removeB_, &addTrackB_, &endB_, &snapB_, &moreB_};
+                for (auto b : {&inB_, &outB_, &splitB_, &mediaB_, &endB_, &snapB_, &moreB_})
+                    if (b->rect.right <= b->rect.left) return L"FAIL missing timeline tool";
+            }
+            for (auto b : order) {
                 if (!b->rect.right) continue;
                 if (b->rect.left < last || b->rect.right > tl_.right) return L"FAIL toolbar bounds";
                 last = b->rect.right;

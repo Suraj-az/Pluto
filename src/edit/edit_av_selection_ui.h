@@ -183,7 +183,9 @@
         auto r = rect(dest);
         if (r.top < allTracks_.top) rowScroll_ += r.top - allTracks_.top;
         else if (r.bottom > allTracks_.bottom) rowScroll_ += r.bottom - allTracks_.bottom;
-        SetTool(dest < 0 ? kTrim : kTracks);
+        if (!IsAudioFile()) {
+            if (dest < 0) ShowTarget(kTrim); else ShowLayerTarget();
+        } else SetTool(dest < 0 ? kTrim : kTracks);
         Layout(CanvasSize()); RebuildPanel(); Invalidate();
     }
 

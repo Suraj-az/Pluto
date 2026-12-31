@@ -53,7 +53,8 @@ for family in sys.argv[4:] or sources:
     if family == "inspector":
         for i, scale in enumerate((1, 1.25, 1.5, 2)):
             for kind in ("video", "audio"):
-                steps = ["wait:1100", "theme:light", "press:Timing details", "x:marker 1", "x:marker 2", "x:marker 3",
+                steps = ["wait:1100", "theme:light", "press:Timing details",
+                         *(["press:Markers, speed and fades"] if kind == "video" else []), "x:marker 1", "x:marker 2", "x:marker 3",
                          "snap:details.png", "set:Playback rate=1.5", "set:Fade in=0.4", "panelend", "snap:end.png",
                          "undo", "undo", "tool:Audio", "theme:dark", "snap:volume.png", "panelend", "snap:audio-end.png"]
                 run(f"inspect-{kind}{i}", kind, scale, ("720,500", "1180,750", "1440,880", "850,650")[i], steps)

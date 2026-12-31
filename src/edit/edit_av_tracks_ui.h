@@ -721,15 +721,26 @@
         if (row < 0) return false;
         for (auto& it : ed_.tr.items) {
             if (it.track != row) continue;
-            if (ed_.tr.tracks[row].locked) { Note(L"Track locked"); return true; }
             D2D1_RECT_F r = ItemRect(it);
             if (pt.x < r.left - 3 || pt.x > r.right + 3) continue;
             selectedMain_.clear(); mainAnchor_ = 0;
+            selJoint_ = -1;
+            if (ed_.tr.tracks[row].locked) {
+                if (!IsAudioFile()) {
+                    selectedItems_.clear();
+                    selId_ = it.id; selClip_ = 0; selSeg_ = -1;
+                    textEdit_ = 0;
+                    ShowTarget(kTracks);
+                }
+                Note(L"Track locked"); return true;
+            }
             if (ctrl) {
                 if (selId_ && SelItem()) selectedItems_.insert(selId_);
                 if (!selectedItems_.erase(it.id)) { selectedItems_.insert(it.id); selId_ = it.id; }
                 else selId_ = selectedItems_.empty() ? 0 : *selectedItems_.begin();
-                selClip_ = 0; selSeg_ = -1; RebuildPanel(); Invalidate(); return true;
+                selClip_ = 0; selSeg_ = -1;
+                if (!IsAudioFile()) ShowLayerTarget(); else { RebuildPanel(); Invalidate(); }
+                return true;
             }
             fading_ = it.kind == ItemKind::Audio && SelectedItem(it.id) && r.right - r.left >= 32 &&
                       pt.y >= r.top && pt.y <= r.top + 14;
@@ -747,11 +758,13 @@
                 if (fading_) drag_ = a <= b ? Drag::ItemTrimA : Drag::ItemTrimB;
             }
             dragGrab_ = XToTime(pt.x) - it.start;
+            if (!IsAudioFile()) { ShowLayerTarget(); return true; }
             if (CurrentTool() != kTracks) SetTool(kTracks); else RebuildPanel();
             Invalidate();
             return true;
         }
-        if (selId_) { selId_ = 0; RebuildPanel(); }
+        if (!IsAudioFile() && (selId_ || selClip_ || selSeg_ >= 0 || selJoint_ >= 0)) ClearVideoTarget();
+        else if (selId_) { selId_ = 0; RebuildPanel(); }
         return false;   // empty lane: scrub
     }
 
@@ -946,10 +959,15 @@
     // ================================================================================== inspector
     void PanelTracks(Panel& p) {
         if (!TracksUsable()) { p.Label(L"Reading the file…"); return; }
-        p.Label(L"Layer extra video, pictures and sound over the clip. Drop files on the timeline, or use + on a track.");
-        p.Buttons({{ui::Icon::Add, L"Video track", [this] { AddTrack(false); }, false, HasPicture() && ed_.tr.Count(false) < kMaxExtraPerKind, L"Add a video track (up to three)"},
-                   {ui::Icon::Add, L"Audio track", [this] { AddTrack(true); }, false, ed_.tr.Count(true) < kMaxExtraPerKind, L"Add an audio track (up to three)"}});
         TrackItem* s = SelItem();
+        if (!s || IsAudioFile()) {
+            p.Label(L"Layer extra video, pictures and sound over the clip. Drop files on the timeline, or use + on a track.");
+            p.Buttons({{ui::Icon::Add, L"Video track", [this] { AddTrack(false); }, false, HasPicture() && ed_.tr.Count(false) < kMaxExtraPerKind, L"Add a video track (up to three)"},
+                       {ui::Icon::Add, L"Audio track", [this] { AddTrack(true); }, false, ed_.tr.Count(true) < kMaxExtraPerKind, L"Add an audio track (up to three)"}});
+        } else {
+            p.Label(SelectionCaption(), false);
+            p.Buttons({{0, L"Clear selection", [this] { ClearVideoTarget(); }}});
+        }
         if (!s) { if (!ed_.tr.Any()) p.Label(L"No extra clips yet."); else p.Label(L"Click a clip on the timeline to edit it."); return; }
         const TrackItem it = *s;
         const Track* tk = TrackOf(it);
@@ -961,7 +979,7 @@
             p.Label(Format(L"%zu items selected", selectedItems_.size()), false);
             p.Buttons({{0, L"Select only this clip", [this] { selectedItems_.clear(); RebuildPanel(); Invalidate(); }}});
             p.Buttons({{ui::Icon::Copy, L"Duplicate", [this] { DuplicateClip(); }},
-                       {ui::Icon::Delete, L"Delete", [this] { DeleteSelected(); }}});
+                       ActionButton(Intent::Delete)});
             return;
         }
         if (it.IsText()) {
@@ -970,8 +988,8 @@
             p.Buttons({{(wchar_t)0xE8D2, L"Edit the text", [this] { SetTool(kText); }, true, true, L""}});
             return;
         }
-        p.Section(L"Clip");
-        p.Label(NameOf(it.path) + L" · " + (tk ? tk->name : L"") + (it.kind == ItemKind::Audio ? L" · audio" : it.kind == ItemKind::Image ? L" · picture" : L" · video"), false);
+        p.Section(IsAudioFile() ? L"Clip" : L"Layer timing");
+        if (IsAudioFile()) p.Label(NameOf(it.path) + L" · " + (tk ? tk->name : L"") + (it.kind == ItemKind::Audio ? L" · audio" : it.kind == ItemKind::Image ? L" · picture" : L" · video"), false);
         p.Numbers({{L"Start", it.start, 0, 86400, 2, L"s", [this](double v) { EditItem(L"Move clip", [v](TrackItem& i) { i.start = v; }); }, 0.1},
                    {L"Length", it.dur, FrameDur(), 86400, 3, L"s", [this](double v) { EditItem(L"Trim clip", [this, v](TrackItem& i) {
                         i.dur = i.fileDur > 0 ? std::min(v, i.fileDur - i.in) : v; }); }, 0.1}});
@@ -1036,7 +1054,7 @@
             }
             p.Toggle(L"This is speech", it.voice, [this](bool on) { EditItem(L"Speech", [on](TrackItem& i) { i.voice = on; if (on) i.duck = false; }); });
         }
-        p.Buttons({ActionButton(Intent::Split), ActionButton(Intent::Delete)});
+        if (IsAudioFile()) p.Buttons({ActionButton(Intent::Split), ActionButton(Intent::Delete)});
     }
 
     // ================================================================================== preview audio stem

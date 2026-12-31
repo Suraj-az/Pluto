@@ -304,6 +304,11 @@ public:
     IWICImagingFactory* WIC() const { return wic_.Get(); }    // free-threaded, usable from workers
     ID2D1DeviceContext* DC() const { return dc_.Get(); }      // may be null before the first paint
     D2D1_SIZE_F CanvasSize() const;
+    // A video canvas owns the full strip below the two sidebars. The shared
+    // shell still draws, clips and routes input for the sidebars above it.
+    void UseVideoWorkspace();
+    D2D1_RECT_F DockAboveTimeline(float divider);
+    void ShowPanelStart();
     float ControlScale() const { return scale_ / Scale(); }                           // DIPs
     D2D1_COLOR_F CanvasBackground() const;
 

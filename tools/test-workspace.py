@@ -40,7 +40,7 @@ def run(binary, root):
     ff("-i", "alone/tone.mp3", "-i", "cover/Cover.png", "-map", "0:a", "-map", "1:v",
        "-c", "copy", "-disposition:v", "attached_pic", "embedded/art.mp3")
     ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-i", "alone/tone.wav",
-       "-t", "8", "-c:v", "libx264", "-threads", "2", "-c:a", "aac", "video/test.mp4")
+       "-t", "8", "-c:v", "libx264", "-g", "250", "-sc_threshold", "0", "-threads", "2", "-c:a", "aac", "video/test.mp4")
     ff("-i", "video/test.mp4", "-i", "cover/Cover.png", "-map", "0", "-map", "1",
        "-c", "copy", "-disposition:v:1", "attached_pic", "video/with-art.mp4")
     (root / "note.txt").write_text("Hello world\nAnother line\n")
@@ -96,6 +96,21 @@ def run(binary, root):
 
     video = "video/test.mp4"
     for width in [760, 1440]:
+        # Tab through the actual transport. Activation clicks the centre of each
+        # accessible rectangle, including the area below the tool rail.
+        direct = [f"testsize:{width},760", "x:pause", "x:seek 1", "wait:400", "key:tab", "key:tab",
+                  "control:Set in", "key:space", "expect:dirty=1", "key:tab", "control:Set out",
+                  "x:seek 6", "wait:400", "key:space", "x:seek 3", "wait:400", "key:tab",
+                  "control:Split", "key:space", "key:esc", "x:expect:clips 2", "describe:all", "snap:split.png",
+                  "x:toolbar", "set:Cut exactly (encodes the video)=on", "x:toolbar", "undo",
+                  "undo", "x:expect:clips 1", "undo", "undo", "expect:dirty=0", "press:+5 s",
+                  "x:ends", "press:Fit to content", "x:ends", "x:duration 7200", "x:toolbar"]
+        trim = edit(f"trim-{width}", video, direct)
+        assert "Text | Segment 2 of 2 |" in trim, trim[-1400:]
+        # This source has one keyframe at time zero. A 1–6 s trim starts
+        # there when copied, but the exact cut re-encodes just five seconds.
+        assert "Output 0:06.00  ·  Keyframe cut" in trim and "Output 0:05.00 Re-encode" in trim, trim[-1600:]
+        assert "end 13.000000" in trim and "end 8.000000" in trim, trim[-1400:]
         steps = [f"testsize:{width},760", "x:pause", "x:seek 0", "wait:350", "x:actions", "x:toolbar",
                  "x:seek 2", "wait:350", "x:mark_range 1 5", "x:actions", "ckey:J", "x:expect:clips 2",
                  "x:actions", "key:delete", "x:expect:clips 1", "x:actions", "undo", "undo",
@@ -111,13 +126,53 @@ def run(binary, root):
         assert "Split off Ctrl+J" in actions[0] and "Split on Ctrl+J visible" in actions[1], actions
         assert "Split off" in actions[-1], actions
         print("PASS timeline commands", width, flush=True)
+    # Exercise real canvas gestures in the area shared with the inspector.
+    resize = edit("resize", video, [
+        "testsize:1280,850", "x:pause", "x:area timeline", "x:workspace",
+        "canceldrag:0.5,0.01,0.5,-0.25", "x:workspace", "x:toolbar",
+        "drag:0.5,0.01,0.5,-0.25", "x:workspace", "x:toolbar",
+        "x:duration 7200", "wait:400", "x:workspace", "key:plus", "x:workspace",
+        "wheel:0.7,0.6,-120", "x:workspace", "testsize:940,710", "x:toolbar", "x:workspace",
+        "snap:resized.png"])
+    views = [tuple(map(float, m)) for m in re.findall(r"view ([\d.]+) ([\d.]+) row \d+ height (\d+)", resize)]
+    assert len(views) == 7 and views[0] == views[1] and views[2][2] > views[1][2], views
+    assert views[4][1] < views[3][1] and views[5][0] > views[4][0] and views[6] == views[5], views
+    print("PASS divider, cancel, zoom, scroll and resize", flush=True)
+
+    # Use the same hit tests as an OLE drop. Cancel hover before the next
+    # gesture, then exercise a locked row and return to the main timeline.
+    layers = edit("layers", video, [
+        "testsize:1280,850", "x:pause", "x:drop_hint 0.4 0.75", "x:addtrack video",
+        "x:drop_hint 0.4 0.45", f"x:additem V2 0 {root / video}", "wait:500",
+        "x:selitem 1", "x:item_transform 1 1 0 0 0 0 0 0", "press:Reset transform", "undo", "redo",
+        "x:lock_row V2", "x:drop_hint 0.4 0.45", "x:area timeline", "click:0.4,0.45", "x:target",
+        "key:delete", "x:expect:items 1", "snap:locked.png", "x:lock_row V2", "x:seek 2", "wait:350",
+        "click:0.4,0.45", "x:target", "tool:Clip", "describe:all", "press:Selected layer settings",
+        "x:toolbar", "x:pause", "key:esc", "x:target", "x:add_text title Initial", "x:text_edit 2 1",
+        "type:Daily edit", "key:esc", "x:text_set 2 size 0.12", "press:Reset style", "x:text_get 2",
+        "undo", "x:text_get 2", "x:seek 3", "wait:450", "snap:title.png",  # past the title fade-in
+        "x:toolbar", "x:area timeline", "x:workspace"])
+    assert "accept Insert or replace on main track" in layers and "accept V2" in layers
+    assert "reject V2 is locked" in layers and "target [V2 (locked)" in layers
+    assert "target [V2  " in layers and "target []" in layers and layers.count("text=Daily edit") == 2
+    print("PASS layer selection and text", flush=True)
+
+    draft = root / "editable.plutoedit"
+    path = root / "flat.mp4"
+    log = edit("project", video, ["x:pause", "x:marker 1", f"x:save_draft {draft}", "waitjob", "expect:dirty=0",
+                                 "x:marker 2", "tool:Export", "describe:all", "snap:export.png",
+                                 f'x:export 1 "{path}" gpu=0', "waitjob", "expect:dirty=1", "answer:cancel",
+                                 "close", "expect:dirty=1", "undo", "expect:dirty=0"])
+    assert log.count("Button | Export copy") == 1 and "Button | Project |" in log
+    assert 'dialog: "Save your project?"' in log and path.stat().st_size and draft.stat().st_size
+    print("PASS project and export", flush=True)
     for scale in [100, 150, 200]:
         steps = ["testsize:1280,850", "describe:all", "snap:wide.png", "walk", "testsize:760,560",
                  "describe", "snap:compact.png", "walk"]
         for tag, src in [("video", video), ("image", "cover/Cover.png"), ("link", "link.url")]:
             extra = []
             if tag == "video":
-                extra.append("x:toolbar")
+                extra.extend(["x:toolbar", "x:duration 7200", "wait:300", "x:toolbar", "snap:long.png"])
                 for width in [1000, 1140, 1280, 1440]:
                     extra += [f"testsize:{width},760", "x:toolbar"]
             if tag == "image":
@@ -126,7 +181,7 @@ def run(binary, root):
                 extra = ["key:tab", "control:Web address*", "key:tab", "control:Icon file", "key:esc", "control:"]
             log = edit(f"{tag}-{scale}", src, steps + extra, scale)
             if tag == "video":
-                assert log.count("PASS toolbar") == 5, log[-1200:]
+                assert log.count("PASS toolbar") == 6, log[-1200:]
                 rect = re.search(r"item: Button \| Export copy \| .*?@\d+,(\d+),\d+,(\d+)", log)
                 assert rect and int(rect[2]) - int(rect[1]) == round(32 * scale / 100), log[:1000]
                 assert "Slider | Timeline playhead" in log and "More timeline tools" in log

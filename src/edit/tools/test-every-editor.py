@@ -32,7 +32,10 @@ digest = lambda p: sha256(p.read_bytes()).hexdigest()
 def run(source, work, steps, during=None, reject=False):
     work.mkdir(); script = work / "steps.txt"; script.write_text("\n".join(["waitjob", *steps]), encoding="utf-8-sig"); log = work / "edit-test.txt"
     env = dict(os.environ, PLUTO_EDIT_TEST=f"{source}|@{script}|{work}", PLUTO_EDITS_DIR=str(work / "edits"), TEMP=str(work), TMP=str(work), PLUTO_TEST_CLIPBOARD="1", PLUTO_TEST_NOLAUNCH="1")
-    p = subprocess.Popen([str(exe), "--snap", str(source), str(work / "host.png"), "--wait", "50000", "--timeout", "50000"], cwd=work, env=env); end = time.time() + 55
+    # --snap opens a second decoder. Preview a harmless stand-in while
+    # exercising video replacement so it doesn't keep the fixture locked.
+    preview = root / "made.srt" if source.suffix.lower() == ".mp4" else source
+    p = subprocess.Popen([str(exe), "--snap", str(preview), str(work / "host.png"), "--wait", "50000", "--timeout", "50000"], cwd=work, env=env); end = time.time() + 55
     try:
         while p.poll() is None and time.time() < end:
             if during and log.exists() and "log: now" in log.read_text(encoding="utf-8-sig", errors="replace"): during(); during = None
@@ -52,9 +55,18 @@ def editor(name):
     def fresh(label): p = home / f"{label}.{original.suffix[1:]}"; shutil.copy2(original, p); return p
     # 1: change, undo, redo, copy, and open the copy
     src = fresh("copy"); before, out = digest(src), home / f"saved.{ext}"
-    log = run(src, home / "1", [*change, "waitjob", "expect:dirty=1", "undo", "waitjob", "expect:dirty=0", "redo", "waitjob", "expect:dirty=1", "mem:edited", f"saveas:{out}", "waitjob", "expect:dirty=0"])
+    # Video renders cannot preserve an editable timeline. Only a draft or
+    # explicit source replacement should clear the project's dirty flag.
+    after_copy = "expect:dirty=1" if name == "video" else "expect:dirty=0"
+    log = run(src, home / "1", [*change, "waitjob", "expect:dirty=1", "undo", "waitjob", "expect:dirty=0", "redo", "waitjob", "expect:dirty=1", "mem:edited", f"saveas:{out}", "waitjob", after_copy])
     assert digest(src) == before and out.exists() and digest(out) != before and not pieces(home), "copy"
     row |= {"ready ms": float(re.search(r"content ready ([\d.]+) ms", log)[1]), "MB": float(re.search(r"mem edited: private ([\d.]+)", log)[1])}; run(out, home / "1b", ["expect:dirty=0"])
+    if name == "video":
+        src = fresh("replaced")
+        log = run(src, home / "1c", [*change, "waitjob", "answer:cancel", "save", "waitjob",
+                                      "expect:dirty=1", "answer:replace", "save", "waitjob", "expect:dirty=0"])
+        assert "Replace the original?" in log and digest(src) != before, "explicit replacement"
+        run(src, home / "1d", ["expect:dirty=0"])
     # 2: another program changes the file while the edit is open
     src = fresh("changed"); other = original.read_bytes() + (b"" if ext in ("glb",) else b"\n")
     held = []

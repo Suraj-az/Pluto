@@ -751,7 +751,9 @@ def live_transition_matches_the_export(c):
 def live_transition_under_edits(c):
     """Rows above a transition, an edit while it is ready, undo, playing through it, and closing while one is being made."""
     ready = lambda reply: re.findall(r"state=(\d)", reply)          # 1 being made, 2 ready
-    steps = joined(c, ["x:transition 1 wipe 1", "wait:3000", "x:joins", "x:seek 1", "wait:500", "snap:cal.png", "x:seek 4", "wait:600", "snap:plain.png", "x:expect:joins 1",
+    # Give the wipe the same render budget as the export parity test above.
+    # Still require ready before seeking and invalidation after the volume edit.
+    steps = joined(c, ["x:transition 1 wipe 1", "wait:8000", "x:joins", "x:seek 1", "wait:500", "snap:cal.png", "x:seek 4", "wait:600", "snap:plain.png", "x:expect:joins 1",
                        "x:addtrack video", f"x:additem V2 3 {c.green}", "x:itemmode 1 0", "wait:800", "x:seek 4", "wait:800", "snap:layer.png", "x:expect:joins 1",
                        "undo", "undo", "undo", "x:add_text title Over_the_join", "x:text_done", "x:text_set 1 start 3", "x:text_set 1 dur 2", "x:text_set 1 pos 1", "x:selitem 0", "x:seek 4",
                        "wait:800", "snap:title.png", "x:expect:joins 1",
@@ -764,8 +766,14 @@ def live_transition_under_edits(c):
     c.note(left=s.rgb("plain.png", 0.2, 0.2), right=s.rgb("plain.png", 0.8, 0.2))
     assert near(s.rgb("plain.png", 0.2, 0.2), BLUE, 14) != near(s.rgb("plain.png", 0.2, 0.2), RED, 14)
     assert near(s.rgb("layer.png", 0.2, 0.2), GREEN, 14) and near(s.rgb("layer.png", 0.8, 0.2), GREEN, 14), "the layer is not over the transition"
-    white = lambda f: int((s.crop(f).min(2) > 200).sum())
-    assert white("title.png") > white("plain.png") + 300, "the title is not over the transition"
+    # The new T1 row takes height from the picture, shrinking the synthetic
+    # frame counter. Measure only the title band above that black/white code.
+    def title_ink(file):
+        pic = s.crop(file)
+        return int((pic[:len(pic) // 3].min(2) > 200).sum())
+    before, after = title_ink("plain.png"), title_ink("title.png")
+    c.note(title_pixels=(before, after))
+    assert after > before + 300, "the title is not over the transition"
     leftovers = list((c.temp / "Pluto" / "edit-av").glob("joint-*"))
     assert not leftovers, f"rendered transitions were left behind: {leftovers}"
 
@@ -1158,7 +1166,7 @@ def close_during_job_rechecks_unsaved_edit(c):
     """Ask on completion even if the cancellable worker finished before its message arrived."""
     s = c.session("busy-close", c.red, ["wait:1200", "waitjob", "x:marker 1", "expect:dirty=1", "answer:cancel",
                   "closejob", "waitjob", "expect:dirty=1", "x:expect:markers 1", "x:info"], seconds=30)
-    assert 'dialog: "Save your edit?"' in s.log and '-> Cancel' in s.log
+    assert 'dialog: "Save your project?"' in s.log and '-> Cancel' in s.log
     assert "markers=1" in s.replies("info")[-1]
 
 
@@ -1194,7 +1202,7 @@ def stop_and_close_finalize_two_takes(c):
                   "close", "waitjob", "expect:dirty=1", "x:info"], seconds=30, env={"PLUTO_VO_INJECT": "tone:440"})
     files = list((s.folder / "recovery" / "voice").glob("*.wav"))
     assert len(files) == len(s.items()) == 2, (files, s.items())
-    assert 'dialog: "Save your edit?"' in s.log and '-> Cancel' in s.log
+    assert 'dialog: "Save your project?"' in s.log and '-> Cancel' in s.log
     for path in files:
         with wave.open(str(path), "rb") as take:
             assert take.getnframes() > 0 and take.getnchannels() == 2

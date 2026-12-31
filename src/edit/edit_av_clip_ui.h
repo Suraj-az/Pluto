@@ -52,6 +52,8 @@
     }
     // The clip the Clip tool works on: the selected one, else the one under the playhead (single-file: the segment there).
     int ClipToolIndex() const {
+        // Layer and group shortcuts must never change an unrelated base clip.
+        if (!IsAudioFile() && (selId_ || MainGroup() || selJoint_ >= 0)) return -1;
         if (ed_.multi) {
             int k = ed_.ClipIndex(selClip_);
             return k >= 0 ? k : ed_.ClipAt(CurTime());
@@ -228,9 +230,27 @@
 
     // ================================================================================== Clip tool panel
     void PanelClip(Panel& p) {
+        if (!IsAudioFile() && SelItem()) {
+            p.Label(L"Clip settings apply to the main track.");
+            p.Buttons({{0, L"Selected layer settings", [this] { ShowLayerTarget(); }}});
+            return;
+        }
+        if (!IsAudioFile() && (MainGroup() || selJoint_ >= 0)) {
+            p.Label(L"Select one clip on the main track to change speed or effects.");
+            return;
+        }
         int k = ClipToolIndex();
         if (k < 0 || !probed_) { p.Label(probed_ ? L"Click a clip on the timeline." : L"Reading the file…"); return; }
         const Clip c = ed_.clips[k];
+        if (!IsAudioFile()) {
+            if (c.gap) {
+                p.Label(L"This gap has no picture or sound.");
+                p.Buttons({{0, L"Gap length", [this] { ShowTarget(kTrim); }}});
+                return;
+            }
+            p.Section(Format(selClip_ || selSeg_ >= 0 ? L"Selected clip %d" : L"Main track · Clip %d", k + 1));
+            if (ed_.speed != 1) p.Label(L"Project speed " + Fmt(ed_.speed, 2) + L"× applies to every clip.");
+        }
         const Source& s = Src(c.src);
         p.Label(NameOf(s.path) + L" · " + TimeText(ed_.multi ? c.Len() : c.out - c.in), false);
         if (!ed_.multi) p.Label(L"Changing a setting here turns the timeline into separate clips.");
@@ -647,7 +667,7 @@
         if (id == 50) ToggleSafe();
         else if (id >= 1 && id <= shapes.size()) SetProjectShape((int)id - 1);
     }
-    void ToggleSafe() { safeOn_ = !safeOn_; CfgSetInt(L"edit.av.safe_area", safeOn_ ? 1 : 0); Note(safeOn_ ? L"Safe-area guides on" : L"Safe-area guides off"); Invalidate(); }
+    void ToggleSafe() { safeOn_ = !safeOn_; CfgSetInt(L"edit.av.safe_area", safeOn_ ? 1 : 0); Note(safeOn_ ? L"Safe-area guides on" : L"Safe-area guides off"); if (CurrentTool() == kText) RebuildPanel(); Invalidate(); }
     bool Vertical() const {
         int W, H; double F;
         if (ed_.multi) SequenceFormat(srcs_, ed_, W, H, F); else { OutputSize(Geo(), ed_, W, H); }

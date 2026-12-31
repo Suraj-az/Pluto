@@ -503,8 +503,10 @@
         m.Add(1, has ? L"Save " + NameOf(draftPath_) : std::wstring(L"Save draft…"), has ? key : keys::First(L"edit.save_draft"), ready);
         if (has) m.Add(2, L"Save draft as…", nullptr, ready);
         m.Add(3, L"Open draft…", keys::First(L"edit.open_draft"), ready);
-        m.Separator();
-        m.Add(4, SaveReplaces() ? L"Replace original…" : L"Choose output…", has ? std::wstring() : key, ready);
+        if (SaveReplaces() || IsAudioFile()) {
+            m.Separator();
+            m.Add(4, SaveReplaces() ? L"Replace original…" : L"Choose output…", has ? std::wstring() : key, ready);
+        }
         switch (m.Show(Hwnd(), at)) {
         case 1: SaveDraft(); break;
         case 2: SaveDraft(true); break;

@@ -58,8 +58,9 @@
             e.tr.items.push_back(it);
         });
         if (!ok || !id) { Note(L"Three text tracks is the maximum", true); return false; }
+        selectedMain_.clear(); selectedItems_.clear();
         selId_ = id; selClip_ = 0;
-        selSeg_ = -1;
+        selSeg_ = selJoint_ = -1;
         textEdit_ = id;
         textFresh_ = text.empty();
         if (CurrentTool() != kText) SetTool(kText); else RebuildPanel();
@@ -130,7 +131,13 @@
             if (textEdit_) { textEdit_ = 0; RebuildPanel(); Invalidate(); }
             return false;
         }
-        if (selId_ != id || CurrentTool() != kText) { selId_ = id; selClip_ = 0; selSeg_ = -1; if (CurrentTool() != kText) SetTool(kText); else RebuildPanel(); }
+        auto* hit = TextItem(id);
+        if (!hit || !TrackOf(*hit) || TrackOf(*hit)->locked) { Note(L"Track locked"); return true; }
+        if (selId_ != id || CurrentTool() != kText || !selectedItems_.empty()) {
+            selectedMain_.clear(); selectedItems_.clear();
+            selId_ = id; selClip_ = 0; selSeg_ = selJoint_ = -1;
+            ShowLayerTarget();
+        }
         if (msg == WM_LBUTTONDBLCLK) { textEdit_ = id; textFresh_ = false; Invalidate(); return true; }
         TrackItem* it = TextItem(id);
         D2D1_RECT_F fr = TextFrame(), b = MeasureTextItem(DWrite(), *it, fr);
@@ -173,7 +180,7 @@
     void TypeText(const std::function<void(std::wstring&)>& f) {
         int id = textEdit_;
         TrackItem* it = TextItem(id);
-        if (!it) { textEdit_ = 0; return; }
+        if (!it || it->id != selId_ || !TrackOf(*it) || TrackOf(*it)->locked) { textEdit_ = 0; return; }
         bool fresh = textFresh_;
         textFresh_ = false;
         Change(L"Type text", [&](Edits& e) {
@@ -368,22 +375,37 @@
     void PanelText(Panel& p) {
         if (!TracksUsable()) { p.Label(L"Reading the file…"); return; }
         if (!HasPicture()) { p.Label(L"Text needs a picture - this file is audio only."); return; }
-        p.Section(L"Add text");
-        p.Buttons({{(wchar_t)0xE8D2, L"Title", [this] { AddText(kTextTitle); }, false, true, L"A big title at the playhead (" + keys::First(L"edit.add_title") + L")"},
-                   {0, L"Lower third", [this] { AddText(kTextLowerThird); }, false, true, L"A name and a role, bottom left"},
-                   {0, L"Caption", [this] { AddText(kTextCaption); }, false, true, L"A line at the bottom"}});
-        p.Buttons({{0, L"Import subtitles…", [this] { AskImportSubs(); }, false, true, L"Put the lines of an .srt or .vtt file on a text track"}});
-        p.Buttons({{0, L"Save as .srt…", [this] { AskExportSrt(); }, false, ed_.tr.HasText(), L"The text lines as a subtitle file (cuts and speed applied)"},
-                   {0, L"Save as .vtt…", [this] { AskExportVtt(); }, false, ed_.tr.HasText(), L"The same lines as WebVTT, for web players"}});
+        auto addTextTools = [&] {
+            p.Section(L"Add text");
+            p.Buttons({{(wchar_t)0xE8D2, L"Title", [this] { AddText(kTextTitle); }, false, true, L"A big title at the playhead (" + keys::First(L"edit.add_title") + L")"},
+                       {0, L"Lower third", [this] { AddText(kTextLowerThird); }, false, true, L"A name and a role, bottom left"},
+                       {0, L"Caption", [this] { AddText(kTextCaption); }, false, true, L"A line at the bottom"}});
+            p.Buttons({{0, L"Import subtitles…", [this] { AskImportSubs(); }, false, true, L"Put the lines of an .srt or .vtt file on a text track"}});
+            p.Buttons({{0, L"Save as .srt…", [this] { AskExportSrt(); }, false, ed_.tr.HasText(), L"The text lines as a subtitle file (cuts and speed applied)"},
+                       {0, L"Save as .vtt…", [this] { AskExportVtt(); }, false, ed_.tr.HasText(), L"The same lines as WebVTT, for web players"}});
+        };
         TrackItem* sp = TextItem(selId_);
-        if (!sp) { p.Label(L"Click a text on the picture or on a T track to style it. Hide a T track to export the video without it."); return; }
+        if (!sp || selectedItems_.size() > 1) {
+            addTextTools();
+            p.Label(L"Select one title or caption on the picture or timeline to style it.");
+            return;
+        }
+        const auto* row = TrackOf(*sp);
+        if (!row || row->locked) {
+            p.Label(L"Unlock the text track to edit this title.");
+            p.Buttons({{0, L"Track settings", [this] { ShowTarget(kTracks); }}});
+            return;
+        }
         const TrackItem it = *sp;
-        p.Section(L"Text");
+        p.Section(row->name + L"  ·  " + TimeText(it.start) + L" – " + TimeText(it.End()));
         std::wstring first = it.text.substr(0, it.text.find(L'\n'));
         p.Label(L"“" + (first.size() > 40 ? first.substr(0, 40) + L"…" : first) + L"”", false);
         p.Label(textEdit_ == it.id ? L"Typing - Enter starts a new line, Esc when done." : L"Double-click it on the picture to type. Drag it to move it.");
         p.Segmented(L"Style", {{0, L"Title", L""}, {0, L"Lower third", L""}, {0, L"Caption", L""}}, it.style,
                     [this](int i) { EditItem(L"Text style", [i](TrackItem& t) { t.style = i; t.tl = TextPreset(i); }); });
+        p.Buttons({{0, L"Reset style", [this] {
+            EditItem(L"Reset text style", [](TrackItem& t) { t.tl = TextPreset(t.style); });
+        }, false, true, L"Restore this preset's appearance and placement. Keep the words and timing."}});
         std::vector<std::wstring> fonts;
         int fsel = 0;
         for (size_t i = 0; i < TextFonts().size(); ++i) { fonts.push_back(TextFonts()[i]); if (it.tl.font == TextFonts()[i]) fsel = (int)i; }
@@ -398,6 +420,7 @@
                     [this](int i) { EditItem(L"Align text", [i](TrackItem& t) { t.tl.align = i; }); });
         std::vector<std::wstring> pos;
         for (int i = 0; i < kPosCount; ++i) pos.push_back(TextPosName(i));
+        if (Vertical()) p.Toggle(L"Safe-area guides", safeOn_, [this](bool on) { if (on != safeOn_) ToggleSafe(); });
         p.Dropdown(L"Position", pos, it.tl.pos, [this](int i) { EditItem(L"Text position", [i](TrackItem& t) { t.tl.pos = i; }); });
         p.Toggle(L"Background box", it.tl.box, [this](bool on) { EditItem(L"Text background", [on](TrackItem& t) { t.tl.box = on; }); });
         if (it.tl.box) {
@@ -429,6 +452,7 @@
         p.Buttons({{ui::Icon::Left, L"Previous", [this] { StepTextLine(-1); }, false, true, L"The text before this one on its track"},
                    {ui::Icon::Right, L"Next", [this] { StepTextLine(1); }, false, true, L"The text after this one on its track"},
                    {ui::Icon::Delete, L"Delete", [this] { textEdit_ = 0; DeleteItem(); }, false, true, L"Delete the text (" + keys::First(L"edit.delete") + L")"}});
+        addTextTools();
     }
 
     void StepTextLine(int dir) {

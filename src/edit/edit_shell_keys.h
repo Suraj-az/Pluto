@@ -99,8 +99,8 @@ void EditorWindow::Describe(std::vector<ui::Node>& out) {
         button(kIdUndo, undo_.CanUndo() ? L"Undo " + undo_.UndoLabel() : L"Undo", m_->undoB, L"edit.undo");
         button(kIdRedo, undo_.CanRedo() ? L"Redo " + undo_.RedoLabel() : L"Redo", m_->redoB, L"edit.redo");
         button(kIdMore, L"More commands", m_->commandsB);
-        button(kIdCopy, m_->copyText, m_->saveAsB, L"edit.save_as");
-        button(kIdSave, m_->saveText, m_->saveB, L"edit.save");
+        button(kIdCopy, m_->copyText, m_->saveAsB, m_->videoWorkspace ? nullptr : L"edit.save_as");
+        button(kIdSave, m_->saveText, m_->saveB, m_->videoWorkspace ? nullptr : L"edit.save");
         for (size_t i = 0; i < m_->toolList.size() && i < m_->toolB.size() && i < 190; ++i) {
             if (m_->toolB[i].rect.bottom <= m_->toolB[i].rect.top) continue;
             ui::Node& n = add(kIdTool + int(i), NodeRole::Choice, m_->toolList[i].label, m_->toolB[i].rect);

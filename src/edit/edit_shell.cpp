@@ -410,6 +410,7 @@ struct EditorWindow::Impl {
     D2D1_RECT_F cmd{}, tools{}, canvas{}, panel{}, status{};
     bool hasPanel = false, canvasOnly = false;
     // chrome widgets
+    bool videoWorkspace = false;
     ui::Button undoB, redoB, saveAsB, saveB, commandsB;
     std::wstring saveText, copyText;       // what the two save buttons say
     int inspectorKey = 0;
@@ -838,7 +839,8 @@ void EditorWindow::Layout() {
     float pw = m_->hasPanel ? std::min(kPanelW, std::max(200.f, W * 0.34f)) : 0.f;
     m_->panel = {W - pw, kCmdH, W, H - kStatusH};
     D2D1_RECT_F old = m_->canvas;
-    m_->canvas = {m_->tools.right, kCmdH, m_->panel.left, H - kStatusH};
+    m_->canvas = {m_->videoWorkspace ? 0.f : m_->tools.right, kCmdH,
+                  m_->videoWorkspace ? W : m_->panel.left, H - kStatusH};
     if (m_->canvasOnly) {
         m_->canvas = {0, 0, W, H};
         m_->hasPanel = false;
@@ -859,8 +861,29 @@ void EditorWindow::Layout() {
         sx -= bw + 2;
     }
     m_->panelDirty = true;
-    if (previous != scale_ || old.right - old.left != m_->canvas.right - m_->canvas.left || old.bottom - old.top != m_->canvas.bottom - m_->canvas.top)
+    if (m_->videoWorkspace || previous != scale_ || old.right - old.left != m_->canvas.right - m_->canvas.left || old.bottom - old.top != m_->canvas.bottom - m_->canvas.top)
         OnCanvasResize(CanvasSize());
+}
+
+void EditorWindow::UseVideoWorkspace() {
+    m_->videoWorkspace = true;
+    Layout();
+}
+D2D1_RECT_F EditorWindow::DockAboveTimeline(float divider) {
+    const float s = ControlScale();
+    if (m_->canvasOnly || !m_->videoWorkspace) return {0, 0, CanvasSize().width, divider};
+    const float bottom = m_->canvas.top + divider / s;
+    if (m_->panel.bottom != bottom || m_->tools.bottom != bottom) {
+        m_->panel.bottom = m_->tools.bottom = bottom;
+        LayoutTools();
+        m_->panelDirty = true;
+    }
+    return {m_->tools.right * s, 0, m_->panel.left * s, divider};
+}
+void EditorWindow::ShowPanelStart() {
+    m_->panelScroll = 0;
+    m_->panelDirty = true;
+    Invalidate();
 }
 
 void EditorWindow::LayoutTools() {
@@ -1050,9 +1073,9 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     using namespace ui::Tok;
     const bool copies = HasPendingName() || !m_->canReplaceSource;
     // One button when both would save a copy.
-    const bool separate = !SaveInPlace() && ((!NewCopyOnly() && (!copies || HasDrafts() || ExportTool() >= 0)) || EditsInProject());
+    const bool separate = !SaveInPlace() && (m_->videoWorkspace || (!NewCopyOnly() && (!copies || HasDrafts() || ExportTool() >= 0)) || EditsInProject());
     const wchar_t* copy = ExportTool() >= 0 ? msg::Get(msg::Id::EditExportCopy) : msg::Get(msg::Id::EditSaveCopy);
-    const wchar_t* save = EditsInProject() ? msg::Get(msg::Id::EditSaveProject) : NewCopyOnly() ? msg::Get(msg::Id::EditSaveCopy) :
+    const wchar_t* save = m_->videoWorkspace ? L"Project" : EditsInProject() ? msg::Get(msg::Id::EditSaveProject) : NewCopyOnly() ? msg::Get(msg::Id::EditSaveCopy) :
         HasDrafts() ? L"Save" : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes" :
         copies ? msg::Get(msg::Id::EditSaveCopy) : msg::Get(msg::Id::EditReplace);
     m_->saveText = save;
@@ -1063,7 +1086,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     // Keep the save-a-copy action and filename. On narrow windows the secondary
     // command and history share a menu. Clear hidden buttons, including capture state.
     float space = right - 48 - sw - (separate ? cw + S2 : 0) - 2 * Ctl - S1 - 2 * S3;
-    bool compact = space < 320;
+    bool compact = space < (m_->videoWorkspace ? 92 : 320);
     auto place = [&](ui::Button& b, float w, float gap = S2) {
         b.rect = {right - w, (kCmdH - Ctl) / 2, right, (kCmdH + Ctl) / 2};
         right -= w + gap;
@@ -2286,11 +2309,18 @@ void EditorWindow::RequestClose() {
         if (a < 0) return;
         if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
     } else if (undo_.Dirty() && m_->contentReady && HasDrafts()) {
-        int a = Ask(L"Save your edit?", L"A draft keeps the clips, cuts and titles so you can continue later. The video itself stays as it is.",
-                    {L"&Save draft", SaveReplaces() ? L"&Replace original" : L"Save a &copy…", L"Do&n't save"}, L"", nullptr, 2, FileName());
-        if (a < 0) return;
-        if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
-        if (a == 1) { m_->closeAfterSave = true; Save(); return; }
+        if (m_->videoWorkspace) {
+            int a = Ask(L"Save your project?", L"Exported videos do not include editable clips, layers or titles. Save a draft to continue later.",
+                        {L"&Save draft", L"Do&n't save"}, L"", nullptr, 1, FileName());
+            if (a < 0) return;
+            if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
+        } else {
+            int a = Ask(L"Save your edit?", L"A draft keeps the clips, cuts and titles so you can continue later. The video itself stays as it is.",
+                        {L"&Save draft", SaveReplaces() ? L"&Replace original" : L"Save a &copy…", L"Do&n't save"}, L"", nullptr, 2, FileName());
+            if (a < 0) return;
+            if (a == 0) { SaveDraft(false, [this](bool saved) { if (saved) DoClose(); }); return; }
+            if (a == 1) { m_->closeAfterSave = true; Save(); return; }
+        }
     } else if (undo_.Dirty() && m_->contentReady) {
         int a = Ask(L"Save changes?", L"Your edits will be lost if you don't save them.",
                     {SaveInPlace() ? L"&Save" : SaveReplaces() ? L"&Replace original" : L"Save a &copy…", L"Do&n't save"}, L"", nullptr, 1, FileName());
@@ -2578,7 +2608,8 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
         }
         std::wstring ks = keys::First(L"edit.save"), ka = keys::First(L"edit.save_as");
         bool sa = track(m_->saveAsB, ExportTool() >= 0 ? std::wstring(tool_ == ExportTool() ? L"Export with these settings" : L"Choose export settings for a new copy") : L"Choose the name, folder and format for a copy" + (ka.empty() ? L"" : L" (" + ka + L")"), 0);
-        const std::wstring saveTip = EditsInProject() ? std::wstring(L"Save the editable image project") : HasDrafts() ? std::wstring(L"Save or open a draft, or replace the original") : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes to " + FileName()
+        const std::wstring saveTip = m_->videoWorkspace ? std::wstring(L"Save or reopen an editable project draft") :
+            EditsInProject() ? std::wstring(L"Save the editable image project") : HasDrafts() ? std::wstring(L"Save or open a draft, or replace the original") : CopyCommand() ? CopyCommand() : SaveInPlace() ? L"Apply changes to " + FileName()
             : HasPendingName() ? L"Save a copy named " + m_->renameTo
             : m_->canReplaceSource ? L"Replace " + FileName() : std::wstring(L"Choose the name, folder and format for a copy");
         bool sv = track(m_->saveB, saveTip + (ks.empty() || HasDrafts() ? L"" : L" (" + ks + L")"), 0);
@@ -2590,7 +2621,8 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
             menu.Add(2, L"Redo", kr, m_->redoB.enabled);
             if (m_->saveB.rect.bottom <= 0) {
                 menu.Separator();
-                menu.Add(3, MenuLiteral(saveTip), ks, m_->saveB.enabled);
+                menu.Add(3, m_->videoWorkspace ? L"Project" : MenuLiteral(saveTip),
+                         m_->videoWorkspace ? std::wstring() : ks, m_->saveB.enabled);
             }
             POINT at{LONG(m_->commandsB.rect.left * scale_), LONG((m_->commandsB.rect.bottom + 4) * scale_)};
             ClientToScreen(hwnd_, &at);
@@ -2608,7 +2640,7 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
         if (sa) { m_->capture = R::None; ReleaseCapture(); if (ExportTool() < 0) SaveAs(); else if (tool_ == ExportTool()) ExportNow(); else SetTool(ExportTool()); }
         if (sv) {
             m_->capture = R::None; ReleaseCapture();
-            if (HasDrafts() && !NewCopyOnly()) {
+            if (HasDrafts() && (m_->videoWorkspace || !NewCopyOnly())) {
                 const auto& anchor = m_->saveB.rect.bottom > 0 ? m_->saveB.rect : m_->commandsB.rect;
                 POINT at{LONG(anchor.left * scale_), LONG((anchor.bottom + 4) * scale_)};
                 ClientToScreen(hwnd_, &at);
@@ -2972,7 +3004,8 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
             D2D1_POINT_2F pt{p.x / scale_, p.y / scale_};
             HCURSOR c = nullptr;
             if (job_ && m_->jobFlags != JobFlags::Quiet) c = LoadCursorW(nullptr, IDC_APPSTARTING);
-            else if (m_->openFailed.empty() && ui::InRect(m_->canvas, pt)) { try { c = CanvasCursor(CanvasPoint(pt)); } catch (...) {} }
+            else if (m_->openFailed.empty() && ui::InRect(m_->canvas, pt) &&
+                     (m_->canvasOnly || (!ui::InRect(m_->panel, pt) && !ui::InRect(m_->tools, pt)))) { try { c = CanvasCursor(CanvasPoint(pt)); } catch (...) {} }
             else if (m_->hasPanel && ui::InRect(m_->panel, pt)) {
                 EnsurePanelLayout();
                 for (auto& it : m_->pdata.items) for (auto& r : it->sub) if (it->kind == PanelItem::Numbers && ui::InRect(r, pt)) c = LoadCursorW(nullptr, IDC_IBEAM);
