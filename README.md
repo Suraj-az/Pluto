@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/header.webp" width="100%" alt="Pluto for Windows. Select a file in Explorer and press Space to preview. Press E to edit supported files."></p>
+<p align="center"><img src="docs/images/header.webp" width="100%" alt="Pluto. See what’s in any file. Just press Space."></p>
 
 <p align="center"><a href="https://github.com/Suraj-az/Pluto/releases/latest"><img src="docs/images/download.svg" width="280" alt="Download Pluto for Windows"></a></p>
 
@@ -8,10 +8,10 @@
 
 <p align="center"><img src="docs/images/tile-native.svg" width="33.33%" alt="Native. C++ and Direct2D. No browser inside."><img src="docs/images/tile-private.svg" width="33.33%" alt="Private. Your files never leave your PC."><img src="docs/images/tile-safe.svg" width="33.33%" alt="Careful. Editing saves a copy. Replacing asks first."></p>
 
-<p align="center"><img src="docs/images/video.webp" width="100%" alt="Preview a sunrise clip, press E, trim the clip, add two more shots and open Export."></p>
+<p align="center"><img src="docs/images/video.webp" width="100%" alt="Video. A coastline plays in the preview. Press E and the same clip opens in the editor, on a timeline with more clips and a title."></p>
 
 <details>
-<summary>Video controls and editing steps</summary>
+<summary>Everything for video</summary>
 <br>
 
 Select a clip in File Explorer and press <kbd>Space</kbd> to preview it. Press <kbd>E</kbd> to edit. Drag a clip edge to trim, then use <b>Add media</b> to add another shot. Use <b>Project</b> to keep an editable draft or <b>Export copy</b> to save the finished video.
@@ -22,7 +22,7 @@ Select a clip in File Explorer and press <kbd>Space</kbd> to preview it. Press <
 </table>
 </details>
 
-<p align="center"><img src="docs/images/pictures.webp" width="100%" alt="Adjusting contrast in the picture editor, with a histogram beside a twilight illustration."></p>
+<p align="center"><img src="docs/images/pictures.webp" width="100%" alt="Pictures. A photo of mountains mirrored in a lake in the preview, with the picture editor behind it."></p>
 
 <details>
 <summary>Everything for pictures</summary>
@@ -34,7 +34,7 @@ Select a clip in File Explorer and press <kbd>Space</kbd> to preview it. Press <
 </table>
 </details>
 
-<p align="center"><img src="docs/images/pdf.webp" width="100%" alt="The PDF editor with page thumbnails, the first page of Field notes and actions for the selected page."></p>
+<p align="center"><img src="docs/images/pdf.webp" width="100%" alt="PDF. Two pages of a guide side by side in the preview, with the page editor behind it."></p>
 
 <details>
 <summary>Everything for PDF</summary>
@@ -46,9 +46,9 @@ Select a clip in File Explorer and press <kbd>Space</kbd> to preview it. Press <
 </table>
 </details>
 
-<p align="center"><img src="docs/images/model.webp" width="50%" alt="A shaded 3D knot in the model viewer."><img src="docs/images/audio.webp" width="50%" alt="The full recording waveform with trim points and playback range controls."></p>
+<p align="center"><img src="docs/images/model.webp" width="50%" alt="3D models. A leather flight helmet in the preview."><img src="docs/images/audio.webp" width="50%" alt="Audio. A large waveform in the audio editor."></p>
 
-<p align="center"><img src="docs/images/code.webp" width="50%" alt="A C++ function with syntax highlighting and line numbers."><img src="docs/images/archive.webp" width="50%" alt="The folders, documents and file sizes inside a hiking ZIP archive."></p>
+<p align="center"><img src="docs/images/code.webp" width="50%" alt="Code and text. A C++ file with syntax colours."><img src="docs/images/archive.webp" width="50%" alt="Archives. The folders inside a ZIP file."></p>
 
 <details>
 <summary>Everything for 3D models</summary>
