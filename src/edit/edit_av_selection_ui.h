@@ -317,8 +317,8 @@
         m.Add(4, L"Cut", keys::First(L"edit.clip_cut"), item && !track.locked);
         m.Add(5, L"Paste at playhead", keys::First(L"edit.clip_paste"), !copiedItems_.empty() && !track.locked);
         m.Add(6, L"Duplicate", keys::First(L"edit.duplicate"), item && !track.locked);
-        m.Add(7, L"Delete", keys::First(L"edit.delete"), item && !track.locked);
-        m.Add(8, L"Split", keys::First(L"edit.split"), item && !track.locked);
+        ActionEntry(m, 7, Intent::Delete, item != 0);
+        ActionEntry(m, 8, Intent::Split, item != 0);
         POINT sp{}; GetCursorPos(&sp);
         const auto rev = revision_;
         const auto command = m.Show(Hwnd(), sp);

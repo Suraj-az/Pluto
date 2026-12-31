@@ -141,6 +141,7 @@ public:
     void Divider(float x0, float x1, float y);                     // 1 px horizontal separator
     void FocusRing(const D2D1_RECT_F& r, float radius = 4.f);       // 2 px ring just outside r (+ 1 px inner line)
     void IconButton(Button& b, wchar_t glyph, float glyphSize = 16.f, const D2D1_COLOR_F* tint = nullptr);
+    float buttonTextSize;   // embedded command bars inside unscaled canvases
     void TextButton(Button& b, const std::wstring& text, BtnKind kind, wchar_t icon = 0);   // icon: before the text
     float TextButtonWidth(const std::wstring& text, wchar_t icon = 0);                       // natural width
     void TextButton(Button& b, const std::wstring& text, bool accent = false) { TextButton(b, text, accent ? BtnKind::Primary : BtnKind::Secondary); }

@@ -1036,8 +1036,7 @@
             }
             p.Toggle(L"This is speech", it.voice, [this](bool on) { EditItem(L"Speech", [on](TrackItem& i) { i.voice = on; if (on) i.duck = false; }); });
         }
-        p.Buttons({{ui::Icon::Cut, L"Split", [this] { SplitItem(); }, false, true, L"Split at the playhead (" + keys::First(L"edit.split") + L")"},
-                   {ui::Icon::Delete, L"Delete", [this] { DeleteItem(); }, false, true, L"Delete the clip (" + keys::First(L"edit.delete") + L")"}});
+        p.Buttons({ActionButton(Intent::Split), ActionButton(Intent::Delete)});
     }
 
     // ================================================================================== preview audio stem

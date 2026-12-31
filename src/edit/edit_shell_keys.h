@@ -19,8 +19,44 @@ std::wstring OptionWords(const std::wstring& option) {
 bool Reachable(const ui::Node& n) {
     return n.enabled && n.role != ui::NodeRole::Text && n.role != ui::NodeRole::Separator && n.role != ui::NodeRole::Progress;
 }
-int AreaOf(int id) { return id >= kIdPanel ? 3 : id >= kIdStatus ? 4 : id >= kIdTool ? 1 : id == kIdContent ? 2 : 0; }
+int AreaOf(int id) { return id >= kIdPanel ? 3 : id >= kIdStatus ? 4 : id >= kIdTool ? 1 : (id == kIdContent || (id >= 20 && id < kIdTool)) ? 2 : 0; }
 } // namespace
+
+ui::Node& EditorWindow::CanvasNode(std::vector<ui::Node>& out, int id, ui::NodeRole role,
+                                    const std::wstring& label, D2D1_RECT_F r) {
+    auto& n = out.emplace_back();
+    n.id = id; n.role = role; n.name = label;
+    n.focused = m_->keyAt == id;
+    const auto& cv = m_->canvas;
+    const float s = ControlScale();
+    n.rect = ui::NodeRect(D2D1_RECT_F{cv.left + r.left / s, cv.top + r.top / s, cv.left + r.right / s, cv.top + r.bottom / s}, scale_);
+    const auto bounds = ui::NodeRect(cv, scale_);
+    RECT visible{};
+    n.hidden = !IntersectRect(&visible, &bounds, &n.rect);
+    if (!n.hidden) n.rect = visible;
+    return n;
+}
+
+// Dynamic sections insert rows when the selection changes. Follow the same
+// control instead of sending the next keystroke to whoever inherited its index.
+void EditorWindow::RestorePanelKey(const Panel& next) {
+    int& key = m_->inspectorHidden ? m_->inspectorKey : m_->keyAt;
+    if (key < kIdPanel) return;
+    const size_t i = (key - kIdPanel) / kParts, part = (key - kIdPanel) % kParts;
+    if (i >= m_->pdata.items.size()) { key = 0; return; }
+    auto name = [&](const PanelItem& it) -> std::wstring {
+        if (part < it.nums.size()) return it.nums[part].label;
+        if (part < it.buttons.size()) return it.buttons[part].text.empty() ? it.buttons[part].tip : it.buttons[part].text;
+        return it.label;
+    };
+    const auto& old = *m_->pdata.items[i];
+    const auto label = name(old);
+    auto matches = [&](size_t j) { return next.items[j]->kind == old.kind && name(*next.items[j]) == label; };
+    if (i < next.items.size() && matches(i)) return;
+    key = 0;
+    if (!label.empty()) for (size_t j = 0; j < next.items.size(); ++j)
+        if (matches(j)) { key = kIdPanel + int(j * kParts + part); break; }
+}
 
 void EditorWindow::Describe(std::vector<ui::Node>& out) {
     using ui::NodeRole;
@@ -78,8 +114,13 @@ void EditorWindow::Describe(std::vector<ui::Node>& out) {
         ui::Node& n = add(kIdContent, NodeRole::Content, FileName(), m_->canvas);
         n.value = ContentText();
         n.help = m_->hint;
+        if (m_->openFailed.empty()) {
+            const auto status = StatusText();
+            if (!status.empty()) n.help += (n.help.empty() ? L"" : L"\n") + status;
+        }
         n.focused = !m_->keyAt && m_->focusLabel.empty() && !m_->renaming;
     }
+    if (!m_->canvasOnly && m_->openFailed.empty()) DescribeCanvas(out);
     if (m_->hasPanel && !m_->canvasOnly) {
         EnsurePanelLayout();
         const D2D1_RECT_F pr = m_->panel;
@@ -121,8 +162,9 @@ void EditorWindow::Describe(std::vector<ui::Node>& out) {
             case PanelItem::Buttons:
                 for (size_t k = 0; k < it.buttons.size() && k < it.btns.size() && k < kParts; ++k) {
                     ui::Node& n = part(int(k), NodeRole::Button, it.buttons[k].text.empty() ? it.buttons[k].tip : it.buttons[k].text, it.btns[k].rect);
-                    n.enabled = it.buttons[k].enabled;
-                    if (!it.buttons[k].text.empty()) n.help = it.buttons[k].tip;
+                    n.enabled = it.buttons[k].Enabled();
+                    if (it.buttons[k].action) n.keys = keys::First(it.buttons[k].action);
+                    if (!it.buttons[k].text.empty()) n.help = it.buttons[k].Help();
                 }
                 break;
             case PanelItem::Swatches:
@@ -164,7 +206,17 @@ void EditorWindow::ShowInPanel(int id) {
     const size_t i = size_t(id - kIdPanel) / kParts;
     if (i >= m_->pdata.items.size()) return;
     const PanelItem& it = *m_->pdata.items[i];
-    const float top = it.y - 12, bottom = it.y + it.h + 12;
+    float top = it.y - 12, bottom = it.y + it.h + 12;
+    // Wrapped groups may be taller than the viewport. Only the part being
+    // focused needs to fit, including when its position changes on resize.
+    if (bottom - top > m_->panel.bottom - m_->panel.top) {
+        const size_t part = size_t(id - kIdPanel) % kParts;
+        if (part < it.btns.size() || part < it.sub.size()) {
+            const auto& r = part < it.btns.size() ? it.btns[part].rect : it.sub[part];
+            top = r.top - 6;
+            bottom = r.bottom + 6;
+        }
+    }
     if (top < m_->panel.top) m_->panelScroll += top - m_->panel.top;
     else if (bottom > m_->panel.bottom) m_->panelScroll += std::min(bottom - m_->panel.bottom, top - m_->panel.top);
     else return;
@@ -187,6 +239,7 @@ void EditorWindow::LeaveField() {
 void EditorWindow::KeyboardAt(int id) {
     LeaveField();
     m_->keyAt = id == kIdContent ? 0 : id;
+    CanvasFocus(id >= 20 && id < kIdTool ? id : 0);
     if (m_->keyAt >= kIdPanel) {
         ShowInPanel(m_->keyAt);
         const size_t i = size_t(m_->keyAt - kIdPanel) / kParts, k = size_t(m_->keyAt - kIdPanel) % kParts;
@@ -230,6 +283,17 @@ void EditorWindow::ActOn(int id, ui::NodeAct act, double number, const std::wstr
         if (!toContent) PressAt(id);
         return;
     }
+    if (id >= 20 && id < kIdTool) {
+        std::vector<ui::Node> nodes;
+        DescribeCanvas(nodes);
+        for (const auto& n : nodes) if (n.id == id && n.enabled &&
+             ((act == ui::NodeAct::SetNumber && n.role == ui::NodeRole::Slider && std::isfinite(number)) ||
+              (act == ui::NodeAct::SetText && n.role == ui::NodeRole::Edit))) {
+            CanvasValue(id, std::clamp(number, n.low, n.high), text);
+            break;
+        }
+        return;
+    }
     if (id < kIdPanel) return;
     const size_t i = size_t(id - kIdPanel) / kParts, k = size_t(id - kIdPanel) % kParts;
     if (i >= m_->pdata.items.size()) return;
@@ -253,7 +317,14 @@ void EditorWindow::ActOn(int id, ui::NodeAct act, double number, const std::wstr
 bool EditorWindow::ControlKey(UINT vk, bool ctrl, bool shift) {
     if (m_->canvasOnly) return false;
     const bool area = keys::Is(L"view.focus_controls", vk, ctrl, false);
-    const bool typed = !m_->focusLabel.empty();
+    const bool typed = !m_->focusLabel.empty() || CanvasEditing();
+    if (CanvasEditing() && !area && (vk != VK_TAB || ctrl)) return false;
+    if (!area && !m_->keyAt && !typed && vk == VK_TAB && !ctrl) {
+        std::vector<ui::Node> targets;
+        DescribeCanvas(targets);
+        if (shift) std::reverse(targets.begin(), targets.end());
+        for (const auto& n : targets) if (Reachable(n)) { KeyboardAt(n.id); return true; }
+    }
     if (!area && !m_->keyAt && !(typed && vk == VK_TAB && !ctrl)) return false;
     std::vector<ui::Node> all;
     Describe(all);
@@ -315,9 +386,21 @@ bool EditorWindow::ControlKey(UINT vk, bool ctrl, bool shift) {
 }
 
 void EditorWindow::DrawKeyboardFocus(ui::Painter& p) {
+    if (m_->canvasOnly || (m_->inspectorHidden && m_->keyAt >= kIdPanel)) return;
     if (!m_->keyAt || !m_->focusLabel.empty() || (job_ && m_->jobFlags != JobFlags::Quiet)) return;
     std::vector<ui::Node> all;
     Describe(all);
+    auto present = [&](int id) {
+        return std::any_of(all.begin(), all.end(), [id](const auto& n) { return n.id == id && Reachable(n); });
+    };
+    if (!present(m_->keyAt)) {
+        const int lost = m_->keyAt;
+        int fallback = lost >= kIdPanel ? kIdTool + int(std::find_if(m_->toolList.begin(), m_->toolList.end(),
+            [this](const auto& item) { return item.id == tool_; }) - m_->toolList.begin()) :
+            lost >= kIdTool && lost <= kIdMoreTools ? kIdMoreTools : lost >= 20 && lost < kIdTool ? 29 : kIdMore;
+        m_->keyAt = present(fallback) ? fallback : 0;
+        if (!m_->keyAt) return;
+    }
     for (auto& n : all) {
         if (n.id != m_->keyAt || n.hidden) continue;
         D2D1_RECT_F r{n.rect.left / scale_, n.rect.top / scale_, n.rect.right / scale_, n.rect.bottom / scale_};

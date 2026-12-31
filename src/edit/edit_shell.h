@@ -224,7 +224,16 @@ class Panel {
 public:
     struct Seg { wchar_t icon = 0; std::wstring text; std::wstring tip; };   // icon and/or text
     struct Btn { wchar_t icon = 0; std::wstring text; std::function<void()> onClick; bool accent = false;
-                 bool enabled = true; std::wstring tip; };
+                 bool enabled = true; std::wstring tip;
+                 // Playback and selection can change without rebuilding a scrolled panel.
+                 std::function<const wchar_t*()> unavailable;
+                 const wchar_t* action = nullptr;
+                 bool Enabled() const { return enabled && (!unavailable || !unavailable()); }
+                 std::wstring Help() const {
+                     if (auto why = unavailable ? unavailable() : nullptr) return why;
+                     auto key = action ? keys::First(action) : L"";
+                     return key.empty() ? tip : tip + L" (" + key + L")";
+                 } };
     struct Num { std::wstring label; double value = 0, vmin = 0, vmax = 100000; int decimals = 0;
                  std::wstring unit; std::function<void(double)> onCommit; double step = 1;
                  // Text box instead of a number (Panel::TextBox): any characters, onText on Enter / Tab / click outside.
@@ -288,13 +297,14 @@ public:
     const EditFileRevision& OpenedRevision() const;
     std::wstring FileName() const;
     std::wstring Ext() const;                                 // lower case, no dot
-    float Scale() const { return scale_; }                    // DPI / 96
+    float Scale() const { return dpi_ / 96.f; }                    // DPI / 96
     const Theme& GetTheme() const { return theme_; }
     ID2D1Factory1* D2D() const;
     IDWriteFactory* DWrite() const;
     IWICImagingFactory* WIC() const { return wic_.Get(); }    // free-threaded, usable from workers
     ID2D1DeviceContext* DC() const { return dc_.Get(); }      // may be null before the first paint
-    D2D1_SIZE_F CanvasSize() const;                           // DIPs
+    D2D1_SIZE_F CanvasSize() const;
+    float ControlScale() const { return scale_ / Scale(); }                           // DIPs
     D2D1_COLOR_F CanvasBackground() const;
 
     void Invalidate();                       // repaint on the next vsync (any thread)
@@ -373,6 +383,15 @@ protected:
     // Opt-in for video. All other editors retain the existing copy dialog and tool behavior.
     virtual int ExportTool() const { return -1; }
     virtual void ExportNow() {}              // Export copy pressed while its panel is open
+    // Custom controls use stable ids 20..99 and canvas DIPs. The shell translates
+    // their rectangles once for keyboard traversal, hit testing and UI Automation.
+    ui::Node& CanvasNode(std::vector<ui::Node>& out, int id, ui::NodeRole role,
+                         const std::wstring& label, D2D1_RECT_F r);
+    virtual void DescribeCanvas(std::vector<ui::Node>&) {}
+    virtual void CanvasFocus(int id) {}
+    virtual bool CanvasEditing() const { return false; }
+    virtual void CanvasValue(int id, double number, const std::wstring& text) {}
+    void FocusCanvas(int id) { KeyboardAt(id ? id : 10); }
     virtual bool CancelCanvasGesture() { return false; }  // lost capture, opt in to rollback
     virtual bool CanvasMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wParam) { (void)msg; (void)pt; (void)wParam; return false; }
     virtual HCURSOR CanvasCursor(D2D1_POINT_2F pt) { (void)pt; return nullptr; }
@@ -466,6 +485,7 @@ private:
     void Describe(std::vector<ui::Node>& out);
     void ActOn(int id, ui::NodeAct act, double number, const std::wstring& text);
     void ShowInPanel(int id);
+    void RestorePanelKey(const Panel& next);
     void KeyboardAt(int id);
     void PressAt(int id);
     bool CommitTyped();                // the panel field, the new name and CommitTyping()
@@ -488,7 +508,10 @@ private:
     HWND hwnd_ = nullptr;
     std::wstring path_;
     EditorContext ctx_;
+    // Chrome coordinates are scaled independently. Document/canvas units stay at monitor DPI.
     float scale_ = 1.f;
+    float requestedText_ = 1.f;
+    D2D1_POINT_2F CanvasPoint(D2D1_POINT_2F pt) const;
     UINT dpi_ = 96;
     Theme theme_{};
     ComPtr<IWICImagingFactory> wic_;

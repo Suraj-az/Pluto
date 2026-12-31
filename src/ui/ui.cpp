@@ -866,6 +866,7 @@ bool ScrollBar::Track(UINT msg, D2D1_POINT_2F p) {
 // ---------------------------------------------------------------- Painter
 Painter::Painter(ID2D1RenderTarget* rt, const Theme& th, IDWriteFactory* dw)
     : theme(th.full ? th : (own_ = th, CompleteTheme(own_), own_)), rt_(rt), dw_(dw) {
+    buttonTextSize = Tok::Body;
     if (rt_) rt_->CreateSolidColorBrush(th.text, &brush_);   // rt may be null: measuring only
 }
 
@@ -924,7 +925,7 @@ void Painter::IconButton(Button& b, wchar_t glyph, float glyphSize, const D2D1_C
 }
 
 float Painter::TextButtonWidth(const std::wstring& text, wchar_t icon) {
-    return std::ceil(MeasureText(text, Tok::Body)) + 2 * Tok::S3 + (icon ? Tok::Icon + (text.empty() ? 0 : Tok::S2) : 0);
+    return std::ceil(MeasureText(text, buttonTextSize)) + 2 * Tok::S3 + (icon ? Tok::Icon + (text.empty() ? 0 : Tok::S2) : 0);
 }
 void Painter::TextButton(Button& b, const std::wstring& text, BtnKind kind, wchar_t icon) {
     float h = b.hoverAnim.Value();
@@ -952,11 +953,11 @@ void Painter::TextButton(Button& b, const std::wstring& text, BtnKind kind, wcha
     if (bg.a > 0.001f) FillRound(b.rect, Tok::RadiusSm, bg);
     if (stroke) StrokeRound(b.rect, Tok::RadiusSm, theme.controlStroke);
     if (icon) {
-        float tw = text.empty() ? 0 : std::ceil(MeasureText(text, Tok::Body)), total = Tok::Icon + (tw > 0 ? Tok::S2 + tw : 0);
+        float tw = text.empty() ? 0 : std::ceil(MeasureText(text, buttonTextSize)), total = Tok::Icon + (tw > 0 ? Tok::S2 + tw : 0);
         float x = std::max(b.rect.left + Tok::S2, (b.rect.left + b.rect.right - total) / 2);
         Glyph(icon, D2D1::RectF(x, b.rect.top, x + Tok::Icon, b.rect.bottom), Tok::Icon, tc);
-        if (tw > 0) Text(text, D2D1::RectF(x + Tok::Icon + Tok::S2, b.rect.top, b.rect.right - 2, b.rect.bottom), Tok::Body, tc);
-    } else Text(text, b.rect, Tok::Body, tc, 1);
+        if (tw > 0) Text(text, D2D1::RectF(x + Tok::Icon + Tok::S2, b.rect.top, b.rect.right - 2, b.rect.bottom), buttonTextSize, tc);
+    } else Text(text, b.rect, buttonTextSize, tc, 1);
     if (b.focused) FocusRing(b.rect, Tok::RadiusSm);
 }
 

@@ -304,7 +304,7 @@ struct PanelItem {
     std::vector<Panel::Btn> buttons;
     float gap = 8;
     // layout (panel content coordinates, DIPs)
-    float y = 0, h = 0;
+    float y = 0, h = 0, contentY = 0;
     D2D1_RECT_F ctl{};                    // main control rect
     std::vector<D2D1_RECT_F> sub;         // segments / swatches / number boxes / buttons
     D2D1_RECT_F sv{}, hue{}, hex{};
@@ -379,7 +379,7 @@ void Panel::Buttons(std::vector<Btn> buttons) {
     auto it = std::make_unique<PanelItem>();
     it->kind = PanelItem::Buttons; it->buttons = std::move(buttons); it->btns.resize(it->buttons.size());
     for (auto& b : it->buttons) it->label += (it->label.empty() ? L"" : L"|") + b.text;
-    for (size_t i = 0; i < it->buttons.size(); ++i) it->btns[i].enabled = it->buttons[i].enabled;
+    for (size_t i = 0; i < it->buttons.size(); ++i) it->btns[i].enabled = it->buttons[i].Enabled();
     items.push_back(std::move(it));
 }
 void Panel::Histogram(const std::vector<unsigned>& bins) {
@@ -412,6 +412,8 @@ struct EditorWindow::Impl {
     // chrome widgets
     ui::Button undoB, redoB, saveAsB, saveB, commandsB;
     std::wstring saveText, copyText;       // what the two save buttons say
+    int inspectorKey = 0;
+    bool composing = false;
     int keyAt = 0;                         // the control that has the keyboard (edit_shell_keys.h), 0 = the content
     bool fromKeys = false;                 // Mouse() was called for a key
     float rnOffset = 0;
@@ -510,8 +512,11 @@ IDWriteFactory* EditorWindow::DWrite() const { return g_dev.dw.Get(); }
 const EditFileRevision& EditorWindow::OpenedRevision() const { return m_->openedRevision; }
 std::wstring EditorWindow::FileName() const { return NameOf(path_); }
 std::wstring EditorWindow::Ext() const { return ExtOf(path_); }
+D2D1_POINT_2F EditorWindow::CanvasPoint(D2D1_POINT_2F pt) const {
+    return {(pt.x - m_->canvas.left) * ControlScale(), (pt.y - m_->canvas.top) * ControlScale()};
+}
 D2D1_SIZE_F EditorWindow::CanvasSize() const {
-    return {std::max(1.f, m_->canvas.right - m_->canvas.left), std::max(1.f, m_->canvas.bottom - m_->canvas.top)};
+    return {std::max(1.f, (m_->canvas.right - m_->canvas.left) * ControlScale()), std::max(1.f, (m_->canvas.bottom - m_->canvas.top) * ControlScale())};
 }
 D2D1_COLOR_F EditorWindow::CanvasBackground() const { return theme_.canvas; }
 
@@ -596,6 +601,7 @@ bool EditorWindow::Create(const EditorContext& ctx) {
     // No redirection bitmap: everything is presented by the swap chain (HWND or, with a backdrop, DirectComposition).
     hwnd_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, cls, L"Pluto Quick Edit", WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
+    requestedText_ = ui::TextScale();
     dpi_ = TestScale() > 0 ? UINT(TestScale() * 96) : GetDpiForWindow(hwnd_);
     scale_ = dpi_ / 96.f;
     BOOL cloak = TRUE;   // no white flash: stay cloaked until the first frame is presented
@@ -818,6 +824,10 @@ void EditorWindow::SetCanvasOnly(bool on) {
 void EditorWindow::Layout() {
     if (!hwnd_) return;
     RECT rc; GetClientRect(hwnd_, &rc);
+    const float previous = scale_;
+    // Preserve space for the compact command bar and a usable document at minimum size.
+    const float room = std::min(rc.right / 416.f, rc.bottom / 268.f);
+    scale_ = std::max(Scale(), std::min(Scale() * requestedText_, room));
     float W = rc.right / scale_, H = rc.bottom / scale_;
     bool tools = !m_->toolList.empty();
     m_->hasPanel = !m_->inspectorHidden && !m_->pdata.items.empty();
@@ -849,7 +859,7 @@ void EditorWindow::Layout() {
         sx -= bw + 2;
     }
     m_->panelDirty = true;
-    if (old.right - old.left != m_->canvas.right - m_->canvas.left || old.bottom - old.top != m_->canvas.bottom - m_->canvas.top)
+    if (previous != scale_ || old.right - old.left != m_->canvas.right - m_->canvas.left || old.bottom - old.top != m_->canvas.bottom - m_->canvas.top)
         OnCanvasResize(CanvasSize());
 }
 
@@ -943,6 +953,8 @@ bool EditorWindow::Draw(ID2D1Image* target, bool present) {
     m_->animFrame = false;
     // canvas
     D2D1_RECT_F cv = m_->canvas;
+    const float text = ControlScale();
+    cv = {cv.left * text, cv.top * text, cv.right * text, cv.bottom * text};
     if (cv.right > cv.left && cv.bottom > cv.top) {
         dc->PushAxisAlignedClip(cv, D2D1_ANTIALIAS_MODE_ALIASED);
         {
@@ -962,6 +974,8 @@ bool EditorWindow::Draw(ID2D1Image* target, bool present) {
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
         dc->PopAxisAlignedClip();
     }
+    // DirectWrite, wrapping, pointer input and UI Automation share the same chrome grid.
+    if (text != 1) dc->SetDpi(96 * scale_, 96 * scale_);
     {
         ui::Painter p(dc, theme_, g_dev.dw.Get());
         if (!m_->canvasOnly) DrawChrome(p);
@@ -969,6 +983,7 @@ bool EditorWindow::Draw(ID2D1Image* target, bool present) {
         DrawKeyboardFocus(p);
         DrawOverlay(p);
     }
+    if (text != 1) dc->SetDpi(float(dpi_), float(dpi_));
     HRESULT hr = dc->EndDraw();
     dc->SetTarget(nullptr);
     if (hr == D2DERR_RECREATE_TARGET) { DropSharedDevice(); Invalidate(); return false; }
@@ -1157,8 +1172,11 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
     dc->FillRectangle({0, m_->status.top, m_->status.right, m_->status.top + 1}, p.Brush(line));
     right = m_->statusB.empty() ? m_->status.right - 14 : m_->statusB.front().rect.left - 8;
     std::wstring st = m_->openFailed.empty() ? StatusText() : std::wstring();
-    float stw = st.empty() ? 0.f : std::min(p.MeasureText(st, ui::Tok::Caption) + 4, std::max(0.f, right - 32));
-    if (!m_->note.empty() && right - stw < 256) stw = 0;
+    // Keep one useful message when enlarged controls leave room for just a
+    // few characters. Notes take precedence, then the file status and hint.
+    const float preferred = st.empty() ? 0.f : p.MeasureText(st, ui::Tok::Caption) + 4;
+    float stw = std::min(preferred, std::max(0.f, right - 14));
+    if ((stw < preferred && stw < 64) || (!m_->note.empty() && right - stw < 256)) stw = 0;
     if (stw > 0) p.Text(st, {right - stw, m_->status.top, right, m_->status.bottom}, ui::Tok::Caption, th.textDim, 2);
     for (size_t i = 0; i < m_->statusList.size(); ++i) {
         auto& sb = m_->statusList[i];
@@ -1170,7 +1188,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
             p.Text(sb.text, b.rect, ui::Tok::Caption, th.text, 1);
         }
     }
-    float lx = 14, lr = right - stw - 16;
+    float lx = 14, lr = right - stw - (stw ? 16 : 0);
     if (!m_->note.empty()) {
         if (m_->noteError) {
             D2D1_COLOR_F red = th.critical;
@@ -1180,7 +1198,7 @@ void EditorWindow::DrawChrome(ui::Painter& p) {
             p.Glyph(m_->noteInfo ? ui::Icon::Info : ui::Icon::Check, {lx, m_->status.top, lx + 16, m_->status.bottom}, 12.f, m_->noteInfo ? th.textDim : th.accent);
             p.Text(m_->note, {lx + 22, m_->status.top, lr, m_->status.bottom}, ui::Tok::Caption, th.text);
         }
-    } else if (!m_->hint.empty()) {
+    } else if (!m_->hint.empty() && lr - lx >= 48) {
         p.Text(m_->hint, {lx, m_->status.top, lr, m_->status.bottom}, ui::Tok::Caption, th.textDim);
     }
 
@@ -1220,6 +1238,16 @@ void EditorWindow::EnsurePanelLayout() {
     float L = pr.left + kPanelPad, R = pr.right - kPanelPad, W = R - L;
     // ---- layout (content coordinates: y relative to the panel top, before scrolling)
     ui::Painter measure(nullptr, th, DWrite());
+    // Anchor a scrolled panel to its first visible row as wrapping changes.
+    PanelItem* anchor = nullptr;
+    float offset = 0;
+    if (m_->panelScroll > 0) for (auto& row : m_->pdata.items) {
+        if (row->contentY <= m_->panelScroll && row->contentY + row->h > m_->panelScroll) {
+            anchor = row.get();
+            offset = m_->panelScroll - row->contentY;
+            break;
+        }
+    }
     float y = ui::Tok::S4;
     if (!m_->panelTitle.empty()) y += 36;
     for (size_t i = 0; i < m_->pdata.items.size(); ++i) {
@@ -1373,8 +1401,9 @@ void EditorWindow::EnsurePanelLayout() {
         case PanelItem::Histogram: it.ctl = {L, y, R, y + 54}; y += 62; break;
         case PanelItem::Gap: y += it.gap; break;
         }
-        it.y = top; it.h = y - top;
+        it.contentY = it.y = top; it.h = y - top;
     }
+    if (anchor) m_->panelScroll = anchor->y + std::min(offset, anchor->h);
     m_->panelContentH = y + 12;
     float viewH = pr.bottom - pr.top;
     m_->panelScroll = std::clamp(m_->panelScroll, 0.f, std::max(0.f, m_->panelContentH - viewH));
@@ -1572,7 +1601,7 @@ void EditorWindow::DrawPanel(ui::Painter& p) {
             for (size_t k = 0; k < it.buttons.size(); ++k) {
                 auto& bd = it.buttons[k];
                 auto& b = it.btns[k];
-                b.enabled = bd.enabled && !job_;
+                b.enabled = bd.Enabled() && !job_;
                 auto kind = bd.accent ? ui::BtnKind::Primary : ui::BtnKind::Secondary;
                 if (b.rect.bottom - b.rect.top <= ui::Tok::Ctl + 0.5f) p.TextButton(b, bd.text, kind, bd.icon);
                 else {
@@ -1658,6 +1687,11 @@ bool EditorWindow::InspectorHidden() const { return m_->inspectorHidden; }
 void EditorWindow::ToggleInspector() {
     if (!InspectorAction() || m_->panelCapture || m_->capture == Impl::Region::Canvas) return;
     m_->inspectorHidden = !m_->inspectorHidden;
+    if (m_->inspectorHidden && m_->keyAt >= 1000) { m_->inspectorKey = m_->keyAt; m_->keyAt = 0; }
+    else if (!m_->inspectorHidden && m_->inspectorKey) {
+        if (!m_->keyAt) m_->keyAt = m_->inspectorKey;
+        m_->inspectorKey = 0;
+    }
     ScheduleInspector(m_->inspectorHidden ? 0 : 350);
     // Leave the panel, active object, scroll offset and partial edit buffer intact.
     m_->tip.clear();
@@ -1704,6 +1738,7 @@ void EditorWindow::RebuildPanel() {
         });
     }
     bool had = !m_->pdata.items.empty();
+    RestorePanelKey(np);
     m_->pdata = std::move(np);
     m_->panelTitle = PanelTitle();
     // focused number field still there?
@@ -2419,8 +2454,8 @@ void EditorWindow::DoClose() {
     WINDOWPLACEMENT wp{sizeof wp};
     if (!g_testMode && GetWindowPlacement(hwnd_, &wp)) {
         RECT r = wp.rcNormalPosition;
-        CfgSet(L"edit.window", Format(L"%d,%d,%d,%d,%d", r.left, r.top, int((r.right - r.left) / scale_),
-                                      int((r.bottom - r.top) / scale_), wp.showCmd == SW_SHOWMAXIMIZED ? 1 : 0));
+        CfgSet(L"edit.window", Format(L"%d,%d,%d,%d,%d", r.left, r.top, int((r.right - r.left) / Scale()),
+                                      int((r.bottom - r.top) / Scale()), wp.showCmd == SW_SHOWMAXIMIZED ? 1 : 0));
     }
     ScheduleRecovery(0);
     if (auto cleanup = CloseCleanup()) {
@@ -2451,7 +2486,10 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
     };
     bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
     bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP;
-    if (down && !m_->fromKeys) m_->keyAt = 0;
+    if (down && !m_->fromKeys) {
+        m_->keyAt = 0;
+        if (CanvasEditing() && !ui::InRect(m_->canvas, pt)) CanvasFocus(0);
+    }
     if (msg == WM_LBUTTONUP) m_->ReleaseStatus();
     // ---- modal job overlay: only Cancel works
     if (job_ && m_->jobFlags != JobFlags::Quiet) {
@@ -2681,8 +2719,12 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
                     break;
                 case PanelItem::Buttons:
                     for (size_t k = 0; k < it.buttons.size(); ++k) {
+                        it.btns[k].enabled = it.buttons[k].Enabled() && !job_;
+                        if (!it.btns[k].enabled && mm == WM_MOUSEMOVE && ui::InRect(it.btns[k].rect, pp)) {
+                            tip = it.buttons[k].Help(); tipRect = it.btns[k].rect; tipSide = 0;
+                        }
                         if (it.btns[k].Track(mm, pp)) { after.push_back(it.buttons[k].onClick); stop = true; }
-                        else if (it.btns[k].hover && !it.buttons[k].tip.empty()) { tip = it.buttons[k].tip; tipRect = it.btns[k].rect; tipSide = 0; }
+                        else if (it.btns[k].hover && !it.buttons[k].tip.empty()) { tip = it.buttons[k].Help(); tipRect = it.btns[k].rect; tipSide = 0; }
                     }
                     break;
                 case PanelItem::Swatches: {
@@ -2742,7 +2784,7 @@ void EditorWindow::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM w) {
     // ---- canvas
     if (!m_->openFailed.empty()) {}   // no content to work on
     else if (reg == R::Canvas || (msg == WM_MOUSELEAVE && m_->canvasHover)) {
-        D2D1_POINT_2F cp{pt.x - m_->canvas.left, pt.y - m_->canvas.top};
+        D2D1_POINT_2F cp = CanvasPoint(pt);
         m_->canvasHover = msg != WM_MOUSELEAVE && ui::InRect(m_->canvas, pt);
         try { CanvasMouse(msg, cp, w); } catch (...) {}
     } else if (m_->canvasHover && msg == WM_MOUSEMOVE) {
@@ -2770,8 +2812,14 @@ bool EditorWindow::Key(UINT vk, bool ctrl, bool shift, bool scriptedHistory) {
         if (vk == VK_ESCAPE && m_->jobFlags != JobFlags::NoCancel && job_->CanCancel()) { job_->Cancel(); TLog(L"job cancel requested"); Invalidate(); }
         return true;
     }
+    if (m_->composing || vk == VK_PROCESSKEY) return false;
     if (m_->renaming) return RenameKey(vk, ctrl, shift);
     if (ControlKey(vk, ctrl, shift)) { Invalidate(); return true; }
+    if (CanvasEditing() && !ctrl) {
+        if (vk == VK_ESCAPE) FocusCanvas(0);
+        else OnKey(vk, ctrl, shift);
+        return true;
+    }
     if (auto action = InspectorAction(); action && keys::Is(action, vk, ctrl, shift)) {
         if (!keys::IsRepeat()) ToggleInspector();
         return true;
@@ -2872,6 +2920,15 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
         else if (!l && w != GetCurrentProcessId()) ConfigReloadThen(h,0);
         return 0;
     }
+    if (msg == WM_SETTINGCHANGE) {
+        const float requested = ui::TextScale();
+        if (requested != requestedText_) {
+            requestedText_ = requested;
+            Layout();
+            ShowInPanel(m_->keyAt);
+            Invalidate();
+        }
+    }
     if (msg == WM_APP + 176 || ui::IsLookChange(msg, w, l)) {
         LoadTheme();
         Invalidate();
@@ -2915,7 +2972,7 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
             D2D1_POINT_2F pt{p.x / scale_, p.y / scale_};
             HCURSOR c = nullptr;
             if (job_ && m_->jobFlags != JobFlags::Quiet) c = LoadCursorW(nullptr, IDC_APPSTARTING);
-            else if (m_->openFailed.empty() && ui::InRect(m_->canvas, pt)) { try { c = CanvasCursor({pt.x - m_->canvas.left, pt.y - m_->canvas.top}); } catch (...) {} }
+            else if (m_->openFailed.empty() && ui::InRect(m_->canvas, pt)) { try { c = CanvasCursor(CanvasPoint(pt)); } catch (...) {} }
             else if (m_->hasPanel && ui::InRect(m_->panel, pt)) {
                 EnsurePanelLayout();
                 for (auto& it : m_->pdata.items) for (auto& r : it->sub) if (it->kind == PanelItem::Numbers && ui::InRect(r, pt)) c = LoadCursorW(nullptr, IDC_IBEAM);
@@ -2949,7 +3006,7 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
             // Lost capture mid-drag (Alt+Tab ...): finish the gesture where the mouse is.
             Impl::Region r = m_->capture;
             if (r == Impl::Region::Canvas) {
-                D2D1_POINT_2F cp{m_->mouse.x - m_->canvas.left, m_->mouse.y - m_->canvas.top};
+                D2D1_POINT_2F cp = CanvasPoint(m_->mouse);
                 if (!CancelCanvasGesture()) CanvasMouse(WM_LBUTTONUP, cp, 0);
             }
             m_->capture = Impl::Region::None;
@@ -2983,6 +3040,8 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
     case WM_KEYUP:
         if (OnKeyUp((UINT)w)) { Invalidate(); return 0; }
         break;
+    case WM_IME_STARTCOMPOSITION: m_->composing = true; break;
+    case WM_IME_ENDCOMPOSITION: m_->composing = false; break;
     case WM_CHAR: {
         wchar_t ch = (wchar_t)w;
         if (job_ && m_->jobFlags != JobFlags::Quiet) return 0;
@@ -2995,7 +3054,7 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
             Invalidate();
             return 0;
         }
-        if (m_->keyAt) return 0;   // the key belonged to a button
+        if (m_->keyAt && !CanvasEditing()) return 0;   // the key belonged to a button
         if (m_->openFailed.empty() && (ch >= 32 || ch == L'\r' || ch == L'\t')) { try { if (OnChar(ch)) Invalidate(); } catch (...) {} }
         return 0;
     }
@@ -3050,12 +3109,13 @@ LRESULT EditorWindow::WndProc(UINT msg, WPARAM w, LPARAM l) {
         auto files = filedrag::ReadPaths(drop);
         DragFinish(drop);
         if (!(job_ && m_->jobFlags != JobFlags::Quiet) && !files.empty()) {
-            try { OnDropFiles(files, {pt.x / scale_ - m_->canvas.left, pt.y / scale_ - m_->canvas.top}); } catch (...) {}
+            try { OnDropFiles(files, CanvasPoint({pt.x / scale_, pt.y / scale_})); } catch (...) {}
             Invalidate();
         }
         return 0;
     }
     case WM_KILLFOCUS:
+        m_->composing = false;
         m_->ReleaseStatus();
         OnViewInterrupted();
         if (m_->renaming && !g_testMode) CommitRename(true);   // focus loss accepts (tests never own the focus)
@@ -3233,7 +3293,7 @@ public:
     }
     D2D1_POINT_2F At(EditorWindow* w, float u, float v) {
         D2D1_RECT_F a = w->TestArea();
-        return {w->m_->canvas.left + a.left + (a.right - a.left) * u, w->m_->canvas.top + a.top + (a.bottom - a.top) * v};
+        return {w->m_->canvas.left + (a.left + (a.right - a.left) * u) / w->ControlScale(), w->m_->canvas.top + (a.top + (a.bottom - a.top) * v) / w->ControlScale()};
     }
     void Pump(EditorWindow* w) { if (w && w->hwnd_) { UpdateWindow(w->hwnd_); w->Paint(); } }
 
@@ -3576,7 +3636,7 @@ public:
         if (cmd == L"testsize") {
             auto n = Nums(arg);
             if (n.size() != 2 || n[0] < 720 || n[1] < 480) { Write(L"FAIL: invalid test size"); ++fails; return 0; }
-            SetWindowPos(w->hwnd_, nullptr, 0, 0, int(n[0] * w->scale_), int(n[1] * w->scale_),
+            SetWindowPos(w->hwnd_, nullptr, 0, 0, int(n[0] * w->Scale()), int(n[1] * w->Scale()),
                          SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
             Pump(w);
             return 60;

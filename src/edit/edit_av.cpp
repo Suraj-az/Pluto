@@ -1173,6 +1173,7 @@ private:
     }
 
     void Split() {
+        if (auto why = Unavailable(Intent::Split)) { Note(why); return; }
         if (selId_ && SelItem()) { SplitItem(); return; }
         if (ed_.multi) { SplitClip(); return; }
         double t = SnapFrame(CurTime());
@@ -1195,6 +1196,7 @@ private:
     }
 
     void DeleteSelected() {
+        if (auto why = Unavailable(Intent::Delete)) { Note(why); return; }
         if (selId_ && SelItem()) {
             if (selectedItems_.size() > 1 && selectedItems_.count(selId_)) {
                 Change(L"Delete selected items", [this](Edits& e) {
@@ -1494,12 +1496,16 @@ private:
         float tlh = nTr ? std::min(kTimelineH + nTr * 30.f + 6, std::max(150.f, h * 0.62f)) : std::min(kTimelineH, std::max(120.f, h * 0.45f));
         if (nTr) tlh = std::min(172.f + nTr * (preferredRow_ + 2), std::max(156.f, h * 0.59f));
         if (panelHeight_ > 0) tlh = std::clamp(panelHeight_, 152.f, std::max(152.f, h - 112));
+        // Only the transport grows. The ruler and tracks retain their time coordinates.
+        transportText_ = std::min(ControlScale(), std::max(1.f, w / 245.f));
+        float extra = std::ceil(32 * (transportText_ - 1));
+        tlh = std::min(tlh + extra, std::max(120.f, h - 40));
         if (cinema_) tlh = 0;
         preview_ = {0, 0, w, std::max(40.f, h - tlh)};
         tl_ = {0, preview_.bottom, w, h};
         float x0 = kPad + (nTr ? kHdrW : 0.f), x1 = w - kPad;
-        playB_.rect = {kPad - 4, tl_.top + 8, kPad + 28, tl_.top + 40};
-        ruler_ = {x0, tl_.top + 46, x1, tl_.top + 64};
+        playB_.rect = {kPad - 4, tl_.top + 8, kPad + 28, tl_.top + 40 + extra};
+        ruler_ = {x0, tl_.top + 46 + extra, x1, tl_.top + 64 + extra};
         bool vid = HasPicture();
         bool seqView = ed_.multi && transPreview_.empty();
         float trackTop = ruler_.bottom + 4;
@@ -1724,6 +1730,7 @@ private:
         dc->FillRectangle({tl_.left, tl_.top, tl_.right, tl_.top + 1}, p.Brush(th.border));
         float center = (tl_.left + tl_.right) / 2;
         p.FillRound({center - 19, tl_.top - 1, center + 19, tl_.top + 2}, 1.5f, th.textDisabled);
+        p.buttonTextSize = ui::Tok::Body * transportText_;
         DrawActions(p);
         double d = Dur();
         bool paused = player_.St().paused && !shuttle_.Reverse();
@@ -1739,7 +1746,8 @@ private:
         double t = CurTime();
         std::wstring tt = TimeText(std::max(0.0, transPreview_.empty() ? t : transOffset_ + t));
         if (!shortClock_) tt += L" / " + TimeText(d);
-        p.Text(tt, clockRect_, ui::Tok::Body, th.text);
+        if (clockRect_.right > clockRect_.left) p.Text(tt, clockRect_, p.buttonTextSize, th.text);
+        p.buttonTextSize = ui::Tok::Body;
         dc->FillRectangle({clockRect_.right + 4, playB_.rect.top + 6, clockRect_.right + 5, playB_.rect.bottom - 6}, p.Brush(th.border));
         if (d <= 0) return;
         DrawRuler(dc, p);
@@ -2245,14 +2253,14 @@ private:
             RebuildPanel();
             return true;
         }
-        if (keys::Is(L"edit.add_clips", vk, ctrl, shift)) { AskAddClips(false); return true; }
+        if (keys::Is(CommandFor(Intent::Add).action, vk, ctrl, shift)) { AskAddClips(false); return true; }
         if (keys::Is(L"edit.insert_clip", vk, ctrl, shift)) { AskAddClips(true); return true; }
         if (keys::Is(L"edit.transition", vk, ctrl, shift)) { ToggleTransitionAtPlayhead(); return true; }
         if ((vk == VK_SPACE && !ctrl && !shift) || keys::Is(L"media.play_pause", vk, ctrl, shift)) { TogglePlay(); return true; }
         if (keys::Is(L"edit.mark_in", vk, ctrl, shift)) { MarkIn(); return true; }
         if (keys::Is(L"edit.mark_out", vk, ctrl, shift)) { MarkOut(); return true; }
-        if (keys::Is(L"edit.split", vk, ctrl, shift)) { Split(); return true; }
-        if (keys::Is(L"edit.delete", vk, ctrl, shift)) { DeleteSelected(); return true; }
+        if (keys::Is(CommandFor(Intent::Split).action, vk, ctrl, shift)) { Split(); return true; }
+        if (keys::Is(CommandFor(Intent::Delete).action, vk, ctrl, shift)) { DeleteSelected(); return true; }
         if (keys::Is(L"media.frame_prev", vk, ctrl, shift) || keys::Is(L"prev", vk, ctrl, shift)) { StepFrames(-1); return true; }
         if (keys::Is(L"media.frame_next", vk, ctrl, shift) || keys::Is(L"next", vk, ctrl, shift)) { StepFrames(1); return true; }
         if (keys::Is(L"media.shuttle_fwd", vk, ctrl, shift)) { ShuttleKey(1); return true; }
@@ -2357,9 +2365,7 @@ private:
         }
         p.Buttons({{0, L"Set in", [this] { MarkIn(); }, false, true, L"Set the in point at the playhead (" + keys::First(L"edit.mark_in") + L")"},
                    {0, L"Set out", [this] { MarkOut(); }, false, true, L"Set the out point at the playhead (" + keys::First(L"edit.mark_out") + L")"}});
-        p.Buttons({{ui::Icon::Cut, L"Split", [this] { Split(); }, false, true, L"Split at the playhead (" + keys::First(L"edit.split") + L")"},
-                   {ui::Icon::Delete, L"Delete", [this] { DeleteSelected(); }, false, selSeg_ >= 0 && ed_.clips.size() > 1,
-                    L"Delete the selected segment (" + keys::First(L"edit.delete") + L")"}});
+        p.Buttons({ActionButton(Intent::Split), ActionButton(Intent::Delete)});
         if (ed_.clips.size() != 1 || (Dur() > 0 && (ed_.clips[0].in > 0 || ed_.clips[0].out < Dur() - 1e-3)))
             p.Buttons({{0, L"Reset cuts", [this] { Change(L"Reset cuts", [this](Edits& e) { e.clips.clear(); e.AddClip(0, 0, Dur()); }); }, false, true, L""}});
         if (total <= 1) p.Label(L"Split to remove a segment. Drag its edges to trim.");
@@ -2377,7 +2383,7 @@ private:
         if (probed_ && !failed_) {
             p.Section(L"Clips");
             bool room = TracksUsable();
-            p.Buttons({{ui::Icon::Add, L"Add clips…", [this] { AskAddClips(false); }, false, room, L"Add videos, pictures or sound after the last clip (" + keys::First(L"edit.add_clips") + L")"},
+            p.Buttons({ActionButton(Intent::Add),
                        {0, L"Insert at playhead", [this] { AskAddClips(true); }, false, room, L"Split here and put new clips in between (" + keys::First(L"edit.insert_clip") + L")"}});
             p.Label(L"Drop files on the timeline to add clips.");
         }
@@ -2702,13 +2708,20 @@ private:
         if (cmd == L"pause") { player_.SetPause(true); return L"paused"; }
         if (cmd == L"extract_frame") { ExtractFrame(arg); return L"extracting frame to " + arg; }
         if (cmd == L"extract_audio") { ExtractAudio(arg); return L"extracting audio to " + arg; }
+        if (cmd == L"actions") {
+            std::wstring s;
+            for (auto op : {Intent::Add, Intent::Split, Intent::Delete}) {
+                auto c = CommandFor(op);
+                const auto& b = op == Intent::Add ? mediaB_ : op == Intent::Split ? splitB_ : removeB_;
+                s += std::wstring(c.label) + (Unavailable(op) ? L" off " : L" on ") + keys::First(c.action)
+                   + (b.rect.right ? L" visible | " : L" overflow | ");
+            }
+            return s;
+        }
         if (cmd == L"toolbar") {
             float last = clockRect_.right;
-            for (auto b : {&mediaB_, &splitB_, &addTrackB_, &removeB_, &audioB_, &endB_, &aspectB_, &titleB_, &snapB_, &moreB_, &outputB_}) {
-                if (!b->enabled) {
-                    if (b->rect.right != 0) return L"FAIL hidden button";
-                    continue;
-                }
+            for (auto b : {&mediaB_, &splitB_, &removeB_, &addTrackB_, &audioB_, &endB_, &aspectB_, &titleB_, &snapB_, &moreB_, &outputB_}) {
+                if (!b->rect.right) continue;
                 if (b->rect.left < last || b->rect.right > tl_.right) return L"FAIL toolbar bounds";
                 last = b->rect.right;
             }

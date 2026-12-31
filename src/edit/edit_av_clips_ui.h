@@ -403,7 +403,7 @@
         FILEOPENDIALOGOPTIONS o = 0;
         fd->GetOptions(&o);
         fd->SetOptions(o | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-        fd->SetTitle(IsAudioFile() ? L"Add sound clips" : L"Add clips");
+        fd->SetTitle(IsAudioFile() ? L"Add sound clips" : L"Add media");
         COMDLG_FILTERSPEC fs[2] = {
             {IsAudioFile() ? L"Audio" : L"Videos, pictures and sound",
              IsAudioFile() ? L"*.mp3;*.wav;*.flac;*.ogg;*.opus;*.m4a;*.aac;*.aiff;*.aif;*.wma"
@@ -426,6 +426,7 @@
     }
 
     void AskAddClips(bool atPlayhead) {
+        if (auto why = Unavailable(Intent::Add)) { Note(why); return; }
         if (!TracksUsable()) return;
         std::vector<std::wstring> files;
         if (TestMode()) { Note(L"(test) use x:add_clip <path> / x:insert_clip <path>"); return; }
@@ -928,7 +929,7 @@
             p.FillRound(plusB_.rect, ui::Tok::RadiusSm, plusB_.pressed ? th.controlPressed : plusB_.hover ? th.controlHover : th.control);
             p.StrokeRound(plusB_.rect, ui::Tok::RadiusSm, th.controlStroke);
             p.Glyph(ui::Icon::Add, plusB_.rect, 16, plusB_.enabled ? th.text : th.textDisabled);
-            if (plusB_.hover) p.Tooltip(L"Add clips… (" + keys::First(L"edit.add_clips") + L")", {(plusB_.rect.left + plusB_.rect.right) / 2, plusB_.rect.top - 2});
+            if (plusB_.hover) p.Tooltip(ActionButton(Intent::Add).Help(), {(plusB_.rect.left + plusB_.rect.right) / 2, plusB_.rect.top - 2});
         }
     }
     double missingCheckedAt_ = 0;
@@ -1284,9 +1285,9 @@
         bool still = c && Src(c->src).Endless();
         static const double speeds[] = {0.25, 0.5, 0.75, 1, 1.5, 2, 4};
         Menu m;
-        m.Add(1, L"Split", keys::First(L"edit.split"), true);
+        ActionEntry(m, 1, Intent::Split);
         m.Add(2, L"Duplicate", keys::First(L"edit.duplicate"), Multi() ? k >= 0 : true);
-        m.Add(3, L"Delete", keys::First(L"edit.delete"), Multi() ? (k >= 0 && ed_.clips.size() > 1) : selSeg_ >= 0);
+        ActionEntry(m, 3, Intent::Delete);
         m.Add(60, L"Copy clip", keys::First(L"edit.clip_copy"), c != nullptr);
         m.Add(61, L"Cut clip", keys::First(L"edit.clip_cut"), c && ed_.clips.size() > 1);
         m.Add(62, L"Paste at playhead", keys::First(L"edit.clip_paste"), !copiedClips_.empty());
@@ -1315,7 +1316,7 @@
             m.Add(11, L"Clip settings…", keys::First(L"edit.tool_clip"));
         }
         m.Separator();
-        m.Add(4, L"Add clips…", keys::First(L"edit.add_clips"), (int)ed_.clips.size() < kMaxClips);
+        ActionEntry(m, 4, Intent::Add);
         m.Add(5, L"Insert at playhead…", keys::First(L"edit.insert_clip"), (int)ed_.clips.size() < kMaxClips);
         if (Multi() && k >= 0 && (size_t)ed_.clips[k].src < media_.size() && media_[ed_.clips[k].src].missing) m.Add(7, L"Relink…", L"", true);
         POINT sp;
@@ -1356,13 +1357,13 @@
         Menu m;
         m.Add(1, player_.St().paused ? L"Play" : L"Pause", keys::First(L"media.play_pause"));
         m.Separator();
-        m.Add(2, L"Split", keys::First(L"edit.split"));
+        ActionEntry(m, 2, Intent::Split);
         m.Add(3, L"Add a marker", keys::First(L"edit.marker"));
         if (HasPicture()) {
             m.Add(4, L"Add a title", keys::First(L"edit.add_title"), TracksUsable());
             m.Add(5, L"Freeze frame", keys::First(L"edit.freeze"));
         }
-        m.Add(6, L"Add clips…", keys::First(L"edit.add_clips"), (int)ed_.clips.size() < kMaxClips);
+        ActionEntry(m, 6, Intent::Add);
         if (HasPicture()) {
             m.Separator();
             m.Add(7, L"Project shape…", keys::First(L"edit.aspect"), probed_);
@@ -1459,12 +1460,12 @@
         p.Readouts({{L"Clips", std::to_wstring(n)}, {L"Duration", TimeText(Dur())}});
         if (!SelClip()) p.Label(L"Select a clip to duplicate or delete it.");
         bool room = n < kMaxClips && TracksUsable();
-        p.Buttons({{ui::Icon::Add, L"Add clips…", [this] { AskAddClips(false); }, false, room, L"Add videos, pictures or sound after the last clip (" + keys::First(L"edit.add_clips") + L")"},
+        p.Buttons({ActionButton(Intent::Add),
                    {0, L"Insert at playhead", [this] { AskAddClips(true); }, false, room, L"Split the clip under the playhead and put new clips there (" + keys::First(L"edit.insert_clip") + L")"}});
         const Clip* c = SelClip();
-        p.Buttons({{ui::Icon::Cut, L"Split", [this] { Split(); }, false, true, L"Split at the playhead (" + keys::First(L"edit.split") + L")"},
+        p.Buttons({ActionButton(Intent::Split),
                    {ui::Icon::Copy, L"Duplicate", [this] { DuplicateClip(); }, false, c != nullptr && room, L"Duplicate the selected clip (" + keys::First(L"edit.duplicate") + L")"},
-                   {ui::Icon::Delete, L"Delete", [this] { DeleteSelected(); }, false, c != nullptr && n > 1, L"Delete the selected clip (" + keys::First(L"edit.delete") + L")"}});
+                   ActionButton(Intent::Delete)});
         p.Toggle(L"Snapping", snapOn_, [this](bool on) { snapOn_ = on; CfgSetInt(L"edit.av.snap", on ? 1 : 0); });
         if (MainGroup()) {
             p.Label(Format(L"%zu clips selected", selectedMain_.size()), false);

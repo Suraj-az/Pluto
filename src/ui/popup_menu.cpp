@@ -357,7 +357,8 @@ public:
     UINT Run(HMENU menu, POINT pt) {
         if (!res_.Init(opt_.dark)) return 0;
         Register();
-        scale_ = ScaleAt(opt_.dropFrom ? POINT{opt_.dropFrom->left, opt_.dropFrom->bottom} : pt);
+        const POINT anchor = opt_.dropFrom ? POINT{opt_.dropFrom->left, opt_.dropFrom->bottom} : pt;
+        scale_ = ScaleAt(anchor) * TextScale();
         if (!Open(menu, pt, opt_.dropFrom, false)) return 0;
         Level& root = *levels_[0];
         if (opt_.dropFrom && !root.choice)

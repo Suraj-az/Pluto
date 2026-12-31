@@ -415,8 +415,49 @@ protected:
         }, [this](bool ok, bool, const std::wstring& err) { if (!ok) Note(err, true); }, JobFlags::Quiet);
     }
 
+    float fieldScroll_ = 0, lastFormHeight_ = 0;
+    // This canvas is a form. Keep labels, field values and their hit targets
+    // together, leaving room for both icon fields even in a narrow window.
+    float FieldScale() const {
+        return std::min(ControlScale(), std::max(1.f, CanvasSize().width / 268.f));
+    }
+    float FormHeight() const { return CanvasSize().height / FieldScale(); }
+    D2D1_POINT_2F FormPoint(D2D1_POINT_2F pt) const {
+        float s = FieldScale();
+        return {pt.x / s, pt.y / s};
+    }
+    void RevealField(int i) {
+        if (i < 0 || i >= FieldCount()) return;
+        const auto r = FieldRect(i);
+        fieldScroll_ += std::max(0.f, r.bottom + 6 - FormHeight()) + std::min(0.f, r.top - 24);
+        fieldScroll_ = std::max(0.f, fieldScroll_);
+    }
+    void DescribeCanvas(std::vector<ui::Node>& out) override {
+        if (!loaded_ || failed_) return;
+        for (int i = 0; i < FieldCount(); ++i) {
+            const auto r = FieldRect(i);
+            const float s = FieldScale();
+            auto& n = CanvasNode(out, 20 + i, ui::NodeRole::Edit, FieldLabel(i),
+                                 {r.left * s, r.top * s, r.right * s, r.bottom * s});
+            n.value = fields_[i].text;
+            n.help = i == FieldCount() - 1 ? L"Icon number" : L"Tab moves to the next field";
+        }
+    }
+    void CanvasFocus(int id) override {
+        int i = id - 20;
+        if (i < 0 || i >= FieldCount()) i = -1;
+        if (focus_ != i) Focus(i);
+        RevealField(i);
+    }
+    bool CanvasEditing() const override { return focus_ >= 0; }
+    void CanvasValue(int id, double, const std::wstring& text) override {
+        int i = id - 20;
+        if (i < 0 || i >= FieldCount() || text.size() > 32767 || text.find_first_of(L"\r\n") != std::wstring::npos) return;
+        if (fields_[i].digitsOnly && text.find_first_not_of(L"0123456789") != std::wstring::npos) return;
+        fields_[i].Set(text); FieldChanged(i);
+    }
     D2D1_RECT_F FieldRect(int i) const {
-        float w = std::min(viewW_ - kPad * 2, 820.f);
+        float w = std::min(CanvasSize().width / FieldScale() - kPad * 2, 820.f);
         const int icon = FieldCount() - 2;
         float y = 34.f + std::min(i, icon) * kGap;
         // Both icon fields share the same row and the same geometry for drawing and input.
@@ -424,15 +465,23 @@ protected:
         if (i > icon + 1) y += kGap;
         float left = i == icon + 1 ? kPad + w - 100.f : kPad;
         float right = i == icon ? kPad + w - 100.f - kPad : kPad + w;
-        return D2D1::RectF(left, y, right, y + kFieldH);
+        return D2D1::RectF(left, y - fieldScroll_, right, y + kFieldH - fieldScroll_);
     }
 
     void RenderCanvas(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) override {
         if (!loaded_) return;
         const Theme& th = GetTheme();
-        viewW_ = rc.right;
         ui::Painter p(dc, th, DWrite());
         p.FillRound(rc, 0, th.bg);
+        const float scale = FieldScale();
+        D2D1_MATRIX_3X2_F transform;
+        dc->GetTransform(&transform);
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) * transform);
+        if (lastFormHeight_ != FormHeight()) {
+            lastFormHeight_ = FormHeight();
+            fieldScroll_ = std::min(fieldScroll_, std::max(0.f, FieldRect(FieldCount()).bottom + fieldScroll_ + kPad - lastFormHeight_));
+            RevealField(focus_);
+        }
         for (int i = 0; i < FieldCount(); ++i) {
             D2D1_RECT_F r = FieldRect(i);
             if (i == FieldCount() - 2)
@@ -447,6 +496,7 @@ protected:
             p.Glyph(ui::Icon::StatusCaution, {r.left, r.top, r.left + 20, r.bottom}, ui::Tok::Icon, th.caution);
             p.Text(warn_, {r.left + 28, r.top, r.right, r.bottom}, ui::Tok::Body, th.text);
         }
+        dc->SetTransform(transform);
     }
 
     int FieldAt(D2D1_POINT_2F pt) const {
@@ -460,24 +510,28 @@ protected:
 
     bool CanvasMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
         if (!loaded_ || failed_) return false;
+        if (msg == WM_MOUSEWHEEL) {
+            float bottom = FieldRect(FieldCount()).bottom + fieldScroll_ + kPad;
+            fieldScroll_ = std::clamp(fieldScroll_ - GET_WHEEL_DELTA_WPARAM(wp) * (kGap / WHEEL_DELTA), 0.f,
+                                      std::max(0.f, bottom - FormHeight()));
+            Invalidate(); return true;
+        }
         if (msg == WM_LBUTTONDOWN) {
-            int f = FieldAt(pt);
-            Focus(f);
-            if (f >= 0) { fields_[f].MouseAt(pt, true, (wp & MK_SHIFT) != 0); drag_ = f; }
+            int f = FieldAt(FormPoint(pt));
+            FocusCanvas(f < 0 ? 0 : 20 + f);
+            if (f >= 0) { fields_[f].MouseAt(FormPoint(pt), true, (wp & MK_SHIFT) != 0); drag_ = f; }
             return true;
         }
-        if (msg == WM_MOUSEMOVE && drag_ >= 0 && (wp & MK_LBUTTON)) { fields_[drag_].MouseAt(pt, false, true); Invalidate(); return true; }
+        if (msg == WM_MOUSEMOVE && drag_ >= 0 && (wp & MK_LBUTTON)) { fields_[drag_].MouseAt(FormPoint(pt), false, true); Invalidate(); return true; }
         if (msg == WM_LBUTTONUP) { drag_ = -1; return true; }
         return false;
     }
     HCURSOR CanvasCursor(D2D1_POINT_2F pt) override {
         static HCURSOR beam = LoadCursorW(nullptr, IDC_IBEAM);
-        return FieldAt(pt) >= 0 ? beam : nullptr;
+        return FieldAt(FormPoint(pt)) >= 0 ? beam : nullptr;
     }
     bool OnKey(UINT vk, bool ctrl, bool shift) override {
-        if (focus_ < 0) { if (vk == VK_TAB) { Focus(0); return true; } return false; }
-        int n = FieldCount();
-        if (vk == VK_TAB) { Focus((focus_ + (shift ? n - 1 : 1)) % n); fields_[focus_].SelectAll(); return true; }
+        if (focus_ < 0) return false;
         if (vk == VK_ESCAPE) { Focus(-1); return true; }
         if (ctrl && (vk == 'Z' || vk == 'Y' || vk == 'S')) return false;
         bool changed = false;
@@ -546,7 +600,6 @@ private:
     TextField fields_[6];
     int focus_ = -1, drag_ = -1;
     bool loaded_ = false, failed_ = false;
-    float viewW_ = 800;
     std::wstring warn_, checkedTarget_;
     TargetCheck check_;
     uint64_t revision_ = 0;

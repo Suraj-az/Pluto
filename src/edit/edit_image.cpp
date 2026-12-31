@@ -1527,6 +1527,30 @@ protected:
         D2D1_POINT_2F a = Apply(vToT, {pend_.left * f.width, pend_.top * f.height}), b = Apply(vToT, {pend_.right * f.width, pend_.bottom * f.height});
         return {a.x, a.y, b.x, b.y};
     }
+    void DescribeCanvas(std::vector<ui::Node>& out) override {
+        if (!cropMode_) return;
+        auto r = CropRectPx(VToCanvas());
+        auto b = CropPixels();
+        auto size = FSize(src_, st_.g);
+        const double w = std::max(1., std::round(double(size.width))), h = std::max(1., std::round(double(size.height)));
+        const float x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2, s = Scale();
+        auto handle = [&](int index, const wchar_t* label, float cx, float cy, int now, double high) {
+            auto& n = CanvasNode(out, 20 + index, ui::NodeRole::Slider, label,
+                                 {cx/s - 8, cy/s - 8, cx/s + 8, cy/s + 8});
+            n.low = index < 2 ? 0 : 1; n.high = std::max(n.low, high);
+            n.now = std::clamp(double(now), n.low, n.high);
+            n.value = std::to_wstring(now) + L" px";
+            n.help = L"Use arrows for one pixel or Shift and arrows for ten.";
+        };
+        handle(0, L"Crop left", r.left, y, b.x, w - 1);
+        handle(1, L"Crop top", x, r.top, b.y, h - 1);
+        handle(2, L"Crop width", r.right, y, b.w, w - b.x);
+        handle(3, L"Crop height", x, r.bottom, b.h, h - b.y);
+    }
+    void CanvasValue(int id, double value, const std::wstring&) override {
+        if (cropMode_ && id >= 20 && id < 24) EditCrop(id - 20, value);
+    }
+
     void DrawCropOverlay(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const D2D1_MATRIX_3X2_F& vToT, const D2D1_RECT_F& frame) {
         D2D1_RECT_F r = CropRectPx(vToT);
         float s = Scale();
