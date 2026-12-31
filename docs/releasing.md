@@ -1,6 +1,6 @@
 # Making a release
 
-For the maintainer. Releases are made on a PC, not by GitHub, because the key that signs updates must not be online.
+For the maintainer. The description of an update is signed on a PC, because that key must not be online. Setup itself can come from the same PC or, for a Windows signature, from GitHub: see [Windows signature](#windows-signature).
 
 ## Once: the update key
 
@@ -38,6 +38,19 @@ It asks for a passphrase, writes the encrypted private key to the place you choo
 8. Add the new row to `tools\test-changelog.py`; the test prints it.
 
 Never change the files of a published release. Make a new version instead.
+
+## Windows signature
+
+The [code signing policy](code-signing.md) says what is signed and by whom. This works once SignPath Foundation has accepted Pluto. Until then the workflow makes an unsigned Setup, which is useful for checking that GitHub builds the same thing as the PC.
+
+Once, at SignPath: create the project `pluto` for this repository, link the GitHub.com trusted build system, and add the artifact configurations `program-files` and `setup` from the files in [.signpath](../.signpath). Add the policies `test-signing` and `release-signing`, both limited to the `main` branch. In this repository add the variable `SIGNPATH_ORGANIZATION_ID` and the secret `SIGNPATH_API_TOKEN`.
+
+For each version, after steps 1 and 2 above:
+
+1. Merge the tested commit into `main`. Run **Release build** from `main` with `test-signing` and try the result in Windows Sandbox.
+2. Run it again with `release-signing`. Approve the program files at SignPath, then Setup. Each request waits for two hours.
+3. Download **Setup, signed**. Run `installer\check-signed.ps1` on it, then test installing, updating, repairing and removing this exact file.
+4. Continue with step 3 above. The update description contains the size and SHA-256 of Setup, so make it after the Windows signature. Tag the commit that was built.
 
 ## Dependency sources
 

@@ -244,7 +244,7 @@ Download **PlutoSetup** from the [latest release](https://github.com/Suraj-az/Pl
 <summary>Windows says “Windows protected your PC”?</summary>
 <br>
 
-Pluto does not yet have an Authenticode publisher signature. Download Setup from this project's GitHub releases and check the published hash. If antivirus reports a threat, leave the file blocked and report the detection privately through [Security](SECURITY.md).
+Pluto is not signed yet, so Windows shows an unknown publisher. Our [code signing policy](docs/code-signing.md) explains what happens next. Download Setup from this project's GitHub releases and check the published hash. If antivirus reports a threat, leave the file blocked and report the detection privately through [Security](SECURITY.md).
 
 Every release lists the SHA-256 checksum of its setup. To compare it with your download, run this in PowerShell:
 
@@ -275,6 +275,12 @@ Pluto goes online for one thing: once a day it asks GitHub for the latest versio
 </details>
 
 [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Report a bug](https://github.com/Suraj-az/Pluto/issues/new/choose) · [Report a security problem](SECURITY.md)
+
+## Code signing policy
+
+Pluto's Windows files are not signed yet. We are applying to SignPath Foundation. Once Pluto is accepted: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+[What is signed, who approves it and what Pluto sends over the internet](docs/code-signing.md)
 
 ## Support Pluto
 

@@ -8,6 +8,7 @@
   PlutoHook32.exe, THIRD-PARTY.txt, licenses\* (PDFium, FFmpeg, media libraries, Draco and Rust packages).
 
     powershell -ExecutionPolicy Bypass -File installer\package.ps1 [-SkipBuild] [-BuildDir build\Release] [-VersionedSetup] [-NoUpdates]
+                                                                [-Signer <certificate thumbprint>]
 
   -SkipBuild  package an existing build instead of running build.ps1
   -VersionedSetup  keep previous installer symbols and inventories in their own directory
@@ -15,11 +16,13 @@
               or from third_party\ if the build folder doesn't have them
   -NoUpdates  allow a setup whose Pluto can't update itself (no key in src\core\update_key.h) - for trying things out
 
+  -Signer     refuse to pack unless Pluto's own files carry a valid Windows signature of this certificate
+
   A release also needs pluto-update.txt: tools\sign-update.ps1 makes it from the finished setup.
 
   Windows PowerShell 5.1 compatible; keep this file ASCII-only.
 #>
-param([switch]$SkipBuild, [string]$BuildDir = '', [switch]$NoUpdates, [switch]$VersionedSetup)
+param([switch]$SkipBuild, [string]$BuildDir = '', [switch]$NoUpdates, [switch]$VersionedSetup, [string]$Signer = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $here = $PSScriptRoot
@@ -59,7 +62,7 @@ if ($VersionedSetup) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric version' }
     $setupOut += "-$Version"
 }
-& (Join-Path $here 'build-setup.ps1') -BuildDir $rel -Out $setupOut
+& (Join-Path $here 'build-setup.ps1') -BuildDir $rel -Out $setupOut -ExpectedSignerThumbprint $Signer
 if (-not $?) { throw 'build-setup failed' }
 Assert-NoUserFolder (Join-Path $setupOut 'PlutoSetup.exe')
 $setupExe = Join-Path $dist "PlutoSetup-$Version.exe"

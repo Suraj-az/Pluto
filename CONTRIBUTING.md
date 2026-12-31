@@ -19,6 +19,8 @@ A build in a folder named `build` counts as a development copy: it doesn't start
 
 To build one module while working on it: `build.ps1 -Modules image -Out build\image`.
 
+The [code signing policy](docs/code-signing.md) covers who approves a signed release.
+
 The installer: `installer\package.ps1 -NoUpdates` makes `dist\PlutoSetup-<version>.exe`.
 
 ## Test

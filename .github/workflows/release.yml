@@ -1,0 +1,136 @@
+# Builds the Setup of a release from main and has it signed by SignPath: first Pluto's own files, then the Setup around them.
+# Both requests wait until the maintainer approves them at SignPath. Nothing is published here, see docs/releasing.md.
+# Without the SIGNPATH_ORGANIZATION_ID variable it makes an unsigned Setup, to try the build.
+name: Release build
+run-name: Release build (${{ inputs.policy }})
+on:
+  workflow_dispatch:
+    inputs:
+      policy:
+        description: Signing policy at SignPath
+        type: choice
+        options: [test-signing, release-signing]
+        default: test-signing
+permissions:
+  contents: read
+  actions: read
+concurrency: release-build
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 350
+    env:
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      # No caches: everything that gets signed is made or downloaded in this run.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        run: |
+          if ((Get-Content src\core\version.h -Raw) -notmatch 'GLIMPSE_VERSION_STR\s+"(\d+\.\d+\.\d+)"') { throw 'No version in version.h' }
+          "number=$($Matches[1])" | Out-File $env:GITHUB_OUTPUT -Append -Encoding ascii
+          if ($env:SIGN -ne 'true' -and '${{ inputs.policy }}' -eq 'release-signing') { throw 'SignPath is not set up in this repository' }
+      - name: Check vendored sources
+        run: |
+          python tools/check-vendors.py
+          if ($LASTEXITCODE) { throw 'Vendored sources differ' }
+          python tools/rust-notices.py --check
+          if ($LASTEXITCODE) { throw 'Rust notices differ' }
+      - name: Third-party binaries
+        run: .\tools\fetch-deps.ps1
+      - name: Build
+        run: |
+          .\build.ps1
+          .\tools\test-hardening.ps1
+
+      - name: Unsigned program files
+        if: env.SIGN == 'true'
+        id: files
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
+        with:
+          name: unsigned-program-files
+          path: |
+            build/Release/Pluto.exe
+            build/Release/PlutoHook32.dll
+            build/Release/PlutoHook32.exe
+            build/Release/PlutoHook64.dll
+            build/Release/PlutoThumbs64.dll
+          if-no-files-found: error
+          retention-days: 7
+      - name: Sign the program files
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb   # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: pluto
+          signing-policy-slug: ${{ inputs.policy }}
+          artifact-configuration-slug: program-files
+          github-artifact-id: ${{ steps.files.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.number) }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: build/signed
+
+      - name: Pack Setup
+        run: |
+          $pack = @{ SkipBuild = $true; VersionedSetup = $true }
+          if ($env:SIGN -eq 'true') {
+            $names = 'Pluto.exe', 'PlutoHook32.dll', 'PlutoHook32.exe', 'PlutoHook64.dll', 'PlutoThumbs64.dll'
+            foreach ($n in $names) { Copy-Item -LiteralPath "build\signed\$n" -Destination "build\Release\$n" -Force }
+            $test = '${{ inputs.policy }}' -ne 'release-signing'
+            $signer = .\installer\check-signed.ps1 -Path ($names | ForEach-Object { "build\Release\$_" }) -Test:$test
+            if (-not $test) { $pack.Signer = $signer }
+          }
+          .\installer\package.ps1 @pack
+
+      - name: Unsigned Setup
+        id: setup
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
+        with:
+          name: unsigned-setup
+          path: dist/PlutoSetup-${{ steps.version.outputs.number }}.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Sign Setup
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb   # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: pluto
+          signing-policy-slug: ${{ inputs.policy }}
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.number) }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: build/signed-setup
+
+      - name: Check Setup
+        run: |
+          $name = 'PlutoSetup-${{ steps.version.outputs.number }}.exe'
+          New-Item -ItemType Directory -Force build\result | Out-Null
+          if ($env:SIGN -eq 'true') {
+            $test = '${{ inputs.policy }}' -ne 'release-signing'
+            .\installer\check-signed.ps1 -Path "build\signed-setup\$name", build\Release\Pluto.exe -Test:$test | Out-Null
+            Copy-Item "build\signed-setup\$name" build\result
+          } else { Copy-Item "dist\$name" build\result }
+          .\tools\test-hardening.ps1 -Setup "build\result\$name"
+          python installer\verify-payload.py "build\result\$name" 'build\setup-${{ steps.version.outputs.number }}\payload-inventory.json'
+          if ($LASTEXITCODE) { throw 'The payload differs' }
+          Copy-Item build\Release\Pluto.pdb, 'build\setup-${{ steps.version.outputs.number }}\PlutoSetup.pdb' build\result
+          "$((Get-FileHash "build\result\$name").Hash.ToLowerInvariant())  $name" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Result
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
+        with:
+          name: ${{ env.SIGN != 'true' && 'Setup, not signed' || inputs.policy == 'release-signing' && 'Setup, signed' || 'Setup, test signature' }}
+          path: build/result/*
+          if-no-files-found: error
+          retention-days: 30

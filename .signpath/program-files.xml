@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Artifact configuration "program-files": Pluto's own files, before Setup packs them. Other projects' files are not signed. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="Pluto" product-version="${version}" file-version="${version}">
+      <include path="Pluto.exe" />
+      <include path="PlutoHook32.dll" />
+      <include path="PlutoHook32.exe" />
+      <include path="PlutoHook64.dll" />
+      <include path="PlutoThumbs64.dll" />
+      <for-each>
+        <authenticode-sign description="Pluto" description-url="https://github.com/Suraj-az/Pluto" />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

@@ -1,0 +1,46 @@
+// Version details of the small programs that build.ps1 compiles on their own. PLUTO_HELPER says which one it is.
+#include <winres.h>
+#include "core/version.h"
+
+#if PLUTO_HELPER == 1
+#define HELPER_FILE "PlutoHook64.dll"
+#define HELPER_TEXT "Pluto for Open and Save windows"
+#define HELPER_TYPE VFT_DLL
+#elif PLUTO_HELPER == 2
+#define HELPER_FILE "PlutoHook32.dll"
+#define HELPER_TEXT "Pluto for Open and Save windows (32-bit)"
+#define HELPER_TYPE VFT_DLL
+#elif PLUTO_HELPER == 3
+#define HELPER_FILE "PlutoHook32.exe"
+#define HELPER_TEXT "Pluto helper for 32-bit apps"
+#define HELPER_TYPE VFT_APP
+#elif PLUTO_HELPER == 4
+#define HELPER_FILE "PlutoThumbs64.dll"
+#define HELPER_TEXT "Pluto thumbnails for File Explorer"
+#define HELPER_TYPE VFT_DLL
+#else
+#error PLUTO_HELPER must be 1 to 4
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION GLIMPSE_VERSION_RC
+ PRODUCTVERSION GLIMPSE_VERSION_RC
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE HELPER_TYPE
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", HELPER_TEXT
+            VALUE "FileVersion", GLIMPSE_VERSION_STR
+            VALUE "ProductName", GLIMPSE_NAME
+            VALUE "ProductVersion", GLIMPSE_VERSION_STR
+            VALUE "OriginalFilename", HELPER_FILE
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
