@@ -178,7 +178,7 @@ public:
     }
 
     void BuildMenu(Menu& m) override {
-        m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), HasSelection());
+        m.Add(kCmdCopy, L"Copy", m.Shortcut(L"doc.copy", HasSelection()), HasSelection());
         m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), Count() > 0);
         if (Json()) {
             m.Add(kJsonPath, L"Copy JSON path", nullptr, hasSel_);

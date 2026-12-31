@@ -510,9 +510,13 @@ static void ShortcutTests(AppWindow* s) {
     // Reset on the row
     s->TestClickPart(L"Full screen", Block::PartLabel, 0); Pump(60);
     Check(Unset(KeyIni(L"fullscreen")) && keys::IsDefault(L"fullscreen"), "row Reset restores the default");
+    Check(s->TestClick(L"Changed shortcuts only"), "filter to changed shortcuts"); Pump(100);
+    Check(s->FindBlock(L"Mute") && !s->FindBlock(L"Full screen"), "show changed bindings and hide reset rows");
+    Check(s->TestClick(L"Changed shortcuts only"), "clear shortcut filter"); Pump(100);
+    Check(s->FindBlock(L"Full screen") && s->FindBlock(L"Copy the file"), "all shortcuts are visible again");
     // keyboard: focus a row and press Enter
     s->Select(detail::kSetShortcuts); Pump(60);
-    for (int k = 0; k < 5; ++k) s->TestKey(VK_TAB);   // nav -> search -> Export -> Import -> first row -> second
+    for (int k = 0; k < 5; ++k) s->TestKey(VK_TAB);   // nav -> search -> changed only -> Export -> Import -> first row
     s->TestKey(VK_RETURN); Pump(60);
     int capturing = 0;
     for (auto* t : {L"Close the preview", L"Open in the default app"}) if (Block* b = s->FindBlock(t); b && b->capturing) capturing++;
@@ -2244,6 +2248,11 @@ int wmain(int argc, wchar_t** argv) {
     int r = 2;
     if (cmd == L"shoot" && argc >= 3) r = Shoot(argv[2]);
     else if (cmd == L"said" && argc >= 3) r = Said(argv[2], argc >= 4 && !wcscmp(argv[3], L"--reader-pipe"));
+    else if (cmd == L"shortcuts") {
+        OpenSettings(); Pump(300);
+        ShortcutTests(detail::SettingsWindow());
+        r = g_fail;
+    }
     else if (cmd == L"guide-search") r = GuideSearch(argc > 2 ? argv[2] : L"");
     else if (cmd == L"guide" && argc >= 3) r = GuideTasks(argv[2]);
     else if (cmd == L"switches" && argc >= 3) {

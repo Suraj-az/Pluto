@@ -620,7 +620,7 @@ public:
         m.Add(kCmdPdfOcr, ocrBusy_ ? L"Cancel page OCR" : L"Recognize text on current page");
         if (!ocrText_.empty() && CurrentPage() == ocrPage_) m.Add(kCmdPdfCopyOcr, L"Copy recognised page text");
 #endif
-        m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), hasSel_ && !(selA_ == selB_));
+        m.Add(kCmdCopy, L"Copy", m.Shortcut(L"doc.copy", hasSel_ && !(selA_ == selB_)), hasSel_ && !(selA_ == selB_));
         m.Add(kCmdSelectAll, L"Select all on page", keys::First(L"doc.select_all").c_str(), PdfEngine::Get().api.text);
         m.Separator();
         m.Add(kCmdFind, L"Find…", keys::First(L"doc.find").c_str(), PdfEngine::Get().api.text);

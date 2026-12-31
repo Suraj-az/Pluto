@@ -595,7 +595,38 @@ bool MediaPreviewer::BarMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     return ui::InRect(b.pill, pt) || b.seek.dragging || b.volume.dragging;
 }
 
+// mpv can discover an external cover after FILE_LOADED. Only use a track
+// notification from this load: the engine keeps its previous list across opens.
+void MediaPreviewer::RefreshVideoSelection() {
+    if (kind_ != Kind::Av || !infoDone_) return;
+    const Track* video = nullptr;
+    bool audio = false;
+    for (const auto& t : Engine::Get().Play().tracks) {
+        if (!t.selected) continue;
+        if (t.type == "video") video = &t;
+        if (t.type == "audio") audio = true;
+    }
+    if (!video && !audio) return; // transient empty list during load or teardown
+    const bool image = video && video->image;
+    const bool art = video && (video->albumArt || (image && audio));
+    if (hasVideo_ == bool(video) && image_ == image && albumArt_ == art) return;
+    hasVideo_ = video != nullptr;
+    image_ = image;
+    albumArt_ = art;
+    vcodec_ = video ? video->codec : "";
+    if (!MovingVideo()) tcMode_ = false;
+    specHidMpv_ = albumArt_ && SpecOn();
+    Engine::Get().SetMpvWindowHidden(CardShown());
+    UpdateStatus();
+    if (bar_) { UpdateKeep(); bar_->Invalidate(); }
+    host.InfoChanged();
+}
+
 void MediaPreviewer::OnPlayState(uint64_t which) {
+    if (which == kObsTracks && !closed_ && (infoDone_ || infoPending_)) {
+        tracksChanged_ = true;
+        RefreshVideoSelection();
+    }
     if (!IsReady() || closed_) return;
     switch (which) {
     case kObsPause:
@@ -703,7 +734,7 @@ void MediaPreviewer::SetSpeed(double s) {
 
 void MediaPreviewer::ShuttleKey(int dir) {
     auto& e = Engine::Get();
-    if (keys::Held(L"media.stop")) {   // K + L / J: frame by frame, held = slow motion
+    if (MovingVideo() && keys::Held(L"media.stop")) {   // K + L / J: frame by frame, held = slow motion
         ShuttleStop(true);
         e.Cmd({dir > 0 ? "frame-step" : "frame-back-step"});
         return;
@@ -797,11 +828,11 @@ void MediaPreviewer::BuildMenu(Menu& m) {
         m.Add(kIdFit, L"Zoom to fit", keys::First(L"zoom_fit").c_str());
         m.Add(kId100, L"Actual size (100%)", keys::First(L"zoom_100").c_str());
         m.Separator();
-        m.Add(kIdCopyFrame, L"Copy image", keys::First(L"media.copy_frame").c_str());
+        m.Add(kIdCopyFrame, L"Copy image", m.Shortcut(L"media.copy_frame"));
         return;
     }
     const auto& ps = Engine::Get().Play();
-    m.Add(kIdPlay, Playing() ? L"Pause" : L"Play", keys::First(L"media.play_pause").c_str());
+    m.Add(kIdPlay, Playing() ? L"Pause" : L"Play", m.Shortcut(L"media.play_pause"));
     m.Add(kIdLoop, L"Loop", keys::First(L"media.loop").c_str(), true, ps.loop);
     Menu& sp = m.Sub(L"Speed");
     for (size_t i = 0; i < std::size(kSpeeds); ++i)
@@ -811,7 +842,7 @@ void MediaPreviewer::BuildMenu(Menu& m) {
     if (!acodec_.empty() && WaveKindAudio()) m.Add(kIdSpectrogram, L"Spectrogram", keys::First(L"media.spectrogram").c_str(), true, SpecOn());
     m.Separator();
     if (HasPicture()) {
-        m.Add(kIdCopyFrame, L"Copy frame", keys::First(L"media.copy_frame").c_str());
+        m.Add(kIdCopyFrame, L"Copy frame", m.Shortcut(L"media.copy_frame"));
         m.Add(kIdSaveFrame, L"Save frame as PNG");
         if (ExactFps() > 0) m.Add(kIdTimecode, L"Show timecode", nullptr, true, tcMode_);
         m.Separator();
@@ -825,8 +856,8 @@ void MediaPreviewer::OnMenu(UINT id) {
     case kIdPlay: TogglePause(); return;
     case kIdLoop: ToggleLoop(); return;
     case kIdMute: ToggleMute(); return;
-    case kIdCopyFrame: CopyFrame(); return;
-    case kIdSaveFrame: SaveFrame(); return;
+    case kIdCopyFrame: if (HasPicture()) CopyFrame(); return;
+    case kIdSaveFrame: if (MovingVideo()) SaveFrame(); return;
     case kIdZoomIn: Zoom(0.5, POINT{-1, -1}, false); return;
     case kIdZoomOut: Zoom(-0.5, POINT{-1, -1}, false); return;
     case kIdFit: ResetZoom(); return;
@@ -834,6 +865,7 @@ void MediaPreviewer::OnMenu(UINT id) {
     case kIdWaveform: ToggleWaveform(); return;
     case kIdSpectrogram: ToggleSpectrogram(); return;
     case kIdTimecode:
+        if (!MovingVideo()) return;
         tcMode_ = !tcMode_;
         g_tcPref = tcMode_ ? 1 : 0;
         Log(L"media: time readout: %s", tcMode_ ? L"timecode" : L"time");
@@ -1429,6 +1461,15 @@ void MediaPreviewer::OnCommandReply(Tag tag, int error, const mpv_node* res) {
         },
         [this, dib, w, h] {
             if (!dib->g) { ShowToast(L"Couldn't copy the frame", kGlyphError); return; }
+            if (GetEnvironmentVariableW(L"PLUTO_TEST_CLIPBOARD", nullptr, 0)) {
+                // Exercise the actual frame request and conversion without owning the user's clipboard.
+                auto header = static_cast<const BITMAPINFOHEADER*>(GlobalLock(dib->g));
+                if (header) {
+                    Log(L"media: test frame DIB %ldx%ld %u-bit", header->biWidth, header->biHeight, header->biBitCount);
+                    GlobalUnlock(dib->g);
+                }
+                return;
+            }
             if (OpenClipboard(host.Window())) {
                 EmptyClipboard();
                 if (SetClipboardData(CF_DIB, dib->g)) dib->g = nullptr;   // the clipboard owns it now

@@ -258,6 +258,7 @@ void MediaPreviewer::OnReload() {
 void MediaPreviewer::OnFileLoaded() {
     auto& e = Engine::Get();
     infoPending_ = 6;
+    tracksChanged_ = false;
     e.GetProp(kTagFormat, "file-format", MPV_FORMAT_STRING);
     e.GetProp(kTagVideoTrack, "current-tracks/video", MPV_FORMAT_NODE);
     e.GetProp(kTagAudioTrack, "current-tracks/audio", MPV_FORMAT_NODE);
@@ -296,6 +297,7 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
     case kTagVideoTrack: {
         const mpv_node* n = ok && p->format == MPV_FORMAT_NODE ? static_cast<mpv_node*>(p->data) : nullptr;
         hasVideo_ = n && n->format == MPV_FORMAT_NODE_MAP;
+        image_ = albumArt_ = false;
         if (hasVideo_) {
             vcodec_ = NodeStr(n, "codec");
             vprofile_ = NodeStr(n, "codec-profile");
@@ -375,9 +377,13 @@ void MediaPreviewer::OnProp(Tag tag, mpv_event_property* p, int error) {
 
     if (tag >= kTagVideoTrack && tag <= kTagFormat && infoPending_ > 0 && --infoPending_ == 0) {
         infoDone_ = true;
+        if (kind_ == Kind::Av && image_ && !acodec_.empty()) albumArt_ = true;
+        if (tracksChanged_) RefreshVideoSelection();
+        if (bar_) { UpdateKeep(); bar_->Invalidate(); }
+        host.InfoChanged();
         UpdateStatus();
         // "Loop short videos" preference (Settings > Video & audio).
-        if (kind_ == Kind::Av && hasVideo_ && !image_ && dur_ > 0 && dur_ < 30 && CfgBool(L"loop_short", true)) {
+        if (MovingVideo() && dur_ > 0 && dur_ < 30 && CfgBool(L"loop_short", true)) {
             Engine::Get().SetString("loop-file", "inf");
             loopAuto_ = true;
         }
@@ -464,8 +470,8 @@ bool MediaPreviewer::OnKey(UINT vk, bool ctrl, bool shift) {
     if (is(L"media.seek_fwd")) { SeekRelative(10); return true; }
     if (is(L"media.step_back")) { SeekRelative(-5); return true; }
     if (is(L"media.step_fwd")) { SeekRelative(5); return true; }
-    if (is(L"media.frame_prev")) { e.Cmd({"frame-back-step"}); return true; }
-    if (is(L"media.frame_next")) { e.Cmd({"frame-step"}); return true; }
+    if (MovingVideo() && is(L"media.frame_prev")) { e.Cmd({"frame-back-step"}); return true; }
+    if (MovingVideo() && is(L"media.frame_next")) { e.Cmd({"frame-step"}); return true; }
     if (is(L"media.loop")) { ToggleLoop(); return true; }
     if (is(L"media.start")) { SeekTo(0, true); return true; }
     if (is(L"media.end")) { if (e.Play().duration > 1) SeekTo(e.Play().duration - 1, true); return true; }

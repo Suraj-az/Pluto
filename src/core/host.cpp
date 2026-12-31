@@ -1393,8 +1393,13 @@ void PreviewHost::OverlayTick() {
 void PreviewHost::ShowContextMenu(POINT pt) {
     if (CurrentPath().empty()) return;
     Menu m;
+    if (infoOpen_ && infoSel_ >= 0) {
+        m.ReserveKey({'C', true});
+        m.Add(kHmInfoCopyRow, L"Copy selected Info row", L"Ctrl+C");
+    }
+    if (fullscreen_) m.ReserveKey({VK_ESCAPE});
     const auto* selection = cur_ && cur_->IsReady() ? cur_->SelectedFilesLabel() : nullptr;
-    if (selection && !readOnlyPreview) m.Add(kHmCopy, selection, keys::First(L"copy_file"));
+    if (selection && !readOnlyPreview) m.Add(kHmCopy, selection, m.Shortcut(L"copy_file"));
     if (cur_ && cur_->IsReady()) {
         try { cur_->BuildMenu(m); } catch (...) {}
     }
@@ -1411,7 +1416,7 @@ void PreviewHost::ShowContextMenu(POINT pt) {
         m.Add(kHmOpenWith, msg::Id::MenuOpenWith, keys::First(L"open_with"), here);
         m.Add(kHmShowInFolder, msg::Id::MenuShowInFolder, keys::First(L"show_in_folder"), here);
         m.Separator();
-        if (!selection) m.Add(kHmCopy, file_.isDir ? msg::Id::MenuCopyFolder : msg::Id::MenuCopyFile, keys::First(L"copy_file"), here);
+        if (!selection) m.Add(kHmCopy, file_.isDir ? msg::Id::MenuCopyFolder : msg::Id::MenuCopyFile, m.Shortcut(L"copy_file"), here);
         m.Add(kHmCopyPath, msg::Id::MenuCopyPath, keys::First(L"copy_path"));
     }
     if (cur_ && cur_->IsReady()) m.Add(kHmCopyView, msg::Id::MenuCopyView, keys::First(L"copy_view"));
@@ -1420,11 +1425,12 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, msg::Id::MenuMinimize);
     m.Add(kHmFullscreen, fullscreen_ ? msg::Id::MenuExitScreen : msg::Id::MenuFullScreen, keys::First(L"fullscreen"));
     m.Add(kHmInfo, msg::Id::MenuInfo, keys::First(L"info.toggle"), true, infoOpen_);
-    m.Add(kHmOnTop, msg::Id::MenuPin, keys::First(L"view.on_top"), true, onTop_);
-    m.Add(kHmCenter, msg::Id::MenuCenter, keys::First(L"view.center"), visible_ && !fullscreen_);
-    m.Add(kHmKeepSize, msg::Id::MenuKeepSize, keys::First(L"view.keep_size"), true, keepSize_);
-    if (cur_ && cur_->IsReady() && cur_->Place() >= 0) m.Add(kHmPlace, msg::Id::MenuKeepPage, nullptr, true, readOnlyPreview ? book.on : places::On());
-    m.Add(kHmClose, msg::Id::MenuClose, keys::First(L"close"));
+    auto& window = m.Sub(L"Window options");
+    window.Add(kHmOnTop, msg::Id::MenuPin, keys::First(L"view.on_top"), true, onTop_);
+    window.Add(kHmCenter, msg::Id::MenuCenter, keys::First(L"view.center"), visible_ && !fullscreen_);
+    window.Add(kHmKeepSize, msg::Id::MenuKeepSize, keys::First(L"view.keep_size"), true, keepSize_);
+    if (cur_ && cur_->IsReady() && cur_->Place() >= 0) window.Add(kHmPlace, msg::Id::MenuKeepPage, nullptr, true, readOnlyPreview ? book.on : places::On());
+    m.Add(kHmClose, msg::Id::MenuClose, m.Shortcut(L"close"));
     UINT id = m.Show(hwnd_, pt);
     if (!id) return;
     if (id < kMenuHostBase) {
@@ -1454,6 +1460,9 @@ void PreviewHost::RunHostMenuCommand(UINT id) {
         if (pidl) { SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0); ILFree(pidl); }
         break;
     }
+    case kHmInfoCopyRow:
+        if (infoOpen_ && infoSel_ >= 0) CopyText(InfoRowText(infoSel_, true));
+        break;
     case kHmCopy: {
         if (cur_ && cur_->IsReady() && cur_->SelectedFilesLabel()) {
             try { cur_->CopySelectedFiles(); }

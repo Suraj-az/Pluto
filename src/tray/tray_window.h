@@ -92,6 +92,7 @@ struct Block {
 
     // ---- layout (content coordinates in DIPs, filled by AppWindow::Layout) ----
     float y = 0, h = 0;
+    float shortcutRows = 0;  // height reserved below label for wrapping bindings
     bool first = true;                   // Row / TextCard: starts a card
     D2D1_RECT_F group{};                 // ... which covers this and the rows after it
     D2D1_RECT_F card{}, ctlRect{};

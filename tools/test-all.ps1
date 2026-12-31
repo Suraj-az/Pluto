@@ -43,6 +43,7 @@ $pdf, $film = 'sample.pdf', 'h264.mp4' | ForEach-Object { "$(Get-ChildItem $Test
 # name, interpreter (py | ps), arguments
 $suites = @(
     @('media-tools',         'py', @('tools\test-media-tools.py', $bin)),
+    @('workspace',           'py', @('tools\test-workspace.py', $exe, "$out\workspace")),
     @('media-startup',       'py', @('src\media\tools\test-media-startup.py', $exe)),
     @('vendor-sources',      'py', @('tools\check-vendors.py')),
     @('format-inventory',    'py', @('tools\format-inventory.py', $exe, "$out\formats.json", '--check')),
@@ -137,6 +138,7 @@ foreach ($kind in 'pdf', 'csv', 'text', 'office', 'large', 'model', 'font', 'ima
 foreach ($check in 'sheet_check', 'calc_check') { $suites += ,@("build-$($check.Replace('_', '-'))", 'ps', @('src\tray\tools\build-appwin-harness.ps1', '-From', $binRel, '-Source', "src\edit\tools\$check.cpp")) }
 $suites += ,@('workbook-editor',     'py', @('src\edit\tools\test-sheet-editor.py', $exe, "$out\workbooks", (Split-Path $harness)))
 $suites += ,@('settings-persistence','py', @('tools\test-settings-persistence.py', $harness))
+$suites += ,@('shortcut-bindings',   'ps', @('src\tray\tools\run-harness.ps1', '-Harness', $harness, '-Out', "$out\bindings", '-Mode', 'shortcuts'))
 $suites += ,@('guide-search',        'ps', @('src\tray\tools\run-harness.ps1', '-Harness', $harness, '-Out', "$out\guide-search", '-Mode', 'guide-search'))
 $suites += ,@('guide-pages',         'ps', @('src\tray\tools\run-harness.ps1', '-Harness', $harness, '-Out', "$out\guide-pages", '-Mode', 'guide'))
 $suites += ,@('inner-files',         'py', @('tools\test-inner-files.py', $exe, "$out\inner-files"))

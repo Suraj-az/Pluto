@@ -239,7 +239,7 @@ public:
             m.Add(kMiReveal, exists ? L"Show in Explorer" : L"Open nearest folder");
         }
         // "Copy media path": the host appends its own "Copy path" (the project file's) right below.
-        m.Add(kMiCopyPath, hasPath ? L"Copy media path" : L"Copy row", keys::First(L"doc.copy"), r != nullptr);
+        m.Add(kMiCopyPath, hasPath ? L"Copy media path" : L"Copy row", m.Shortcut(L"doc.copy", r != nullptr), r != nullptr);
         m.Separator();
         m.Add(kMiCopyReport, L"Copy list as text");
         if (missing_) m.Add(kMiCopyMissing, Format(L"Copy missing media (%d)", missing_));

@@ -123,7 +123,7 @@ public:
     void BuildMenu(Menu& m) override {
         if (!doc_) return;
         const Node* n = user_ ? &At(sel_) : nullptr;
-        m.Add(kValue, L"Copy value", keys::First(L"doc.copy").c_str(), n != nullptr);
+        m.Add(kValue, L"Copy value", m.Shortcut(L"doc.copy", n != nullptr), n != nullptr);
         m.Add(kKey, L"Copy name", nullptr, n && n->keyLen);
         m.Add(kPath, L"Copy path", nullptr, n != nullptr);
         m.Separator();

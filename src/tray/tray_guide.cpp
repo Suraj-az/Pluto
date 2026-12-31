@@ -476,7 +476,10 @@ private:
             for (auto& a : keys::Actions()) {
                 if (area != a.area) continue;
                 auto combos = keys::Get(a.id);
-                rows.push_back({Caps(combos), combos.empty() ? std::wstring(a.label) + L" (not set)" : std::wstring(a.label)});
+                std::wstring label = a.label;
+                if (combos.empty()) label += L" (not set)";
+                if (auto hint = keys::Context(a.id); *hint) label += std::wstring(L" — ") + hint;
+                rows.push_back({Caps(combos), label});
             }
             if (rows.empty()) continue;
             b.Section(area);

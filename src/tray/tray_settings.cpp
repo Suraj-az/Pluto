@@ -165,6 +165,7 @@ protected:
 private:
     // ---- Shortcuts page state
     std::wstring filter_;
+    bool changedOnly_ = false;
     std::wstring capId_;            // action being captured ("" = none)
     int capSlot_ = -1;              // binding index being replaced; -1 = add a new one
     std::wstring live_;             // modifiers held so far ("Ctrl+Shift+...")
@@ -266,15 +267,18 @@ private:
 
     void Shortcuts(PageBuilder& b) {
         b.Title(msg::Get(msg::Id::SettingsShortcuts));
-        b.Para(L"Click a shortcut to change it, then press the new key combination. Esc cancels, Backspace removes it. "
+        b.Para(L"Click a shortcut to change it, then press the new key combination. Esc cancels. Use × or Backspace to remove a binding. "
                L"The key that opens previews from File Explorer is set in General.", true);
         b.Search(L"Search shortcuts", filter_, [this](const std::wstring& t) { filter_ = t; PostRebuild(); });
-        if (filter_.empty()) Backup(b);
+        b.Toggle(0xE71C, L"Changed shortcuts only", L"Show bindings that differ from their defaults",
+                 changedOnly_, [this](bool on) { EndCapture(); changedOnly_ = on; PostRebuild(); });
+        if (filter_.empty() && !changedOnly_) Backup(b);
         int shown = 0;
         for (auto& area : keys::Areas()) {
             bool header = false;
             for (auto& a : keys::Actions()) {
                 if (area != a.area || !Matches(a, filter_)) continue;
+                if (changedOnly_ && keys::IsDefault(a.id) && capId_ != a.id && confId_ != a.id) continue;
                 if (!header) { b.Section(area); header = true; }
                 ++shown;
                 std::wstring id = a.id;
@@ -309,6 +313,19 @@ private:
                         }
                     }
                 }
+                if (!cap && !conf) {
+                    auto append = [&](const std::wstring& hint) {
+                        if (!hint.empty()) desc += (desc.empty() ? L"" : L"\n") + hint;
+                    };
+                    append(keys::Context(id));
+                    if (!keys::IsDefault(id)) for (const auto& combo : combos) {
+                        auto conflicts = keys::Conflicts(id, combo);
+                        if (conflicts.empty()) continue;
+                        append(keys::Text(combo) + L" also runs " + Label(conflicts.front()) + L". Choose a different binding.");
+                        unavailable = true;
+                        break;
+                    }
+                }
                 Block& row = b.Shortcut(a.label, desc, chips, buttons, !cap && !conf && combos.size() < 4,
                     [this, id, conf](int part, int index) {
                         switch (part) {
@@ -334,7 +351,8 @@ private:
                 row.accent = conf;
             }
         }
-        if (!shown) b.Para(L"No shortcuts match “" + filter_ + L"”.", true);
+        if (!shown && changedOnly_ && filter_.empty()) b.Para(L"All shortcuts use their defaults.", true);
+        else if (!shown) b.Para(L"No shortcuts match “" + filter_ + L"”.", true);
         b.Section(L"Defaults");
         b.Button(0xE777, L"Reset all shortcuts", L"Every shortcut goes back to its default", L"Reset all", [this] {
             if (!Confirm(Hwnd(), L"Reset all shortcuts?", L"Every keyboard shortcut goes back to its default.", L"Reset all")) return;

@@ -917,11 +917,11 @@ bool ZoomView::TextMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
 // ---------------------------------------------------------------- context menu
 void ZoomView::BuildMenu(Menu& m) {
     if (!HasNaturalSize()) return;
-    if (textOn_ && HasSelection()) m.Add(kMiCopySel, L"Copy selected text", keys::First(L"image.copy"));
-    m.Add(kMiCopy, L"Copy image", textOn_ ? std::wstring() : std::wstring(keys::First(L"image.copy")));
+    if (textOn_ && HasSelection()) m.Add(kMiCopySel, L"Copy selected text", m.Shortcut(L"image.copy"));
+    m.Add(kMiCopy, L"Copy image", textOn_ ? std::wstring() : std::wstring(m.Shortcut(L"image.copy")));
     if (CanReadText()) {
         m.Add(kMiText, L"Select text in image", keys::First(L"image.text"), true, textOn_);
-        m.Add(kMiCopyAll, L"Copy all text");
+        m.Add(kMiCopyAll, L"Copy all text", textOn_ && !HasSelection() ? m.Shortcut(L"image.copy") : L"");
     }
     if (pickOn_ || CanPick()) m.Add(kMiPick, L"Pick a colour", keys::First(L"image.pick"), true, pickOn_);
     if (SeeThrough()) FillBackgrounds(m.Sub(L"Background"));

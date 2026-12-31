@@ -707,7 +707,8 @@ void Engine::OnPropertyChange(uint64_t id, mpv_event_property* p) {
                 tr.selected = NodeFlag(t, "selected");
                 tr.isDefault = NodeFlag(t, "default");
                 tr.external = NodeFlag(t, "external");
-                tr.image = NodeFlag(t, "image") || NodeFlag(t, "albumart");
+                tr.albumArt = NodeFlag(t, "albumart");
+                tr.image = NodeFlag(t, "image") || tr.albumArt;
                 play_.tracks.push_back(std::move(tr));
             }
         }

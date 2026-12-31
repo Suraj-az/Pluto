@@ -57,7 +57,7 @@ struct Track {
     int64_t id = 0;
     std::string type, title, lang, codec;
     int64_t channels = 0;
-    bool selected = false, isDefault = false, external = false, image = false;
+    bool selected = false, isDefault = false, external = false, image = false, albumArt = false;
 };
 
 // Latest values of the observed properties. mpv only reports changes, so this is the truth for
@@ -194,7 +194,11 @@ private:
     void UpdateSize();
     bool IsStill() const { return kind_ == Kind::Still || (kind_ == Kind::Av && image_ && !albumArt_); }
     bool AudioOnly() const { return kind_ == Kind::Av && infoDone_ && !hasVideo_; }
-    bool HasPicture() const { return hasVideo_ && !AudioOnly(); }
+    // A surface for mpv to paint is not necessarily a seekable video stream.
+    bool MovingVideo() const { return kind_ == Kind::Av && infoDone_ && hasVideo_ && !image_ && !albumArt_; }
+    bool HasPicture() const { return IsStill() || MovingVideo(); }
+    void RefreshVideoSelection();
+    bool tracksChanged_ = false;
 
     // media_controls.cpp - control bar, zoom pill, audio card, menus, actions
     void CreateOverlays();

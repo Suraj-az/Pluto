@@ -242,6 +242,7 @@ void PreviewHost::DescribeInfo(std::vector<ui::Node>& out) const {
         n.role = r.link.empty() ? ui::NodeRole::Text : ui::NodeRole::Link;
         n.name = r.key + L": " + r.value;
         n.focused = i == infoSel_ && GetFocus() == info_;
+        if (i == infoSel_) { n.keys = L"Ctrl+C"; n.help = L"Copy this row including its label"; }
         out.push_back(std::move(n));
     }
 }
@@ -307,7 +308,7 @@ void PreviewHost::InfoContextMenu(POINT pt, int hit) {
     bool row = hit >= 0 && hit < (int)infoHits_.size() && infoHits_[hit].sec >= 0;
     if (row) {
         m.Add(kMenuHostBase + 900, L"Copy value");
-        m.Add(kMenuHostBase + 901, L"Copy row");
+        m.Add(kMenuHostBase + 901, L"Copy row", hit == infoSel_ ? L"Ctrl+C" : nullptr);
         m.Separator();
     }
     m.Add(kMenuHostBase + 902, L"Copy all");

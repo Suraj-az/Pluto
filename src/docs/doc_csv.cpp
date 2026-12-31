@@ -193,7 +193,7 @@ public:
 
     void BuildMenu(Menu& m) override {
         bool any = Count() > 0;
-        m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), hasSel_);
+        m.Add(kCmdCopy, L"Copy", m.Shortcut(L"doc.copy", hasSel_), hasSel_);
         m.Add(kCmdCopyCell, L"Copy cell", nullptr, hasSel_);
         m.Add(kCmdCopyRow, L"Copy row", nullptr, hasSel_ && active_.row >= 0);
         m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), any);

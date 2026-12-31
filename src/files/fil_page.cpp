@@ -220,7 +220,7 @@ public:
     enum : UINT { kCopy = 1, kAll, kFind, kOpen, kCopyLink, kBack, kPrev, kNext, kAsText, kAsTree, kHeading = 1000, kChapter = 5000 };
     void BuildMenu(Menu& m) override {
         if (!page_) return;
-        m.Add(kCopy, L"Copy", keys::First(L"doc.copy"), Selected());
+        m.Add(kCopy, L"Copy", m.Shortcut(L"doc.copy", Selected()), Selected());
         m.Add(kAll, L"Select all", keys::First(L"doc.select_all"));
         m.Add(kFind, L"Find...", keys::First(L"doc.find"));
         POINT p{};

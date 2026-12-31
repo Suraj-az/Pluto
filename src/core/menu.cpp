@@ -2,6 +2,7 @@
 #include "ui/menu_strings.h"
 #include "util.h"
 #include "ui/popup_menu.h"
+#include "ui/ui.h"
 #include <uxtheme.h>
 
 namespace glimpse {
@@ -67,7 +68,10 @@ Menu::~Menu() {
 
 void Menu::Add(UINT id, const std::wstring& text, const wchar_t* accel, bool enabled, bool checked) {
     std::wstring t = text;
-    if (accel && *accel) t += L"\t" + std::wstring(accel);
+    if (accel && *accel) {
+        t += L"\t" + std::wstring(accel);
+        if (g_testMode && _wgetenv(L"PLUTO_TEST_MENU_KEYS")) Log(L"menu key: %s | %s", text.c_str(), accel);
+    }
     AppendMenuW(h_, MF_STRING | (enabled ? 0 : MF_GRAYED) | (checked ? MF_CHECKED : 0), id, t.c_str());
     lastWasSeparator_ = false;
 }
@@ -118,7 +122,7 @@ UINT Menu::Run(HWND owner, POINT pt, const RECT* dropFrom, bool over) {
     g_lastItems.clear();
     Collect(h_, g_lastItems, L"");
     if (!g_snapPng.empty()) {
-        const float sc = TestScale() > 0 ? TestScale() : 1.25f;
+        const float sc = (TestScale() > 0 ? TestScale() : 1.25f) * ui::TextScale();
         bool ok = ui::SnapshotMenu(h_, g_dark, sc, g_snapPng, over, dropFrom ? (dropFrom->right - dropFrom->left) / sc : 0);
         Log(L"menu snapshot %s: %s", ok ? L"ok" : L"FAILED", g_snapPng.c_str());
         g_snapPng.clear();

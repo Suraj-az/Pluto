@@ -649,6 +649,21 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
         }
         float tl = x + ((b.icon || b.dot) ? kTextL : kPadX);
         float tr = right - kPadX - cw - (cw > 0 ? kCtlGap : 0.f);
+        b.shortcutRows = 0;
+        if (b.ctl == Block::Shortcut && tr - tl < 164) {
+            const float available = right - kPadX - tl;
+            float used = b.capturing ? std::max(180.f, LayoutWidth(b.lValue.Get()) + 32) + 6 :
+                         b.chips.empty() ? LayoutWidth(b.lValue.Get()) + 10 : 0;
+            b.shortcutRows = 40;
+            for (size_t i = 0; i < b.parts.size(); ++i) if (partW[i] > 0) {
+                const bool label = b.parts[i].first == Block::PartLabel;
+                if (used > 0 && used + partW[i] + (label ? 2 : 0) > available) {
+                    b.shortcutRows += 40; used = 0;
+                }
+                used += partW[i] + (label ? 8 : 6);
+            }
+            tr = right - kPadX;
+        }
         float tw = std::max(80.f, tr - tl);
         // The status pill sits after the title on the same line.
         // (Shortcut rows use lValue for their capture text.)
@@ -662,6 +677,7 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
         float th = std::max(LayoutHeight(b.lTitle.Get()), pill ? 20.f : 0.f) + (b.lText ? 2 + LayoutHeight(b.lText.Get()) : 0) +
                    (b.progress > -1.5f ? kProgressH : 0.f);
         b.h = std::max(b.lText ? 68.f : 52.f, th + 2 * ui::Tok::S4);
+        b.h += b.shortcutRows;
         b.card = {x, b.y, right, b.y + b.h};
         float cy = b.y + b.h / 2, cr = right - kPadX;
         switch (b.ctl) {
@@ -702,7 +718,8 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
         case Block::Shortcut: {
             b.ctlRect = b.card;
             b.itemRects.assign(1, D2D1_RECT_F{});
-            float px = cr - cw;
+            float px = b.shortcutRows ? tl : cr - cw;
+            if (b.shortcutRows) cy = b.card.bottom - b.shortcutRows + 10;
             if (b.capturing || b.chips.empty()) {
                 float lw = b.capturing ? std::max(180.f, LayoutWidth(b.lValue.Get()) + 32) : LayoutWidth(b.lValue.Get()) + 4;
                 b.itemRects[0] = {px, cy - 15, px + lw, cy + 15};
@@ -712,6 +729,9 @@ void AppWindow::LayoutBlock(Block& b, float x, float w) {
             for (size_t i = 0; i < b.parts.size(); ++i) {
                 auto [part, idx] = b.parts[i];
                 D2D1_RECT_F r{};
+                if (b.shortcutRows && partW[i] > 0 && px > tl && px + partW[i] + (part == Block::PartLabel ? 2 : 0) > cr) {
+                    px = tl; cy += 40;
+                }
                 switch (part) {
                 case Block::PartRow: r = b.card; break;
                 case Block::PartChip:
@@ -1103,7 +1123,7 @@ void AppWindow::DrawBlock(ui::Painter& p, Block& b) {
         float titleH = std::max(LayoutHeight(b.lTitle.Get()), pill ? 20.f : 0.f);
         bool bar = b.progress > -1.5f;
         float th = titleH + (b.lText ? 2 + LayoutHeight(b.lText.Get()) : 0) + (bar ? kProgressH : 0.f);
-        float ty = b.card.top + (b.h - th) / 2;
+        float ty = b.card.top + (b.h - b.shortcutRows - th) / 2;
         if (b.dot) {
             // Status dot, centred on the title line when the description is long, like an icon otherwise.
             D2D1_COLOR_F dcol = DotColor(b.dot, t);
@@ -1564,7 +1584,10 @@ void AppWindow::Describe(std::vector<ui::Node>& out) {
                 n.help = b.text.empty() ? L"Press to add a shortcut" : b.text;
                 for (size_t i = 0; i < b.parts.size() && i < b.btns.size() && i < 60; ++i) {
                     const auto [part, index] = b.parts[i];
-                    if (part == Block::PartChipX && index < (int)b.chips.size()) add(int(i) + 1, NodeRole::Button, L"Remove " + b.chips[index] + L" from " + b.title, b.btns[i].rect);
+                    if (b.btns[i].rect.right <= b.btns[i].rect.left) continue;
+                    if (part == Block::PartAdd) add(int(i) + 1, NodeRole::Button, L"Add shortcut for " + b.title, b.btns[i].rect);
+                    else if (part == Block::PartChip && index < (int)b.chips.size()) add(int(i) + 1, NodeRole::Button, L"Change " + b.chips[index] + L" for " + b.title, b.btns[i].rect);
+                    else if (part == Block::PartChipX && index < (int)b.chips.size()) add(int(i) + 1, NodeRole::Button, L"Remove " + b.chips[index] + L" from " + b.title, b.btns[i].rect);
                     else if (part == Block::PartLabel && index < (int)b.labels.size()) add(int(i) + 1, NodeRole::Button, b.labels[index] + L", " + b.title, b.btns[i].rect);
                 }
                 break;
@@ -2255,6 +2278,15 @@ LRESULT AppWindow::WndProc(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SETTINGCHANGE: case WM_DWMCOLORIZATIONCOLORCHANGED: case WM_SYSCOLORCHANGE: case WM_POWERBROADCAST:
+        if (m == WM_SETTINGCHANGE) {
+            UINT dpi = TestScale() > 0 ? UINT(TestScale() * 96) : GetDpiForWindow(h);
+            UINT next = UINT(std::lround(PageScale(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), dpi) * 96));
+            if (next != dpi_) {
+                dpi_ = next; scale_ = dpi_ / 96.f;
+                rt_.Reset(); appIcon_.Reset(); coffee_.Reset(); brush_.Reset();
+                layoutW_ = -1; Layout(); InvalidateRect(h, nullptr, FALSE);
+            }
+        }
         // Windows dark mode, accent colour, transparency effects, high contrast, energy saver: every look input.
         if (ui::IsLookChange(m, w, l)) ReThemeAll();
         break;

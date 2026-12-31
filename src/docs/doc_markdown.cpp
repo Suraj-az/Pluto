@@ -834,7 +834,7 @@ public:
             m.Add(kCmdCopyLink, L"Copy link address");
             m.Separator();
         }
-        m.Add(kCmdCopy, L"Copy", keys::First(L"doc.copy").c_str(), HasSelection());
+        m.Add(kCmdCopy, L"Copy", m.Shortcut(L"doc.copy", HasSelection()), HasSelection());
         m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), Count() > 0);
         m.Separator();
         AddTextActions(m);

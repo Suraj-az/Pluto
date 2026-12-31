@@ -62,6 +62,8 @@ bool IsConfettiHotkey(WPARAM id, LPARAM key);
 // Text
 std::wstring Text(const Combo& c);                    // display: "Ctrl+Shift+C", "Ctrl+,", "Space"
 std::wstring Text(const std::wstring& id);            // all bindings, display: "Space / Esc"; "" when unbound
+// Explain contextual priority consistently in Shortcuts and the Guide.
+const wchar_t* Context(const std::wstring& id);
 std::wstring First(const std::wstring& id);           // first binding, display (menu hints)
 std::wstring Canonical(const Combo& c);               // ini form: "Ctrl+Comma"
 bool Parse(const std::wstring& text, Combo& out);     // accepts canonical and display forms

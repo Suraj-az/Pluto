@@ -1266,7 +1266,7 @@ void SequencePreviewer::SelectLayer(size_t index) {
 
 void SequencePreviewer::BuildMenu(Menu& m) {
     if (layers_.size() > 1) AddLayers(m.Sub(L"EXR layers"));
-    m.Add(kIdPlay, playing_ ? L"Pause" : L"Play", keys::First(L"media.play_pause").c_str());
+    m.Add(kIdPlay, playing_ ? L"Pause" : L"Play", m.Shortcut(L"media.play_pause"));
     m.Add(kIdLoop, L"Loop", keys::First(L"media.loop").c_str(), true, loop_);
     Menu& f = m.Sub(L"Frame rate");
     for (size_t i = 0; i < std::size(kFps); ++i) f.Radio(kIdFps0 + (UINT)i, FpsText(kFps[i]), std::fabs(fps_ - kFps[i]) < 0.0005);
@@ -1274,7 +1274,7 @@ void SequencePreviewer::BuildMenu(Menu& m) {
     m.Add(kIdFramePrev, L"Previous frame", keys::First(L"media.frame_prev").c_str());
     m.Add(kIdFrameNext, L"Next frame", keys::First(L"media.frame_next").c_str());
     m.Separator();
-    m.Add(kIdCopy, L"Copy frame", keys::First(L"media.copy_frame").c_str());
+    m.Add(kIdCopy, L"Copy frame", m.Shortcut(L"media.copy_frame"));
     m.Add(kIdSave, L"Save frame as PNG", nullptr, !PreviewIsolated());
     m.Add(kIdExport, L"Export as video…", nullptr, false);   // provided by the AV editor later
 }

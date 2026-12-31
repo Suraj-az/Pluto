@@ -209,7 +209,7 @@ public:
         if (!p_) return;
         const bool on = sel_ >= 0;
         const Swatch s = on ? p_->colors[size_t(sel_)] : Swatch{};
-        m.Add(kHex, s.known ? L"Copy " + HexOf(s) : std::wstring(L"Copy HEX"), keys::First(L"doc.copy").c_str(), s.known);
+        m.Add(kHex, s.known ? L"Copy " + HexOf(s) : std::wstring(L"Copy HEX"), m.Shortcut(L"doc.copy", s.known), s.known);
         m.Add(kRgb, s.known ? L"Copy " + RgbOf(s) : std::wstring(L"Copy RGB"), nullptr, s.known);
         if (!s.own.empty()) m.Add(kOwn, L"Copy " + s.own);
         m.Add(kName, L"Copy name", nullptr, on && !s.name.empty());

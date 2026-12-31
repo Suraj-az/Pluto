@@ -98,7 +98,7 @@ public:
     enum : UINT { kCopy = 1, kCopyShown, kAll, kFind, kOpen, kCopyLink, kFirst, kBefore, kAfter, kLast, kSheet = 100 };
     void BuildMenu(Menu& m) override {
         if (!book_) return;
-        m.Add(kCopy, L"Copy", keys::First(L"doc.copy"), user_);
+        m.Add(kCopy, L"Copy", m.Shortcut(L"doc.copy", user_), user_);
         const Cell* c = book_->sheet.At(act_.r, act_.c);
         if (c && c->formula) m.Add(kCopyShown, L"Copy formula", nullptr, user_);
         m.Add(kAll, L"Select all", keys::First(L"doc.select_all"));

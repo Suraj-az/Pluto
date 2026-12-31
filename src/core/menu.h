@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "core/keymap.h"
 
 namespace glimpse {
 namespace msg { enum class Id : unsigned; }
@@ -20,6 +21,22 @@ public:
     ~Menu();
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
+
+    // Claim all live alternatives of a higher-priority action, including the
+    // ones that do not fit beside its label. Lower-priority rows show the first
+    // remaining binding, or none. This never changes the user's shortcuts.
+    void ReserveKey(keys::Combo key) { taken_.push_back(key); }
+    std::wstring Shortcut(const wchar_t* action, bool available = true) {
+        if (!available) return {};
+        std::wstring first;
+        for (auto c : keys::Get(action)) {
+            bool used = false;
+            for (auto prior : taken_) if (keys::Match(prior, c)) { used = true; break; }
+            if (!used && first.empty()) first = keys::Text(c);
+            ReserveKey(c);
+        }
+        return first;
+    }
 
     // accel is shown right-aligned ("Ctrl+C"); it's only a hint, keys are handled by OnKey.
     void Add(UINT id, const std::wstring& text, const wchar_t* accel = nullptr, bool enabled = true, bool checked = false);
@@ -46,6 +63,7 @@ public:
 
 private:
     UINT Run(HWND owner, POINT pt, const RECT* dropFrom, bool over = false);
+    std::vector<keys::Combo> taken_;
     HMENU h_;
     std::vector<std::unique_ptr<Menu>> subs_;
     bool lastWasSeparator_ = true;

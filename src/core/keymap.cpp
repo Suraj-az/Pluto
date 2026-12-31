@@ -45,7 +45,7 @@ const std::vector<Action> kActions = {
     {L"zoom_fit",       L"View", L"Zoom to fit",                     L"0 / Ctrl+0"},
     {L"zoom_100",       L"View", L"Actual size (100%)",              L"1"},
     // ---- Video & audio (media previewer, sequence player)
-    {L"media.play_pause",  L"Video & audio", L"Play / pause (Esc closes)", L"Space", false, true},
+    {L"media.play_pause",  L"Video & audio", L"Play / pause", L"Space", false, true},
     {L"media.shuttle_back", L"Video & audio", L"Play backwards (again: faster)", L"J"},
     {L"media.stop",        L"Video & audio", L"Stop (hold + J / L: step)", L"K"},
     {L"media.shuttle_fwd", L"Video & audio", L"Play (again: faster)", L"L"},
@@ -139,7 +139,7 @@ const std::vector<Action> kActions = {
     {L"edit.split",        L"Editor", L"Split at the playhead",      L"S / Ctrl+K"},
     {L"edit.delete",       L"Editor", L"Delete the selection",       L"Delete"},
     // video editor: several clips
-    {L"edit.add_clips",    L"Editor", L"Add clips to the timeline",  L"Ctrl+I"},
+    {L"edit.add_clips",    L"Editor", L"Add media to the timeline",  L"Ctrl+I"},
     {L"edit.insert_clip",  L"Editor", L"Insert clips at the playhead", L"Ctrl+Shift+I"},
     {L"edit.duplicate",    L"Editor", L"Duplicate selected clips or pages", L"Ctrl+D"},
     {L"edit.pdf_move_up",  L"Editor", L"Move selected PDF pages up",   L"Ctrl+Up"},
@@ -441,6 +441,16 @@ bool Held(const wchar_t* id) {
 }
 
 std::wstring Text(const std::wstring& id) { return Join(Get(id), false); }
+
+const wchar_t* Context(const std::wstring& id) {
+    if (id == L"copy_file") return L"Used when the focused preview has nothing to copy. An Info row takes Ctrl+C first.";
+    if (id == L"doc.copy") return L"With text or cells selected. Otherwise the file shortcut applies.";
+    if (id == L"image.copy") return L"While reading text, copies selected words or all recognized text.";
+    if (id == L"media.copy_frame") return L"Video frames and still images only. Album covers stay with the audio.";
+    if (id == L"media.play_pause") return L"Playback takes priority over closing a preview.";
+    if (id == L"close") return L"Playback keys take priority. Esc leaves full screen first.";
+    return L"";
+}
 
 std::wstring First(const std::wstring& id) {
     auto g = Get(id);
