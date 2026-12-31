@@ -167,7 +167,7 @@ log = run("changed", changed, ["tool:Save options", "snap:ready.png", "wait:1600
 assert "Original changed" in log and not (root / "stale.png").exists()
 # Check the shared copy, not only the staging input and clipboard.
 run("share", portrait, [f"x:project_read:{mixed}", "waitjob", "tool:Select",
-    f"nextsaveas:{root / 'handoff.png'}", "answer:ok", "press:Share-ready copy",
+    f"nextsaveas:{root / 'handoff.png'}", "answer:ok", "tool:Save options", "press:Share-ready copy",
     "waitjob", "expect:windows=2", "save", "waitjob", "x:result"])
 shared = read(next(root.glob("handoff (share).*")))
 assert shared.size == original.size

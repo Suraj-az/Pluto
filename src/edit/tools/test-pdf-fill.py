@@ -57,12 +57,12 @@ def run(name, steps, original=source):
 
 out = root/"filled.pdf"
 name = "Renée Álvarez — München, Αθήνα, София"
-log = run("write", ["set:Task=Fill and mark","press:Text box","click:0.13,0.12","type:Wrong name","key:Esc",
+log = run("write", ["set:Task=Mark up","press:Text box","click:0.13,0.12","type:Wrong name","key:Esc",
     "press:Edit text","ckey:a",f"type:{name}","key:Enter","type:Second line","press:Finish text","undo","redo",
-    "press:Check mark","click:0.25,0.35","press:Today's date","click:0.13,0.49",
+    "set:Task=Fill","press:Check mark","click:0.25,0.35","press:Today's date","click:0.13,0.49",
     "press:Draw mark","drag:0.15,0.72,0.30,0.65,6","drag:0.16,0.77,0.33,0.77","x:form",
     "press:Finish mark","snap:first.png","x:page:2","wait:250","press:Use mark","click:0.45,0.58",
-    "press:Forget saved mark","x:form","press:Check mark","click:0.78,0.35","snap:last.png",f"saveas:{out}","waitjob"])
+    "press:Forget saved mark","x:form","set:Task=Fill","press:Check mark","click:0.78,0.35","snap:last.png",f"saveas:{out}","waitjob"])
 assert re.findall(r"stored=(\d) strokes=(\d) protected=(\d)",log)==[("0","0","0"),("1","2","0"),("0","0","0")]
 pages = PdfReader(out,strict=True).pages
 text = pages[0].extract_text()
@@ -84,10 +84,10 @@ for problem, text, reason in (("overflow","W"*125,"Text runs off page"),
     assert reason in log and not target.exists(), log[-1200:]
 
 # A second editor must not inherit marks from a previous one.
-log = run("window",["set:Task=Fill and mark","press:Draw mark","drag:0.14,0.22,0.31,0.23","press:Finish mark",
+log = run("window",["set:Task=Fill","press:Draw mark","drag:0.14,0.22,0.31,0.23","press:Finish mark",
                     "x:form",f"open:{source}","waitjob","x:form"])
 assert re.findall(r"stored=(\d)",log)==["0","1","0"]
-log = run("protected",["set:Task=Fill and mark","press:Check mark","click:0.5,0.5","snap:warning.png",
+log = run("protected",["set:Task=Mark up","set:Task=Fill","press:Check mark","click:0.5,0.5","snap:warning.png",
                        f"saveas:{signed}","waitjob","expect:dirty=1",f"saveas:{root/'visual.pdf'}","waitjob"],signed)
 assert "protected=1" in log and (root/"visual.pdf").is_file()
 

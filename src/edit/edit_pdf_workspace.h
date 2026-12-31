@@ -1,6 +1,6 @@
 // Included inside PdfEditor. The overview and the single-page view share
 // page IDs, selection, PDFium requests and the existing bitmap budget.
-    enum Workspace { Organize, Mark, FindPages, ExportPages };
+    enum Workspace { Organize, Mark, FindPages, ExportPages, FillPages };
     Workspace workspace_ = Organize;
     bool overview_ = false;
     float gridScroll_ = 0;
@@ -24,7 +24,7 @@
         FinishText();
         if (on) {
             if (CurrentTool()!=kSelect) SetTool(kSelect);
-            if (workspace_==Mark) workspace_=Organize;
+            if (workspace_==Mark || workspace_==FillPages) workspace_=Organize;
             PickOnly();
         }
         overview_=on;
@@ -35,10 +35,10 @@
         if (which!=ExportPages) review_.reset();
         EndFill();
         FinishText();
-        if (which != Mark && CurrentTool()!=kSelect) SetTool(kSelect);
+        if ((which != Mark || workspace_ == FillPages) && CurrentTool()!=kSelect) SetTool(kSelect);
         workspace_ = Workspace(which);
         outputPanel_ = false;
-        if (workspace_==Mark) overview_=false;
+        if (workspace_==Mark || workspace_==FillPages) overview_=false;
         if (workspace_!=Mark) PickOnly();
         RebuildPanel(); Invalidate();
     }
@@ -57,8 +57,10 @@
         NoteInfo(L"No matching markup in this edit.");
     }
     void WorkspacePanel(Panel& p) {
-        if (!SaveBlockedReason()) p.Dropdown(L"Task", {L"Organise",L"Fill and mark",L"Find pages",L"Export"}, int(workspace_),
+        if (!SaveBlockedReason()) p.Dropdown(L"Task", {L"Pages",L"Mark up",L"Find pages",L"Export",L"Fill"}, int(workspace_),
             [this](int i) { WorkspaceChanged(i); });
+        if (workspace_ == Mark || workspace_ == FillPages)
+            p.Label(Format(L"Editing page %d only", current_ + 1), false);
         p.Numbers({{L"Go to page",double(current_+1),1,double(model_.size()),0,L"",
             [this](double v) { Show(std::clamp(int(v)-1,0,int(model_.size())-1),true); }}});
         p.Buttons({{0, overview_ ? L"Open page" : L"Page overview", [this] { Overview(!overview_); }}});

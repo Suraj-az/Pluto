@@ -860,7 +860,8 @@ protected:
     }
 
     // ------------------------------------------------------------------ panel
-    std::wstring PanelTitle() override { return L"Archive"; }
+    bool manage_ = false;
+    std::wstring PanelTitle() override { return extraction_ ? L"Extract" : L"Archive"; }
     void BuildPanel(Panel& p) override {
         if (!loaded_) return;
         if (failed_) {
@@ -870,35 +871,43 @@ protected:
             return;
         }
         if (extraction_) { ExtractPanel(p); return; }
-        NavigationPanel(p);
-        ExtractResult(p);
-        if (!sel_.empty()) p.Buttons({{ui::Icon::Copy, L"Copy", [this] { TransferSelection(); }}});
-        p.Section(L"Contents");
-        if (index_) p.Label(L"ZIP directory · Only selected files are unpacked. Converting to another format prepares all files.");
-        p.Buttons({{ui::Icon::Add, L"Add files…", [this] { AddPaths(PickFiles(false)); }},
-                   {ui::Icon::Folder, L"Add folder…", [this] { AddPaths(PickFiles(true)); }}});
-        p.Buttons({{ui::Icon::Add, L"New folder", [this] { NewFolder(); }},
-                   {ui::Icon::Edit, L"Rename", [this] { StartRename(); }, false, sel_.size() == 1},
-                   {ui::Icon::Delete, L"Delete", [this] { DeleteSelected(); }, false, !sel_.empty()}});
-        if (SingleFile()) p.Buttons({{ui::Icon::Edit, L"Replace file…", [this] {
-            auto paths = PickFiles(false);
-            if (paths.size() == 1) Replace(paths.front());
-            else if (!paths.empty()) Note(L"Choose one replacement file.", true);
-        }}});
-        p.Section(L"Extract");
-        p.Buttons({{ui::Icon::Export, L"Selected…", [this] { std::wstring d = PickFolder(L"Extract to"); if (!d.empty()) Extract(false, d); }, false, !sel_.empty()},
-                   {ui::Icon::Export, L"All…", [this] { std::wstring d = PickFolder(L"Extract everything to"); if (!d.empty()) Extract(true, d); }}});
-        std::wstring info = Format(L"%zu file%s, %s unpacked.", totalFiles_, S(totalFiles_), FormatSize(totalBytes_).c_str());
+        p.Segmented(L"Archive tools", {{0, L"Browse"}, {0, L"Edit"}}, manage_, [this](int i) {
+            manage_ = i == 1;
+            RebuildPanel();
+            ShowPanelStart();
+        });
+        if (Dirty()) p.Label(L"Unsaved changes · " + FileName(), false);
         int index = FormatIndexFor(ArcExt(Path()));
         if (!lost_.empty()) p.Label(L"Copy only · This archive holds " + lost_ + L". A copy saved on Windows leaves them out.", false);
         if (index < 0) p.Label(L"Read-only source · Extract files or save a converted copy.", false);
         else if (index == 0) p.Label(NewCopyOnly() ? L"ZIP package · Copy only" : L"Editable ZIP · Unchanged entries keep their compression.");
         else p.Label(std::wstring(L"Repack with Windows tar · ") + kFormats[index].label);
-        info += index > 0 && NewCopyOnly() ? L"" : NewCopyOnly() ? L" Editing may invalidate package signatures. Save a copy makes a new file." :
-                index < 0 ? L" Save a copy makes a separate ZIP by default. Choose another output format in the dialog."
-                          : std::wstring(L" Replace original repacks this file as ") + kFormats[index].label + L". Save a copy keeps the original.";
-        p.Label(info);
-        p.Label(L"Del deletes, F2 renames, double-click opens a file (a temporary copy).");
+        if (!manage_) {
+            NavigationPanel(p);
+            ExtractResult(p);
+            if (!sel_.empty()) p.Buttons({{ui::Icon::Copy, L"Copy", [this] { TransferSelection(); }}});
+            p.Section(Format(L"Extract · %zu selected", sel_.size()));
+            p.Buttons({{ui::Icon::Export, L"Selected…", [this] { std::wstring d = PickFolder(L"Extract to"); if (!d.empty()) Extract(false, d); }, false, !sel_.empty()},
+                       {ui::Icon::Export, L"All…", [this] { std::wstring d = PickFolder(L"Extract everything to"); if (!d.empty()) Extract(true, d); }}});
+            p.Label(L"Check the destination and name conflicts before extracting. Double-click opens a temporary copy.");
+        } else {
+            p.Section(L"Change contents");
+            p.Label(L"Edits stay here until you save. Save a copy keeps the original.");
+            p.Buttons({{ui::Icon::Add, L"Add files…", [this] { AddPaths(PickFiles(false)); }},
+                       {ui::Icon::Folder, L"Add folder…", [this] { AddPaths(PickFiles(true)); }}});
+            p.Buttons({{ui::Icon::Add, L"New folder", [this] { NewFolder(); }},
+                       {ui::Icon::Edit, L"Rename", [this] { StartRename(); }, false, sel_.size() == 1},
+                       {ui::Icon::Delete, L"Delete", [this] { DeleteSelected(); }, false, !sel_.empty()}});
+            if (SingleFile()) p.Buttons({{ui::Icon::Edit, L"Replace file…", [this] {
+                auto paths = PickFiles(false);
+                if (paths.size() == 1) Replace(paths.front());
+                else if (!paths.empty()) Note(L"Choose one replacement file.", true);
+            }}});
+            if (index > 0) p.Label(L"Replacing the original rebuilds the archive.");
+            if (index < 0) p.Label(L"Save a copy creates a ZIP by default. Choose another format in the dialog.");
+            if (NewCopyOnly()) p.Label(L"Rebuilding a package may invalidate its signatures.", false);
+        }
+        ChangesPanel(p);
     }
 
     // ------------------------------------------------------------------ canvas

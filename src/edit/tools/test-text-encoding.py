@@ -12,7 +12,7 @@ cancel = ["press:Cancel conversion", "expect:dirty=0"]
 
 
 def convert(label):
-    return [f"set:Encoding={label}", "waitjob", "x:conversion", "expect:dirty=0"]
+    return ["set:Text tools=File", f"set:Encoding={label}", "waitjob", "x:conversion", "expect:dirty=0"]
 
 
 for i, (name, _, codec, bom) in enumerate(encodings):
@@ -31,7 +31,7 @@ for i, (name, _, codec, bom) in enumerate(encodings):
 for name, eol, label in [("windows", b"\r\n", "Windows (CRLF)"), ("unix", b"\n", "Unix (LF)")]:
     data = raw.encode()
     expected = eol.join(data.splitlines())
-    log = session(name, data, ["set:Line endings="+label, "waitjob", "x:conversion", "expect:dirty=0",
+    log = session(name, data, ["set:Text tools=File", "set:Line endings="+label, "waitjob", "x:conversion", "expect:dirty=0",
         *apply, *save(name, "uniform.txt")])
     assert f"conversion bytes={len(expected)} error=0" in log
     assert (root/name/"uniform.txt").read_bytes() == expected

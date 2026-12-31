@@ -90,6 +90,7 @@ protected:
         return true;
     }
 
+    int textPage_ = 0;
     std::wstring PanelTitle() override { return cueView_ ? L"Cue list" : conversion_ ? L"Review conversion" : jsonPreview_ ? L"JSON preview" : review_ ? L"Review changes" : markdown_ ? L"Markdown" : L"Text"; }
 
     void BuildPanel(Panel& p) override {
@@ -103,45 +104,65 @@ protected:
         if (review_) { ShowReview(p); return; }
         MarkdownPanel(p);
         if (mdMode_ == 1) return;
-        if (Ext() == L"json") { JsonPanel(p); if (jsonPreview_) return; }
-        if (Subtitles() && !area_.readOnly) {
-            p.Section(L"Subtitles");
-            p.Buttons({{0, L"Cue list", [this] { OpenCues(); }}});
-            p.Numbers({{L"Shift by", shiftBy_, -36000, 36000, 3, L"s", [this](double v) { shiftBy_ = v; RebuildPanel(); }, 0.1}});
-            p.Buttons({{0, L"Shift all timings…", [this] { OpenCues(true); }, false, true,
-                        L"Negative = earlier, positive = later (one undo step)"}});
-            bool vtt = Ext() == L"vtt";
-            p.Buttons({{ui::Icon::SaveAs, vtt ? L"Save as SRT…" : L"Save as WebVTT…", [this, vtt] { convertTo_ = vtt ? L"srt" : L"vtt"; SaveAs(); },
-                        false, true, vtt ? L"A SubRip (.srt) copy" : L"A WebVTT (.vtt) copy for the web"}});
+        if (jsonPreview_) { JsonPanel(p); return; }
+        p.Segmented(L"Text tools", {{0,L"Write"}, {0,L"File"}, {0,L"Display"}}, textPage_, [this](int page) {
+            textPage_ = page;
+            RebuildPanel();
+            ShowPanelStart();
+        });
+        if (textPage_ == 1) {
+            p.Section(L"Save format");
+            p.Label(area_.readOnly ? L"Complete file · read-only" : L"Editing the complete file");
+            p.Label(EncodingSummary(enc_) + L" · " + Opened());
+            p.Dropdown(L"Encoding", {L"UTF-8", L"UTF-8 with BOM", L"UTF-16 LE", L"UTF-16 BE", L"ANSI"}, (int)enc_,
+                       [this](int i) { PreviewConversion((Enc)i, crlf_, keepEndings_); });
+            p.Dropdown(L"Line endings", {std::wstring(L"Original · ") + layout_->Name(), L"Windows (CRLF)", L"Unix (LF)"}, keepEndings_ ? 0 : crlf_ ? 1 : 2, [this](int i) { PreviewConversion(enc_, i == 0 ? originalCrlf_ : i == 1, i == 0); });
+            p.Label(keepEndings_ ? L"Original line endings are preserved." : L"Save converts line endings throughout this file.");
+            p.Section(L"Clean up text");
+            p.Buttons({{0, L"Trim trailing whitespace", [this] { StartReview(true); }, false, !area_.readOnly,
+                        L"Review lines ending in spaces or tabs before changing the document"}});
+            if (offer_ && !offer_->record.Valid() && !offer_->busy) RecoveryPanel(p);
+            return;
         }
-        p.Section(L"Find");
+        if (textPage_ == 2) {
+            p.Section(L"Editor display");
+            SyntaxControl(p);
+            p.Toggle(L"Word wrap", area_.wrap, [this](bool on) { area_.wrap = on; g_prefs.wrap = on; area_.SettingsChanged(); });
+            p.Toggle(L"Line numbers", area_.lineNumbers, [this](bool on) { area_.lineNumbers = on; g_prefs.lineNumbers = on; area_.SettingsChanged(); });
+            p.Slider(L"Font size", 8, 32, area_.fontSize, [](float v) { return Format(L"%.0f pt", v); },
+                     [this](float v, bool) { SetFont(v); }, 1, 13);
+            p.Dropdown(L"Tab size", {L"2", L"4", L"8"}, area_.tabSize == 2 ? 0 : area_.tabSize == 8 ? 2 : 1, [this](int i) {
+                area_.tabSize = i == 0 ? 2 : i == 2 ? 8 : 4;
+                g_prefs.tab = area_.tabSize;
+                area_.SettingsChanged();
+            });
+            p.Toggle(L"Insert spaces for Tab", area_.insertSpaces, [this](bool on) { area_.insertSpaces = on; g_prefs.spaces = on; });
+            return;
+        }
+        p.Section(L"Find in document");
         p.Buttons({{ui::Icon::Search, L"Find", [this] { area_.OpenBar(1); Invalidate(); }, false, true, L"Find (" + keys::First(L"doc.find") + L")"},
                    {0, L"Replace", [this] { area_.OpenBar(2); Invalidate(); }, false, !area_.readOnly, L"Find and replace (Ctrl+H)"}});
         p.Numbers({{L"Go to line", double(area_.Caret().line + 1), 1, double(std::max<size_t>(1, area_.LineCount())), 0, L"",
                     [this](double v) { area_.GoToLine(int(v)); RebuildPanel(); Invalidate(); }},
                    {L"Column", double(area_.Caret().col + 1), 1, 1000000000., 0, L"",
                     [this](double v) { area_.GoToLine(area_.Caret().line + 1, int(v)); RebuildPanel(); Invalidate(); }}});
-        if (offer_ && !offer_->record.Valid() && !offer_->busy) RecoveryPanel(p);
-        p.Section(L"File");
-        p.Label(area_.readOnly ? L"Complete file · read-only" : L"Editing the complete file");
-        p.Label(EncodingSummary(enc_) + L" · " + Opened());
-        p.Dropdown(L"Encoding", {L"UTF-8", L"UTF-8 with BOM", L"UTF-16 LE", L"UTF-16 BE", L"ANSI"}, (int)enc_,
-                   [this](int i) { PreviewConversion((Enc)i, crlf_, keepEndings_); });
-        p.Dropdown(L"Line endings", {std::wstring(L"Original · ") + layout_->Name(), L"Windows (CRLF)", L"Unix (LF)"}, keepEndings_ ? 0 : crlf_ ? 1 : 2, [this](int i) { PreviewConversion(enc_, i == 0 ? originalCrlf_ : i == 1, i == 0); });
-        p.Buttons({{0, L"Trim trailing whitespace", [this] { StartReview(true); }, false, !area_.readOnly,
-                    L"Review lines ending in spaces or tabs before changing the document"}});
-        p.Section(L"View");
-        SyntaxControl(p);
-        p.Toggle(L"Word wrap", area_.wrap, [this](bool on) { area_.wrap = on; g_prefs.wrap = on; area_.SettingsChanged(); });
-        p.Toggle(L"Line numbers", area_.lineNumbers, [this](bool on) { area_.lineNumbers = on; g_prefs.lineNumbers = on; area_.SettingsChanged(); });
-        p.Slider(L"Font size", 8, 32, area_.fontSize, [](float v) { return Format(L"%.0f pt", v); },
-                 [this](float v, bool) { SetFont(v); }, 1, 13);
-        p.Dropdown(L"Tab size", {L"2", L"4", L"8"}, area_.tabSize == 2 ? 0 : area_.tabSize == 8 ? 2 : 1, [this](int i) {
-            area_.tabSize = i == 0 ? 2 : i == 2 ? 8 : 4;
-            g_prefs.tab = area_.tabSize;
-            area_.SettingsChanged();
-        });
-        p.Toggle(L"Insert spaces for Tab", area_.insertSpaces, [this](bool on) { area_.insertSpaces = on; g_prefs.spaces = on; });
+        if (Ext() == L"json") { JsonPanel(p); if (jsonPreview_) return; }
+        if (Subtitles() && !area_.readOnly) {
+            p.Section(Ext() == L"vtt" ? L"WebVTT captions" : L"SubRip captions");
+            p.Label(L"Use Cue list to change one caption or a range. Shift all previews the entire file.");
+            p.Buttons({{0, L"Cue list", [this] { OpenCues(); }}});
+            p.Numbers({{L"Shift by", shiftBy_, -36000, 36000, 3, L"s", [this](double v) { shiftBy_ = v; RebuildPanel(); }, 0.1}});
+            p.Buttons({{0, L"Shift all timings…", [this] { OpenCues(true); }, false, true,
+                        L"Negative = earlier, positive = later (one undo step)"}});
+            bool vtt = Ext() == L"vtt";
+            p.Section(L"Convert all captions");
+            p.Label(vtt ? L"An SRT copy cannot retain WebVTT styling and cue settings." :
+                          L"A WebVTT copy converts timestamps for web playback.");
+            p.Buttons({{ui::Icon::SaveAs, vtt ? L"Save as SRT…" : L"Save as WebVTT…", [this, vtt] { convertTo_ = vtt ? L"srt" : L"vtt"; SaveAs(); },
+                        false, true, vtt ? L"A SubRip (.srt) copy" : L"A WebVTT (.vtt) copy for the web"}});
+        }
+        if (offer_ && !offer_->record.Valid() && !offer_->busy)
+            p.Label(lease_ ? L"Recovery on for this session" : L"Recovery off · Configure in File");
         if (area_.readOnly) p.Label(L"Read-only: files over 50 MB can be viewed and searched, not edited.");
     }
 

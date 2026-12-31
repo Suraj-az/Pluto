@@ -57,14 +57,14 @@ def main():
     redact = ["tool:Redact", "press:Black box", "drag:0.32,0.32,0.68,0.68",
               "tool:Select", "expect:dirty=1"]
     session(exe, photo, root / "cancel-review", redact + [
-        "answer:cancel", "press:Share-ready copy", "expect:windows=1", "expect:dirty=1",
-        "answer:ok", "press:Create ordered PDF", "waitjob", "expect:windows=1", "expect:dirty=1"])
+        "answer:cancel", "tool:Save options", "press:Share-ready copy", "expect:windows=1", "expect:dirty=1",
+        "answer:ok", "tool:Save options", "press:Create ordered PDF", "waitjob", "expect:windows=1", "expect:dirty=1"])
     session(exe, photo, root / "review-existing", redact + [
-        f"nextsaveas:{alpha}", "answer:ok", "press:Share-ready copy", "waitjob",
+        f"nextsaveas:{alpha}", "answer:ok", "tool:Save options", "press:Share-ready copy", "waitjob",
         "expect:windows=1", "expect:dirty=1"])
     session(exe, photo, root / "edited-review", redact + [
         "tool:Crop", "press:Right", "tool:Select", f"nextsaveas:{root / 'masked.jpg'}",
-        "answer:ok", "press:Share-ready copy", "waitjob", "expect:windows=2",
+        "answer:ok", "tool:Save options", "press:Share-ready copy", "waitjob", "expect:windows=2",
         "save", "waitjob", "x:result"])
     with Image.open(root / "masked (share).jpg") as im:
         assert im.size == (1024, 2048)
@@ -72,14 +72,14 @@ def main():
     assert not (root / "wide (share).jpg").exists()
     session(exe, pages, root / "edited-pack", [
         "x:select:1", "press:Delete", "expect:pages=1", "expect:dirty=1",
-        f"nextsaveas:{root / 'short.pdf'}", "answer:ok", "press:Create ordered PDF",
+        f"nextsaveas:{root / 'short.pdf'}", "answer:ok", "set:Task=Export", "press:Create ordered PDF",
         "waitjob", "expect:windows=2", "save", "waitjob", "x:result"])
     short = PdfReader(root / "short (pack).pdf").pages
     assert len(short) == 1 and abs(float(short[0].mediabox.width) - 320) < 1
     assert not (root / "pages (pack).pdf").exists()
     collision = root / "wide (share).jpg"
     collision.write_bytes(b"existing file")
-    session(exe, photo, root / "share", ["press:Share-ready copy…", "waitjob", f"x:add={alpha}",
+    session(exe, photo, root / "share", ["tool:Save options", "press:Share-ready copy…", "waitjob", f"x:add={alpha}",
             "save", "waitjob", "x:result"])
     assert collision.read_bytes() == b"existing file"
     with Image.open(root / "wide (share 2).jpg") as im:
@@ -88,7 +88,7 @@ def main():
     with Image.open(root / "transparent (share).png") as im:
         assert im.size == (32, 16) and im.convert("RGBA").getpixel((8, 8))[3] == 96
 
-    session(exe, pages, root / "pack", ["press:Create ordered PDF…", "waitjob", f"x:add={alpha}", "set:Pages=2,1",
+    session(exe, pages, root / "pack", ["set:Task=Export", "press:Create ordered PDF…", "waitjob", f"x:add={alpha}", "set:Pages=2,1",
             "set:Rotate selected input=90° clockwise", "press:Move down", "save", "waitjob", "x:result"])
     result = PdfReader(root / "transparent (pack).pdf").pages
     assert len(result) == 3
@@ -97,12 +97,12 @@ def main():
     for page, (w, h) in zip(result[1:], expected):
         assert abs(float(page.mediabox.width) - w) < 1 and abs(float(page.mediabox.height) - h) < 1
         assert page.rotation == 90
-    session(exe, pages, root / "range", ["press:Create ordered PDF…", "waitjob", "set:Pages=999",
+    session(exe, pages, root / "range", ["set:Task=Export", "press:Create ordered PDF…", "waitjob", "set:Pages=999",
             "save", "waitjob", "x:result"])
     assert not (root / "pages (pack).pdf").exists()
     bad = root / "damaged.pdf"
     bad.write_bytes(b"Unreadable PDF fixture")
-    log = session(exe, pages, root / "bad", ["press:Create ordered PDF…", "waitjob", f"x:add={bad}", "save", "waitjob", "x:result"])
+    log = session(exe, pages, root / "bad", ["set:Task=Export", "press:Create ordered PDF…", "waitjob", f"x:add={bad}", "save", "waitjob", "x:result"])
     assert "damaged.pdf" in log and not (root / "pages (pack).pdf").exists()
     assert all(digest(f) == h for f, h in original.items())
     assert not list(root.rglob(".pluto-save-*")) and not list(root.rglob("*.part"))

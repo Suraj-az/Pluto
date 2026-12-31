@@ -38,7 +38,7 @@ std::wstring CellName(int r, int c) { return ColName(c) + std::to_wstring(r + 1)
 
 class SheetEditor final : public EditorWindow, Grid {
     using EditorWindow::Note;
-    enum : int { kCells = 1, kFindTool, kDetails };
+    enum : int { kCells = 1, kFindTool, kDetails, kFormatCells, kStructure };
     enum class Focus { None, Address, Find, Replace };
     struct View { double sx = 0, sy = 0; Cur act, anc; };
     struct Hit { int sheet, r, c; };
@@ -75,7 +75,11 @@ protected:
     void OnCanvasResize(D2D1_SIZE_F) override { if (book_) { Measure(); Clamp(); } }
 
     std::vector<Tool> Tools() override {
-        return {{kCells, ui::Icon::Grid, L"Cells"}, {kFindTool, ui::Icon::Search, L"Find and replace"}, {kDetails, ui::Icon::Info, L"Details"}};
+        return {{kCells, ui::Icon::Grid, L"Cells", nullptr, false, L"Cells"},
+                {kFormatCells, ui::Icon::Text, L"Format cells", nullptr, false, L"Format"},
+                {kStructure, ui::Icon::Add, L"Rows and columns", nullptr, false, L"Insert"},
+                {kFindTool, ui::Icon::Search, L"Find and replace", nullptr, true, L"Find"},
+                {kDetails, ui::Icon::Info, L"Details", nullptr, false, L"Details"}};
     }
     void OnToolChanged(int, int now) override {
         if (now == kFindTool) { FocusOn(Focus::Find); find_.SelectAll(); } else FocusOn(Focus::None);
@@ -195,8 +199,8 @@ protected:
             const Cell* c = book_->sheet.At(Main().r, Main().c);
             const std::wstring t = editing_ ? field_.text : TypedText(*book_, c);
             const bool stale = c && c->formula && m_->Stale(sheet_, Main().r, Main().c);
-            const std::wstring say = stale ? L"Excel works this out when it opens the file" : L"";
-            const float sw = stale ? p.MeasureText(say, 12) + 16 : 0;
+            const std::wstring say = stale ? (entry_.right - entry_.left < 410 ? L"Recalculate in Excel" : L"Excel recalculates on open") : L"";
+            const float sw = stale ? std::min(p.MeasureText(say, 12) + 16, (entry_.right-entry_.left)*0.6f) : 0;
             p.Text(OneLine(t.substr(0, 600)), D2D1::RectF(entry_.left + ui::Tok::S3, 0, entry_.right - sw - 6, kBarH - 1), 13, c && c->kind == Cell::Error && !editing_ ? th.critical : th.text);
             if (stale) p.Text(say, D2D1::RectF(entry_.right - sw, 0, entry_.right - 4, kBarH - 1), 12, th.caution, 2);
         }
@@ -430,6 +434,10 @@ protected:
         }
         if (editing_) return EditKey(vk, ctrl, shift);
         if (CurrentTool() == kFindTool && (keys::Is(L"doc.find_next", vk, ctrl, shift) || keys::Is(L"doc.find_prev", vk, ctrl, shift))) { StepHit(keys::Is(L"doc.find_prev", vk, ctrl, shift) ? -1 : 1); return true; }
+        if (vk == VK_ESCAPE && (CurrentTool() == kFormatCells || CurrentTool() == kStructure)) {
+            SetTool(kCells);
+            return true;
+        }
         if (vk == VK_ESCAPE && clip_.on) { clip_.on = false; Invalidate(); return true; }
         if (alt) return false;
         if (vk == VK_F2) { BeginEdit(false); return true; }
@@ -886,9 +894,17 @@ protected:
     }
 
     // ------------------------------------------------------------------ the panel
-    std::wstring PanelTitle() override { return CurrentTool() == kFindTool ? L"Find and replace" : CurrentTool() == kDetails ? L"Workbook" : L"Cells"; }
+    std::wstring PanelTitle() override {
+        switch (CurrentTool()) {
+        case kFormatCells: return L"Format cells";
+        case kStructure: return L"Rows and columns";
+        case kFindTool: return L"Find and replace";
+        case kDetails: return L"Workbook";
+        default: return L"Sheet";
+        }
+    }
     void PanelFor() {   // rebuilt only when it would say something else
-        if (CurrentTool() == kFindTool || CurrentTool() == kDetails || !book_) return;
+        if (!book_ || (CurrentTool() != kFormatCells && CurrentTool() != kStructure)) return;
         const Style s = Now();
         const RangeOf q = Sel();
         const std::wstring now = Format(L"%d%d%d%d%d|%d|%x|%x|%s|%d|%d|%zu|%g", s.bold, s.italic, s.underline, s.strike, s.wrap, s.align, s.fill, s.color, s.format.c_str(), q.r0 != q.r1 || q.c0 != q.c1, Blocked(), m_->StaleCount(), s.size);
@@ -910,7 +926,13 @@ protected:
         else if (book_->sheet.locked) p.Label(L"This sheet is protected. It can only be read here.", false);
         if (CurrentTool() == kFindTool) { FindPanel(p); return; }
         if (CurrentTool() == kDetails) { DetailsPanel(p); return; }
-        if (!Blocked()) {
+        // No permanent inspector while working in the grid. Keep document
+        // warnings visible even when no formatting commands can be applied.
+        if (CurrentTool() != kFormatCells && CurrentTool() != kStructure) return;
+        p.Buttons({{0, L"Back to cells", [this] { SetTool(kCells); }}});
+        p.Label(book_->names[size_t(sheet_)], false);
+        if (Blocked()) return;
+        if (CurrentTool() == kFormatCells) {
             const Style s = Now();
             p.Buttons({{0, L"Bold", [this] { Toggle(Look::Bold); }, s.bold}, {0, L"Italic", [this] { Toggle(Look::Italic); }, s.italic}});
             p.Buttons({{0, L"Underline", [this] { Toggle(Look::Underline); }, s.underline}, {0, L"Strike", [this] { Toggle(Look::Strike); }, s.strike}});
@@ -930,7 +952,8 @@ protected:
             for (size_t i = 0; i < formats.size(); ++i) { names.push_back(formats[i].first); if (at < 0 && formats[i].second == now) at = int(i); }
             if (at < 0) { at = int(names.size()); names.push_back(L"Custom, " + now.substr(0, 40)); formats.push_back({L"", now}); }
             p.Dropdown(L"Number format", names, at, [this, formats](int i) { Look l; l.has = Look::Format; l.format = formats.at(size_t(i)).second; Restyle(l, L"Number format"); });
-            p.Section(L"Rows and columns");
+        } else {
+            p.Label(L"Changes apply to the selected rows or columns on this sheet.");
             p.Buttons({{0, L"Insert row", [this] { const RangeOf q = Sel(); Rows(true, true, q.r0, mode_ == Mode::Cols ? 1 : q.r1 - q.r0 + 1); }}, {0, L"Delete row", [this] { const RangeOf q = Sel(); Rows(true, false, q.r0, mode_ == Mode::Cols ? 1 : q.r1 - q.r0 + 1); }}});
             p.Buttons({{0, L"Insert column", [this] { const RangeOf q = Sel(); Rows(false, true, q.c0, mode_ == Mode::Rows ? 1 : q.c1 - q.c0 + 1); }}, {0, L"Delete column", [this] { const RangeOf q = Sel(); Rows(false, false, q.c0, mode_ == Mode::Rows ? 1 : q.c1 - q.c0 + 1); }}});
         }
@@ -1004,7 +1027,9 @@ protected:
     std::wstring StatusText() override {
         if (!book_) return {};
         const Sheet& s = book_->sheet;
-        return Format(L"%s  ·  %d row%s × %d column%s", book_->names[size_t(sheet_)].c_str(), s.rows, s.rows == 1 ? L"" : L"s", s.cols, s.cols == 1 ? L"" : L"s");
+        return (editing_ ? L"Editing " : L"") + Address() + L"  ·  " + book_->names[size_t(sheet_)] +
+               (m_->StaleCount() ? Format(L"  ·  %zu pending in Excel", m_->StaleCount()) : L"") +
+               Format(L"  ·  %d row%s × %d column%s", s.rows, s.rows == 1 ? L"" : L"s", s.cols, s.cols == 1 ? L"" : L"s");
     }
     void Address(const std::wstring& typed) {   // the box on the left: go there
         std::wstring t = typed;

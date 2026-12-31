@@ -75,7 +75,7 @@ def picture(path, page):
     with pymupdf.open(path) as doc: px = doc[page].get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False); return np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width, 3).astype(int)
 
 
-REMOVE = ["set:Task=Fill and mark", "press:Save with covered parts removed", "waitjob"]
+REMOVE = ["set:Task=Mark up", "press:Save with covered parts removed", "waitjob"]
 
 
 def nothing_is_left():
@@ -110,7 +110,7 @@ def the_check_catches_a_leak():
 def an_ordinary_save_says_so():
     """The normal copy still holds the text: the panel says it, and the removal never touches the original or leaves pieces"""
     src = fixture("plain.pdf"); log = session(src, "plain", ["x:cover:1,60,90,320,135", "saveas:" + str(root / "plain copy.pdf"), "waitjob"]); assert "VisibleSecret" in found(root / "plain copy.pdf")
-    log = session(src, "stopped", ["x:cover:1,60,90,320,135", "set:Task=Fill and mark", "press:Save with covered parts removed", "cancel", "waitjob"]); assert not list(root.glob("plain (*")) or "Saved and checked" in log
+    log = session(src, "stopped", ["x:cover:1,60,90,320,135", "set:Task=Mark up", "press:Save with covered parts removed", "cancel", "waitjob"]); assert not list(root.glob("plain (*")) or "Saved and checked" in log
     assert not [p for p in (root / "stopped").rglob("*") if p.is_file() and p.suffix == ".pdf"], "a temporary copy is left"
 
 

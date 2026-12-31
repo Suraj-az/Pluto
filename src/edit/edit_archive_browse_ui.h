@@ -93,7 +93,6 @@
             p.Label(Format(L"%zu items here", Shown().size()));
             if (sel_.size() == 1) p.Label(*sel_.begin(), false);
         }
-        ChangesPanel(p);
     }
     std::wstring BrowserState() const {
         std::wstring result = Format(L"shown=%zu changes=%zu folder=%s", Shown().size(), changes_.size(),

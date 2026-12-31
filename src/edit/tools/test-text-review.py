@@ -16,7 +16,7 @@ for name, enc, bom in [("plain", "utf-8", b""), ("bom", "utf-8", b"\xef\xbb\xbf"
     assert (root/name/"changed.txt").read_bytes() == bom + after.encode(enc)
     session(name+"-reopen", (root/name/"changed.txt").read_bytes(), ["x:expect:text~longer", "expect:dirty=0"])
 
-session("trim", before.encode(), ["press:Trim trailing whitespace", "waitjob", "expect:dirty=0",
+session("trim", before.encode(), ["set:Text tools=File", "press:Trim trailing whitespace", "waitjob", "expect:dirty=0",
     "testsize:800,550", "theme:light", "press:Select none", "set:Include this change=1",
     "press:Next change", "set:Include this change=1", "snap:trim.png", *apply,
     "undo", "expect:dirty=0", "redo", *save("trim", "result.txt")])

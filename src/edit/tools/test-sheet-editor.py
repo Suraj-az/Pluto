@@ -110,7 +110,7 @@ def structure():
 
 def looks():
     log = run("looks", plan, [
-        "x:go=A2:B3", "ckey:b", "ckey:i", "press:Left", "x:format=0.000", "press:Borders", "x:cell=B2", "x:go=A9:C10", "x:merge", "x:enter=wide", "x:cell=A9",
+        "x:go=A2:B3", "ckey:b", "ckey:i", "tool:Format cells", "expect:inspector=1", "press:Left", "x:format=0.000", "press:Borders", "press:Back to cells", "expect:inspector=0", "x:cell=B2", "x:go=A9:C10", "x:merge", "x:enter=wide", "x:cell=A9",
         "x:go=A20", "x:width=200", "snap:looks.png", *save("looks.xlsx"), *["undo"] * 8, *save("plain.xlsx")])
     said(log, "B2 = 4.000 |  | 4 | bold italic")
     assert changed(plan, "looks.xlsx") == {SHEET1, "xl/styles.xml"} and changed(plan, "plain.xlsx") == set()

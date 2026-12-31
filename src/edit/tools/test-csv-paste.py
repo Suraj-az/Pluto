@@ -26,7 +26,7 @@ formula = ["x:cell:1,0", *block(" =1+1\t+123\t-4\n@ref\tabc\t000")]
 log = check("prefix", data, formula, b"code,item,count\r\n' =1+1,'+123,'-4\r\n'@ref,abc,000\r\n003,bag,1\r\n", "Prefix and paste")
 assert "formulas=4" in log
 check("preserve", data, formula, b"code,item,count\r\n =1+1,+123,-4\r\n@ref,abc,000\r\n003,bag,1\r\n", "Paste as is")
-log = session("copy", b"=header,b\n-1,010\n\"@v\",+44\n", ["press:Export spreadsheet copy","waitjob",
+log = session("copy", b"=header,b\n-1,010\n\"@v\",+44\n", ["set:Table tools=Output","press:Export spreadsheet copy","waitjob",
     "expect:dirty=0", *save("copy", "same.csv")], "csv")
 assert (root/"copy/source (spreadsheet).csv").read_bytes() == b"'=header,b\n'-1,010\n\"'@v\",'+44\n"
 assert (root/"copy/same.csv").read_bytes() == (root/"copy/source.csv").read_bytes()

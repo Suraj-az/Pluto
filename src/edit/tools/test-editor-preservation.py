@@ -160,8 +160,8 @@ session(image, "compact-tools", ["testsize:900,620", "expect:overflow", "snap:co
 oriented = out / "oriented-copy.jpg"
 annotated = out / "annotated.png"
 cropped = out / "cropped.png"
-session(image, "photo", [*save(oriented), "press:Draw", "drag:0.3,0.3,0.6,0.6",
-                         *save(annotated), "tool:Select", "click:0.1,0.1", "press:Crop", "drag:0.01,0.01,0.25,0.25",
+session(image, "photo", [*save(oriented), "tool:Pen", "drag:0.3,0.3,0.6,0.6",
+                         *save(annotated), "tool:Select", "click:0.1,0.1", "tool:Crop", "drag:0.01,0.01,0.25,0.25",
                          "key:Enter", *save(cropped)])
 with Image.open(oriented) as im:
     assert im.size == (240, 400) and im.getexif().get(274, 1) == 1

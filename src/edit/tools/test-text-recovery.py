@@ -12,10 +12,10 @@ store = root / "drafts"
 source = root / "sample.txt"
 source.write_bytes(b"base\r\n")
 token = "private-fixture-741"
-enable = ["set:Protect unsaved text=1", "waitjob", "x:recovery"]
+enable = ["set:Text tools=File", "set:Protect unsaved text=1", "waitjob", "x:recovery"]
 dirty = ["type:" + token, "expect:dirty=1"]
 tick = ["wait:1600", "waitjob", "x:recovery"]
-clear = ["answer:ok", "press:Clear inactive drafts", "waitjob", "x:recovery"]
+clear = ["answer:ok", "set:Text tools=File", "press:Clear inactive drafts", "waitjob", "x:recovery"]
 discard = ["answer:ok", "press:Discard draft", "waitjob", "x:recovery"]
 copy = ["press:Recover as copy", "waitjob", "x:recovery"]
 sessions = 0
@@ -142,7 +142,7 @@ assert "eligible=0" in run("excluded", [], code)
 assert not list(store.iterdir())
 log = run("debounce", enable + dirty + ["wait:250"], stop=not_written)
 assert not list(store.iterdir())
-log = run("off", enable + dirty + tick + ["answer:ok", "set:Protect unsaved text=0", "waitjob", "x:recovery",
+log = run("off", enable + dirty + tick + ["answer:ok", "set:Text tools=File", "set:Protect unsaved text=0", "waitjob", "x:recovery",
           "expect:dirty=1"])
 assert "active=0" in log.split("Turn off recovery?")[-1] and not list(store.iterdir())
 log = run("undo", enable + dirty + tick + ["undo", "expect:dirty=0", *tick])

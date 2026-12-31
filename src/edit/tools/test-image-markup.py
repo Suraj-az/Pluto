@@ -84,7 +84,7 @@ log = session("steps", source, [
     "click:0.14,0.47", f"set:Label={label}", "click:0.14,0.72", "set:Label=Save a copy",
     "x:objects", "snap:steps.png", "tool:Resize", "set:Width=500", *save("labels.png"),
     "tool:Select", "x:select:0", "press:Bring to front", "x:objects", "x:select:0", "press:Delete",
-    "x:objects", "press:Draw", "set:Mark up=Numbered step", "press:Renumber steps", "x:objects",
+    "x:objects", "tool:Pen", "set:Mark up=Numbered step", "press:Renumber steps", "x:objects",
     "undo", "x:objects", "undo", "undo", "x:objects", "x:select:2", "set:Step number=12",
     "ckey:D", "x:objects", "undo", "x:objects"])
 records = [items for count, items in objects(log)]

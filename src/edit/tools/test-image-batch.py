@@ -17,7 +17,7 @@ def run(name, paths, steps, stop="", during=None):
     work = root / name
     work.mkdir()
     script = work / "steps.txt"
-    start = ["waitjob", "press:Share-ready copy", "waitjob"] + ["x:add=" + str(p) for p in paths[1:]]
+    start = ["waitjob", "tool:Save options", "press:Share-ready copy", "waitjob"] + ["x:add=" + str(p) for p in paths[1:]]
     script.write_text("\n".join(start + ["waitjob", "x:batch_plan"] + steps), encoding="utf-8-sig")
     env = dict(os.environ, PLUTO_EDIT_TEST=f"{paths[0]}|@{script}|{work}",
                PLUTO_TEST_CLIPBOARD="1", PLUTO_TEST_OUTPUT_STOP=stop, TEMP=str(work), TMP=str(work))

@@ -59,7 +59,12 @@
         auto& t = *v.shift;
         auto& b = t.bounds;
         double n = double(v.index.cues.size());
-        p.Section(L"Shift timings");
+        if (t.first <= t.last && t.last < v.index.cues.size()) {
+            if (t.first == 0 && t.last + 1 == v.index.cues.size())
+                p.Section(Format(L"Entire file · %zu cues", v.index.cues.size()));
+            else if (t.first == t.last) p.Section(Format(L"Only cue %zu", t.first + 1));
+            else p.Section(Format(L"Cues %zu to %zu", t.first + 1, t.last + 1));
+        } else p.Section(L"Check the range");
         p.Numbers({{L"First cue", double(t.first + 1), 1, n, 0, L"", [this](double i) {
                         cueView_->shift->first = size_t(i - 1); CheckTiming(); }},
                    {L"Last cue", double(t.last + 1), 1, n, 0, L"", [this](double i) {
@@ -74,6 +79,10 @@
             p.Section(Format(L"Preview · %zu selected", t.last - t.first + 1));
             p.Label(L"From  " + span(0));
             p.Label(L"To  " + span(t.Delta()), false);
+            const auto& first = v.index.cues[t.first];
+            if (t.first != t.last && !b.Outside(t.Delta()))
+                p.Label(Format(L"Cue %zu starts at ", t.first + 1) + cues::Clock(first.a.ms) + L" → " +
+                        cues::Clock(first.a.ms + t.Delta()));
             p.Label(L"Offset  " + cues::Seconds(t.Delta()) + L" s · Durations stay the same.");
             if (b.unknownNeighbours) p.Label(L"Some surrounding cues have invalid times.", false);
             if (b.Outside(t.Delta()))

@@ -244,6 +244,7 @@ protected:
         return true;
     }
 
+    bool outputSettings_ = false;
     std::wstring PanelTitle() override { return paste_ ? L"Review paste" : clean_ ? L"Clean rows" : import_ ? L"Review import" : filterPanel_ ? L"Find and filter" : textMode_ ? L"CSV as text" : L"Table"; }
 
     void BuildPanel(Panel& p) override {
@@ -252,21 +253,57 @@ protected:
         if (import_) { ImportPanel(p); return; }
         if (clean_) { CleanupPanel(p); return; }
         if (filterPanel_) { FilterPanel(p); return; }
-        if (!textMode_) p.Buttons({{ui::Icon::Search, L"Find and filter", [this] { ShowFilter(); }},
-                                   {0, L"Clean rows", [this] { OpenCleanup(); }}});
-        if (CanReviewImport()) p.Buttons({{ui::Icon::Grid, L"Review import", [this] { InspectImport(); }}});
         if (rawOnly_) {
+            if (CanReviewImport()) p.Buttons({{ui::Icon::Grid, L"Review import", [this] { InspectImport(); }}});
             p.Label(L"Read only · " + gridIssue_, false);
             p.Label(excerpt_ ? L"Search covers only this excerpt. Saving is disabled." :
                     L"Check the delimiter and quotes in Review import, or correct the source and reopen it.", false);
             p.Buttons({{ui::Icon::Search, L"Find", [this] { text_->OpenBar(1); Invalidate(); }}});
             return;
         }
-        p.Label(Format(L"Complete file · %s · %s · %s", EncName(enc_), layout_->Name(), DelimName(delim_)));
-        if (!layout_->mixed.empty()) p.Toggle(L"Normalise mixed endings on save", normalizeEndings_, [this](bool on) {
-            normalizeEndings_ = on;
-            PushUndo(L"Line endings", [this, on] { normalizeEndings_ = !on; }, [this, on] { normalizeEndings_ = on; });
+        if (!textMode_) p.Segmented(L"Table tools", {{0, L"Edit"}, {0, L"Output"}}, outputSettings_, [this](int i) {
+            outputSettings_ = i == 1;
+            RebuildPanel();
+            ShowPanelStart();
         });
+        if (outputSettings_ && !textMode_) {
+            p.Section(L"Save the full table");
+            p.Label(Format(L"%zu rows including any header · %s · %s", rows_.size(), EncName(enc_), layout_->Name()), false);
+            if (view_) p.Label(L"Save includes hidden rows. Choose Find and filter to export visible rows only.", false);
+            p.Label(L"Output settings change the saved file. Review import changes how Pluto reads it.");
+            if (!layout_->mixed.empty()) p.Toggle(L"Normalise mixed endings on save", normalizeEndings_, [this](bool on) {
+                normalizeEndings_ = on;
+                PushUndo(L"Line endings", [this, on] { normalizeEndings_ = !on; }, [this, on] { normalizeEndings_ = on; });
+            });
+            p.Dropdown(L"Delimiter", {L"Comma", L"Semicolon", L"Tab", L"Pipe"}, DelimIndex(delim_), [this](int i) {
+                wchar_t nd = std::wstring(L",;\t|")[i], od = delim_;
+                if (nd == od) return;
+                delim_ = nd;
+                PushUndo(L"Delimiter", [this, od] { delim_ = od; }, [this, nd] { delim_ = nd; });
+                RebuildPanel();
+            });
+            if (literal_) p.Label(L"Literal quotes · avoid line breaks or delimiters in cells.");
+            else p.Toggle(L"Quote every field", quoteAll_, [this](bool on) {
+                bool o = quoteAll_;
+                quoteAll_ = on;
+                PushUndo(L"Quoting", [this, o] { quoteAll_ = o; }, [this, on] { quoteAll_ = on; });
+            });
+            p.Section(L"Separate copy");
+            p.Label(view_ ? Format(L"Visible rows only · %d data rows", ViewCount() - FirstData()) :
+                            L"All rows, including the header if present.", false);
+            p.Buttons({{0, L"Export spreadsheet copy", [this] { ExportRows(true); }, false, !NoMatches()}});
+            p.Label(L"Creates a separate file. Prefixes values starting with =, +, − or @ with an apostrophe, including negative numbers.");
+            return;
+        }
+        if (!textMode_) {
+            p.Toggle(L"First row is a header", header_, [this](bool on) { header_ = on; scrollY_ = 0; RebuildPanel(); Invalidate(); });
+            p.Section(L"Find and clean");
+            p.Buttons({{ui::Icon::Search, L"Find and filter", [this] { ShowFilter(); }},
+                                   {0, L"Clean rows", [this] { OpenCleanup(); }}});
+        }
+        p.Section(L"Source");
+        p.Label(Format(L"%s · %s · %s", EncName(enc_), layout_->Name(), DelimName(delim_)));
+        if (CanReviewImport()) p.Buttons({{ui::Icon::Grid, L"Review import", [this] { InspectImport(); }}});
         p.Toggle(L"View as text", textMode_, [this](bool on) { SetTextMode(on); });
         if (textMode_) {
             p.Label(L"Viewing keeps your grid history. Text changes become one table edit when you switch back.");
@@ -283,11 +320,10 @@ protected:
         p.Buttons({{ui::Icon::Add, L"Left", [this] { InsertCol(Sel0().col); }, false, true, L"Insert column left"},
                    {ui::Icon::Add, L"Right", [this] { InsertCol(Sel1().col + 1); }, false, true, L"Insert column right"},
                    {ui::Icon::Delete, L"Delete", [this] { DeleteCols(); }, false, cols_ > 1, L"Delete column(s)"}});
-        p.Toggle(L"First row is a header", header_, [this](bool on) { header_ = on; scrollY_ = 0; RebuildPanel(); Invalidate(); });
         p.Section(L"Sort");
         std::vector<std::wstring> names;
         for (size_t c = 0; c < cols_; ++c) names.push_back(ColName((int)c));
-        p.Dropdown(L"Column", names, std::clamp(active_.col, 0, (int)cols_ - 1), [this](int i) { active_.col = anchor_.col = i; Reveal(); });
+        p.Dropdown(L"Column", names, std::clamp(active_.col, 0, (int)cols_ - 1), [this](int i) { active_.col = anchor_.col = i; Reveal(); RebuildPanel(); });
         int col = active_.col;
         bool number = col >= 0 && col < int(rightAlign_.size()) && rightAlign_[col];
         p.Dropdown(L"Column display", {L"Text", L"Number"}, number ? 1 : 0, [this, col](int i) {
@@ -298,22 +334,6 @@ protected:
         });
         p.Buttons({{0, L"Sort A→Z", [this] { SortBy(active_.col, true); }, false, true, L"Sort ascending"},
                    {0, L"Sort Z→A", [this] { SortBy(active_.col, false); }, false, true, L"Sort descending"}});
-        p.Section(L"File");
-        p.Buttons({{0, L"Export spreadsheet copy", [this] { ExportRows(true); }}});
-        p.Label(L"Creates a separate file. Prefixes values starting with =, +, − or @ with an apostrophe, including negative numbers.");
-        p.Dropdown(L"Delimiter", {L"Comma", L"Semicolon", L"Tab", L"Pipe"}, DelimIndex(delim_), [this](int i) {
-            wchar_t nd = std::wstring(L",;\t|")[i], od = delim_;
-            if (nd == od) return;
-            delim_ = nd;
-            PushUndo(L"Delimiter", [this, od] { delim_ = od; }, [this, nd] { delim_ = nd; });
-            RebuildPanel();
-        });
-        if (literal_) p.Label(L"Literal quotes · avoid line breaks or delimiters in cells.");
-        else p.Toggle(L"Quote every field", quoteAll_, [this](bool on) {
-            bool o = quoteAll_;
-            quoteAll_ = on;
-            PushUndo(L"Quoting", [this, o] { quoteAll_ = o; }, [this, on] { quoteAll_ = on; });
-        });
         p.Label(L"Double-click, F2 or type to edit a cell. Enter or Tab moves to the next cell.");
     }
 

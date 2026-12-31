@@ -147,12 +147,14 @@
         size_t count = v.index.cues.size();
         p.Buttons({{0, L"Raw text", [this] { RawCue(); }, false, !v.pending},
                    {0, L"Next issue", [this] { NextIssue(); }, false, !v.pending && v.index.problems != 0}});
+        p.Label(Format(L"%zu cues · %zu with issues", count, v.index.problems), !v.index.problems);
         p.Numbers({{L"Cue", double(v.row + 1), 1, double(count), 0, L"", [this](double n) { GoCue(size_t(n - 1)); }}});
         p.Buttons({{0, L"Previous cue", [this] { GoCue(cueView_->row - 1); }, false, !v.pending && v.row > 0},
                    {0, L"Next cue", [this] { GoCue(cueView_->row + 1); }, false, !v.pending && v.row + 1 < count}});
         p.Buttons({{0, L"Shift range…", [this] { BeginShift(false); }, false, !v.pending}});
         CueAudioPanel(p);
-        p.Section(Format(L"Source line %zu", c.timing + 1));
+        p.Section(Format(L"Edit cue %zu · line %zu", v.row + 1, c.timing + 1));
+        if (c.parsed) p.Label(cues::Clock(c.a.ms) + L" → " + cues::Clock(c.b.ms));
         if (c.timing > c.first) p.Label(L"ID · " + area_.Lines()[c.first].substr(0, 100));
         if (*c.Problem()) p.Label(std::wstring(L"!  ") + c.Problem(), false);
         if (!c.parsed) { p.Label(L"Check the timestamp, caption and blank lines in Raw text."); return; }

@@ -36,9 +36,9 @@ steps = ["waitjob","theme:dark","testsize:1140,760","wait:350","expect:pages=300
          "testsize:1140,760","wait:200","x:workspace","press:Page overview","undo","x:workspace",
          "press:Move up","x:workspace","undo","x:workspace","redo","x:workspace","undo",
          "set:Task=Find pages","x:workspace","press:First page","press:Last page","x:workspace",
-         "set:Task=Fill and mark","x:workspace","tool:Text box","click:0.28,0.36","type:Sample",
+         "set:Task=Mark up","x:workspace","tool:Text box","click:0.28,0.36","type:Sample",
          "key:Esc","set:Task=Find pages","set:Go to page=1","set:Text in added labels=sample","press:Next","x:workspace",
-         "set:Task=Export","x:workspace","snap:export.png","set:Task=Organise","press:Page overview"]
+         "set:Task=Export","x:workspace","snap:export.png","set:Task=Pages","press:Page overview"]
 for i in range(1,31):
     steps += [f"set:Go to page={i if i%2 else 301-i}", "expect:render-budget"]
 steps += ["set:Go to page=300","wait:750","expect:render-budget","x:workspace","press:Open page","wait:600",

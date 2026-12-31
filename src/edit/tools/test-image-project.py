@@ -77,7 +77,7 @@ assert "recognition unavailable" in log
 log = session("ocr", src, rotate + scan + ["snap:line.png", "press:Cover line", "expect:objects=1", "undo", "x:review",
     "expect:objects=0", "key:0", "wait:350", *scan, "press:Cover line", "press:Skip", "expect:objects=1",
     "press:Preview output", "waitjob", "x:review", "snap:preview.png", "press:Copy image", "waitjob",
-    "key:escape", "tool:Select", f"nextsaveas:{root / 'masked.png'}", "answer:ok", "press:Share-ready copy",
+    "key:escape", "tool:Select", f"nextsaveas:{root / 'masked.png'}", "answer:ok", "tool:Save options", "press:Share-ready copy",
     "waitjob", "expect:windows=2", "save", "waitjob", "x:result"])
 assert "review 0 lines 0" in log and "review 1 lines 0" in log
 boxes = re.findall(r"review 0 lines 2 box ([\d.,]+)", log)
@@ -117,7 +117,7 @@ moved = root / "renamed.png"
 moved.write_bytes(src.read_bytes())
 read = [f"x:project_read:{project}", "waitjob", "x:project_status", "expect:dirty=0", "expect:objects=4"]
 log = session("resume", moved, read + ["x:objects", "snap:resume.png", "ckey:C", "waitjob", "tool:Select",
-    f"nextsaveas:{root / 'linked.png'}", "answer:ok", "press:Share-ready copy", "waitjob", "expect:windows=2",
+    f"nextsaveas:{root / 'linked.png'}", "answer:ok", "tool:Save options", "press:Share-ready copy", "waitjob", "expect:windows=2",
     "save", "waitjob", "x:result"])
 assert "Editable project opened" in log and ":Numbered step:8:1" in log
 for out in ["resume/clipboard.png", "linked.png"]:

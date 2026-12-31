@@ -18,7 +18,7 @@
         FinishText();
         PickOnly();
         SetTool(mode == Fill::Draw ? kInk : kSelect);
-        workspace_ = Mark;
+        workspace_ = FillPages;
         overview_ = false;
         writingMark_ = 0;
         fill_ = mode;
@@ -39,6 +39,8 @@
             if (fill_ != Fill::None) p.Label(L"Click the page to place it. Esc cancels.");
         }
         p.Label(L"Marks are visual only. They do not sign a PDF digitally. Reuse ends when you close this window.");
+    }
+    void TextFieldControls(Panel& p) {
         if (auto* a = Selected(); a && a->kind == Kind::Text) {
             if (textEdit_) p.Buttons({{0,L"Finish text",[this] { FinishText(); }}});
             else p.Buttons({{0,L"Edit text",[this] { EditExistingText(); }}});

@@ -8,7 +8,7 @@ cpp = ("/* start\ninside a comment\n*/\n\t🙂int value = 42;\n" +
        "void main() {}\n" * 50).encode()
 log = session("code", cpp, [*settle, "x:syntax:2", "x:syntax:4", "set:Go to line=4", "set:Column=3",
     "x:info", "set:Column=999", "x:info", "snap:dark.png", "set:Go to line=206",
-    *settle, "x:syntax:206", "theme:light", "snap:light.png", "set:Syntax colours=0", "x:syntax:206",
+    *settle, "x:syntax:206", "theme:light", "snap:light.png", "set:Text tools=Display", "set:Syntax colours=0", "x:syntax:206",
     "expect:dirty=0", "set:Syntax colours=1", "set:Tab size=2", "set:Insert spaces for Tab=1",
     *settle, "x:syntax:206", "expect:dirty=0", *save("code", "out.cpp")], "cpp")
 print("\n".join(line for line in log.splitlines() if "syntax " in line or "caret " in line))

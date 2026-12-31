@@ -991,33 +991,37 @@ protected:
         if (workspace_ == FindPages || (originalRisks_ & Encrypted)) return;
         if (workspace_ == Organize || workspace_ == ExportPages) {
             if (workspace_ == ExportPages && outputPanel_) { OutputControls(p); return; }
-            if (!review_) p.Buttons({{ui::Icon::Export, L"Create ordered PDF…", [this] {
-                FinishText();
-                extract_ = false;
-                ReviewSavedCopy(CopyReviewAction::Pack);
-            }}});
             if (workspace_ == ExportPages) {
                 if (!review_) {
-                    p.Section(L"Use edited pages");
+                    p.Section(Format(L"%d selected · %zu total", nsel, model_.size()));
+                    p.Label(L"Extract saves the selected pages. Split or combine uses your page list.");
                     p.Buttons({{0,outputs_ ? L"Resume file list" : L"Split or combine…",[this] {
                         if (outputs_) { outputPanel_ = true; FocusOutput(fileIndex_,outputPage_); }
                         else OutputSetup(SinglePages);
                     }},{0,L"Extract selected…",[this] { Extract(); }}});
-                    p.Label(L"Split, repeat or reverse edited pages. The ordered PDF command above uses saved files.");
+                    p.Section(L"From saved files");
+                    p.Buttons({{ui::Icon::Export, L"Create ordered PDF…", [this] {
+                        FinishText();
+                        extract_ = false;
+                        ReviewSavedCopy(CopyReviewAction::Pack);
+                    }}});
                 }
                 if (!review_) ScanPanel(p);
                 ReviewPanel(p);
+                p.Section(Format(L"All %zu pages", model_.size()));
                 p.Buttons({{ui::Icon::Export,L"Save a copy…",[this] { SaveAs(); }}});
                 p.Label(L"Saving rebuilds the PDF and may invalidate signatures. Cover boxes leave underlying content accessible.");
                 InfoPanel(p);
                 return;
             }
-            p.Section(nsel > 1 ? Format(L"%d pages selected", nsel) : L"Page actions");
+            p.Section(nsel > 1 ? Format(L"%d pages selected", nsel) : Format(L"Page %d selected", current_+1));
             p.Buttons({{ui::Icon::RotateLeft, L"Left", [this] { RotateSel(false); }, false, true, L"Rotate left"},
                        {ui::Icon::Rotate, L"Right", [this] { RotateSel(true); }, false, true, L"Rotate right"},
                        {ui::Icon::Delete, L"Delete", [this] { DeleteSel(); }, false, nsel < (int)model_.size(), L"Delete pages"}});
             p.Buttons({{ui::Icon::Up, L"Move up", [this] { MoveSel(-1); }, false, !sel_.empty() && sel_.front() > 0},
                        {ui::Icon::Down, L"Move down", [this] { MoveSel(1); }, false, !sel_.empty() && sel_.back() + 1 < (int)model_.size()}});
+            p.Buttons({{0,L"Extract selected…",[this] { Extract(); },false,nsel>0}});
+            p.Section(L"Entire document");
             p.Buttons({{ui::Icon::RotateLeft, L"All left", [this] { RotateAll(false); }, false, true, L"Rotate every page left"},
                        {ui::Icon::Rotate, L"All right", [this] { RotateAll(true); }, false, true, L"Rotate every page right"}});
             AssemblyPanel(p);
@@ -1025,13 +1029,19 @@ protected:
             if (!overview_) p.Label(L"Drag thumbnails to reorder pages. Use Ctrl or Shift to select several.");
             return;
         }
-        MarkPanel(p);
-        p.Section(L"Fill and mark");
+        TextFieldControls(p);
+        if (workspace_ == FillPages) {
+            p.Section(L"Add to this page");
+            p.Buttons({{0, L"Text box", [this] { SetTool(kText); }}});
+            FormPanel(p);
+            return;
+        }
+        p.Section(L"Add markup");
         p.Buttons({{ui::Icon::Pen,L"Ink",[this] { SetTool(kInk); }},
                    {0,L"Text box",[this] { SetTool(kText); }},
                    {ui::Icon::Highlight,L"Highlight",[this] { SetTool(kHighlight); }}});
         int t = CurrentTool();
-        FormPanel(p);
+        MarkPanel(p);
         Annot* a = Selected();
         Kind k = a ? a->kind : ToolKind(t);
         bool styled = a ? a->kind != Kind::Cover : (t >= kText && t <= kArrow);
@@ -1084,9 +1094,12 @@ protected:
         // ---- sidebar
         p.FillRound(D2D1::RectF(0, 0, kSideW, viewH_), 0, th.rowAlt);
         p.FillRound(D2D1::RectF(kSideW - 1, 0, kSideW, viewH_), 0, th.border);
+        p.Text(Format(L"%d / %zu", current_+1, model_.size()), {36,0,kSideW-36,kPageNav}, 13, th.text, 1);
+        p.Text(L"‹", {0,0,36,kPageNav}, 20, current_ ? th.text : th.textDim, 1);
+        p.Text(L"›", {kSideW-36,0,kSideW,kPageNav}, 20, current_+1 < int(model_.size()) ? th.text : th.textDim, 1);
         LayoutThumbs();
         sideScroll_ = std::clamp(sideScroll_, 0.f, std::max(0.f, thumbsH_ - viewH_ + 20));
-        dc->PushAxisAlignedClip(D2D1::RectF(0, 0, kSideW - 1, viewH_), D2D1_ANTIALIAS_MODE_ALIASED);
+        dc->PushAxisAlignedClip(D2D1::RectF(0, kPageNav, kSideW - 1, viewH_), D2D1_ANTIALIAS_MODE_ALIASED);
         for (int i = 0; i < (int)model_.size(); ++i) {
             D2D1_RECT_F r = ThumbRect(i);
             if (r.bottom < -20 || r.top > viewH_ + 20) continue;
@@ -1105,6 +1118,11 @@ protected:
         RetireInvisible();
     }
 
+    void DescribeCanvas(std::vector<ui::Node>& out) override {
+        if (!loaded_ || model_.empty() || scanProof_ || overview_) return;
+        CanvasNode(out, 20, ui::NodeRole::Button, L"Previous page", {0,0,36,kPageNav}).enabled = current_ > 0;
+        CanvasNode(out, 21, ui::NodeRole::Button, L"Next page", {kSideW-36,0,kSideW,kPageNav}).enabled = current_+1 < int(model_.size());
+    }
     bool CanvasMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
         if (!loaded_) return false;
         if (scanProof_) return true;
@@ -1268,6 +1286,7 @@ protected:
         }
         if (vk == VK_DELETE) {
             if (selAnnot_) { DeleteMarkup(); return true; }
+            if (workspace_ != Organize) { NoteInfo(L"Choose Pages to delete a page."); return true; }
             if (!sel_.empty() && sel_.size() < model_.size()) { DeleteSel(); return true; }
             return true;
         }
@@ -1513,9 +1532,10 @@ private:
     }
     float PageScale() const { D2D1_RECT_F r = PageRect(); return model_.empty() ? 1.f : (r.right - r.left) / model_[current_].DW(); }
     D2D1_POINT_2F ToPage(D2D1_POINT_2F v) const { D2D1_RECT_F r = PageRect(); float s = PageScale(); return {(v.x - r.left) / s, (v.y - r.top) / s}; }
+    static constexpr float kPageNav = 36;
     void LayoutThumbs() {
         thumbY_.resize(model_.size());
-        float y = 16;
+        float y = kPageNav + 16;
         for (size_t i = 0; i < model_.size(); ++i) {
             thumbY_[i] = y;
             y += kThumbW * model_[i].DH() / model_[i].DW() + kThumbGap;
@@ -1733,7 +1753,12 @@ private:
         switch (msg) {
         case WM_LBUTTONDOWN: {
             FinishText();
-            int i = ThumbAt(pt.y + 0);
+            if (pt.y < kPageNav) {
+                if (pt.x < 36 && current_ > 0) Navigate(current_ - 1, false);
+                if (pt.x > kSideW - 36 && current_ + 1 < int(model_.size())) Navigate(current_ + 1, false);
+                return true;
+            }
+            int i = ThumbAt(pt.y);
             if (scanId_ && scanId_!=model_[i].id) ResetFind();
             D2D1_RECT_F r = ThumbRect(i);
             if (pt.y < r.top - kThumbGap / 2 || pt.y > r.bottom + kThumbGap / 2) return true;
@@ -1765,7 +1790,7 @@ private:
                     int i = ThumbAt(pt.y);
                     D2D1_RECT_F r = ThumbRect(i);
                     dropAt_ = pt.y > (r.top + r.bottom) / 2 ? i + 1 : i;
-                    if (pt.y < 20) sideScroll_ -= 12;
+                    if (pt.y < kPageNav + 20) sideScroll_ -= 12;
                     if (pt.y > viewH_ - 20) sideScroll_ += 12;
                     Invalidate();
                 }
@@ -2090,7 +2115,7 @@ private:
         // keep the thumbnail visible
         LayoutThumbs();
         D2D1_RECT_F r = ThumbRect(i);
-        if (r.top < 8) sideScroll_ += r.top - 8;
+        if (r.top < kPageNav + 8) sideScroll_ += r.top - kPageNav - 8;
         if (r.bottom + 24 > viewH_) sideScroll_ += r.bottom + 24 - viewH_;
         RebuildPanel();
         Invalidate();

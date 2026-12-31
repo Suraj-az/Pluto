@@ -312,14 +312,12 @@ protected:
         }
         switch (t) {
         case tSelect:
-            if (!so) MotionPanel(p);
-            p.Buttons({{0, L"Copy image", [this] { CopyImage(); }, false, true, L"Copy the finished image (" + keys::First(L"image.copy") + L")"},
-                       {0, L"Paste image", [this] { PasteImage(); }, false, true, L"Paste artwork (" + keys::First(L"edit.clip_paste") + L")"}});
-            p.Buttons({{ui::Icon::Export, L"Share-ready copy…", [this] { FinishText(); ReviewSavedCopy(CopyReviewAction::Share); }},
-                       {ui::Icon::Add, L"Create ordered PDF…", [this] { FinishText(); ReviewSavedCopy(CopyReviewAction::Pack); }}});
-            if (!so) p.Buttons({{ui::Icon::Folder, L"Image project…", [this] { SetTool(tProject); }}});
-            if (!so) p.Buttons({{0, L"Crop", [this] { SetTool(tCrop); }},
-                                {0, L"Draw", [this] { SetTool(tPen); }}});
+            if (!so) {
+                auto size = OutSize(src_, st_.g);
+                p.Section(Format(L"%u × %u px", size.width, size.height));
+                p.Label(st_.objs.empty() ? L"Choose a tool on the left or drop a picture here."
+                                         : L"Select an object on the picture or choose one below.");
+            }
             if (!st_.objs.empty() && !editId_) {
                 std::vector<std::wstring> names{L"None"};
                 std::vector<uint32_t> ids{0};
@@ -338,7 +336,13 @@ protected:
                 if (!editId_) ArrangePanel(p);
                 if (also_.empty() && !so->locked) StylePanel(p, so->kind, so);
             }
-            else p.Label(L"Click an object to edit it. Ctrl+click to select several. Paste or drop one still up to 4 MP, 4,096 px per side and 32 MiB.");
+            p.Section(L"Clipboard");
+            p.Buttons({{0, L"Copy image", [this] { CopyImage(); }, false, true, L"Copy the finished image (" + keys::First(L"image.copy") + L")"},
+                       {0, L"Paste image", [this] { PasteImage(); }, false, true, L"Paste artwork (" + keys::First(L"edit.clip_paste") + L")"}});
+            if (!so) {
+                p.Label(L"Paste one picture up to 4 MP, 4,096 px per side and 32 MiB.");
+                MotionPanel(p);
+            }
             break;
         case tProject: ProjectPanel(p); break;
         case tCrop: {
@@ -585,6 +589,8 @@ protected:
             [](const Obj& x) { return x.kind == Kind::Redact; });
     }
     void SaveOptionsPanel(Panel& p) {
+        p.Section(animated_ || pages_ > 1 ? L"First image only" : L"Finished image");
+        p.Label(L"Saving an image merges all objects into the picture. Save an image project to edit them later.");
         auto& encs = Encoders();
         int fi = SaveEncoder();
         std::vector<std::wstring> names;
@@ -612,6 +618,9 @@ protected:
         p.Label(EstimateText(), false);
         p.Buttons({{0, L"Check size", [this] { CheckSize(); }, false, true, L"Measure a full encode without saving a file"},
                    {ui::Icon::SaveAs, L"Save a copy…", [this] { SaveAs(); }, true}});
+        p.Section(L"Share or continue editing");
+        p.Buttons({{ui::Icon::Export, L"Share-ready copy…", [this] { FinishText(); ReviewSavedCopy(CopyReviewAction::Share); }},
+                       {ui::Icon::Add, L"Create ordered PDF…", [this] { FinishText(); ReviewSavedCopy(CopyReviewAction::Pack); }}});
         p.Buttons({{ui::Icon::Folder, L"Image project…", [this] { SetTool(tProject); }}});
         if (OmitSourceMetadata() || !E.ffCodec.empty()) return;
         p.Section(L"Metadata");
