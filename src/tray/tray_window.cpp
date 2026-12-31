@@ -1065,7 +1065,7 @@ void AppWindow::DrawRowControl(ui::Painter& p, Block& b) {
             case Block::PartAdd:
                 p.FillRound(r, ui::Tok::RadiusSm, ui::Mix(t.control, t.controlHover, hv));
                 p.StrokeRound(r, ui::Tok::RadiusSm, t.controlStroke);
-                p.Glyph(0xE710, r, 10.f, ui::Mix(t.textDim, t.text, hv));
+                p.Glyph(ui::Icon::Add, r, 14.f, t.text);
                 break;
             case Block::PartLabel:
                 p.TextButton(bt, b.labels[idx], b.accent && idx == 0);
