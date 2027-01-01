@@ -46,6 +46,7 @@ $suites = @(
     @('workspace',           'py', @('tools\test-workspace.py', $exe, "$out\workspace")),
     @('media-startup',       'py', @('src\media\tools\test-media-startup.py', $exe)),
     @('vendor-sources',      'py', @('tools\check-vendors.py')),
+    @('extra-formats',       'py', @('tools\test-extra-formats.py', $exe, "$out\extra-formats")),
     @('format-inventory',    'py', @('tools\format-inventory.py', $exe, "$out\formats.json", '--check')),
     @('format-samples',      'py', @('tools\test-format-samples.py', $exe, $TestData, "$out\format-samples")),
     @('preview-contracts',   'py', @('tools\test-preview-contracts.py', $exe, $TestData)),
@@ -151,7 +152,7 @@ $suites += ,@('display',             'py', @('tools\test-display.py', $exe, $har
 $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $harness, "$out\parser"))
 
 # What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.
-$ciSuites = 'ui-catalog', 'vector-previews', 'vendor-sources', 'format-inventory', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
+$ciSuites = 'ui-catalog', 'vector-previews', 'vendor-sources', 'format-inventory', 'extra-formats', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
             'ebooks', 'books', 'comics', 'databases', 'documents', 'worksheets', 'json', 'logs', 'progressive-docs', 'calendars', 'more-types', 'programs', 'thumbnails',
             'harness-build', 'parser-limits', 'preview-resources', 'damaged-walk', 'pdf-redact', 'pdf-forms', 'large-edits', 'model-fidelity', 'font-axes'
 if ($Ci) {

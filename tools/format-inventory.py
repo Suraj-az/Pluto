@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ALIASES = "jpg jpeg jpe jfif|tif tiff|htm html|md markdown|yml yaml|aif aiff|mpeg mpg|mov qt|blend blend1 blend2"
+ALIASES = "jpg jpeg jpe jfif|tif tiff|htm html|md markdown mdown mkd mkdn|vcf vcard|eps epsf epsi|yml yaml|aif aiff|mpeg mpg|mov qt|blend blend1 blend2"
 CANONICAL = {e: group.split()[0] for group in ALIASES.split("|") for e in group.split()}
 
 
@@ -63,6 +63,18 @@ def inventory(exe):
         if e in saved:
             row["level"] = "picture saved in the file"
             row["conditions"].append("only when the program saved one")
+        if e in ("eps", "epsf", "epsi"):
+            row["level"] = "embedded artwork"
+            row["conditions"].append("requires TIFF or EPSI preview")
+        if e == "mef":
+            row["level"] = "camera preview or installed RAW codec"
+        if e == "img":
+            row["level"] = "directory listing"
+            row["conditions"].append("requires ISO 9660 volume")
+        if e == "torrent":
+            row["level"] = "offline file list"
+        if e == "p7s":
+            row["level"] = "signer metadata without verification"
         if e in ("hip", "hipnc", "hiplc", "uasset", "umap"):
             row["level"] = "saved preview or summary"
         if e in ("psd", "psb"):
@@ -83,6 +95,8 @@ def inventory(exe):
     readme = (ROOT / "README.md").read_text("utf8").split("Every file extension", 1)[1].split("</details>", 1)[0]
     documented = set(e.lstrip(".") for e in re.findall(r"\x60([^\x60\n ]+)\x60", readme))
     guide = (ROOT / "src/tray/tray_guide.cpp").read_text("utf8").lower()
+    # Match the format table. A later help sentence ("by ear") once hid a missing EAR entry.
+    guide = guide.split("table() {", 1)[1].split("return t;", 1)[0]
     missing_guide = [e for e in sorted(declared | handlers)
                      if not re.search(r"(?<![\w+])" + re.escape(e) + r"(?![\w+])", guide)]
     summary = dict(missing_guide=missing_guide, declared=len(declared), documented=len(documented),

@@ -122,7 +122,7 @@ Modern: `heic`, `heif`, `hif`, `avif`, `jxl`, `jxr`, `wdp`, `hdp`, `qoi`<br>
 Vector: `svg`, `svgz`, `emf`, `wmf`<br>
 CAD drawings: `dxf`<br>
 Pro / VFX: `exr`, `dpx`, `cin`, `hdr`, `pic`, `tga`, `icb`, `vda`, `vst`, `psd`, `psb`, `dds`, `sgi`, `rgb`, `rgba`, `bw`, `pfm`, `phm`<br>
-Camera RAW: `cr2`, `cr3`, `crw`, `nef`, `nrw`, `arw`, `srf`, `sr2`, `dng`, `orf`, `rw2`, `raf`, `pef`, `srw`, `x3f`, `3fr`, `erf`, `kdc`, `mos`, `mrw`, `raw`, `rwl`, `iiq`, `ori`, `dcr`<br>
+Camera RAW: `cr2`, `cr3`, `crw`, `nef`, `nrw`, `arw`, `srf`, `sr2`, `dng`, `orf`, `rw2`, `raf`, `pef`, `srw`, `x3f`, `3fr`, `erf`, `kdc`, `mos`, `mef`, `mrw`, `raw`, `rwl`, `iiq`, `ori`, `dcr`<br>
 Pixel art: `aseprite`, `ase`<br>
 Vector animation: `lottie`, `tgs`, and `json` files that hold a Lottie animation<br>
 JPEG 2000: `jp2`, `j2k`, `j2c`, `jpc`, `jpx`, `jpf`, `jph`<br>
@@ -150,6 +150,7 @@ Houdini: `hip`, `hiplc`, `hipnc`
 Offline diagrams — `drawio`, `dio`<br>
 Offline routes — `gpx`, `kml`<br>
 Pluto shows the picture these programs save inside the file, and the layers of `kra`, `ora` and `xcf` (GIMP).<br>
+Embedded TIFF or EPSI previews: `eps`, `epsf`, `epsi`<br>
 Painting & layout: `kra`, `ora`, `xcf`, `procreate`, `clip`, `pdn`, `cdr`, `afdesign`, `afphoto`, `afpub`, `af`, `indd`, `idml`<br>
 Interface design: `sketch`, `xd`, `fig`<br>
 CAD & 3D: `dwg`, `skp`, `max`, `fcstd`, `sldprt`, `sldasm`, `slddrw`<br>
@@ -173,7 +174,7 @@ Java, .NET & mobile: `java`, `kt`, `kts`, `scala`, `sc`, `sbt`, `groovy`, `gvy`,
 Systems & functional: `go`, `rs`, `zig`, `zon`, `nim`, `nims`, `v`, `sv`, `svh`, `vhd`, `vhdl`, `asm`, `s`, `hs`, `lhs`, `elm`, `ml`, `mli`, `clj`, `cljs`, `cljc`, `edn`, `ex`, `exs`, `erl`, `hrl`, `el`, `lisp`, `scm`, `rkt`<br>
 Shaders: `hlsl`, `hlsli`, `fx`, `fxh`, `glsl`, `vert`, `frag`, `comp`, `geom`, `wgsl`, `shader`, `cg`<br>
 Notebooks: `ipynb`<br>
-Calendars: `ics`, `vcs`, `ical`<br>
+Calendars: `ics`, `vcs`, `ical`, `ifb`<br>
 Data & config: `json`, `jsonc`, `json5`, `jsonl`, `ndjson`, `geojson`, `xml`, `xaml`, `xsd`, `xsl`, `xslt`, `yaml`, `yml`, `toml`, `ini`, `cfg`, `conf`, `config`, `cnf`, `env`, `properties`, `plist`, `reg`, `inf`, `manifest`, `lock`, `resx`<br>
 Query & schema: `sql`, `psql`, `pgsql`, `graphql`, `gql`, `proto`<br>
 Build & project: `cmake`, `mk`, `mak`, `makefile`, `dockerfile`, `csproj`, `vcxproj`, `vbproj`, `fsproj`, `sln`, `props`, `targets`, `filters`, `nuspec`, `natvis`, `user`, `ruleset`, `code-workspace`, `storyboard`, `xib`, `wxs`, `fcpxml`, `service`, `desktop`<br>
@@ -182,14 +183,15 @@ Subtitles: `srt`, `vtt`, `ass`, `ssa`<br>
 Databases: `sqlite`, `sqlite3`, `sqlitedb`, `db`, `db3`, `s3db`, `sl3`
 
 **Markdown & CSV**<br>
-Markdown: `md`, `markdown`, `mdown`, `mkd`, `mdx`<br>
+Markdown: `md`, `markdown`, `mdown`, `mkd`, `mkdn`, `mdx`<br>
 Tables: `csv`, `tsv`, `tab`
 
 **Archives**<br>
-ZIP family: `zip`, `jar`, `apk`, `aab`, `xpi`, `nupkg`, `whl`, `vsix`, `appx`, `msix`, `appxbundle`, `msixbundle`<br>
+ZIP family: `zip`, `jar`, `apk`, `aab`, `xpi`, `nupkg`, `ear`, `egg`, `pyz`, `snupkg`, `war`, `ipa`, `xapk`, `crx`, `whl`, `vsix`, `appx`, `msix`, `appxbundle`, `msixbundle`<br>
 Linux packages: `deb`, `rpm`<br>
 Other archives: `7z`, `rar`, `tar`, `gz`, `tgz`, `bz2`, `tbz2`, `tbz`, `xz`, `txz`, `zst`, `tzst`, `lz4`<br>
-Disc & installer images: `iso`, `cab`
+Disc & installer images: `iso`, `img` (ISO 9660), `cab`<br>
+Offline file lists: `torrent`
 
 **Fonts**<br>
 Desktop fonts: `ttf`, `otf`, `ttc`, `otc`<br>
@@ -203,14 +205,14 @@ Pluto shows what a program or certificate says about itself. It never runs, inst
 Windows programs: `exe`, `dll`, `sys`, `ocx`, `cpl`, `scr`, `drv`, `efi`<br>
 Installers: `msi`, `msp`<br>
 Linux programs: `so`, `ko`, `elf`, `appimage`<br>
-Certificates and keys: `cer`, `crt`, `der`, `pem`, `p7b`, `p7c`, `crl`, `csr`, `pfx`, `p12`, `ppk`, `key`
+Certificates and keys: `cer`, `crt`, `der`, `pem`, `p7b`, `p7c`, `p7s` (signer details only), `crl`, `csr`, `pfx`, `p12`, `ppk`, `key`
 
 **Office**<br>
 Pluto draws Word and OpenDocument texts with their formatting and pictures, workbooks as a grid with every sheet, and presentations slide by slide with shapes, tables and charts. You can select and copy cells and text, and find words. It also reads e-mail files, Outlook messages, rich text and contact cards. None of this needs Office. A saved Office opt-out is preserved. The older `doc` and `ppt` files open as well. To see any of them drawn by Office itself, enable **Use installed Office preview handlers** in Settings > File types. Those previews depend on installed software. Protected previews use the built-in reader only.<br>
 Word & documents: `docx`, `docm`, `dotx`, `dotm`, `doc`, `dot`, `rtf`, `odt`, `ott`<br>
 Excel & spreadsheets: `xlsx`, `xlsm`, `xltx`, `xltm`, `xlsb`, `xls`, `xlt`, `ods`, `ots`<br>
-PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `ppsm`, `potx`, `potm`, `ppt`, `pps`, `odp`, `otp`, `odg`, `otg`<br>
-Outlook & more: `msg`, `eml`, `vcf`, `contact`, `pub`, `vsd`, `vsdx`
+PowerPoint & presentations: `pptx`, `pptm`, `ppsx`, `ppsm`, `potx`, `potm`, `ppt`, `pps`, `pot`, `odp`, `otp`, `odg`, `otg`<br>
+Outlook & more: `msg`, `eml`, `vcf`, `vcard`, `contact`, `pub`, `vsd`, `vsdx`
 
 **Dotfiles**<br>
 `.babelrc` `.bash_profile` `.bashrc` `.clang-format` `.clang-tidy` `.dockerignore` `.editorconfig` `.eslintrc` `.gitattributes` `.gitconfig` `.gitignore` `.gitmodules` `.npmignore` `.npmrc` `.prettierrc` `.profile` `.zshrc`
