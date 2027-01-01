@@ -920,9 +920,14 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
         const auto dot = initial.path.find_last_of(L".\\/");
         const auto ext = dot != std::wstring::npos && initial.path[dot] == L'.' && initial.path.size() - dot <= 10
             ? ToLower(initial.path.substr(dot + 1)) : std::wstring{};
-        const bool simple = !warmed_ && !grid &&
-            (ext == L"txt" || ext == L"log" || ext == L"csv" || ext == L"zip" ||
-             ext == L"json" || ext == L"geojson" || ext == L"md");
+        // While the device is starting, rapid navigation to another table or
+        // text view can reuse the existing CPU target. Starting a second
+        // device on the UI thread here stalls the second selection.
+        const bool reuse = trial_ == GraphicsTrial::Staged && lightTarget_ && warming_ &&
+            ExtIn(ext, {L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb", L"xls", L"xlt", L"ods", L"ots",
+                        L"msg", L"eml", L"rtf", L"vcf", L"contact", L"tsv"});
+        const bool simple = !warmed_ && !grid && (reuse ||
+            ExtIn(ext, {L"txt", L"log", L"csv", L"zip", L"json", L"geojson", L"md"}));
         if (lightTarget_ && !simple) {
             titleSurf_ = {}; canvasSurf_ = {}; infoSurf_ = {}; phBmp_.Reset();
             live_.old.Reset();
@@ -1015,6 +1020,9 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     status_.clear();
     editor_ = metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
     if (!metadataOnly && !readOnlyPreview) {
+        // Start after isolation and metadata checks. Overlap the first
+        // decode instead of waiting for its canvas to finish drawing.
+        if (lightTarget_ && trial_ == GraphicsTrial::Staged) PrepareNextDevice();
         DetectSequenceAsync();
         if (!live_.reloading) FetchPlaceholder();
     }
@@ -2361,8 +2369,7 @@ void PreviewHost::PaintCanvas() {
     if (rendered && SUCCEEDED(hr) && drawnMs_ < 0) {
         drawnMs_ = NowMs() - openT0_;
         if (onFirstDraw) onFirstDraw();
-        if (lightTarget_ && (trial_ == GraphicsTrial::Warm || trial_ == GraphicsTrial::Staged))
-            PrepareNextDevice();
+        if (lightTarget_ && trial_ == GraphicsTrial::Warm) PrepareNextDevice();
     }
     if (hr == D2DERR_RECREATE_TARGET) {
         Log(L"render target lost; recreating");
