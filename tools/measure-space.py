@@ -19,7 +19,7 @@ STAGES = ("selection", "handoff", "visible", "provider_ready", "canvas_draw", "c
 
 
 def correlate(lines, frames=()):
-    selects, requests = {}, {}
+    selects, requests, opened = {}, {}, set()
     for line in lines:
         m = EVENT.search(line)
         if not m:
@@ -36,11 +36,20 @@ def correlate(lines, frames=()):
         elif stage == "trigger":
             if idx in selects:
                 raise ValueError("Use one broker session per trace")
-            selects[idx] = dict(selection_id=idx, tick=int(data["tick"]), result="unresolved")
+            tick = int(data["tick"])
+            if not 0 <= tick < 1 << 32:
+                raise ValueError("Invalid trigger tick")
+            selects[idx] = dict(selection_id=idx, tick=tick, result="unresolved")
         elif idx in selects:
             row = selects[idx]
+            if stage in ("opened", "failed", "toggle") and row["result"] != "unresolved":
+                raise ValueError("Multiple outcomes for one selection")
             if stage == "opened":
-                row.update(request_id=int(data["request"]), result="unverified")
+                request = int(data["request"])
+                if request in opened:
+                    raise ValueError("Request reused for another selection")
+                opened.add(request)
+                row.update(request_id=request, result="unverified")
             elif stage in ("failed", "toggle"):
                 row.update(result=stage)
     evidence = {}
@@ -62,10 +71,18 @@ def correlate(lines, frames=()):
             if result in ("wrong_file", "timeout", "partial", "fallback"):
                 row["result"] = result
             elif result == "match":
-                first, settled = ((int(frame[k]) - row["tick"]) % (1 << 32)
-                                  for k in ("first_tick", "settled_tick"))
-                if (0 <= trace.get("selection", -1) <= trace.get("handoff", -1) <= first <= settled
-                        <= trace.get("hidden", -1) <= 600000 and "provider_ready" in trace):
+                ticks = [int(frame[k]) for k in ("first_tick", "settled_tick")]
+                if any(t < 0 or t >= 1 << 32 for t in ticks):
+                    raise ValueError("Invalid observation tick")
+                first, settled = ((t - row["tick"]) % (1 << 32) for t in ticks)
+                # A worker can post Ready after it presents pixels. Allow
+                # that ordering, but reject frames outside this show.
+                hidden = trace.get("hidden", -1)
+                handoff = trace.get("handoff", -1)
+                if (0 <= trace.get("selection", -1) <= handoff <= first <= settled
+                        <= trace.get("close_requested", hidden) <= hidden <= 600000
+                        and handoff <= trace.get("provider_ready", -1) <= hidden
+                        and handoff <= trace.get("visible", -1) <= hidden):
                     row.update(result="match", first_useful_ms=first, settled_ms=settled)
                 else:
                     row["result"] = "incomplete"

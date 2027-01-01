@@ -1,10 +1,18 @@
-# Read-only inventory of an offline installer and an existing installation.
-[CmdletBinding()]
+# Read-only inventory of an installation, or a completed paired process measurement.
+[CmdletBinding(DefaultParameterSetName = 'Installation')]
 param(
-    [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][string]$InstallDir
+    [Parameter(Mandatory, ParameterSetName = 'Installation')][string]$Installer,
+    [Parameter(Mandatory, ParameterSetName = 'Installation')][string]$InstallDir,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$PreviewRun,
+    [Parameter(ParameterSetName = 'Preview')][string]$Python = 'python.exe'
 )
 $ErrorActionPreference = 'Stop'
+if ($PSCmdlet.ParameterSetName -eq 'Preview') {
+    $folder = (Get-Item -LiteralPath $PreviewRun).FullName
+    & $Python -B (Join-Path $PSScriptRoot 'measure-preview.py') --inspect $folder
+    if ($LASTEXITCODE) { throw 'Preview traces are incomplete or inconsistent.' }
+    return
+}
 if (!(Test-Path -LiteralPath (Join-Path $InstallDir 'Pluto.exe') -PathType Leaf)) {
     throw 'Choose a directory containing Pluto.exe.'
 }

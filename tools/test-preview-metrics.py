@@ -1,10 +1,11 @@
 """Offline benchmark contract tests. No Explorer, running Pluto or machine-speed assumptions."""
+import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
 
-from preview_pairs import compare, read_run, run_pair
+from preview_pairs import compare, inspect_run, read_run, run_pair
 
 correlate = runpy.run_path(str(Path(__file__).with_name("measure-space.py")))["correlate"]
 
@@ -52,6 +53,34 @@ class Metrics(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_pair(folder, "ab-1", 1, launch, read)
 
+    def test_offline_footprint(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            def launch(side, path):
+                path.write_text(trial(6 + side), encoding="utf8")
+            def read(path):
+                return read_run(path, 1, 60000)
+            aa, ab = [run_pair(folder, k, 0, launch, read) for k in ("aa-0", "ab-0")]
+            profile = dict(controls=1, pairs=1, fixtures=[{}], idle_ms=60000,
+                           baseline=dict(dependencies={}), candidate=dict(dependencies={}))
+            (folder/"profile.json").write_text(json.dumps(profile), encoding="utf8")
+            saved = compare([ab], 1, 60000, [aa])
+            report = folder/"comparison.json"
+            report.write_text(json.dumps(saved), encoding="utf8")
+            stages = inspect_run(folder)["resource_medians"]
+            self.assertEqual([s["idle_ms"] for s in stages], [-1, 0, 15000, 17000, 60000])
+            self.assertEqual(stages[-1]["candidate"]["private_mb"], 100)
+            self.assertEqual(stages[-1]["candidate"]["worker_mb"], 90)
+            saved["baseline"]["warm_ms"]["median"] = 99
+            report.write_text(json.dumps(saved), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "saved baseline"):
+                inspect_run(folder)
+            (folder/"ab-0.complete").unlink()
+            before = set(folder.iterdir())
+            with self.assertRaisesRegex(ValueError, "no complete pair"):
+                inspect_run(folder)
+            self.assertEqual(set(folder.iterdir()), before)
+
     def test_machine_load(self):
         def measured(percent):
             return trial(5) + "".join(f"load rep={i} busy_pct={percent}\n" for i in (0, 1, -2, -1))
@@ -63,6 +92,10 @@ class Metrics(unittest.TestCase):
         self.assertIn({"pair": 0, "phase": "warm"}, result["system_load"]["review"])
         self.assertEqual(result["system_load"]["pairs"][0]["warm"]["gap_pp"], 90)
         self.assertEqual(result["candidate"]["warm_ms"]["n"], 1)
+        quick = self.read(measured(5).replace("rep=-1 busy_pct=5", "rep=-1 busy_pct=unavailable"))
+        timing = compare([(quiet, quick)], 1, 60000)
+        self.assertEqual(timing["system_load"]["review"], [{"pair": 0, "phase": "reopen"}])
+        self.assertIsNone(timing["system_load"]["pairs"][0]["reopen"]["candidate"])
         with self.assertRaises(ValueError):
             self.read(measured(101))
         with self.assertRaises(ValueError):
@@ -157,13 +190,26 @@ class Metrics(unittest.TestCase):
         events = ["selection=12 stage=trigger tick=4294967292 key_ms=0",
                   "request=1 stage=selection key_ms=3", "request=1 stage=handoff key_ms=4",
                   "selection=12 stage=opened request=1", "request=1 stage=provider_ready key_ms=5",
-                  "request=1 stage=hidden key_ms=75", "selection=13 stage=trigger tick=90 key_ms=0",
+                  "request=1 stage=visible key_ms=6", "request=1 stage=hidden key_ms=75",
+                  "selection=13 stage=trigger tick=90 key_ms=0",
                   "selection=13 stage=failed key_ms=300"]
         frame = dict(selection="12", first_tick=8, settled_tick=14, result="match")
         self.assertEqual(correlate(events)[0]["result"], "unverified")
         good, bad = correlate(events, [frame])
         self.assertEqual((good["first_useful_ms"], good["settled_ms"], bad["result"]), (12, 18, "failed"))
         self.assertEqual(correlate(events[:5], [frame])[0]["result"], "incomplete")
+        for missing in ("stage=visible", "stage=provider_ready", "stage=handoff"):
+            cut = [s for s in events if missing not in s]
+            self.assertEqual(correlate(cut, [frame])[0]["result"], "incomplete")
+        closed = events + ["request=1 stage=close_requested key_ms=10"]
+        self.assertEqual(correlate(closed, [frame])[0]["result"], "incomplete")
+        with self.assertRaises(ValueError):
+            correlate(events, [dict(frame, first_tick=(1 << 32) + 8)])
+        with self.assertRaises(ValueError):
+            correlate(events + ["selection=14 stage=trigger tick=120 key_ms=0",
+                                "selection=14 stage=opened request=1"], [frame])
+        with self.assertRaises(ValueError):
+            correlate(events + ["selection=12 stage=failed key_ms=5"], [frame])
         frame["result"] = "wrong_file"
         self.assertNotIn("first_useful_ms", correlate(events, [frame])[0])
 

@@ -46,8 +46,10 @@ def read_run(path, count, idle, prestart=False):
             rep = int(fields["rep"])
             if rep in load:
                 raise ValueError("duplicate CPU load record")
-            load[rep] = number(fields, "busy_pct")
-            if load[rep] > 100:
+            # A fast reopen may fit within one Windows accounting tick.
+            # The counter was sampled, but no percentage is measurable.
+            load[rep] = None if fields["busy_pct"] == "unavailable" else number(fields, "busy_pct")
+            if load[rep] is not None and load[rep] > 100:
                 raise ValueError("invalid CPU load")
             continue
         if line.startswith("startup "):
@@ -173,15 +175,19 @@ def compare(pairs, count, idle, calibration=()):
             x, y = (s[0].get("load", {}) for s in (left, right))
             if x.keys() != y.keys():
                 raise ValueError("inconsistent load reporting")
-            rows.append({name: {"baseline": x[i], "candidate": y[i], "gap_pp": round(abs(y[i]-x[i]), 2)}
-                         for i, name in ((0, "initial"), (1, "warm"), (-2, "idle"), (-1, "reopen")) if i in x})
+            row = {}
+            for i, name in ((0, "initial"), (1, "warm"), (-2, "idle"), (-1, "reopen")):
+                if i in x:
+                    gap = None if x[i] is None or y[i] is None else round(abs(y[i] - x[i]), 2)
+                    row[name] = {"baseline": x[i], "candidate": y[i], "gap_pp": gap}
+            rows.append(row)
         return rows
 
     observed = load_info(pairs)
     # A diagnostic flag, not an adjustment. Retain every measured pair.
     # The 15 percentage point threshold is a review prompt, not a speed target.
     mismatches = [{"pair": i, "phase": k} for i, row in enumerate(observed)
-                  for k, v in row.items() if v["gap_pp"] > 15]
+                  for k, v in row.items() if v["gap_pp"] is None or v["gap_pp"] > 15]
 
     def verdict(key, stat="median", ratio=1.):
         if key not in a:
@@ -228,6 +234,10 @@ def run_pair(out, name, index, launch, read):
     if marker.exists():
         record = json.loads(marker.read_text(encoding="utf8"))
         attempt = int(record["attempt"])
+        if attempt < 0:
+            raise ValueError("invalid checkpoint attempt")
+    elif launch is None:
+        raise ValueError(f"{name} has no complete pair")
     else:
         record, attempt = None, 0
     while True:
@@ -249,6 +259,48 @@ def run_pair(out, name, index, launch, read):
         json.dump(dict(attempt=attempt, hashes=[digest(path) for path in paths]), dest)
     staging.rename(marker)
     return pair
+
+
+def inspect_run(folder):
+    """Verify completed traces offline. Never run a binary from a recorded profile."""
+    info = json.loads((folder / "profile.json").read_text(encoding="utf8"))
+    saved = json.loads((folder / "comparison.json").read_text(encoding="utf8"))
+    count, idle = len(info["fixtures"]), info["idle_ms"]
+    if not count or not 0 <= idle <= 600000 or min(info["pairs"], info["controls"]) < 1:
+        raise ValueError("invalid run profile")
+    if info["baseline"]["dependencies"] != info["candidate"]["dependencies"]:
+        raise ValueError("unmatched dependencies")
+
+    def read(path):
+        return read_run(path, count, idle, info.get("prestart", False))
+
+    def blocks(label, n):
+        return [run_pair(folder, f"{label}-{i}", i, None, read) for i in range(n)]
+
+    controls = blocks("aa", info["controls"])
+    pairs = blocks("ab", info["pairs"])
+    checked = compare(pairs, count, idle, controls)
+    for key in ("scope", "controls", "pairs", "providers", "baseline", "candidate", "scores", "changes", "matched"):
+        if saved.get(key) != checked[key]:
+            raise ValueError(f"saved {key} does not match the traces")
+    for key in ("review_latency", "system_load"):
+        if key in saved and saved[key] != checked[key]:
+            raise ValueError(f"saved {key} does not match the traces")
+
+    def snapshot(side, tick):
+        rows = [pair[side][1][tick] for pair in pairs]
+        return {key: median(number(r, key) for r in rows) for key in (
+            "private_mb", "worker_mb", "working_mb", "peak_mb", "handles", "active",
+            "processes", "cpu_ms", "read_bytes", "write_bytes")}
+
+    # Memory and handle counts are live snapshots. CPU and I/O include exited
+    # children. Never sum the worker column with the process-tree total.
+    stages = [{"idle_ms": tick, "baseline": snapshot(0, tick), "candidate": snapshot(1, tick)}
+              for tick in sorted(pairs[0][0][1])]
+    return dict(scope=checked["scope"], controls=len(controls), pairs=len(pairs), files=count,
+                prestarted=info.get("prestart", False), resource_medians=stages,
+                scores=checked["scores"], review_latency=checked["review_latency"],
+                system_load=checked["system_load"])
 
 
 def main(argv):
@@ -322,4 +374,4 @@ def main(argv):
     if not load["recorded"]:
         print("System load unavailable. Review the conditions before interpreting timing.")
     elif load["review"]:
-        print("System load differed by over 15 percentage points. Review system_load in comparison.json.")
+        print("System load was unavailable or differed by over 15 percentage points. Review system_load in comparison.json.")
