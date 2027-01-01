@@ -52,8 +52,9 @@ def read_run(path, count, idle):
             samples.append(row)
         else:
             t = int(row["idle_ms"])
-            if t in mem or number(row, "elapsed_ms") + 1 < t:
-                raise ValueError("duplicate or early idle sample")
+            elapsed = number(row, "elapsed_ms")
+            if t in mem or not max(0, t) - 1 <= elapsed <= max(0, t) + 1000:
+                raise ValueError("missing timing boundary or duplicate idle sample")
             for k in ("cpu_ms", "private_mb", "worker_mb", "working_mb", "handles", "active",
                       "processes", "peak_mb", "read_bytes", "write_bytes"):
                 number(row, k)
@@ -65,8 +66,8 @@ def read_run(path, count, idle):
         raise ValueError("incomplete or reordered workload")
     if len(set(r["request"] for r in samples)) != len(order):
         raise ValueError("duplicate request")
-    if any(r["cold"] != "0" for r in samples[count:count * 2]):
-        raise ValueError("unexpected cold request")
+    if samples[0]["cold"] != "1" or any(r["cold"] != "0" for r in samples[1:count * 2]):
+        raise ValueError("unexpected worker lifetime")
     families = [r["provider"] for r in samples[:count]]
     if any(r["provider"] != families[i] for r, (_, i) in zip(samples, order)):
         raise ValueError("viewer changed between passes")
@@ -74,6 +75,11 @@ def read_run(path, count, idle):
         raise ValueError("incomplete resource timeline")
     if any(float(r["private_mb"]) <= 0 or float(r["active"]) < 1 for r in mem.values()):
         raise ValueError("invalid process-tree accounting")
+    for t, r in mem.items():
+        if t >= 0 and (int(r["active"]) < 2 or not 0 < float(r["worker_mb"]) <= float(r["private_mb"])):
+            raise ValueError("missing worker or inconsistent private memory")
+    if idle >= 15000 and samples[-1]["cold"] != "0":
+        raise ValueError("worker restarted during idle")
     for earlier, later in zip(sorted(mem), sorted(mem)[1:]):
         if float(mem[later]["cpu_ms"]) < float(mem[earlier]["cpu_ms"]):
             raise ValueError("process accounting restarted")
@@ -100,6 +106,11 @@ def summarize(runs, count, idle):
         metrics["work_cpu_ms"].append(float(mem[0]["cpu_ms"]) - float(mem[-1]["cpu_ms"]))
         metrics["idle_cpu_ms"].append(float(mem[idle]["cpu_ms"]) - float(mem[0]["cpu_ms"]))
         metrics["total_cpu_ms"].append(float(mem[idle]["cpu_ms"]))
+        if idle >= 60000:
+            # Keep the transition in the headline total. Separating the tail
+            # makes repeated wakeups distinct from one-time cleanup.
+            metrics["cpu_through_trim_ms"].append(float(mem[17000]["cpu_ms"]))
+            metrics["idle_tail_cpu_ms"].append(float(mem[60000]["cpu_ms"]) - float(mem[17000]["cpu_ms"]))
         for t, r in mem.items():
             metrics["private_mb_" + str(t)].append(float(r["private_mb"]))
     return {k: {"n": len(v), "median": round(median(v), 4),
@@ -117,6 +128,17 @@ def compare(pairs, count, idle, calibration=()):
     # Use the largest observed A/A paired difference as a conservative
     # repeatability band. A result inside it needs more evidence.
     controls = [[summarize([run], count, idle) for run in pair] for pair in calibration]
+
+    measurements = [[summarize([run], count, idle) for run in pair] for pair in pairs]
+
+    def paired(key, stat):
+        # A pooled median can hide order effects. Keep the signed changes
+        # within each matched block, including every slow run.
+        def deltas(blocks):
+            return [round(y[key][stat] - x[key][stat], 4) for x, y in blocks]
+        observed, noise = deltas(measurements), deltas(controls)
+        return dict(deltas=observed, median_delta=median(observed), controls=noise,
+                    faster=sum(d < 0 for d in observed), slower=sum(d > 0 for d in observed))
 
     def verdict(key, stat="median", ratio=1.):
         if key not in a:
@@ -136,6 +158,7 @@ def compare(pairs, count, idle, calibration=()):
                      for k in ("work_cpu_ms", "idle_cpu_ms", "total_cpu_ms")}}
     return dict(scope="resolved selection, canvas submissions only", pairs=len(pairs),
                 providers=list(next(iter(providers))), controls=len(controls), scores=scores, baseline=a, candidate=b,
+                matched={k: {s: paired(k, s) for s in ("median", "p95")} for k in a},
                 changes={k: {s: verdict(k, s) for s in ("median", "p95")} for k in a})
 
 
@@ -145,14 +168,15 @@ def main(argv):
     p.add_argument("candidate", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("files", type=Path, nargs="+")
-    p.add_argument("--trial", choices=("trim", "light", "warm"), help="broker experiment for candidate only")
+    p.add_argument("--trial", choices=("trim", "light", "warm", "standby", "staged"),
+                   help="broker experiment for candidate only")
     p.add_argument("--pairs", type=int, default=7)
     p.add_argument("--controls", type=int, default=3)
     p.add_argument("--idle-ms", type=int, default=60000)
     p.add_argument("--condition", required=True, help="power, GPU, DPI, display geometry, load and input location")
     args = p.parse_args(argv)
-    if min(args.pairs, args.controls) < 1 or not 0 <= args.idle_ms <= 3600000:
-        p.error("use positive counts and an idle interval from 0 to 3600000 ms")
+    if min(args.pairs, args.controls) < 1 or not 0 <= args.idle_ms <= 600000:
+        p.error("use positive counts and an idle interval from 0 to 600000 ms")
     a, b = (x.resolve(strict=True) for x in (args.baseline, args.candidate))
     paths = [x.resolve(strict=True) for x in args.files]
 

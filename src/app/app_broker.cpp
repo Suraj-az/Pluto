@@ -962,6 +962,23 @@ static bool BenchResources(HANDLE tree, const Broker& b, int idleMs, double elap
     return true;
 }
 
+// Don't wake every 15 ms like the short test waits do. Only real broker
+// messages (including heartbeats) and the next sample should interrupt idle.
+static bool BenchWaitUntil(double deadline) {
+    for (;;) {
+        const double left = deadline - NowMs();
+        if (left <= 0) return true;
+        if (MsgWaitForMultipleObjectsEx(0, nullptr, DWORD(left) + 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+            return false;
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) return false;
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+}
+
 // No hooks, tray, Explorer input or settings writes. This starts at the resolved
 // selection. The real key-to-selection interval lives in the debug trace.
 int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs) {
@@ -1001,20 +1018,20 @@ int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int r
             return sample.wrongFile || (sample.ready >= 0 && !sample.provider.empty() &&
                                         (!sample.canvas || sample.drawn >= 0));
         }, timeoutMs);
-        if (complete) PumpUntil([] { return false; }, 150);
+        const bool settled = complete && BenchWaitUntil(NowMs() + 150);
         const double close = NowMs();
         b.RequestHide();
         const bool hidden = PumpUntil([&] { return sample.hidden >= 0; }, 3000);
         b.sample = nullptr;
         const auto& name = sample.provider;
-        const wchar_t* status = sample.wrongFile ? L"wrong_file" : !complete ? L"timeout" : !hidden ? L"hide_timeout" :
+        const wchar_t* status = sample.wrongFile ? L"wrong_file" : !settled ? L"timeout" : !hidden ? L"hide_timeout" :
             b.restarts ? L"restarted" : name == L"files.info" || name == L"core.info" ? L"fallback" :
             name == L"protected" ? L"protected_shown" : sample.canvas ? L"canvas" : L"provider_only";
         auto delta = [start](double at) { return at < 0 ? -1. : at - start; };
         Result(L"sample request=%u rep=%d file_index=%zu cold=%d provider=%s outcome=%s handoff_ms=%.2f provider_ms=%.2f observed_ready_ms=%.2f first_canvas_ms=%.2f hide_ms=%.2f",
                id, rep, i, cold, name.empty() ? L"unknown" : name.c_str(), status, delta(sample.delivered),
                sample.workerReady, delta(sample.ready), delta(sample.drawn), hidden ? sample.hidden - close : -1.);
-        return complete && hidden && !sample.wrongFile && !b.restarts && name != L"files.info" && name != L"core.info";
+        return settled && hidden && !sample.wrongFile && !b.restarts && name != L"files.info" && name != L"core.info";
     };
     for (int rep = 0; rep < repeat && ok; ++rep)
         for (size_t i = 0; i < files.size(); ++i)
@@ -1022,8 +1039,7 @@ int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int r
     const double closed = NowMs();
     for (int ms : {0, 15000, 17000, 60000, 300000, idleMs}) {
         if (!ok || ms > idleMs) continue;
-        PumpUntil([&] { return NowMs() - closed >= ms; }, ms + 1000.);
-        ok = BenchResources(tree, b, ms, NowMs() - closed);
+        ok = BenchWaitUntil(closed + ms) && BenchResources(tree, b, ms, NowMs() - closed);
         if (ms == idleMs) break;
     }
     if (ok && idleMs >= 15000) ok = measure(-1, 0); // Reopen outside the idle and CPU totals.

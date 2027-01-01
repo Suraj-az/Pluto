@@ -38,6 +38,30 @@ class Metrics(unittest.TestCase):
         self.assertEqual(result["scores"]["M4"]["median"], "inconclusive")
         self.assertEqual(compare([(b, a)], 1, 60000, controls)["scores"]["M4"]["p95"], "inconclusive")
 
+    def test_matched_order_and_cleanup(self):
+        a, b = self.read(trial(5)), self.read(trial(8))
+        report = compare([(a, b), (b, a), (a, b)], 1, 60000, [(a, a)])
+        matched = report["matched"]["warm_ms"]["median"]
+        self.assertEqual(matched["deltas"], [3, -3, 3])
+        self.assertEqual((matched["slower"], matched["faster"]), (2, 1))
+        self.assertEqual(matched["controls"], [0])
+        self.assertAlmostEqual(report["baseline"]["idle_tail_cpu_ms"]["median"], 4.3)
+        self.assertEqual(report["baseline"]["total_cpu_ms"]["median"], 56)
+
+    def test_idle_integrity(self):
+        raw = trial(5)
+        for original, replacement in (
+            ("elapsed_ms=60000", "elapsed_ms=62001"),
+            ("worker_mb=90", "worker_mb=0"),
+            ("worker_mb=90", "worker_mb=120"),
+            ("active=2", "active=1"),
+            ("cold=1", "cold=0"),
+            ("rep=-1 file_index=0 cold=0", "rep=-1 file_index=0 cold=1"),
+        ):
+            self.assertIn(original, raw)
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                self.read(raw.replace(original, replacement))
+
     def test_missing(self):
         raw = trial(5)
         for line in raw.splitlines(True):

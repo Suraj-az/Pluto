@@ -734,11 +734,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         const bool measure = g_args.mode == Mode::BrokerBench;
         LogInit(!measure, true);
         if (!g_args.outFile.empty())
-            g_outFile = CreateFileW(g_args.outFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+            // Never overwrite a measurement or an input passed as the output by mistake.
+            g_outFile = CreateFileW(g_args.outFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                    measure ? CREATE_NEW : CREATE_ALWAYS, 0, nullptr);
         int code = 1;
         if (!g_args.files.empty()) {
             if (!measure) code = RunBrokerTest(inst, g_args.files[0]);
-            else if (g_outFile != INVALID_HANDLE_VALUE && g_args.waitMs >= 0 && g_args.waitMs <= 3600000 &&
+            else if (g_outFile != INVALID_HANDLE_VALUE && g_args.waitMs >= 0 && g_args.waitMs <= 600000 &&
                      g_args.timeoutMs >= 1 && g_args.timeoutMs <= 600000)
                 code = RunBrokerBench(inst, g_args.files, g_args.repeat, g_args.timeoutMs, g_args.waitMs);
         }
