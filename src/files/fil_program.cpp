@@ -1,5 +1,5 @@
 // Pluto "files" module - what a program or library is: Windows programs (.exe, .dll, drivers), installers (.msi) and Linux programs (ELF). Read from
-// the file's own headers with bounds on everything: it is never loaded, run or installed, and what it says about itself isn't checked.
+// the file's own headers with bounds on everything: it is never loaded, run or installed, and its declared metadata stays separate from the Windows trust result.
 #include "fil_card.h"
 #include "fil_doc.h"
 #include "fil_package.h"
@@ -98,7 +98,7 @@ public:
         std::wstring by;
         const bool signature = sig && sn > 8 && sn < (32u << 20) && uint64_t(sig) + sn <= f_.Size();
         if (signature) by = Signer(f_.At(sig, sn));
-        o.Row(L"Signature", !signature ? L"None in the file" : (by.empty() ? L"There is one" : L"Names " + by) + L" (not checked)");
+        o.Row(L"In the file", !signature ? L"No embedded signature" : by.empty() ? L"Signature present" : L"Certificate names " + by);
         std::wstring safe;
         for (auto [bit, w] : {std::pair{0x40u, L"ASLR"}, {0x100u, L"DEP"}, {0x4000u, L"CFG"}}) if (secure & bit) safe += (safe.empty() ? L"" : L", ") + std::wstring(w);
         if (!safe.empty()) o.more.rows.push_back({L"Built with", safe});
@@ -350,6 +350,7 @@ bool ReadProgram(const std::wstring& path, const std::wstring& ext, card::Facts&
         ok = head.compare(0, 2, "MZ") == 0 ? Pe(f).Read(o, err) : Elf(f, o, err);
     }
     if (!ok) return false;
+    out.verifyProgram = ExtIn(ext, {L"exe", L"dll", L"sys", L"ocx", L"cpl", L"scr", L"drv", L"efi", L"msi", L"msp"});
     out.about = o.title;
     out.status = o.kind + (o.arch.empty() ? L"" : L"  ·  " + o.arch);
     InfoSection all{L"Program", {}};
@@ -381,7 +382,7 @@ void RegisterProgramPreviewer() {
     d.category = L"Programs & certificates";
     d.exts = kExts;
     d.about = L"What a program, library, driver or installer is: its name, version, processor and maker, and the name in its signature. Read from the "
-              L"file alone. It is never run, loaded or installed, and Pluto doesn't check whether it is safe or the signature is valid.";
+              L"file alone. It is never run, loaded or installed, and Windows checks signatures offline where available. This cannot tell you whether a file is safe.";
     AddPreviewer(d);
 }
 

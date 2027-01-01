@@ -62,7 +62,29 @@ public:
                 SetReady();
                 host.InfoChanged();
                 LoadImage(file_);
+                if (facts_.verifyProgram) CheckPublisher();
+
             });
+    }
+    void CheckPublisher() {
+        auto result = std::make_shared<std::wstring>();
+        facts_.rows.emplace_back(L"Windows signature", L"Checking offline…");
+        Async([this, result, file = file_] {
+            *result = fil::card::OfflineSignature(file, [this] { return Cancelled(); });
+        }, [this, result] {
+            if (result->empty()) return;
+            facts_.rows.back().second = *result;
+            rows_.clear();
+            rowsFor_ = -1;
+            facts_.info.push_back({L"Windows signature", {
+                {L"Offline check", *result},
+                {L"Limits", L"Uses local certificates and catalogs. No online revocation check or malware scan."}
+            }});
+            wchar_t v[4]{};
+            if (GetEnvironmentVariableW(L"PLUTO_TEST_DUMP_INFO", v, 4) && v[0] == L'1') Out(L"doc row = Windows signature | %s | ", result->c_str());
+            host.InfoChanged();
+            host.Invalidate();
+        });
     }
     ComPtr<IWICBitmap> DecodeIcon(const std::string& ico) {
         ComPtr<IWICStream> s;

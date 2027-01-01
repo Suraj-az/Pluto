@@ -70,7 +70,26 @@ def packages():
     t, rc, r, v = show(put("plain.zip", zipped({"AppxManifest.xml": MANIFEST}))); check("an ordinary ZIP stays one", "Version" not in r and v == "files.archive", r)
 
 # ---------------------------------------------------------------- programs
+def offline():
+    # Check local platform samples without asking PowerShell for a trust verdict
+    # (its certificate provider could use the network). Catalogs vary per OS.
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    for f in [exe, system/"cmd.exe", system/"ntdll.dll"]:
+        if not f.exists(): continue
+        t, rc, r, v = show(f, "wait:1800")
+        result = r.get("Windows signature", "")
+        check(f.name + " has an offline result", not rc and result.startswith((
+            "Verified offline", "Inconclusive", "No signature found locally", "Unavailable", "Certificate expired", "Rejected by Windows")), result)
+        if result.startswith("Verified offline"):
+            check(f.name + " identifies the signature source", "embedded" in result or "Windows catalog" in result, result)
+        if "Verified offline" in result and "embedded" in result and f != exe:
+            data = bytearray(f.read_bytes())
+            data[8192] ^= 1   # change a hashed section, leaving the signature table intact
+            t, rc, other, v = show(put("changed.bin.dll", bytes(data)), "wait:1800")
+            check("changed file is never verified from its certificate name",
+                  not rc and other.get("Windows signature", "").startswith("Signature mismatch"), other.get("Windows signature"))
 def programs():
+    offline()
     win = Path(os.environ["SystemRoot"]); files = [win / "System32/notepad.exe", win / "System32/kernel32.dll", win / "SysWOW64/kernel32.dll", win / "regedit.exe", win / "System32/drivers/ntfs.sys", win / "System32/cmd.exe", win / "Microsoft.NET/Framework64/v4.0.30319/System.dll", exe]
     files = [f for f in files if f.exists()]
     ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; @(" + ",".join(f"'{f}'" for f in files) + ") | % { $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($_); [pscustomobject]@{n=$v.FileDescription;f=($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart -join '.');p=$v.ProductName;c=$v.CompanyName;o=$v.OriginalFilename} } | ConvertTo-Json"
