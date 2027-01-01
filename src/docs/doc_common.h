@@ -210,6 +210,16 @@ template <class F> void FindAll(const wchar_t* s, size_t n, const std::wstring& 
 
 // ---------------------------------------------------------------- text loading
 constexpr uint32_t kMaxChunk = 16384;   // longer lines are split into display chunks
+// A bounded opening window lets the view paint before a long scan. The
+// normal text window and the table index have independent final budgets.
+constexpr uint64_t kFirstWindow = 128ull << 10;
+constexpr uint64_t kProgressiveSize = 512ull << 10;
+
+struct LineCheckpoint {
+    uint64_t offset;
+    int64_t breaks;
+    bool afterCR;
+};
 
 struct TextBuf {
     std::wstring text;
@@ -230,6 +240,7 @@ struct TextBuf {
     int64_t linesBefore = 0;        // lines before the first one here; -1 = not known
     bool splitEnd = false;          // ends in half a character, so the encoding is a guess
     std::string head, tail;         // the first bytes of the file, and the ones before `end`: is it still the same file?
+    BY_HANDLE_FILE_INFORMATION source{};
 
     size_t Count() const { return starts.empty() ? 0 : starts.size() - 1; }
     std::wstring_view Line(size_t i) const;   // without the line break
@@ -256,7 +267,9 @@ size_t WholeChars(UINT cp, const char* p, size_t n);   // n, or less when a two-
 // A file that got longer. More: `out` has the old text (without its first `dropped` display lines) and the new one.
 enum class Growth { None, More, TooMuch, Replaced };
 Growth ReadGrowth(const std::wstring& path, const TextBuf& old, uint64_t most, size_t keepChars, TextBuf& out, size_t& dropped);
-int64_t CountLinesBefore(const std::wstring& path, const TextBuf& b, const std::function<bool()>& stop);   // -1 = takes too long
+int64_t CountLinesBefore(const std::wstring& path, const TextBuf& b, std::vector<LineCheckpoint>& index,
+                         const std::function<bool()>& stop);
+bool SameSource(const BY_HANDLE_FILE_INFORMATION& a, const BY_HANDLE_FILE_INFORMATION& b);
 // Pretty-print minified JSON (2-space indent). Returns false if the text doesn't look like JSON.
 bool PrettyJson(const std::wstring& in, std::wstring& out);
 // Info panel: counted once on the loading worker; TextInfo builds the "Text" section from it.
@@ -383,6 +396,8 @@ protected:
     void InitTextBar(bool source, const bool* wrap = nullptr);
     virtual const std::wstring& SourceText() const { static const std::wstring empty; return empty; }
     virtual bool PartialSource() const { return false; }
+    virtual void CopySource();
+    void PublishSource(const std::wstring& text, bool partial);
     void AddTextActions(Menu& m);
     void InitView();                 // read the content size from the host
     void ResetScrollCache() { maxValid_ = false; }
@@ -410,7 +425,6 @@ private:
     ui::Button previewBtn_, sourceBtn_, copyBtn_, wrapBtn_;
     bool sourceView_ = false, switchable_ = false;
     const bool* wrapState_ = nullptr;
-    void CopySource();
     void SwitchView();
     void ComputeMax();
     void ClampBottom();

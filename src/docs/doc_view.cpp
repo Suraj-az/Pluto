@@ -9,11 +9,14 @@ namespace docs {
 
 void ScrollView::CopySource() {
     if (!bar_) return;
-    const auto& text = SourceText();
+    PublishSource(SourceText(), PartialSource());
+}
+
+void ScrollView::PublishSource(const std::wstring& text, bool partial) {
     if (text.empty()) { host.SetStatusNote(L"No text to copy"); return; }
     if (text.find(L'\0') != std::wstring::npos) { host.SetStatusNote(L"Cannot copy text containing null characters"); return; }
     if (!CopyTextToClipboard(host.Window(), text)) { host.SetStatusNote(L"Could not copy text"); return; }
-    host.SetStatusNote(PartialSource() ? L"Loaded part copied" : L"Source text copied");
+    host.SetStatusNote(partial ? L"Loaded part copied" : L"Source text copied");
 }
 
 void ScrollView::SwitchView() {

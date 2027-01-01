@@ -90,6 +90,7 @@ Growth ReadGrowth(const std::wstring& path, const TextBuf& old, uint64_t most, s
     }
     out.maxLen = old.maxLen;
     IndexLines(out, keep - from, keep < old.Count() ? old.starts[keep] - cut : 0, keep < old.Count() ? old.LineNumber(keep) - 1 - gone : 0);
+    GetFileInformationByHandle(f.h, &out.source);
     out.encoding = old.encoding; out.bom = old.bom; out.kind = old.kind; out.cp = old.cp; out.head = old.head;
     out.begin = cut ? old.begin + BytesOf(old, std::wstring_view(old.text).substr(0, cut)) + (old.begin ? 0 : old.bom.empty() ? 0 : old.kind == TextBuf::Utf8 ? 3 : 2) : old.begin;
     out.end = old.end + n;
@@ -102,21 +103,48 @@ Growth ReadGrowth(const std::wstring& path, const TextBuf& old, uint64_t most, s
     return Growth::More;
 }
 
-int64_t CountLinesBefore(const std::wstring& path, const TextBuf& b, const std::function<bool()>& stop) {
+int64_t CountLinesBefore(const std::wstring& path, const TextBuf& b, std::vector<LineCheckpoint>& index,
+                         const std::function<bool()>& stop) {
     const Handle f(path);
-    if (f.h == INVALID_HANDLE_VALUE || b.begin > (8ull << 30)) return -1;
+    BY_HANDLE_FILE_INFORMATION source{};
+    if (f.h == INVALID_HANDLE_VALUE || b.begin > (8ull << 30) ||
+        !GetFileInformationByHandle(f.h, &source) || !SameSource(source, b.source)) return -1;
     const double until = NowMs() + 15000;
     const bool wide = b.kind == TextBuf::Utf16LE || b.kind == TextBuf::Utf16BE;
-    int64_t lines = 0;
-    std::string raw;
-    for (uint64_t at = 0; at < b.begin; at += raw.size()) {
-        if (stop() || NowMs() > until || !f.Read(at, size_t(std::min<uint64_t>(b.begin - at, 1u << 20)), raw)) return -1;
-        if (wide) {
-            const char lo = b.kind == TextBuf::Utf16LE ? '\n' : 0, hi = b.kind == TextBuf::Utf16LE ? 0 : '\n';
-            for (size_t i = 0; i + 1 < raw.size(); i += 2) lines += raw[i] == lo && raw[i + 1] == hi;
-        } else lines += std::count(raw.begin(), raw.end(), '\n');
+    const bool be = b.kind == TextBuf::Utf16BE;
+    constexpr uint64_t stride = 1u << 20;
+    LineCheckpoint pos{0, 0, false};
+    for (auto& point : index) {
+        if (point.offset > b.begin) break;
+        pos = point;
     }
-    return lines;
+    std::string raw;
+    while (pos.offset < b.begin) {
+        if (stop() || NowMs() > until || !f.Read(pos.offset, size_t(std::min(stride, b.begin - pos.offset)), raw)) return -1;
+        // Count CR, LF and CRLF once. The CR may be in the previous block.
+        if (!wide) {
+            // Use the vectorized byte count for the common LF-only case.
+            const auto* end = raw.data() + raw.size();
+            pos.breaks += std::count(raw.begin(), raw.end(), '\n');
+            if (pos.afterCR && raw.front() == '\n') --pos.breaks;
+            for (const char* p = raw.data(); p != end;) {
+                p = static_cast<const char*>(memchr(p, '\r', end - p));
+                if (!p) break;
+                if (++p == end || *p != '\n') ++pos.breaks;
+            }
+            pos.afterCR = raw.back() == '\r';
+        } else {
+            for (size_t i = 0; i + 1 < raw.size(); i += 2) {
+                const char c = raw[i + !be] != 0 ? 0 : raw[i + be];
+                pos.breaks += c == '\r' || (c == '\n' && !pos.afterCR);
+                pos.afterCR = c == '\r';
+            }
+        }
+        pos.offset += raw.size();
+        if (!(pos.offset % stride) && (index.empty() || index.back().offset < pos.offset))
+            index.push_back(pos);
+    }
+    return pos.breaks;
 }
 
 } // namespace docs

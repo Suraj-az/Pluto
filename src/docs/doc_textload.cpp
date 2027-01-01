@@ -204,16 +204,25 @@ void IndexLines(TextBuf& b, size_t keep, uint32_t lineStart, uint32_t logical) {
     }
 }
 
+bool SameSource(const BY_HANDLE_FILE_INFORMATION& a, const BY_HANDLE_FILE_INFORMATION& b) {
+    return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+           a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow &&
+           a.nFileSizeHigh == b.nFileSizeHigh && a.nFileSizeLow == b.nFileSizeLow &&
+           CompareFileTime(&a.ftLastWriteTime, &b.ftLastWriteTime) == 0;
+}
+
 bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT fallbackCp, TextBuf& out,
               std::wstring& err, const std::function<bool()>& cancelled, const TextPart* part) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) { err = Format(L"cannot open (error %u)", GetLastError()); return false; }
     LARGE_INTEGER sz{};
-    GetFileSizeEx(h, &sz);
+    if (!GetFileSizeEx(h, &sz)) { CloseHandle(h); err = L"cannot read file size"; return false; }
+    GetFileInformationByHandle(h, &out.source);
     out.fileSize = (uint64_t)sz.QuadPart;
     uint64_t at = !part ? 0 : part->last ? (out.fileSize > capBytes ? out.fileSize - capBytes : 0) : std::min(part->from, out.fileSize);
-    if (at < 4096) { capBytes += at; at = 0; }
+    if (at < 4096 && (!part || !part->exact)) { capBytes += at; at = 0; }
+    if (!at && part && part->to) capBytes = std::min(capBytes, part->to);
     uint64_t want = std::min<uint64_t>(at ? 4096 : out.fileSize, capBytes);   // from the middle: the first bytes tell the encoding
     out.truncated = want < out.fileSize;
     std::string raw;
@@ -221,6 +230,7 @@ bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT f
     size_t got = 0;
     // Read the head first: binary files are rejected after 4 KB instead of after 8 MB.
     while (got < raw.size()) {
+        if (cancelled && cancelled()) { CloseHandle(h); err = L"cancelled"; return false; }
         DWORD chunk = (DWORD)std::min<size_t>(raw.size() - got, got == 0 ? 4096 : (4u << 20)), rd = 0;
         if (!ReadFile(h, raw.data() + got, chunk, &rd, nullptr) || rd == 0) break;
         got += rd;
@@ -262,14 +272,22 @@ bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT f
         else if (head >= 16 && zeroEven > head / 2 * 0.3 && zeroOdd < head / 2 * 0.02) first = Be;
     }
     const bool wide = first >= Bom16LE;
-    const char nl = '\n';
-    auto lineEnd = [&](size_t i) { return wide ? (i & 1) == 0 && i + 1 < raw.size() && raw[i + (first == Bom16BE || first == Be)] == nl && raw[i + !(first == Bom16BE || first == Be)] == 0 : raw[i] == nl; };
+    const size_t stride = wide ? 2 : 1;
+    const bool big = first == Bom16BE || first == Be;
+    auto unit = [&](size_t i, char c) {
+        return i + stride <= raw.size() && (!wide ? raw[i] == c :
+            !(i & 1) && raw[i + big] == c && !raw[i + !big]);
+    };
+    auto lineEnd = [&](size_t i) {
+        // Keep CRLF together, even when the read buffer ends on CR.
+        return unit(i, '\n') || (unit(i, '\r') && i + stride < raw.size() && !unit(i + stride, '\n'));
+    };
     if (at) {
         if (wide) at &= ~uint64_t(1);
         const uint64_t to = std::min(part->to > at ? std::min(part->to, at + capBytes) : at + capBytes, out.fileSize);
         LARGE_INTEGER pos;
         pos.QuadPart = LONGLONG(at);
-        SetFilePointerEx(h, pos, nullptr, FILE_BEGIN);
+        if (!SetFilePointerEx(h, pos, nullptr, FILE_BEGIN)) { CloseHandle(h); err = L"seek failed"; return false; }
         raw.resize(size_t(to - at));
         got = 0;
         while (got < raw.size()) {
@@ -282,7 +300,9 @@ bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT f
         if (!part->exact) {   // from the next line on, else from the next character
             size_t skip = 0;
             const size_t look = std::min<size_t>(raw.size(), 64u << 10);
-            for (size_t i = 0; i < look && !skip; ++i) if (lineEnd(i)) skip = i + (wide ? 2 : 1);
+            for (size_t i = 0; i < look && !skip; i += stride)
+                if (lineEnd(i) && i + stride < raw.size()) skip = i + stride;
+            if (!skip && wide && raw.size() >= 2 && (BYTE(raw[!big]) & 0xfc) == 0xdc) skip = 2;
             if (!skip && !wide) while (skip < 3 && skip < raw.size() && (raw[skip] & 0xC0) == 0x80) ++skip;
             raw.erase(0, skip);
             at += skip;
@@ -292,6 +312,7 @@ bool LoadText(const std::wstring& path, uint64_t capBytes, LoadMode mode, UINT f
     }
     CloseHandle(h);
     if (part && at + raw.size() < out.fileSize) {   // up to the end of a line
+        if (raw.size() > stride && unit(raw.size() - stride, '\r')) raw.resize(raw.size() - stride);
         for (size_t i = raw.size(), low = raw.size() > (64u << 10) ? raw.size() - (64u << 10) : 0; i-- > low;)
             if (lineEnd(i)) { raw.resize(i + (wide ? 2 : 1)); break; }
     }

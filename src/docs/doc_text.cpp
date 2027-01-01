@@ -70,10 +70,23 @@ public:
         carried_ = json::Carried(f.path);
         TextPart part;
         part.last = log_;   // the end of a long log is what one looks for
-        Load(part, [this](const std::shared_ptr<Loaded>& res) { OnLoaded(res); });
+        // Small logs historically open at the top. Large logs open at the
+        // tail. The first and expanded reads must agree about that choice.
+        const bool first = f.size > kProgressiveSize && !sniff_ && carried_ == UINT32_MAX &&
+            !json::IsJson(f.ext) && !host.CanSwitchTextView();
+        if (first && f.size <= kTextCap) part.last = false;
+        Load(part, [this, part, first](const std::shared_ptr<Loaded>& res) {
+            expand_ = first && res->ok && res->buf.truncated;
+            initial_ = part;
+            OnLoaded(res);
+        }, first ? kFirstWindow : kTextCap);
     }
 
-    void Load(const TextPart& part, std::function<void(const std::shared_ptr<Loaded>&)> done) {
+    void Load(const TextPart& part, std::function<void(const std::shared_ptr<Loaded>&)> done,
+              uint64_t cap = kTextCap, bool background = false) {
+        const auto request = ++request_;
+        expand_ = false;
+        background_ = background;
         loading_ = true;
         const FileInfo& f = file_;
         UINT cp = (f.ext == L"nfo" || f.ext == L"diz") ? 437 : CP_ACP;
@@ -83,9 +96,9 @@ public:
         auto res = std::make_shared<Loaded>();
         std::wstring path = f.path;
         Async(
-            [this, res, path, cp, json, lang, sniff, part, carried = std::exchange(carried_, UINT32_MAX), lines = json::IsLines(f.ext)] {
-                auto cancelled = [this] { return Cancelled(); };
-                res->ok = LoadText(path, kTextCap, sniff ? LoadMode::Sniff : LoadMode::Normal, cp, res->buf, res->err, cancelled, &part);
+            [this, res, path, cp, json, lang, sniff, part, cap, request, carried = std::exchange(carried_, UINT32_MAX), lines = json::IsLines(f.ext)] {
+                auto cancelled = [this, request] { return Cancelled() || request_ != request; };
+                res->ok = LoadText(path, cap, sniff ? LoadMode::Sniff : LoadMode::Normal, cp, res->buf, res->err, cancelled, &part);
                 if (!res->ok) return;
                 TextBuf& b = res->buf;
                 res->Count({}, 0);
@@ -117,17 +130,21 @@ public:
                         res->states[i] = st;
                         std::wstring_view l = b.Line(i);
                         Tokenize(lang, l.data(), l.size(), st, nullptr);
-                        if ((i & 0xFFFF) == 0 && Cancelled()) return;
+                        if ((i & 1023) == 0 && cancelled()) return;
                     }
                 }
             },
-            [this, res, done] { loading_ = false; done(res); });
+            [this, res, done, request] {
+                if (request_ != request) return;
+                background_ = loading_ = false;
+                done(res);
+            });
     }
 
     bool Grew(uint64_t size) override {
         if (!buf_ || pretty_ || (!follow_ && !log_)) return false;
         grown_ = std::max(grown_, size);
-        if (!loading_) ReadNew();
+        if (!loading_ && !expand_) ReadNew();
         return true;
     }
 
@@ -147,7 +164,9 @@ public:
         TextPart part;
         part.from = uint64_t(v[3]);
         part.exact = true;
-        if (part.from == buf_->begin || part.from >= buf_->fileSize) ScrollView::RestoreView(at);
+        // A saved anchor can be past the opening sample. Load its original
+        // window before clamping the line, otherwise a refresh jumps up.
+        if ((part.from == buf_->begin && at[0] < Count()) || part.from >= buf_->fileSize) ScrollView::RestoreView(at);
         else Load(part, [this, at](const std::shared_ptr<Loaded>& res) { if (Show(res)) ScrollView::RestoreView(at); });
     }
 
@@ -166,7 +185,7 @@ public:
         buf_.reset();
         states_.clear();
         states_.shrink_to_fit();
-        HeapCompact(GetProcessHeap(), 0);   // give the freed line index / text back to the OS
+        checkpoints_.clear();
     }
 
     void OnDeviceLost() override {
@@ -195,7 +214,7 @@ public:
         m.Separator();
         if (buf_ && buf_->truncated) {
             const bool more = MoreAfter();
-            auto& sub = m.Sub(L"Part of the file", !loading_);
+            auto& sub = m.Sub(L"Part of the file", !loading_ || background_);
             sub.Add(kPartFirst, L"Beginning", keys::First(L"doc.top").c_str(), buf_->begin > 0);
             sub.Add(kPartBefore, L"Before this", nullptr, buf_->begin > 0);
             sub.Add(kPartAfter, L"After this", nullptr, more);
@@ -334,6 +353,13 @@ protected:
 
     void EndFrame(ID2D1DeviceContext* dc) override {
         if (clipped_) { dc->PopAxisAlignedClip(); clipped_ = false; }
+        if (expand_) {
+            expand_ = false;
+            host.Post([this, weak = weak_from_this(), request = request_.load()] {
+                auto self = weak.lock();
+                if (self && !self->Cancelled() && request_ == request && !loading_) Expand();
+            });
+        }
         if (Following() != following_) { auto self = weak_from_this(); host.Post([this, self] { if (const auto p = self.lock(); p && !p->Cancelled()) UpdateStatus(); }); }
         if (!Gutter() || !buf_) return;
         const Theme& th = host.GetTheme();
@@ -448,7 +474,7 @@ protected:
         (void)shift;
         if (buf_ && keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
         if (HasSelection() && keys::Is(L"doc.copy", vk, ctrl, shift)) { CopySelection(); return true; }   // else the host copies the file
-        if (!buf_ || loading_) return false;
+        if (!buf_ || (loading_ && !background_)) return false;
         // Past the edges of the part that is loaded.
         if (buf_->begin > 0 && keys::Is(L"doc.top", vk, ctrl, shift)) { GoPart(-2); return true; }
         if (buf_->begin > 0 && AtTop() && keys::Is(L"doc.page_up", vk, ctrl, shift)) { GoPart(-1); return true; }
@@ -484,7 +510,7 @@ private:
     bool Following() { return follow_ && grew_ && !MoreAfter() && AtBottom(); }
 
     void GoPart(int d) {   // -2 the beginning, -1 before, 1 after
-        if (loading_ || !buf_) return;
+        if ((loading_ && !background_) || !buf_) return;
         TextPart p;
         if (d == -1) { p.to = buf_->begin; p.from = p.to > kTextCap ? p.to - kTextCap : 0; }
         else if (d == 1) { p.from = buf_->end; p.exact = true; }
@@ -497,7 +523,7 @@ private:
     void GoEnd() {
         if (!buf_) return;
         if (!MoreAfter()) { ToBottom(); return; }
-        if (loading_) return;
+        if (loading_ && !background_) return;
         TextPart p;
         p.last = true;
         Load(p, [this](const std::shared_ptr<Loaded>& res) { if (Show(res)) ToBottom(); });
@@ -518,23 +544,64 @@ private:
         host.Invalidate();
         return true;
     }
+    void Expand() {
+        // The viewport remains usable while building the full navigable
+        // part. A Home/End request supersedes this job immediately.
+        Load(initial_, [this, old = buf_](const std::shared_ptr<Loaded>& res) {
+            if (!res->ok || buf_ != old) { CountBefore(); ReadNew(); return; }
+            const auto& b = res->buf;
+            const bool tail = initial_.last;
+            const bool bottom = tail && AtBottom();
+            const size_t shift = tail && b.text.size() >= old->text.size() ? b.text.size() - old->text.size() : 0;
+            // Never transfer a selection to unrelated bytes after rotation,
+            // growth, or an encoding change beyond the initial sample.
+            if (!SameSource(b.source, old->source) || b.kind != old->kind ||
+                b.text.compare(shift, old->text.size(), old->text) != 0 || b.head != old->head) {
+                if (Show(res) && bottom) ToBottom();
+            } else {
+                auto offset = [&](SelPos p) { return uint32_t(shift + old->starts[p.line] + p.pos); };
+                const auto top = offset({std::clamp(top_, 0, Count() - 1), 0});
+                Take(*res);
+                if (hasSel_) { selA_ = PosAt(offset(selA_)); selB_ = PosAt(offset(selB_)); }
+                cache_.Clear();
+                drawn_.clear();
+                ResetScrollCache();
+                Widths();
+                top_ = PosAt(top).line;
+                if (bottom) ToBottom();
+                matches_.clear();
+                curMatch_ = -1;
+                Research();
+                UpdateStatus();
+                host.InfoChanged();
+                host.Invalidate();
+            }
+            ReadNew();
+        }, kTextCap, true);
+    }
     void Take(Loaded& res) {
+        const bool wasPartial = buf_ && PartialSource();
+        if (buf_ && (!SameSource(buf_->source, res.buf.source) || buf_->kind != res.buf.kind)) checkpoints_.clear();
         buf_ = std::make_shared<TextBuf>(std::move(res.buf));
+        if (bar_ && wasPartial != PartialSource()) bar_->Invalidate();
         states_ = std::move(res.states);
         stats_ = res.stats; whole_ = res.whole; wholeTo_ = res.wholeTo;
         grown_ = std::max(grown_, buf_->fileSize);
         before_ = buf_->linesBefore;
         lost_ = 0;
         part_->fetch_add(1);
-        CountBefore();
+        if (!expand_) CountBefore();
     }
     void CountBefore() {
         if (!buf_ || before_ >= 0 || !Gutter() || GetDriveTypeW(file_.path.substr(0, 3).c_str()) == DRIVE_REMOTE || file_.path.rfind(L"\\\\", 0) == 0) return;
         // Line numbers: the lines before this part are counted while it is shown.
         auto n = std::make_shared<int64_t>(-1);
-        Async([this, n, b = buf_, path = file_.path, live = part_, gen = part_->load()] { *n = CountLinesBefore(path, *b, [&] { return Cancelled() || live->load() != gen; }); },
-              [this, n, live = part_, gen = part_->load()] {
+        auto index = std::make_shared<std::vector<LineCheckpoint>>(checkpoints_);
+        Async([this, n, index, b = buf_, path = file_.path, live = part_, gen = part_->load()] {
+                  *n = CountLinesBefore(path, *b, *index, [&] { return Cancelled() || live->load() != gen; }); },
+              [this, n, index, live = part_, gen = part_->load()] {
                   if (*n < 0 || live->load() != gen) return;
+                  checkpoints_ = std::move(*index);
                   before_ = *n + lost_;
                   Widths();
                   UpdateStatus();
@@ -614,6 +681,10 @@ private:
     bool HasSelection() const { return hasSel_ && !(selA_ == selB_); }
     void SelectAll() {
         if (!buf_ || !Count()) return;
+        if (expand_ || background_) {
+            host.SetStatusNote(L"Wait for this part to finish loading before selecting all.");
+            return;
+        }
         int n = Count();
         selA_ = {0, 0};
         selB_ = {n - 1, (uint32_t)buf_->Line(n - 1).size()};
@@ -842,6 +913,10 @@ private:
     bool log_ = false, follow_ = false;       // a log; new lines at the end are kept in view while the end is in view
     uint32_t carried_ = UINT32_MAX;           // a value from the tree
     bool loading_ = false, grew_ = false, following_ = false;
+    std::atomic<uint64_t> request_{0};
+    TextPart initial_{};
+    bool expand_ = false, background_ = false;
+    std::vector<LineCheckpoint> checkpoints_;
     uint64_t grown_ = 0;                      // size of the file as last heard
     int64_t before_ = 0, lost_ = 0;           // lines before the first one here (-1 = not counted); lines that went at the front since the part was loaded
     std::shared_ptr<std::atomic<uint64_t>> part_ = std::make_shared<std::atomic<uint64_t>>(0);
