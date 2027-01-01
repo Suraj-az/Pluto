@@ -2290,7 +2290,7 @@ void PreviewHost::PaintCanvas() {
 
 // =============================================================== capture (--snap)
 void PreviewHost::KeepShot(D2DSurface& s) {
-    if ((!testMode_ && !shotOnce_) || !s.dc) return;
+    if ((!shotOnce_ && !(testMode_ && captureTestFrames)) || !s.dc) return;
     s.dc->Flush();
     D2D1_SIZE_U sz = s.dc->GetPixelSize();
     if (s.shot && (s.shot->GetPixelSize().width != sz.width || s.shot->GetPixelSize().height != sz.height)) s.shot.Reset();

@@ -13,6 +13,8 @@
 //   Pluto.exe --broker-test <file> [--out results.txt]
 //                                     broker + real worker without hook / tray: latency, memory, crash / hang /
 //                                     idle-exit recovery (app_broker.cpp)
+//   Pluto.exe --broker-bench <file>... [--repeat n] [--wait idle-ms] --out results.txt
+//                                     resolved selection to worker, then idle process-tree accounting
 //   Pluto.exe --analyze <file>... [--seconds n] [--no-loudness] [--out results.txt]
 //                                     standalone: music analysis (key, tempo, tuning, signal) of each file, one line each
 //   Pluto.exe --job <action> <files...> [--list <utf-8 file>] [--out results.txt]
@@ -148,7 +150,7 @@ int RunLoop() {
 
 namespace {
 
-enum class Mode { Resident, Preview, Quit, Snap, Bench, Uninstall, Settings, Guide, Edit, Worker, Protected, IsolationTest, BrokerTest, Thumbs, Thumb, ThumbPlan, Capabilities, Analyze, Job };
+enum class Mode { Resident, Preview, Quit, Snap, Bench, Uninstall, Settings, Guide, Edit, Worker, Protected, IsolationTest, BrokerTest, BrokerBench, Thumbs, Thumb, ThumbPlan, Capabilities, Analyze, Job };
 
 struct Args {
     Mode mode = Mode::Resident;
@@ -240,6 +242,7 @@ Args ParseArgs() {
         else if (s == L"--snap") { a.mode = Mode::Snap; a.files.push_back(FullPath(next())); a.png = FullPath(next()); }
         else if (s == L"--capabilities") a.mode = Mode::Capabilities;
         else if (s == L"--bench") a.mode = Mode::Bench;
+        else if (s == L"--broker-bench") a.mode = Mode::BrokerBench;
         else if (s == L"--wait") a.waitMs = _wtoi(next().c_str());
         else if (s == L"--script") a.script = next();
         else if (s == L"--timeout") a.timeoutMs = _wtoi(next().c_str());
@@ -726,12 +729,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     if (g_args.mode == Mode::Capabilities) return RunCapabilities();
     if (g_args.mode == Mode::Analyze) return RunAnalyzeTest();
     if (g_args.mode == Mode::Worker) return RunWorker(inst, g_args.broker, g_args.test, g_args.log);
-    if (g_args.mode == Mode::BrokerTest) {
+    if (g_args.mode == Mode::BrokerTest || g_args.mode == Mode::BrokerBench) {
         ConfigLoad();
-        LogInit(true, true);
+        const bool measure = g_args.mode == Mode::BrokerBench;
+        LogInit(!measure, true);
         if (!g_args.outFile.empty())
             g_outFile = CreateFileW(g_args.outFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
-        int code = g_args.files.empty() ? 1 : RunBrokerTest(inst, g_args.files[0]);
+        int code = g_args.files.empty() || (measure && (g_args.waitMs < 0 || g_args.waitMs > 3600000 ||
+                   g_args.timeoutMs < 1 || g_args.timeoutMs > 600000)) ? 1 :
+            measure ? (g_outFile == INVALID_HANDLE_VALUE ? 1 :
+                RunBrokerBench(inst, g_args.files, g_args.repeat, g_args.timeoutMs, g_args.waitMs)) :
+            RunBrokerTest(inst, g_args.files[0]);
         if (g_outFile != INVALID_HANDLE_VALUE) CloseHandle(g_outFile);
         ConfigFlush();
         ExitProcess(code);

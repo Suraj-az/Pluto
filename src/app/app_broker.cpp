@@ -23,6 +23,7 @@
 #endif
 #include <algorithm>
 #include <tlhelp32.h>
+#include <psapi.h>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -41,6 +42,12 @@ constexpr int kMaxExitsPerMinute = 5;            // crash loop: stop restarting 
 
 constexpr UINT WM_B_SENT = WM_APP + 74;
 
+struct BenchSample {
+    double delivered = -1, ready = -1, drawn = -1, hidden = -1, workerReady = -1;
+    bool wrongFile = false, canvas = false;
+    std::wstring provider;
+};
+
 class Broker {
 public:
     HINSTANCE inst = nullptr;
@@ -48,6 +55,7 @@ public:
     bool test = false, log = false, paused = false;
     // test hooks / counters
     std::function<void(double readyMs, const std::wstring& path)> onReady;
+    BenchSample* sample = nullptr;   // only used by --broker-bench
     int restarts = 0;
     double idleMsOverride = -1;   // tests: idle exit after this many ms (and keep_loaded off)
 
@@ -92,7 +100,7 @@ public:
     TaskQueue sender;
     std::deque<Command> outgoing;
     bool sending = false;
-    uint32_t generation = 0;
+    uint32_t generation = 0, shownGeneration = 0;
     ULONG_PTR activeKind = 0;
     uint32_t activeGeneration = 0;
     void Enqueue(ULONG_PTR kind, std::vector<uint8_t> bytes = {}, bool update = false) {
@@ -392,13 +400,17 @@ void Broker::Deliver(const ipc::ShowMsg& m) {
     if (!m.passive && !m.update && !ForegroundGestureActive()) AllowSetForegroundWindow(pid);
     auto message = m;
     message.generation = generation;
+    if (!m.update) {
+        if (sample) sample->delivered = NowMs();
+        if (m.triggerTick) LogDebug(L"request=%u stage=handoff key_ms=%lu", generation, GetTickCount() - m.triggerTick);
+    }
     Enqueue(ipc::kShow, ipc::EncodeShow(message), m.update);
 }
 
 void Broker::RequestShow(const ipc::ShowMsg& m) {
     if (m.items.empty()) return;
     if (!m.update) {
-        ++generation;
+        shownGeneration = ++generation;
         if (m.triggerTick) LogDebug(L"request=%u stage=selection key_ms=%lu", generation, GetTickCount() - m.triggerTick);
         lastShow = m;
         haveLast = true;
@@ -446,6 +458,8 @@ bool Broker::Covered() const {
 }
 
 void Broker::RequestHide() {
+    if (lastShow.triggerTick && visible)
+        LogDebug(L"request=%u stage=close_requested key_ms=%lu", generation, GetTickCount() - lastShow.triggerTick);
     visible = false;
     gridSession = false;
     pendingShow = false;
@@ -541,6 +555,8 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         if (v.generation != generation) return true;
         preview = (HWND)(uintptr_t)v.preview;
         visible = v.visible != 0;
+        if (lastShow.triggerTick) LogDebug(L"request=%u stage=%s key_ms=%lu", shownGeneration,
+            visible ? L"visible" : L"hidden", GetTickCount() - lastShow.triggerTick);
         if (!visible) { hiddenSince = now; gridSession = false; }
 #ifdef GLIMPSE_WITH_SHELL
         if (!visible && g_selection.follow) g_selection.Cancel();
@@ -562,6 +578,14 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
 #endif
         return true;
     }
+    case ipc::kBenchHidden: {
+        if (!sample || cd->cbData != sizeof generation) return false;
+        uint32_t reported;
+        memcpy(&reported, cd->lpData, sizeof reported);
+        if (reported == generation) sample->hidden = now;
+        return true;
+    }
+    case ipc::kBenchProvider:
     case ipc::kFirstDraw:
     case ipc::kReady: {
         HWND explorer;
@@ -570,6 +594,17 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         uint32_t reported;
         if (!ipc::DecodeNav(cd->lpData, cd->cbData, explorer, v, path, reported)) return false;
         if (reported != generation) return true;
+        if (cd->dwData == ipc::kBenchProvider) {
+            if (!sample) return false;
+            sample->provider = path;
+            sample->canvas = v != 0;
+            return true;
+        }
+        if (sample) {
+            if (_wcsicmp(path.c_str(), curPath.c_str())) sample->wrongFile = true;
+            if (cd->dwData == ipc::kFirstDraw) sample->drawn = now;
+            else if (sample->ready < 0) { sample->ready = now; sample->workerReady = v / 1000.; }
+        }
         if (lastShow.triggerTick) LogDebug(L"request=%u stage=%s key_ms=%lu worker_ms=%.1f", generation,
             cd->dwData == ipc::kReady ? L"provider_ready" : L"canvas_draw", GetTickCount() - lastShow.triggerTick, v / 1000.);
         if (cd->dwData == ipc::kFirstDraw) return true;
@@ -643,6 +678,7 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (b.paused) return 0;
         g_selection.Begin(false);
         g_triggerTick = DWORD(l);
+        LogDebug(L"selection=%u stage=trigger tick=%lu key_ms=%lu", g_selection.id, g_triggerTick, GetTickCount() - g_triggerTick);
         shell::RequestSelection((HWND)w, g_selection.id);
         return 0;
     case shell::WM_GLIMPSE_NAVHINT:
@@ -659,6 +695,7 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const auto result = g_selection.Receive(s->requestId, valid, grid, s->complete);
         if (result == SelectionRequests::Result::Ignore) return 0;
         if (result == SelectionRequests::Result::Failed) {
+            if (g_triggerTick) LogDebug(L"selection=%u stage=failed key_ms=%lu", s->requestId, GetTickCount() - g_triggerTick);
 #ifdef GLIMPSE_WITH_TRAY
             // Don't swallow a deliberate Space on a selected item without any explanation.
             // Never notify for arrow-follow, an empty selection, or a stale response.
@@ -693,6 +730,7 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (!same) b.RequestShow(sm);
             else if (!grid && s->complete) { sm.update = true; b.RequestShow(sm); }   // don't shrink the list to 1 item
         } else if (b.visible && same) {
+            if (sm.triggerTick) LogDebug(L"selection=%u stage=toggle request=%u", s->requestId, b.shownGeneration);
             // The trigger key again closes it - unless it is a normal window (on_top=0) that got covered: then the
             // user is asking to see it.
             if (!CfgBool(L"on_top", true) && b.helloed && b.Covered()) {
@@ -701,6 +739,7 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             } else b.RequestHide();
         } else {
             b.RequestShow(sm);
+            if (sm.triggerTick) LogDebug(L"selection=%u stage=opened request=%u", s->requestId, b.generation);
         }
         return 0;
     }
@@ -884,6 +923,114 @@ int RunBroker(HINSTANCE inst, const std::vector<std::wstring>& startPreview, int
 #endif
     OleUninitialize();
     return code;
+}
+
+// The outer job counts CPU even for helpers that exited between snapshots. The
+// worker's production job allows breakaway for editors and cannot do this alone.
+static bool BenchResources(HANDLE tree, const Broker& b, int idleMs, double elapsed) {
+    JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION totals{};
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    const auto& cpu = totals.BasicInfo;
+    struct { DWORD assigned, count; ULONG_PTR ids[128]; } list{};
+    if (!QueryInformationJobObject(tree, JobObjectBasicAndIoAccountingInformation, &totals, sizeof totals, nullptr) ||
+        !QueryInformationJobObject(tree, JobObjectExtendedLimitInformation, &limits, sizeof limits, nullptr) ||
+        !QueryInformationJobObject(tree, JobObjectBasicProcessIdList, &list, sizeof list, nullptr) ||
+        !list.count || list.count != list.assigned) return false;
+    double total = 0, working = 0, worker = 0;
+    DWORD handles = 0;
+    for (DWORD i = 0; i < list.count; ++i) {
+        const auto pid = DWORD(list.ids[i]);
+        HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+        if (!h) return false;
+        PROCESS_MEMORY_COUNTERS_EX pm{sizeof pm};
+        DWORD count = 0;
+        BOOL member = FALSE;
+        const bool ok = IsProcessInJob(h, tree, &member) && member &&
+                        GetProcessMemoryInfo(h, (PROCESS_MEMORY_COUNTERS*)&pm, sizeof pm) &&
+                        GetProcessHandleCount(h, &count);
+        CloseHandle(h);
+        if (!ok) return false;
+        total += pm.PrivateUsage / 1048576.;
+        working += pm.WorkingSetSize / 1048576.;
+        handles += count;
+        if (pid == b.pid) worker = pm.PrivateUsage / 1048576.;
+    }
+    Result(L"resources idle_ms=%d elapsed_ms=%.2f cpu_ms=%.3f private_mb=%.3f worker_mb=%.3f working_mb=%.3f handles=%lu active=%lu processes=%lu peak_mb=%.3f read_bytes=%llu write_bytes=%llu",
+           idleMs, elapsed, (cpu.TotalUserTime.QuadPart + cpu.TotalKernelTime.QuadPart) / 10000.,
+           total, worker, working, handles, list.count, cpu.TotalProcesses, limits.PeakJobMemoryUsed / 1048576.,
+           totals.IoInfo.ReadTransferCount, totals.IoInfo.WriteTransferCount);
+    return true;
+}
+
+// No hooks, tray, Explorer input or settings writes. This starts at the resolved
+// selection. The real key-to-selection interval lives in the debug trace.
+int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs) {
+    if (files.empty() || timeoutMs <= 0 || idleMs < 0 || idleMs > 600000) return 1;
+    HANDLE tree = CreateJobObjectW(nullptr, nullptr);
+    if (!tree || !AssignProcessToJobObject(tree, GetCurrentProcess()) ||
+        !SetEnvironmentVariableW(L"PLUTO_TEST_BROKER_BENCH", L"1")) {
+        Result(L"error: cannot initialize process accounting (%lu)", GetLastError());
+        if (tree) CloseHandle(tree);
+        return 1;
+    }
+    static Broker b;
+    g_b = &b;
+    b.inst = inst;
+    b.test = true;
+    TunePerformance(16);
+    OleInitialize(nullptr);
+    RegisterAllPreviewers();
+    b.msg = CreateBrokerWindow(inst, true);
+    if (!b.msg || !SetTimer(b.msg, TIMER_WATCHDOG, 500, nullptr)) {
+        CloseHandle(tree);
+        OleUninitialize();
+        return 1;
+    }
+    bool ok = BenchResources(tree, b, -1, 0);
+    auto measure = [&](int rep, size_t i) {
+        BenchSample sample;
+        ipc::ShowMsg sm;
+        sm.items = {files[i]};
+        sm.passive = true;
+        b.sample = &sample;
+        const bool cold = !b.helloed;
+        const double start = NowMs();
+        b.RequestShow(sm);
+        const auto id = b.generation;
+        const bool complete = PumpUntil([&] {
+            return sample.wrongFile || (sample.ready >= 0 && !sample.provider.empty() &&
+                                        (!sample.canvas || sample.drawn >= 0));
+        }, timeoutMs);
+        if (complete) PumpUntil([] { return false; }, 150);
+        const double close = NowMs();
+        b.RequestHide();
+        const bool hidden = PumpUntil([&] { return sample.hidden >= 0; }, 3000);
+        b.sample = nullptr;
+        const auto& name = sample.provider;
+        const wchar_t* status = sample.wrongFile ? L"wrong_file" : !complete ? L"timeout" : !hidden ? L"hide_timeout" :
+            b.restarts ? L"restarted" : name == L"files.info" || name == L"core.info" ? L"fallback" :
+            name == L"protected" ? L"protected_shown" : sample.canvas ? L"canvas" : L"provider_only";
+        auto delta = [start](double at) { return at < 0 ? -1. : at - start; };
+        Result(L"sample request=%u rep=%d file_index=%zu cold=%d provider=%s outcome=%s handoff_ms=%.2f provider_ms=%.2f observed_ready_ms=%.2f first_canvas_ms=%.2f hide_ms=%.2f",
+               id, rep, i, cold, name.empty() ? L"unknown" : name.c_str(), status, delta(sample.delivered),
+               sample.workerReady, delta(sample.ready), delta(sample.drawn), hidden ? sample.hidden - close : -1.);
+        return complete && hidden && !sample.wrongFile && !b.restarts && name != L"files.info" && name != L"core.info";
+    };
+    for (int rep = 0; rep < repeat && ok; ++rep)
+        for (size_t i = 0; i < files.size(); ++i)
+            if (!measure(rep, i)) { ok = false; break; }
+    const double closed = NowMs();
+    for (int ms : {0, 15000, 17000, 60000, 300000, idleMs}) {
+        if (!ok || ms > idleMs) continue;
+        PumpUntil([&] { return NowMs() - closed >= ms; }, ms + 1000.);
+        ok = BenchResources(tree, b, ms, NowMs() - closed);
+        if (ms == idleMs) break;
+    }
+    if (ok && idleMs >= 15000) ok = measure(-1, 0); // Reopen outside the idle and CPU totals.
+    b.Quit();
+    CloseHandle(tree);
+    OleUninitialize();
+    return ok ? 0 : 2;
 }
 
 // ---------------------------------------------------------------- --broker-test

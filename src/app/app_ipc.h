@@ -45,6 +45,9 @@ constexpr ULONG_PTR kNotice = 0x504C5426;     // "title\0text": a tray notice fo
 constexpr UINT WM_PLUTO_HEARTBEAT = WM_APP + 70;
 
 constexpr ULONG_PTR kFirstDraw = 0x504C5428;
+// Benchmark only. Generation, registered provider ID and whether the canvas clock applies.
+constexpr ULONG_PTR kBenchProvider = 0x504C5429;
+constexpr ULONG_PTR kBenchHidden = 0x504C542A;
 constexpr DWORD kHeartbeatMs = 2000, kHeartbeatTimeoutMs = 6000;
 
 #pragma pack(push, 4)

@@ -90,6 +90,8 @@ public:
     enum class Intent { Previous, Next, Edit, Sequence, Open, OpenWith, Reveal };
     std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;
+    bool captureTestFrames = true;   // Unattended timing workers skip diagnostic GPU readback.
+    bool UsesCanvas() const { return cur_ && cur_->DrawsWithD2D(); }
     bool steadyIntents = false;   // the coordinator keeps this window for the next file: a held arrow key may go on
     void ResumeSelection(int delta);
     bool CanMove(int delta) const { const int n = index_ + delta; return subStack_.empty() && delta && n != index_ && n >= 0 && n < int(items_.size()); }

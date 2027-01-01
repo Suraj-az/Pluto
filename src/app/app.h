@@ -38,6 +38,7 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log);
 // --broker-test <file>: a broker without hook / tray drives a real worker: start, Show, warm Shows, memory, kill the
 // worker mid-preview (restart + preview again), hang it (watchdog), idle exit + cold restart. Results to --out.
 int RunBrokerTest(HINSTANCE inst, const std::wstring& file);
+int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs);
 
 // "Pluto.exe --job <action> <files...>" (app_job.cpp; actions in core/quick_actions.h). Background work: progress window, results
 // next to the originals; returns the exit code (0 done, 1 failed, 2 cancelled). Actions that show something go to the resident
