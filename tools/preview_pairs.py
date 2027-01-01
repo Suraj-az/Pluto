@@ -199,12 +199,26 @@ def compare(pairs, count, idle, calibration=()):
               "M4": {key: verdict("warm_ms", key) for key in ("median", "p95")},
               "M5": {k: verdict(k) if idle >= 60000 else "short trial"
                      for k in ("work_cpu_ms", "idle_cpu_ms", "total_cpu_ms")}}
+    # A faster first file can move device setup to the next one. Surface
+    # regressions at each position, even if pooled warm times look good.
+    readers = list(next(iter(providers)))
+    changes = {k: {s: verdict(k, s) for s in ("median", "p95")} for k in a}
+    review = []
+    for i, reader in enumerate(readers):
+        phases = [("initial", f"initial_{i}_ms"), ("warm", f"file_{i}_ms")]
+        if i == 0 and "reopen_ms" in a:
+            phases.append(("reopen", "reopen_ms"))
+        for phase, key in phases:
+            for stat, change in changes[key].items():
+                if change == "regression":
+                    review.append(dict(phase=phase, file_index=i, provider=reader, statistic=stat,
+                                       baseline_ms=a[key][stat], candidate_ms=b[key][stat]))
     return dict(scope="resolved selection, canvas submissions only", pairs=len(pairs),
-                providers=list(next(iter(providers))), controls=len(controls), scores=scores, baseline=a, candidate=b,
+                providers=readers, controls=len(controls), scores=scores, baseline=a, candidate=b,
+                review_latency=review, changes=changes,
                 system_load=dict(pairs=observed, controls=load_info(calibration), review=mismatches,
                                  recorded=all(observed)),
-                matched={k: {s: paired(k, s) for s in ("median", "p95")} for k in a},
-                changes={k: {s: verdict(k, s) for s in ("median", "p95")} for k in a})
+                matched={k: {s: paired(k, s) for s in ("median", "p95")} for k in a})
 
 
 def run_pair(out, name, index, launch, read):
@@ -299,6 +313,11 @@ def main(argv):
     result = compare(runs, len(paths), args.idle_ms, controls)
     (out/"comparison.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     print(json.dumps(result["scores"], indent=2))
+    if result["review_latency"]:
+        print("Slower previews outside the control range (zero-based file index, ms)")
+        for x in result["review_latency"]:
+            print(f"  {x['phase']} [{x['file_index']}] {x['provider']} {x['statistic']} "
+                  f"{x['baseline_ms']:.2f} -> {x['candidate_ms']:.2f}")
     load = result["system_load"]
     if not load["recorded"]:
         print("System load unavailable. Review the conditions before interpreting timing.")

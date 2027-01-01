@@ -94,6 +94,24 @@ class Metrics(unittest.TestCase):
         self.assertEqual(result["scores"]["M4"]["median"], "inconclusive")
         self.assertEqual(compare([(b, a)], 1, 60000, controls)["scores"]["M4"]["p95"], "inconclusive")
 
+    def test_cost_shift_to_next_file(self):
+        def two(first, second, warm):
+            # Keep the reopened file stable while the initial sequence changes.
+            s, mem = self.read(trial(10))
+            rows = [dict(s[0], first_canvas_ms=first),
+                    dict(s[0], request="2", file_index="1", provider="files.sheet", cold="0", first_canvas_ms=second),
+                    dict(s[1], first_canvas_ms=warm),
+                    dict(s[1], request="4", file_index="1", provider="files.sheet", first_canvas_ms=warm),
+                    s[2]]
+            return rows, mem
+
+        a, b = two(200, 12, 12), two(65, 80, 10)
+        result = compare([(a, b)] * 7, 2, 60000, [(a, a)] * 3)
+        self.assertEqual(result["scores"]["M4"]["p95"], "improved")
+        self.assertEqual(result["review_latency"], [
+            dict(phase="initial", file_index=1, provider="files.sheet", statistic=stat,
+                 baseline_ms=12, candidate_ms=80) for stat in ("median", "p95")])
+
     def test_matched_order_and_cleanup(self):
         a, b = self.read(trial(5)), self.read(trial(8))
         report = compare([(a, b), (b, a), (a, b)], 1, 60000, [(a, a)])
