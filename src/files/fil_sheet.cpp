@@ -26,6 +26,7 @@ public:
     void Close() override {
         if (find_) find_->Close();
         gen_->fetch_add(1);
+        ++loadGen_;
         text_.clear();
         book_.reset();
     }
@@ -40,7 +41,10 @@ public:
         const size_t which = size_t(v[0]);
         Book::Part part;
         part.first = std::max(0ll, (long long)v[7]);
-        if (which < book_->names.size() && (which != book_->current || part.first != book_->part.first)) { states_[which] = s; Load(which, false, part); }
+        if (which < book_->names.size() && (which != book_->current || part.first != book_->part.first || book_->partial)) {
+            states_[which] = s;
+            Load(which, false, part);
+        }
         else Apply(s);
     }
     void BuildInfo(std::vector<InfoSection>& out) override { if (book_) out.insert(out.end(), book_->info.begin(), book_->info.end()); }
@@ -65,18 +69,25 @@ public:
         if (keys::Is(L"doc.find", vk, ctrl, shift)) { if (find_ && find_->Focused()) find_->Close(); else OpenFind(); return true; }
         const bool next = keys::Is(L"doc.find_next", vk, ctrl, shift), prev = keys::Is(L"doc.find_prev", vk, ctrl, shift);
         if (next || prev) { if (!find_ || !find_->IsOpen()) OpenFind(); else Step(prev ? -1 : 1); return true; }
-        if (keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
+        if (vk != VK_END) endPending_ = false;
+        if (keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectSheet(); return true; }
         if (user_ && keys::Is(L"doc.copy", vk, ctrl, shift)) { Copy(); return true; }   // else the host copies the file
-        if (ctrl && (vk == VK_PRIOR || vk == VK_NEXT)) { Go(int(book_->current) + (vk == VK_NEXT ? 1 : -1)); return true; }
+        if (ctrl && (vk == VK_PRIOR || vk == VK_NEXT)) { Go(int(loading_ ? requested_ : book_->current) + (vk == VK_NEXT ? 1 : -1)); return true; }
         if (keys::Is(L"zoom_in", vk, ctrl, shift)) { Zoom(zoom_ + 1); return true; }
         if (keys::Is(L"zoom_out", vk, ctrl, shift)) { Zoom(zoom_ - 1); return true; }
         if (keys::Is(L"zoom_fit", vk, ctrl, shift)) { Zoom(0); return true; }
         if (user_ && vk == VK_ESCAPE) { user_ = false; anc_ = act_; Changed(); return true; }
+        if (vk == VK_END && book_->partial && !loading_) {
+            endPending_ = true;
+            endCtrl_ = ctrl;
+            endShift_ = shift;
+        }
         return GridNav(vk, ctrl, shift);
     }
 
     bool OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
         if (!book_) return false;
+        if (msg == WM_LBUTTONDOWN || msg == WM_MOUSEWHEEL) endPending_ = false;
         if (msg == WM_LBUTTONDOWN && find_) find_->SetFocus(false);
         if (more_.Track(msg, pt)) { open_ = !open_; barY_ = 0; host.Invalidate(); return true; }
         if (link_.Track(msg, pt)) { OpenLink(); return true; }
@@ -90,6 +101,10 @@ public:
         if (msg == WM_MOUSEWHEEL && open_ && pt.y < BarH() && !(GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) { barY_ -= GET_WHEEL_DELTA_WPARAM(wp) / 120.f * 40; host.Invalidate(); return true; }
         if (msg == WM_LBUTTONDBLCLK && pt.y < BarH() && more_.enabled) { open_ = !open_; barY_ = 0; host.Invalidate(); return true; }
         if (msg == WM_RBUTTONDOWN && find_) find_->SetFocus(false);
+        if (msg == WM_LBUTTONDOWN && book_->partial && pt.y >= BarH() && pt.y < Top() && pt.x < numW_) {
+            SelectSheet();
+            return true;
+        }
         return GridMouse(msg, pt, wp);
     }
     HCURSOR CursorAt(D2D1_POINT_2F pt) override { return book_ ? GridCursor(pt) : nullptr; }
@@ -122,7 +137,7 @@ public:
         if (!book_) return;
         if (id == kCopy) Copy();
         else if (id == kCopyShown) { if (auto c = book_->sheet.At(act_.r, act_.c)) CopyText(host.Window(), PlainFormula(book_->Text(c->formula))); }
-        else if (id == kAll) SelectAll();
+        else if (id == kAll) SelectSheet();
         else if (id == kFind) OpenFind();
         else if (id == kOpen) OpenLink();
         else if (id == kCopyLink) CopyText(host.Window(), LinkOf(act_));
@@ -150,7 +165,17 @@ private:
         Out(L"sheet select = %s | %s | %s | count %zu sum %g%s%s", Address().c_str(), c ? OneLine(book_->Value(*c)).substr(0, 300).c_str() : L"",
             c && c->formula ? book_->Text(c->formula).c_str() : L"", count_, sum_, link.empty() ? L"" : (L" | link " + link).c_str(), note.empty() ? L"" : (L" | note " + OneLine(note)).c_str());
     }
-    void Copy() { if (const std::wstring o = SelectionText(); !o.empty()) CopyText(host.Window(), o); }
+    void SelectSheet() {
+        if (book_->partial) host.SetStatusNote(L"Wait for the remaining rows before selecting the entire sheet.");
+        else SelectAll();
+    }
+    void Copy() {
+        if (book_->partial && mode_ == Mode::Cols) {
+            host.SetStatusNote(L"Wait for the remaining rows before copying entire columns.");
+            return;
+        }
+        if (const std::wstring o = SelectionText(); !o.empty()) CopyText(host.Window(), o);
+    }
 
     struct State { double sx = 0, sy = 0; Cur act, anc; bool user = false; Book::Part part; };
 
@@ -167,41 +192,69 @@ private:
         host.SetStatus(L"Loading…");
         Load(book_->current, false, std::move(p));
     }
-    void Load(size_t which, bool first, Book::Part part = {}) {
-        loading_ = true;
+    void Load(size_t which, bool first, Book::Part part = {}, bool extend = false) {
+        const auto id = ++loadGen_;
+        loading_ = !extend;
+        requested_ = which;
+        if (!extend) endPending_ = false;
         auto b = std::make_shared<Book>();
+        // Returning to a remembered position must never clamp it to a short prefix.
+        b->opening = !extend && (first || !states_.count(which));
+        b->preferActive = first;
         b->part = std::move(part);
         auto err = std::make_shared<std::wstring>();
         auto ok = std::make_shared<bool>(false);
         Async([=, this, self = shared_from_this()] {
                 const double t0 = NowMs();
-                try { *ok = read_(file_.path, which, *b, *err, [self] { return self->Cancelled(); }); } catch (const std::exception&) { *ok = false; }
+                auto stopped = [this, self, id] { return self->Cancelled() || id != loadGen_.load(); };
+                try { *ok = read_(file_.path, which, *b, *err, stopped); } catch (const std::exception&) { *ok = false; }
+                if (stopped()) return;
                 if (*ok) Log(L"sheet: %zu cells, %d x %d in %.0f ms", b->sheet.cells.size(), b->sheet.rows, b->sheet.cols, NowMs() - t0);
                 else if (*err != doc::kLocked && !self->Cancelled() && doc::Locked(file_.path)) *err = doc::kLocked;
             },
             [=, this] {
+                if (id != loadGen_.load()) return;
                 loading_ = false;
+                if (extend && (!*ok || b->current != book_->current || b->names != book_->names)) {
+                    host.SetStatus(book_->status + L"  ·  First rows only. Reopen to retry.");
+                    return;
+                }
                 if (!*ok) {
                     if (first) host.Fail(err->empty() ? L"not a workbook" : *err, *err == doc::kLocked ? PreviewIssue::Encrypted : PreviewIssue::None);
                     else { Status(); host.SetStatusNote(err->empty() ? L"Could not read this sheet" : *err); }
                     return;
                 }
-                open_ = false;
+                // Read the live selection here, not when the worker started.
+                State state;
+                if (extend) state = {sx_, sy_, act_, anc_, user_, {}};
+                else {
+                    open_ = false;
+                    if (auto it = states_.find(b->current); it != states_.end()) state = it->second;
+                }
+                gen_->fetch_add(1);
+                const auto mode = extend ? mode_ : Mode::Cells;
+                if (extend && widths_ != book_->sheet.colWidths) {
+                    auto& cols = b->sheet.colWidths;
+                    if (cols.size() < widths_.size()) cols.resize(widths_.size(), -1.f);
+                    std::copy(widths_.begin(), widths_.end(), cols.begin());
+                }
                 SetBook(b);
                 Status();
-                const auto st = states_.find(b->current);
-                Apply(st == states_.end() ? State{} : st->second);
-                tabReveal_ = true;
+                Apply(state, mode);
+                if (extend && endPending_) { endPending_ = false; GridNav(VK_END, endCtrl_, endShift_); }
+                if (!extend) tabReveal_ = true;
                 if (find_ && find_->IsOpen()) Search();
                 if (TestDump() && Parts()) Out(L"doc part = %lld more %d total %lld", book_->part.first, int(book_->part.more), book_->part.total);
                 Dump();
                 if (first) SetReady(); else { host.InfoChanged(); host.Invalidate(); }
+                if (b->partial && !Cancelled() && id == loadGen_.load()) Load(b->current, false, {}, true);
             });
     }
     void Status() {
         const Sheet& s = book_->sheet;
         std::wstring t = book_->status;
-        if (Parts()) {
+        if (book_->partial) t += L"  ·  Loading remaining rows…";
+        else if (Parts()) {
             const auto& p = book_->part;
             t += L"  ·  " + RowsHere() + (p.total >= 0 ? L" of " + Group(uint64_t(p.total)) : p.more ? std::wstring(L" of many") : L"") + L" × " + Group(uint64_t(s.cols)) + (s.cols == 1 ? L" column" : L" columns");
         } else if (s.rows) t += L"  ·  " + Group(uint64_t(s.rows)) + (s.rows == 1 ? L" row × " : L" rows × ") + Group(uint64_t(s.cols)) + (s.cols == 1 ? L" column" : L" columns");
@@ -211,17 +264,19 @@ private:
     }
     std::wstring RowsHere() const { const long long b = book_->sheet.before; return L"rows " + Group(uint64_t(b + (book_->sheet.rows > 0))) + L"–" + Group(uint64_t(b + book_->sheet.rows)); }
     void Go(int i) {
-        if (loading_ || i < 0 || size_t(i) >= book_->names.size() || size_t(i) == book_->current) return;
+        if (i < 0 || size_t(i) >= book_->names.size() || size_t(i) == (loading_ ? requested_ : book_->current)) return;
+        if (loading_ && Parts()) return;
         states_[book_->current] = {sx_, sy_, act_, anc_, user_, book_->part};
         host.SetStatus(L"Loading…");
-        Load(size_t(i), false, states_[size_t(i)].part);
+        const auto st = states_.find(size_t(i));
+        Load(size_t(i), false, st == states_.end() ? Book::Part{} : st->second.part);
     }
-    void Apply(const State& s) {
+    void Apply(const State& s, Mode mode = Mode::Cells) {
         sx_ = s.sx; sy_ = s.sy;
         act_ = {std::clamp(s.act.r, 0, R_ - 1), std::clamp(s.act.c, 0, C_ - 1)};
         anc_ = {std::clamp(s.anc.r, 0, R_ - 1), std::clamp(s.anc.c, 0, C_ - 1)};
         user_ = s.user;
-        mode_ = Mode::Cells;
+        mode_ = mode;
         pendX_ = pendY_ = 0;
         Changed();
     }
@@ -242,7 +297,7 @@ private:
         for (size_t i = 0; i < book_->names.size(); ++i) {
             if (_wcsicmp(book_->names[i].c_str(), name.c_str())) continue;
             if (i == book_->current) { Apply(s); Reveal(act_); }
-            else { Go(int(i)); states_[i] = s; revealAfter_ = true; }
+            else { states_[i] = s; Go(int(i)); revealAfter_ = true; }
             return;
         }
     }
@@ -382,6 +437,7 @@ private:
         const Sheet& s = book_->sheet;
         auto flat = [](std::wstring t) { for (auto& c : t) if (c < L' ') c = c == L'\n' ? L'\x21B5' : L' '; return t.substr(0, 700); };
         Out(L"doc status = %s", book_->status.c_str());
+        if (book_->partial) Out(L"sheet opening rows = %d", s.rows);
         if (!book_->cut.empty()) Out(L"doc cut = %s", book_->cut.c_str());
         for (size_t i = 0; i < book_->names.size(); ++i) Out(L"doc sheet = %s%s", book_->names[i].c_str(), i == book_->current ? L" *" : L"");
         Out(L"sheet size = %d x %d, frozen %d x %d, merged %zu, grid %d", s.rows, s.cols, s.freezeRows, s.freezeCols, s.merges.size(), int(s.grid));
@@ -404,6 +460,9 @@ private:
 
     Reader read_;
     FileInfo file_;
+    std::atomic<uint64_t> loadGen_{0};
+    size_t requested_ = 0;
+    bool endPending_ = false, endCtrl_ = false, endShift_ = false;
     bool loading_ = false, revealAfter_ = false;
     std::map<size_t, State> states_;
 

@@ -41,6 +41,20 @@ struct Package {
         const zip::Entry* e = z.Find(name.c_str());
         return e && z.Extract(*e, out, cap, cut) && !stop();
     }
+    // Stop the ZIP stream at the first window. Extract alone would read the
+    // entire compressed member even when asked for a few uncompressed rows.
+    bool Prefix(const std::wstring& name, std::string& out, size_t bytes) {
+        const auto* e = z.Find(name.c_str());
+        // A second pass costs more than it saves on small sheets.
+        if (!e || e->usize <= std::max<size_t>(bytes, 512u << 10) ||
+            e->csize > (256ull << 20) || stop()) return false;
+        out.clear();
+        z.Stream(*e, [&](const char* p, size_t n) {
+            out.append(p, std::min(n, bytes - out.size()));
+            return out.size() < bytes;
+        }, stop);
+        return out.size() == bytes && !stop();
+    }
     // The relationships of a part, their targets as names inside the package.
     Rels Links(const std::wstring& part) {
         Rels r;

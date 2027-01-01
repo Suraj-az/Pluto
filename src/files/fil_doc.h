@@ -21,6 +21,7 @@ struct Tag {
 class Xml {
 public:
     explicit Xml(const std::string& s) : s_(s) {}
+    size_t Position() const { return p_; }   // byte just past the last complete token
     // 0 end, 1 tag, 2 text (entity-encoded), 3 CDATA (raw)
     int Next(Tag& t, std::string_view& text) {
         const size_t n = s_.size();

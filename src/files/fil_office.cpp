@@ -211,8 +211,11 @@ void RegisterOfficePreviewer() {
                             std::wstring first;
                             const Reader order[] = {ReadXlsx, ReadXlsb, ReadOds, ReadXls, ReadXlsText};
                             const int start = !_wcsicmp(x.c_str(), L"xlsb") ? 1 : towlower(x[0]) == L'o' ? 2 : !_wcsicmp(x.c_str(), L"xls") || !_wcsicmp(x.c_str(), L"xlt") ? 3 : 0;
+                            const bool opening = b.opening, preferActive = b.preferActive;
                             for (int n = 0; n < 5; ++n) {
                                 b = Book{};
+                                b.opening = opening;
+                                b.preferActive = preferActive;
                                 if (order[(start + n) % 5](p, i, b, e, s)) return true;
                                 if (s()) return false;
                                 if (!n) first = e;

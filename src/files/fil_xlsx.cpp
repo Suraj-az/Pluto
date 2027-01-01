@@ -406,10 +406,11 @@ void TableLook(const std::string& xml, const std::wstring& part, const Theme& th
 }
 
 // ---------------------------------------------------------------- the strings all sheets share
-bool SharedStrings(Package& p, const std::wstring& part, std::vector<uint32_t>& at, Book& b) {
+bool SharedStrings(Package& p, const std::wstring& part, std::vector<uint32_t>& at, Book& b, bool first, bool& prefix) {
     std::string xml;
     bool cut = false;
-    if (!p.Read(part, xml, kMaxStrings, &cut)) return true;
+    prefix = first && p.Prefix(part, xml, 512u << 10);
+    if (!prefix && !p.Read(part, xml, kMaxStrings, &cut)) return false;
     Xml x(xml);
     Tag t;
     std::string_view text;
@@ -422,7 +423,11 @@ bool SharedStrings(Package& p, const std::wstring& part, std::vector<uint32_t>& 
             const auto q = Local(t.qname);
             if (q == "si") {
                 if (!t.close) cur.clear();
-                if (t.close || t.self) { if (cur.size() > kCellText * 3) cur.resize(kCellText * 3); at.push_back(b.Add(Escapes(Wide(cur)))); if (!(++n & 4095) && p.stop()) return false; }
+                if (t.close || t.self) {
+                    if (cur.size() > kCellText * 3) cur.resize(kCellText * 3);
+                    if (n >= at.size()) at.push_back(b.Add(Escapes(Wide(cur))));
+                    if (!(++n & 4095) && p.stop()) return false;
+                }
             } else if (q == "rPh") { if (!t.self) hint += t.close ? -1 : 1; }   // how to pronounce it
             else if (q == "t") inT = !t.close && !t.self;
         } else if (inT && !hint) {
@@ -547,7 +552,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
 
     std::vector<std::wstring> parts;
     std::vector<size_t> charts;
-    size_t hidden = 0;
+    size_t hidden = 0, ordinal = 0, active = SIZE_MAX;
     {
         Xml x(xml);
         Tag t;
@@ -555,6 +560,8 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
         for (int k; (k = x.Next(t, text)) != 0;) {
             if (k != 1 || t.close) continue;
             const auto q = Local(t.qname);
+            if (q == "workbookView" && active == SIZE_MAX)
+                active = strtoul(Attr(t.attrs, "activeTab").c_str(), nullptr, 10);
             if (q == "workbookPr") b.date1904 = On(t.attrs, "date1904");
             if (q == "definedName" && b.edit && !t.self) {
                 Book::Name n{Wide(Attr(t.attrs, "name")), {}, Attr(t.attrs, "localSheetId").empty() ? -1 : atoi(Attr(t.attrs, "localSheetId").c_str())};
@@ -566,6 +573,8 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
                 continue;
             }
             if (q != "sheet") continue;
+            // activeTab includes hidden sheets and non-worksheet tabs.
+            const bool selected = ordinal++ == active;
             const auto state = Attr(t.attrs, "state");
             auto it = rels.find(RelId(t.attrs));
             if (it == rels.end() || it->second.outside) continue;
@@ -575,6 +584,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             if (it->second.type != "worksheet") continue;   // a sheet that is one chart, old dialog sheets
             std::wstring name = Wide(Attr(t.attrs, "name")).substr(0, 80);
             b.names.push_back(name.empty() ? Format(L"Sheet %zu", b.names.size() + 1) : name);
+            if (b.preferActive && selected) which = parts.size();
             parts.push_back(it->second.target);
             b.hidden.push_back(out);
             if (parts.size() >= 1000) break;
@@ -595,15 +605,30 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
         if (r.type == "sharedStrings") sharedPart = r.target;
     }
     b.fileStyles = b.styles.size();
-    if (!sharedPart.empty() && !SharedStrings(p, sharedPart, shared, b)) b.cut = L"some text";
+
     if (stop()) return false;
     // The size a column width counts in: the widest digit of the default font.
     const float digit = Digit(b);
 
     const std::wstring part = parts[b.current];
     bool cut = false;
-    if (!p.Read(part, xml, kMaxPart, &cut)) { err = L"the worksheet can't be read"; return false; }
-    const Rels own = p.Links(part);
+    if (b.opening && !b.edit && p.Prefix(part, xml, 128u << 10)) {
+        // Ignore a trailing incomplete row, even when all its cells so far
+        // were well formed. A row split inside an inline string must wait.
+        Xml x(xml);
+        Tag t;
+        std::string_view text;
+        size_t end = 0;
+        for (int k; (k = x.Next(t, text)) != 0;)
+            if (k == 1 && (t.close || t.self) && Local(t.qname) == "row") end = x.Position();
+        if (end) { xml.resize(end); b.partial = true; }
+    }
+    if (stop()) return false;
+    if (!b.partial && !p.Read(part, xml, kMaxPart, &cut)) { err = L"the worksheet can't be read"; return false; }
+    bool prefix = false;
+    if (!sharedPart.empty() && !SharedStrings(p, sharedPart, shared, b, b.partial, prefix)) b.cut = L"some text";
+    if (stop()) return false;
+    const Rels own = b.partial ? Rels{} : p.Links(part);
     Sheet& s = b.sheet;
     Builder build;
     std::vector<Rule> rules;
@@ -632,6 +657,11 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
             if (!formula.empty()) { ++formulas; cell.formula = b.Add(L"=" + Wide(formula.substr(0, 8192))); }
             if (type == "s") {
                 const size_t i = size_t(strtoul(val.c_str(), nullptr, 10));
+                if (prefix && i >= shared.size()) {
+                    // A first-row string can live at the very end of the table.
+                    // Keep the existing cell IDs valid while extending the map.
+                    if (!SharedStrings(p, sharedPart, shared, b, false, prefix)) b.cut = L"some text";
+                }
                 cell.text = !val.empty() && i < shared.size() ? shared[i] : 0;
                 cell.kind = cell.text ? Cell::Text : Cell::Empty;
             } else if (type == "str" || type == "inlineStr") {
@@ -765,6 +795,7 @@ bool ReadXlsx(const std::wstring& path, size_t which, Book& b, std::wstring& err
     if (pictures) more += (more.empty() ? L"" : L" and ") + Format(pictures == 1 ? L"%zu picture" : L"%zu pictures", pictures);
     if (!more.empty()) b.cut += (b.cut.empty() ? L"" : L", ") + more;
     b.status = L"Excel workbook  ·  " + b.names[b.current];
+    if (b.partial) return true;
     b.info = ReadOfficeInfo(path);
     SheetInfo(b, formulas, hidden);
     return true;

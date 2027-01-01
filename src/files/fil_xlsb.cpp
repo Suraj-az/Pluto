@@ -117,10 +117,13 @@ bool ReadXlsb(const std::wstring& path, size_t which, Book& b, std::wstring& err
     if (book.size() < 4 || _wcsicmp(book.c_str() + book.size() - 4, L".bin") || !p.Read(book, bin)) { err = L"not a binary Excel workbook"; return false; }
     const Rels rels = p.Links(book);
     std::vector<std::wstring> parts;
-    size_t hidden = 0;
+    size_t hidden = 0, ordinal = 0, active = SIZE_MAX;
     for (Records r(bin); r.Next();) {
         if (r.id == 153) b.date1904 = r.Get<uint32_t>() & 1;
+        // BrtBookView.itabCur counts every tab, including charts and hidden tabs.
+        if (r.id == 158 && r.n >= 29 && active == SIZE_MAX) active = r.At<uint32_t>(24);
         if (r.id != 156) continue;
+        const bool selected = ordinal++ == active;
         const uint32_t state = r.Get<uint32_t>();
         r.at += 4;
         const auto id = WideToUtf8(r.Str());
@@ -130,6 +133,7 @@ bool ReadXlsb(const std::wstring& path, size_t which, Book& b, std::wstring& err
         if (state) { ++hidden; continue; }
         if (it->second.type != "worksheet" || parts.size() >= 1000) continue;
         b.names.push_back(name.empty() ? Format(L"Sheet %zu", b.names.size() + 1) : name);
+        if (b.preferActive && selected) which = parts.size();
         parts.push_back(it->second.target);
     }
     if (parts.empty()) { err = L"no worksheets in it"; return false; }
@@ -139,19 +143,49 @@ bool ReadXlsb(const std::wstring& path, size_t which, Book& b, std::wstring& err
     Theme th;
     std::vector<uint32_t> shared;
     for (auto& [id, r] : rels) if (r.type == "theme" && p.Read(r.target, bin)) ReadTheme(bin, th);
+    std::wstring sharedPart;
     for (auto& [id, r] : rels) {
         if (r.type == "styles" && p.Read(r.target, bin)) ReadStyles(bin, th, b);
-        if (r.type != "sharedStrings") continue;
-        bool cut = false;
-        if (!p.Read(r.target, bin, kMaxPart, &cut) || cut) b.cut = L"some text";
-        for (Records s(bin); s.Next();) if (s.id == 19) { s.at = 1; shared.push_back(b.Add(s.Str())); }
+        if (r.type == "sharedStrings") sharedPart = r.target;
     }
     if (stop()) return false;
     const float digit = Digit(b);
     const std::wstring part = parts[b.current];
     bool cut = false;
-    if (!p.Read(part, bin, kMaxPart, &cut)) { err = L"the worksheet can't be read"; return false; }
-    const Rels own = p.Links(part);
+    if (b.opening && !b.edit && p.Prefix(part, bin, 128u << 10)) {
+        // A BrtRowHdr starts a row. Only its successor proves it complete.
+        Records r(bin);
+        const auto* start = r.p;
+        size_t end = 0;
+        bool rowSeen = false;
+        for (;;) {
+            const auto* before = r.p;
+            if (!r.Next()) break;
+            if (r.id == 0) {
+                if (rowSeen) end = size_t(before - start);
+                rowSeen = true;
+            }
+        }
+        if (end) { bin.resize(end); b.partial = true; }
+    }
+    if (stop()) return false;
+    if (!b.partial && !p.Read(part, bin, kMaxPart, &cut)) { err = L"the worksheet can't be read"; return false; }
+    bool prefix = false;
+    auto readStrings = [&](bool first) {
+        std::string data;
+        bool shortTable = false;
+        prefix = first && p.Prefix(sharedPart, data, 512u << 10);
+        if (!prefix && (!p.Read(sharedPart, data, kMaxPart, &shortTable) || shortTable)) b.cut = L"some text";
+        size_t pos = 0;
+        for (Records r(data); r.Next();) if (r.id == 19) {
+            if (!(pos & 4095) && stop()) return false;
+            r.at = 1;
+            if (pos++ >= shared.size()) shared.push_back(b.Add(r.Str()));
+        }
+        return !stop();
+    };
+    if (!sharedPart.empty() && !readStrings(b.partial)) return false;
+    const Rels own = b.partial ? Rels{} : p.Links(part);
     Sheet& s = b.sheet;
     Builder build;
     int row = -1;
@@ -180,7 +214,13 @@ bool ReadXlsb(const std::wstring& path, size_t which, Book& b, std::wstring& err
             case 3: case 11: c.kind = Cell::Error; c.text = b.Add(ErrorName(r.Get<uint8_t>())); break;
             case 6: case 8: text(r.Str()); break;
             case 62: r.at += 1; text(r.Str()); break;
-            case 7: { const uint32_t i = r.Get<uint32_t>(); c.text = i < shared.size() ? shared[i] : 0; c.kind = c.text ? Cell::Text : Cell::Empty; break; }
+            case 7: {
+                const uint32_t i = r.Get<uint32_t>();
+                if (prefix && i >= shared.size() && !readStrings(false)) return false;
+                c.text = i < shared.size() ? shared[i] : 0;
+                c.kind = c.text ? Cell::Text : Cell::Empty;
+                break;
+            }
             default: break;
             }
             formulas += r.id >= 8 && r.id <= 11;
@@ -232,6 +272,7 @@ bool ReadXlsb(const std::wstring& path, size_t which, Book& b, std::wstring& err
     if (pictures) more += (more.empty() ? L"" : L" and ") + Format(pictures == 1 ? L"%zu picture" : L"%zu pictures", pictures);
     if (!more.empty()) b.cut += (b.cut.empty() ? L"" : L", ") + more;
     b.status = L"Excel binary workbook  ·  " + b.names[b.current];
+    if (b.partial) return true;
     b.info = ReadOfficeInfo(path);
     SheetInfo(b, formulas, hidden);
     return true;

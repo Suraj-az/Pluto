@@ -80,6 +80,8 @@ struct Book {
     std::vector<std::wstring> strings{L""};
     std::vector<Style> styles{Style{}};
     bool date1904 = false;
+    // Only the preview requests a first window. Editors always read a whole sheet.
+    bool opening = false, preferActive = false, partial = false;
     const wchar_t* chooser = L"Worksheet";
     // A long database table is read in parts. In: where to begin and what earlier parts found out; out: the same, extended.
     struct Part {
