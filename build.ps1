@@ -52,7 +52,7 @@ if (-not $NoRust -and $Modules -contains 'image') {
         $env:RUSTUP_HOME = Join-Path $env:PLUTO_RUST 'rustup'; $env:CARGO_HOME = Join-Path $env:PLUTO_RUST 'cargo'
         $cargo = Join-Path $env:CARGO_HOME 'bin\cargo.exe'
     } elseif ($c = Get-Command cargo.exe -ErrorAction SilentlyContinue) { $cargo = $c.Source }
-    if (-not $cargo -or -not (Test-Path $cargo)) { throw 'Rust is missing: see CONTRIBUTING.md, or build with -NoRust' }
+    if (-not $cargo -or -not (Test-Path $cargo)) { throw 'Rust is missing: see docs\building.md, or build with -NoRust' }
     $target = 'x86_64-pc-windows-msvc'
     Push-Location $crate      # .cargo\config.toml and rust-toolchain.toml apply there
     # Error texts name source files: without the folders of this PC.

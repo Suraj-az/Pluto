@@ -255,7 +255,7 @@ Get-FileHash .\PlutoSetup-*.exe
 
 ## Build it yourself
 
-You need the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload.
+You need the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload and [Rust](https://rustup.rs). To build without Rust, add `-NoRust` to the `build.ps1` line. Complex SVG drawings then miss their text and effects.
 
 ```powershell
 git clone https://github.com/Suraj-az/Pluto.git
@@ -274,7 +274,7 @@ Pluto is written in C++20 on plain Win32, with Direct2D and Direct3D for drawing
 Pluto goes online for one thing: once a day it asks GitHub for the latest version number. You can switch that off in Settings > About.
 </details>
 
-[Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Report a bug](https://github.com/Suraj-az/Pluto/issues/new/choose) · [Report a security problem](SECURITY.md)
+[Building and testing](docs/building.md) · [Architecture](docs/architecture.md) · [Report a bug](https://github.com/Suraj-az/Pluto/issues/new/choose) · [Report a security problem](SECURITY.md)
 
 ## Code signing policy
 

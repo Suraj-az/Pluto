@@ -53,7 +53,7 @@ third_party     headers and licenses; tools/fetch-deps.ps1 adds the binaries
 tools           test suites and test data
 ```
 
-`build.ps1` compiles every `.cpp` in a module's folder and defines `GLIMPSE_WITH_<MODULE>`. There is no project file to keep in step.
+`build.ps1` compiles every `.cpp` in a module's folder and defines `GLIMPSE_WITH_<MODULE>`. Glimpse was the app's first name. The C++ namespace and these macros kept it. There is no project file to keep in step.
 
 ## SVG drawings
 
