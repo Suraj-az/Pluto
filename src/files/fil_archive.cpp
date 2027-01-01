@@ -37,13 +37,73 @@ struct RawEntry {
     uint32_t sourceCrc = 0;
 };
 
+// An IMG can be any disk layout. Only offer the existing read-only listing
+// for a complete 2048-byte ISO 9660 volume (including a UDF bridge).
+bool OpticalVolume(const std::wstring& path, const std::function<bool()>& stop, std::wstring& error) {
+    fil::File file(path);
+    uint8_t sector[2048];
+    bool primary = false;
+    error = L"No supported ISO 9660 filesystem in this disk image";
+    for (unsigned i = 16; i < 48 && !stop(); ++i) {
+        if (!file.Read(i * sizeof sector, sector, sizeof sector)) return false;
+        if (memcmp(sector + 1, "CD001", 5) || sector[6] != 1) {
+            if (!memcmp(sector + 1, "BEA01", 5) || !memcmp(sector + 1, "NSR0", 4))
+                error = L"UDF-only disk images are not supported";
+            return false;
+        }
+        if (sector[0] == 255) return primary;
+        if (sector[0] != 1) continue;
+        const uint32_t blocks = fil::Le32(sector + 80);
+        const uint32_t root = fil::Le32(sector + 158), bytes = fil::Le32(sector + 166);
+        if (blocks != fil::Be32(sector + 84) || blocks > file.size / sizeof sector ||
+            fil::Le16(sector + 128) != sizeof sector || sector[156] < 34 ||
+            root < 16 || root >= blocks || !bytes || bytes > uint64_t(blocks - root) * sizeof sector ||
+            !(sector[181] & 2)) return false;
+        primary = true;
+    }
+    return false;
+}
+
+bool IsPackage(const std::wstring& ext) {
+    return ExtIn(ext, {L"ear", L"egg", L"pyz", L"snupkg", L"war", L"ipa", L"xapk", L"crx"});
+}
+
+bool PackageLayout(const std::wstring& ext, const zip::Archive& z) {
+    auto regular = [&](const wchar_t* path) {
+        const auto* e = z.Find(path);
+        return e && !e->isDir && !e->isLink;
+    };
+    if (ext == L"crx") return regular(L"manifest.json");
+    if (ext == L"pyz") return regular(L"__main__.py") || regular(L"__main__.pyc");
+    if (ext == L"xapk" && !regular(L"manifest.json")) return false;
+    for (const auto& e : z.Entries()) {
+        if (e.isDir || e.isLink) continue;
+        const auto& name = e.name;
+        if (ext == L"ipa" && name.starts_with(L"Payload/") && name.ends_with(L".app/Info.plist") &&
+            name.size() > 23 && name.find(L'/', 8) == name.size() - 11) return true;
+        if (ext == L"xapk" && ToLower(name).ends_with(L".apk")) return true;
+        if (ext == L"snupkg" && ToLower(name).ends_with(L".nuspec")) return true;
+    }
+    // Python eggs and modern Java archives need not have an explicit manifest.
+    return ext == L"egg" || ext == L"ear" || ext == L"war";
+}
+
 bool IsZipFamily(const std::wstring& ext) {
+    if (IsPackage(ext)) return true;
     return ExtIn(ext, {L"zip", L"jar", L"apk", L"xpi", L"nupkg", L"whl", L"aab", L"vsix", L"appx", L"msix", L"appxbundle", L"msixbundle", L"cbz"});
 }
 
 std::wstring KindName(const FileInfo& f) {
     std::wstring n = ToLower(f.name), e = f.ext;
     auto ends = [&](const wchar_t* s) { size_t k = wcslen(s); return n.size() > k && n.compare(n.size() - k, k, s) == 0; };
+    if (e == L"ear") return L"Java enterprise archive";
+    if (e == L"war") return L"Java web archive";
+    if (e == L"egg") return L"Python egg";
+    if (e == L"pyz") return L"Python ZIP application";
+    if (e == L"snupkg") return L"NuGet symbols";
+    if (e == L"ipa") return L"iOS app package";
+    if (e == L"xapk") return L"Android app bundle";
+    if (e == L"crx") return L"Chrome extension";
     if (e == L"zip") return L"ZIP archive";
     if (e == L"jar") return L"Java archive";
     if (e == L"apk" || e == L"aab") return L"Android package";
@@ -70,6 +130,7 @@ std::wstring KindName(const FileInfo& f) {
     if (e == L"zst") return L"Zstandard archive";
     if (e == L"lz4") return L"LZ4 archive";
     if (e == L"cab") return L"Cabinet file";
+    if (e == L"img") return L"ISO 9660 disc image";
     if (e == L"iso") return L"Disc image";
     return L"Archive";
 }
@@ -581,9 +642,17 @@ public:
                     res->truncated = items.size() >= kMaxEntries;
                     res->declared = raw.size();
                 }
+                if (fi.ext == L"img" && !OpticalVolume(fi.path, [this] { return Cancelled(); }, err)) {
+                    res->error = err;
+                    return;
+                }
                 if (IsZipFamily(fi.ext)) {
                     zip::Archive za;
                     if (za.Open(fi.path, kMaxEntries, &err)) {
+                        if (IsPackage(fi.ext) && !PackageLayout(fi.ext, za)) {
+                            res->error = L"Missing package contents";
+                            return;
+                        }
                         res->nativeZip = true;
                         raw.reserve(za.Entries().size());
                         for (auto& e : za.Entries()) {
@@ -597,6 +666,11 @@ public:
                         res->comment = za.Comment();
                         done = true;
                     }
+                }
+                if (!done && IsPackage(fi.ext)) {
+                    // Don't offer a permissive tar fallback for an invalid package.
+                    res->error = err.empty() ? L"Cannot read package" : err;
+                    return;
                 }
                 if (!done && !Cancelled()) {
                     std::string out;
@@ -1247,14 +1321,14 @@ void RegisterArchivePreviewer() {
                     [](const FileInfo& f) {
                         return !f.isDir && (IsZipFamily(f.ext) ||
                                             ExtIn(f.ext, {L"7z", L"rar", L"tar", L"gz", L"tgz", L"bz2", L"tbz2", L"tbz",
-                                                          L"xz", L"txz", L"zst", L"tzst", L"lz4", L"cab", L"iso", L"cbr", L"cb7", L"cbt", L"deb", L"rpm"}));
+                                                          L"xz", L"txz", L"zst", L"tzst", L"lz4", L"cab", L"iso", L"img", L"cbr", L"cb7", L"cbt", L"deb", L"rpm"}));
                     },
                     [](IHost& h) -> std::shared_ptr<Previewer> { return std::make_shared<ArchivePreviewer>(h); }};
     d.category = L"Archives";
-    d.exts = L"zip jar apk xpi nupkg whl aab vsix appx msix appxbundle msixbundle deb rpm 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4 cab iso cbz cbr cb7 cbt";
+    d.exts = L"zip ear egg pyz snupkg war ipa xapk crx jar apk xpi nupkg whl aab vsix appx msix appxbundle msixbundle deb rpm 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst tzst lz4 cab iso img cbz cbr cb7 cbt";
     d.about = L"Contents as a folder tree without unpacking anything: ZIP-family files (zip, jar, apk, nupkg, whl, vsix, "
               L"appx/msix...) are read straight from the central directory, everything else (7z, rar, tar and its "
-              L"gzip/bzip2/xz/zstd/lz4 variants, cab, iso) is listed by the tar.exe that ships with Windows. Click a "
+              L"gzip/bzip2/xz/zstd/lz4 variants, cab, iso and ISO 9660 img) is listed by the tar.exe that ships with Windows. Click a "
               L"folder to expand it, double-click a file to preview it inside Pluto (only that entry is extracted "
               L"to a temp folder; Backspace goes back). ZIP archives can also be extracted from the right-click menu. "
               L"App packages (msix, appx, apk, deb, rpm, nupkg, vsix, whl, jar) also show their name, version and processor, and more in "

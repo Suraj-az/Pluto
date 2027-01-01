@@ -289,6 +289,38 @@ bool Archive::Open(const std::wstring& path, size_t maxEntries, std::wstring* er
     fileSize_ = uint64_t(sz.QuadPart);
     if (fileSize_ < 22) return fail(L"too small for a zip");
 
+    // CRX and zipapp readers reopen the archive for the side pane, drag and
+    // extraction. Resolve the payload on each handle, not just for listing.
+    const auto dot = path.find_last_of(L'.');
+    const auto ext = dot == path.npos ? std::wstring{} : ToLower(path.substr(dot + 1));
+    const bool crx = ext == L"crx", pyz = ext == L"pyz";
+    const bool package = crx || pyz || ext == L"ipa" || ext == L"xapk" || ext == L"war" ||
+                         ext == L"ear" || ext == L"egg" || ext == L"snupkg";
+    uint64_t prefix = 0;
+    if (package) {
+        uint8_t h[16];
+        if (!ReadAt(0, h, sizeof h)) return fail(L"missing package header");
+        if (crx) {
+            if (memcmp(h, "Cr24", 4)) return fail(L"not a Chrome extension");
+            const auto version = U32(h + 4);
+            const uint64_t a = U32(h + 8), b = U32(h + 12);
+            if (version == 3 && a) prefix = 12 + a;
+            else if (version == 2 && a && b) prefix = 16 + a + b;
+            else return fail(L"invalid CRX header");
+            if (prefix > (16u << 20)) return fail(L"CRX header too large");
+        } else if (pyz && h[0] == '#' && h[1] == '!') {
+            char line[4096];
+            const auto n = size_t(std::min<uint64_t>(fileSize_, sizeof line));
+            if (!ReadAt(0, line, n)) return fail(L"unreadable Python header");
+            auto end = std::find(line, line + n, '\n');
+            if (end == line + n) return fail(L"invalid Python header");
+            prefix = size_t(end - line) + 1;
+        }
+        if (prefix > fileSize_ - 22 || !ReadAt(prefix, h, 4) || U32(h) != 0x04034b50)
+            return fail(L"missing package data");
+        maxDirectoryBytes = std::min<uint64_t>(maxDirectoryBytes, 32u << 20);
+    }
+
     // End of central directory: last 22 bytes + up to 64 KB comment.
     size_t tail = size_t(std::min<uint64_t>(fileSize_, 65557));
     std::vector<uint8_t> t(tail);
@@ -299,16 +331,32 @@ bool Archive::Open(const std::wstring& path, size_t maxEntries, std::wstring* er
     if (eocd < 0) return fail(L"no zip end record");
     const uint8_t* e = &t[size_t(eocd)];
     uint64_t count = U16(e + 10), cdSize = U32(e + 12), cdOff = U32(e + 16);
+    const uint64_t endRecord = fileSize_ - tail + uint64_t(eocd);
+    uint64_t directoryEnd = endRecord;
+    if (package && (U16(e + 4) || U16(e + 6) || U16(e + 8) != count ||
+                    size_t(eocd) + 22 + U16(e + 20) != tail))
+        return fail(L"incomplete or split package");
     // ZIP64: locator sits right before the EOCD record.
     if ((count == 0xFFFF || cdSize == 0xFFFFFFFF || cdOff == 0xFFFFFFFF) && eocd >= 20 &&
         U32(&t[size_t(eocd) - 20]) == 0x07064b50) {
         uint64_t z64 = U64(&t[size_t(eocd) - 20 + 8]);
         uint8_t r[56];
-        if (z64 + 56 <= fileSize_ && ReadAt(z64, r, 56) && U32(r) == 0x06064b50) {
+        if (fileSize_ >= 56 && z64 <= fileSize_ - 56 && ReadAt(z64, r, 56) && U32(r) == 0x06064b50) {
+            directoryEnd = z64;
             count = U64(r + 32);
             cdSize = U64(r + 40);
             cdOff = U64(r + 48);
         }
+    }
+    uint64_t adjustment = 0;
+    if (package) {
+        if (!count || cdSize > directoryEnd || cdOff > directoryEnd - cdSize)
+            return fail(L"invalid package directory");
+        // zipapp can write absolute offsets or prepend a shebang to an existing ZIP.
+        adjustment = directoryEnd - cdSize - cdOff;
+        if (adjustment && adjustment != prefix) return fail(L"incorrect package offset");
+        cdOff += adjustment;
+        if (cdOff < prefix || count > cdSize / 46) return fail(L"invalid package bounds");
     }
     total_ = count;
     if (size_t clen = U16(e + 20); clen && size_t(eocd) + 22 + clen <= tail)
@@ -362,6 +410,12 @@ bool Archive::Open(const std::wstring& path, size_t maxEntries, std::wstring* er
             }
             x += 4 + size_t(sz);
         }
+        if (package) {
+            if (en.offset > cdOff - adjustment) return fail(L"invalid package entry");
+            en.offset += adjustment;
+            if (en.offset < prefix || cdOff - en.offset < 30 || en.csize > cdOff - en.offset - 30)
+                return fail(L"package entry outside payload");
+        }
         if (!haveUnicodeName) en.name = Decode(name, nameLen, (en.flags & 0x800) ? CP_UTF8 : OemCodePage());
         if (!en.mtime.dwLowDateTime && !en.mtime.dwHighDateTime) en.mtime = DosToFileTime(date, time);
         for (auto& ch : en.name) if (ch == L'\\') ch = L'/';
@@ -373,6 +427,8 @@ bool Archive::Open(const std::wstring& path, size_t maxEntries, std::wstring* er
         entries_.push_back(std::move(en));
         p += 46 + nameLen + extraLen + commentLen;
     }
+    if (package && (entries_.size() != std::min<uint64_t>(count, maxEntries) ||
+                    (count <= maxEntries && p != cd.size()))) return fail(L"incomplete package directory");
     if (entries_.empty() && count > 0) return fail(L"unreadable central directory");
     return true;
 }

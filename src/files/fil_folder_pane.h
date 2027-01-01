@@ -64,14 +64,14 @@
         }
         auto dot=path.rfind('.');
         auto e=dot==path.npos?L"":ToLower(path.substr(dot+1));
-        if (ExtIn(e,{L"txt",L"md",L"log",L"rst",L"json",L"yml",L"yaml",L"css",L"html",L"xml",L"csv",L"tsv",
+        if (ExtIn(e,{L"txt",L"md",L"mkdn",L"vcard",L"ifb",L"log",L"rst",L"json",L"yml",L"yaml",L"css",L"html",L"xml",L"csv",L"tsv",
                      L"ini",L"toml",L"srt",L"vtt",L"py",L"cpp",L"c",L"h",L"js",L"ts",L"rs",L"ps1",L"sql"})) {
             out.kind=L"Text excerpt";
             out.text=Snippet(path);
             if (out.text.empty()) out.text=L"No readable text";
             return;
         }
-        if (e==L"zip") {
+        if (ExtIn(e,{L"zip",L"egg",L"war",L"ear",L"pyz",L"snupkg"})) {
             zip::Archive zip;
             if (zip.Open(path,16,nullptr,8u<<20)) {
                 out.kind=zip.TotalEntries()==1?L"ZIP · 1 entry":Format(L"ZIP · %llu entries",zip.TotalEntries());

@@ -7,12 +7,14 @@
 namespace glimpse {
 
 void RegisterDiagramPreviewers();
+void RegisterTorrentPreviewer();
 
 void RegisterFilePreviewers() {
     RegisterDiagramPreviewers();
     RegisterHandlerPreviewer();
     RegisterOfficePreviewer();
     RegisterArchivePreviewer();
+    RegisterTorrentPreviewer();
     RegisterComicPreviewer();
     RegisterNotebookPreviewer();
     RegisterEbookPreviewer();
