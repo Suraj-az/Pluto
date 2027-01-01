@@ -4,7 +4,7 @@
 
 <p align="center">Free for 64-bit Windows 10 and 11. No administrator rights needed.</p>
 
-<p align="center"><a href="#install">Install help</a> · <a href="https://github.com/Suraj-az/Pluto/releases">Changelog</a> · <a href="#build-it-yourself">Build it yourself</a> · <a href="#support-pluto">Support Pluto</a></p>
+<p align="center"><a href="#install">Install help</a> · <a href="#questions">Questions</a> · <a href="#read-more">Read more</a> · <a href="https://github.com/Suraj-az/Pluto/releases">Changelog</a> · <a href="#support-pluto">Support Pluto</a></p>
 
 <p align="center"><img src="docs/images/tile-native.svg" width="33.33%" alt="Native. C++ and Direct2D. No browser inside."><img src="docs/images/tile-private.svg" width="33.33%" alt="Private. Your files never leave your PC."><img src="docs/images/tile-safe.svg" width="33.33%" alt="Careful. Editing saves a copy. Replacing asks first."></p>
 
@@ -221,6 +221,31 @@ Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a
 <p align="center"><img src="docs/images/keys.svg" width="100%" alt="Space previews a selection. Esc closes the preview. Left and right arrows move between files. E edits, I shows file info, F is full screen, Tab shows a grid."></p>
 
 <details>
+<summary>More handy keys</summary>
+<br>
+
+| Where | Key | What it does |
+| --- | --- | --- |
+| **Any file** | <kbd>Enter</kbd> | Open it in its usual app |
+| | <kbd>Ctrl</kbd> + <kbd>T</kbd> | Keep the preview on top of other windows |
+| | <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> <kbd>1</kbd> | Zoom in, zoom out, fit, actual size |
+| | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> | Copy the file's path |
+| | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | Find any action by name |
+| **Video and audio** | <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> | Play backwards, stop, play forwards |
+| | <kbd>,</kbd> <kbd>.</kbd> | One frame back or forward |
+| | <kbd>M</kbd> | Mute |
+| **Pictures** | <kbd>T</kbd> | Select the text in a picture |
+| | <kbd>C</kbd> | Pick a colour |
+| | <kbd>R</kbd> | Rotate |
+| **Documents** | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Find a word |
+| | <kbd>2</kbd> | Two pages side by side |
+| **3D models** | <kbd>W</kbd> <kbd>G</kbd> | Wireframe, grid |
+| | <kbd>M</kbd> | Measure between two points |
+
+You can change these in Settings. The Guide in Pluto's tray menu lists every key.
+</details>
+
+<details>
 <summary>More that works in every preview</summary>
 <br>
 
@@ -232,8 +257,6 @@ Pluto checks ambiguous TS, MTS and TSV files for video or text before choosing a
 - **Pictures for your files.** Explorer thumbnails for 3D models, ProRes, EXR, Photoshop, Unreal, books and comics, sound recordings and more.
 - **Info panel.** Press I for camera settings, codecs, page counts and everything else about the file.
 - **Choose where changes go.** Save or export a copy to keep the original. Replacing a file requires confirmation. Folder renames apply to the checked items in place.
-- **Your keys.** Rebind shortcuts in Settings. The Guide shows your current keys.
-- **Two more keys.** `Enter` opens the file in its usual app. `Ctrl+Shift+P` finds any action.
 </details>
 
 ## Install
@@ -253,6 +276,65 @@ Get-FileHash .\PlutoSetup-*.exe
 ```
 </details>
 
+## Questions
+
+<details>
+<summary>Do I need Office, Photoshop or Blender for their files?</summary>
+<br>
+
+No. Pluto reads Word, Excel, PowerPoint, Photoshop and Blender files by itself. For some design files, such as Figma, Sketch or Affinity, it shows the picture saved inside the file.
+</details>
+
+<details>
+<summary>Can a preview change or harm my files?</summary>
+<br>
+
+Looking at a file never changes it. When you edit, you save a copy, or Pluto asks before it replaces the original. Renaming files in a folder happens in place, after you've seen the new names, and you can undo it.
+
+Files that Windows has marked as downloaded get extra care: Pluto opens them in a locked-down Windows container that can't go online, write to your files or start programs. [How that works, and its limits](SECURITY.md#protected-preview)
+</details>
+
+<details>
+<summary>What does Pluto send over the internet?</summary>
+<br>
+
+Nothing about you, your PC or your files. Once a day Pluto asks GitHub for the latest version number, and you can switch that off in Settings > About. There is no account, no ads and no usage tracking. [Privacy in full](docs/code-signing.md#privacy)
+</details>
+
+<details>
+<summary>I press Space and nothing happens</summary>
+<br>
+
+1. Look for Pluto near the clock. If it's paused, resume it. If it isn't there, start it from the Start menu.
+2. Click the file once. While you rename a file, Space types a space as usual.
+3. Try a picture on this PC. If that opens, check that the other file's type is switched on in Settings > File types.
+
+Still stuck? [Report a bug](https://github.com/Suraj-az/Pluto/issues/new/choose), and we'll look into it.
+</details>
+
+<details>
+<summary>I already use Space for something else</summary>
+<br>
+
+Switch Pluto to <kbd>Ctrl</kbd> + <kbd>Space</kbd> under Settings > General > Preview key. That also helps when you have another previewer installed that listens for Space.
+</details>
+
+<details>
+<summary>A file doesn't open, or looks wrong</summary>
+<br>
+
+Tell us with the [file type form](https://github.com/Suraj-az/Pluto/issues/new?template=2-file-type.yml). A small sample file helps the most, if you can share one publicly. Some formats only ever show their saved picture or a part of their content. The table under “Code, tables, Office, archives, fonts and the rest” says which.
+</details>
+
+<details>
+<summary>How do I update Pluto, or remove it?</summary>
+<br>
+
+**Update:** Pluto tells you when a new version is out. Choose **Update now** in Settings > About. Your settings stay, and Pluto checks the update's signature before it installs it.
+
+**Remove:** in Windows, open Settings > Apps > Installed apps, find Pluto and choose **Uninstall**. You can keep your settings for later. Logs, previews kept for speed and unfinished edits stay in `%LOCALAPPDATA%\Pluto`. Deleting that folder removes them, and any settings you kept.
+</details>
+
 ## Build it yourself
 
 You need the [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload and [Rust](https://rustup.rs). To build without Rust, add `-NoRust` to the `build.ps1` line. Complex SVG drawings then miss their text and effects.
@@ -270,17 +352,30 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 <br>
 
 Pluto is written in C++20 on plain Win32, with Direct2D and Direct3D for drawing. [libmpv](https://mpv.io) plays video and sound, [PDFium](https://pdfium.googlesource.com/pdfium/) reads PDFs and [FFmpeg](https://ffmpeg.org) exports. Previews run in their own process, so a broken file can’t take Pluto down with it.
-
-Pluto goes online for one thing: once a day it asks GitHub for the latest version number. You can switch that off in Settings > About.
 </details>
 
-[Building and testing](docs/building.md) · [Architecture](docs/architecture.md) · [Report a bug](https://github.com/Suraj-az/Pluto/issues/new/choose) · [Report a security problem](SECURITY.md)
+## Read more
+
+| If you want to | Go to |
+| --- | --- |
+| Learn the app | The **Guide** in Pluto's tray menu, with every key and file type |
+| See what's new | [Changelog](https://github.com/Suraj-az/Pluto/releases) |
+| Know how Pluto handles risky files and updates | [Security](SECURITY.md) |
+| Know what it sends over the internet | [Privacy](docs/code-signing.md#privacy) |
+| Look under the hood | [Architecture](docs/architecture.md) |
+| Build and test it | [Building and testing](docs/building.md) |
+| Tell us something is broken or missing | [Report a bug or share an idea](https://github.com/Suraj-az/Pluto/issues/new/choose) |
+| Report a security problem in private | [Security report](https://github.com/Suraj-az/Pluto/security/advisories/new) |
 
 ## Code signing policy
 
 Pluto's Windows files are not signed yet. We are applying to SignPath Foundation. Once Pluto is accepted: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 [What is signed, who approves it and what Pluto sends over the internet](docs/code-signing.md)
+
+## Licence
+
+Pluto is free software under the [GNU General Public License](LICENSE), version 3 or later. You can use it anywhere, look at how it works and change it. If you share a changed version, share its source code under the same licence. Pluto comes without a warranty. The parts it's built on, such as mpv, FFmpeg and PDFium, have [their own licences](installer/THIRD-PARTY.txt).
 
 ## Support Pluto
 
@@ -290,4 +385,4 @@ Pluto is free and open source, and it always will be. If it saves you a little t
 
 <br>
 
-<p align="center"><img src="docs/images/pluto.svg" width="28" alt=""><br><br><sub><a href="LICENSE">GPL-3.0 or later</a> · <a href="installer/THIRD-PARTY.txt">Parts it’s built on</a> · <a href="docs/images/CREDITS.md">Picture credits</a></sub></p>
+<p align="center"><img src="docs/images/pluto.svg" width="28" alt=""><br><br><sub><a href="docs/images/CREDITS.md">Picture credits</a></sub></p>
