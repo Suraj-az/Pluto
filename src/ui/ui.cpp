@@ -163,8 +163,6 @@ D2D1_COLOR_F AccentFor(bool dark) {
     return Readable(dark ? Mix(c, D2D1::ColorF(1, 1, 1), 0.35f) : c, dark);
 }
 
-bool BackdropSupported() { return OsBuild() >= 22621; }
-
 namespace {
 bool TransparencyEffectsOff() {
     DWORD v = 1, n = sizeof v;
@@ -187,7 +185,6 @@ int BackdropFor(WindowRole role) {
     }
     return 0;
 }
-int BackdropKind() { return BackdropFor(WindowRole::Main); }
 
 std::wstring MaterialReason() {
     if (Look().style == Style::Solid) return L"Transparency effects are off in Pluto";

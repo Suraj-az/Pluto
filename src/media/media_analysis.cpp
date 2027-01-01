@@ -837,7 +837,7 @@ bool RunPcmOnce(const std::wstring& path, bool loudness, bool firstPair, double 
                                            : L"[0:a:0]aformat=sample_fmts=flt:channel_layouts=mono|stereo[ao]",
                                  L"-map", L"[ao]", L"-map_metadata", L"-1", L"-c:a", L"pcm_f32le", L"-f", L"wav", L"-"});
     }
-    if (stop || !p->Start(ff, args, false, true)) return false;
+    if (stop || !p->Start(ff, args, true)) return false;
     std::thread errThread([&] { pipe.err = p->ReadAllErr(); });
     const bool ok = ReadFloatWav([&](uint8_t* dst, size_t bytes) { return p->ReadSome(dst, bytes); }, stop, pipe);
     if (!ok || stop) p->Kill();
@@ -1125,7 +1125,7 @@ void StartLoudness(const std::shared_ptr<AudioAnalysis>& a, const std::wstring& 
                 a->proc = p;
             }
             if (a->stop || !p->Start(FindTool(L"ffmpeg.exe"), {L"-hide_banner", L"-nostats", L"-nostdin", L"-v", L"info", L"-i", path, L"-filter_complex", graph,
-                                                              L"-map", L"[lo]", L"-f", L"null", L"NUL"}, false, true)) break;
+                                                              L"-map", L"[lo]", L"-f", L"null", L"NUL"}, true)) break;
             if (a->stop) p->Kill();   // Stop() may have looked before Start had a process to end
             err = p->ReadAllErr();
             p->Wait(5000);

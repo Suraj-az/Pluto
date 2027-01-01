@@ -529,7 +529,7 @@ static bool FfmpegImage(const std::wstring& path, const std::wstring& ext, bool 
     std::wstring vf = !data && (ext == L"exr" || ext == L"hdr") ? L"zscale=transferin=linear:transfer=iec61966-2-1," : L"";
     vf += Format(L"scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease,format=rgba", maxSize, maxSize);
     media::ChildProc p;
-    if (!p.Start(ff, {L"-hide_banner", L"-nostdin", L"-v", L"error", L"-i", path, L"-frames:v", L"1", L"-vf", vf, L"-c:v", L"pam", L"-f", L"image2pipe", L"-"}, false, false, true)) return false;   // normal priority: someone looks at the model
+    if (!p.Start(ff, {L"-hide_banner", L"-nostdin", L"-v", L"error", L"-i", path, L"-frames:v", L"1", L"-vf", vf, L"-c:v", L"pam", L"-f", L"image2pipe", L"-"}, false, true)) return false;   // normal priority: someone looks at the model
     std::string out = p.ReadAllOut(stop);   // PAM: text header with the size, then RGBA
     size_t e = out.find("ENDHDR\n"), wi = out.find("WIDTH "), hi = out.find("HEIGHT ");
     if (e == std::string::npos || wi == std::string::npos || hi == std::string::npos) { p.Wait(1000); return false; }   // it lets go of the (temporary) file

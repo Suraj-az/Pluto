@@ -297,7 +297,7 @@ std::string RunTool(const std::wstring& exe, const std::vector<std::wstring>& ar
     auto p = std::make_shared<ChildProc>();
     // Normal priority: ffprobe is short, and at below-normal it took 9 s behind a busy machine (the info panel
     // and the timecode readout wait for it). The long audio analysis stays below normal.
-    if (!p->Start(exe, args, false, false, true)) return {};
+    if (!p->Start(exe, args, false, true)) return {};
     // ffprobe on a network share / huge MXF can take a while: honour cancellation (user arrowed on).
     std::string out = p->ReadAllOut(cancel);
     p->Wait(2000);
