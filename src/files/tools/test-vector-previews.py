@@ -1,5 +1,5 @@
 """End-to-end checks with local synthetic data. Usage: test-vector-previews.py Pluto.exe fresh-output-dir"""
-import base64, io, os, subprocess, sys, tarfile, warnings, zipfile, zlib
+import base64, ctypes, io, msvcrt, os, subprocess, sys, tarfile, warnings, zipfile, zlib
 from pathlib import Path
 from urllib.parse import quote
 from PIL import Image, ImageChops
@@ -8,14 +8,26 @@ exe, root = [Path(v).resolve() for v in sys.argv[1:]]
 root.mkdir(parents=True)
 env = dict(os.environ, TEMP=str(root), TMP=str(root), PLUTO_TEST_NOLAUNCH="1")
 log = (root/"checks.log").open("w", encoding="utf8")
+def stalled(p, name):
+    """Keep what a stuck Pluto was doing (its threads and the steps it had finished), then end it."""
+    with (root/(name+".dmp")).open("wb") as f:
+        k = ctypes.WinDLL("kernel32")
+        k.OpenProcess.restype = ctypes.c_void_p
+        h = ctypes.c_void_p(k.OpenProcess(0x1F0FFF, False, p.pid))
+        ctypes.WinDLL("dbghelp").MiniDumpWriteDump(h, p.pid, ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x1000, None, None, None)
+        k.CloseHandle(h)
+    p.kill()
+    out, err = p.communicate()
+    raise AssertionError((name, "still running after 22 seconds", out.decode("utf8", "replace")[-1200:], err.decode("utf8", "replace")[-600:]))
 def check(name, data, expected="", steps="", reject=None):
     f = root/name
     f.write_bytes(data.encode() if isinstance(data, str) else data)
     png = root/(name+".png")
-    p = subprocess.run([exe,"--snap",f,png,"--timeout","13000","--script",
-                        "size:900,600;wait:300;"+steps+";wait:300;expect:"+expected],cwd=root,
-                       env=env,capture_output=True,timeout=22)
-    out = p.stdout.decode("utf8", "replace")
+    p = subprocess.Popen([exe,"--snap",f,png,"--timeout","13000","--script",
+                          "size:900,600;wait:300;"+steps+";wait:300;expect:"+expected],cwd=root,
+                         env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try: out = p.communicate(timeout=22)[0].decode("utf8", "replace")
+    except subprocess.TimeoutExpired: stalled(p, name)
     (root/(name+".log")).write_text(out,encoding="utf8")
     print(name, p.returncode, file=log,flush=True)
     assert p.returncode==0 and expected in out and "FAIL" not in out, (name,out[-1200:])

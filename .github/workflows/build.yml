@@ -3,11 +3,35 @@ name: Build
 on:
   push:
     branches: [main, dev]
+    # Neither the build nor a check reads these.
+    paths-ignore: ['SECURITY.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
   pull_request:
 permissions:
   contents: read
+# A newer push replaces a run that is still going. Runs on main always finish.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  # dev and main often get the same commit. One that already passed is not built again.
+  passed:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      before: ${{ steps.look.outputs.before }}
+    steps:
+      - id: look
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count) || n=0
+          echo "Earlier passing runs of this commit: $n"
+          if [ "$n" -gt 0 ]; then echo "before=true" >> "$GITHUB_OUTPUT"; fi
   build:
+    needs: passed
+    if: needs.passed.outputs.before != 'true'
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -57,7 +81,10 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
         with:
           name: Test logs
-          path: build/test-all-*/*.log
+          path: |
+            build/test-all-*/*.log
+            build/test-all-*/**/*.dmp
+            build/Release/Pluto.pdb
           retention-days: 7
           if-no-files-found: ignore
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
