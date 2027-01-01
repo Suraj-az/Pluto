@@ -38,12 +38,13 @@ bool SkipExt(const std::wstring& e) {
         L"rmvb", L"mod", L"tod", L"wm", L"lrv", L"insv", L"mjpeg", L"mjpg", L"mj2", L"wave", L"m4b", L"m4r", L"aifc", L"mka", L"mp2", L"mpa", L"au", L"snd",
         L"amr", L"ac3", L"eac3", L"dts", L"weba",
         // pdf / text / code
-        L"pdf", L"txt", L"log", L"md", L"markdown", L"json", L"xml", L"html", L"htm", L"xhtml", L"css", L"js", L"mjs",
+        L"pdf", L"txt", L"log", L"md", L"mkdn", L"markdown", L"json", L"xml", L"html", L"htm", L"xhtml", L"css", L"js", L"mjs",
         L"ts", L"tsx", L"jsx", L"c", L"cc", L"cpp", L"cxx", L"h", L"hpp", L"cs", L"py", L"ps1", L"psm1", L"bat", L"cmd",
         L"ini", L"cfg", L"conf", L"yaml", L"yml", L"toml", L"csv", L"tsv", L"sql", L"java", L"go", L"rs", L"rb",
         L"php", L"sh", L"lua", L"reg", L"gcode", L"bgcode", L"gco", L"nc", L"ngc", L"cnc", L"tap",
         // our own native previewers
-        L"zip", L"7z", L"rar", L"tar", L"gz", L"tgz", L"lnk", L"url"});
+        L"ear", L"egg", L"pyz", L"snupkg", L"war", L"ipa", L"xapk", L"crx", L"img", L"torrent",
+        L"eps", L"epsf", L"epsi", L"mef", L"p7s", L"ifb", L"zip", L"7z", L"rar", L"tar", L"gz", L"tgz", L"lnk", L"url"});
 }
 
 std::wstring RegStr(const std::wstring& key, const wchar_t* value, HKEY root = HKEY_CLASSES_ROOT) {
@@ -390,7 +391,7 @@ public:
         }
         float sc = host.Scale();
         bool page = ExtIn(f.ext, {L"doc", L"docx", L"docm", L"dot", L"dotx", L"rtf", L"odt", L"msg", L"eml", L"contact",
-                                  L"vcf", L"mht", L"mhtml", L"pub"});
+                                  L"vcf", L"vcard", L"mht", L"mhtml", L"pub"});
         host.SetContentSize(int((page ? 860 : 1100) * sc), int((page ? 1000 : 760) * sc));
 
         const Theme& th = host.GetTheme();

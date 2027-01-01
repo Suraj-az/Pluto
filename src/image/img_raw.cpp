@@ -1,5 +1,5 @@
 // Pluto image module - camera RAW previews (img_raw.h). TIFF-based files (CR2, NEF, ARW, DNG, PEF, RW2, SRW ...), Fujifilm RAF, Canon CR3 and Sigma X3F.
-// Every offset is checked against the file, directories and candidates are counted, and only the chosen JPEG is read whole.
+// Every offset is checked against the file, directories and candidates are counted, and only the chosen preview is read whole.
 #include "img_raw.h"
 #include "files/fil_picture.h"
 #include <cstring>
@@ -12,13 +12,14 @@ using fil::File;
 using fil::Le32;
 constexpr uint64_t kMaxJpeg = 64u << 20;
 
-struct Spot { uint64_t at, size; UINT w, h; };
+struct Spot { uint64_t at, size; UINT w, h; bool rgb = false; };
 
 class Finder {
 public:
     Finder(const File& f, const std::function<bool()>& stop) : f_(f), stop_(stop) {}
     std::vector<Spot> spots;
     UINT orient = 0;
+    bool mef = false;
 
     // A baseline or progressive JPEG (not the lossless kind RAW data is packed with), and its size.
     void Add(uint64_t at, uint64_t size) {
@@ -103,10 +104,30 @@ private:
         if (!n || n > 2000 || !f_.Read(base + at + 2, size_t(n) * 12 + 4, t)) return 0;
         uint64_t jpeg = 0, jpegSize = 0, strip = 0, stripSize = 0;
         uint32_t comp = 0, strips = 0;
+        uint32_t width = 0, height = 0, photo = 0, channels = 0, planar = 1, rows = UINT32_MAX;
+        bool rgb8 = false, single = true;
         for (uint32_t i = 0; i < n; ++i) {
             const uint8_t* e = &t[size_t(i) * 12];
             const uint32_t tag = U16(e, le), type = U16(e + 2, le), count = U32(e + 4, le);
             const uint32_t v = type == 3 && count == 1 ? U16(e + 8, le) : U32(e + 8, le);
+            if (mef && !base) {
+                const bool scalar = count == 1 && (type == 3 || type == 4);
+                switch (tag) {
+                case 256: width = scalar ? v : 0; break;
+                case 257: height = scalar ? v : 0; break;
+                case 258: {
+                    uint8_t bits[6];
+                    rgb8 = type == 3 && count == 3 && f_.Read(v, bits, 6) &&
+                           U16(bits, le) == 8 && U16(bits + 2, le) == 8 && U16(bits + 4, le) == 8;
+                    break;
+                }
+                case 259: case 273: case 279: single &= scalar; break;
+                case 262: photo = scalar ? v : 0; break;
+                case 277: channels = scalar ? v : 0; break;
+                case 278: rows = scalar ? v : 0; break;
+                case 284: planar = scalar ? v : 0; break;
+                }
+            }
             switch (tag) {
             case 0x0103: comp = v; break;
             case 0x0111: strip = v; strips = count; break;
@@ -127,6 +148,13 @@ private:
                 break;
             }
         }
+        // Mamiya ZD stores reduced RGB pictures next to the much larger sensor array.
+        // Only accept a complete chunky strip. Never interpret CFA samples as pixels.
+        if (mef && !base && comp == 1 && photo == 2 && channels == 3 && planar == 1 && rgb8 &&
+            width >= 32 && height >= 32 && width <= 8192 && height <= 8192 && rows >= height &&
+            single && strips == 1 && strip >= 8 && stripSize == uint64_t(width) * height * 3 &&
+            stripSize <= (24u << 20) && strip + stripSize <= f_.size && spots.size() < 32)
+            spots.push_back({strip, stripSize, width, height, true});
         if (jpeg) Add(base + jpeg, jpegSize);
         if (strip && strips == 1 && (comp == 6 || comp == 7)) Add(base + strip, stripSize);
         return U32(&t[size_t(n) * 12], le);
@@ -173,12 +201,14 @@ private:
 
 } // namespace
 
-bool ReadRawJpeg(const std::wstring& path, UINT want, const std::function<bool()>& cancelled, RawJpeg& out) {
+bool ReadRawPreview(const std::wstring& path, UINT want, const std::function<bool()>& cancelled, bool mef, RawPreview& out) {
     const std::function<bool()> stop = [&] { return cancelled && cancelled(); };
     File f(path);
     uint8_t h[92];
     if (!f.Read(0, h, sizeof h)) return false;
     Finder x(f, stop);
+    if (mef && memcmp(h, "II\x2A\0", 4) && memcmp(h, "MM\0\x2A", 4)) return false;
+    x.mef = mef;
     if (!memcmp(h, "FUJIFILMCCD-RAW", 15)) x.Add(Be32(h + 84), Be32(h + 88));
     else if (!memcmp(h + 4, "ftypcrx", 7)) x.Boxes(0, f.size, 0);
     else if (!memcmp(h, "FOVb", 4)) x.Sigma();
@@ -189,6 +219,7 @@ bool ReadRawJpeg(const std::wstring& path, UINT want, const std::function<bool()
         if (!best || (have < want ? side > have : side >= want && side < have)) best = &s;
     }
     if (!best || stop() || !f.Read(best->at, size_t(best->size), out.data)) return false;
+    out.rgb = best->rgb;
     out.w = best->w;
     out.h = best->h;
     out.orient = x.orient;

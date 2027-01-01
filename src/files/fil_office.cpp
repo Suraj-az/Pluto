@@ -142,10 +142,10 @@ std::vector<InfoSection> fil::ReadOfficeInfo(const std::wstring& path) {
 }
 
 void RegisterOfficePreviewer() {
-    PreviewerDesc d{L"files.slides", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"pptx", L"pptm", L"ppsx", L"ppsm", L"potx", L"potm", L"ppt", L"pps", L"odp", L"otp", L"odg", L"otg"}); },
+    PreviewerDesc d{L"files.slides", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"pptx", L"pptm", L"ppsx", L"ppsm", L"potx", L"potm", L"ppt", L"pps", L"pot", L"odp", L"otp", L"odg", L"otg"}); },
                     [](IHost& h) { return fil::slides::CreateView(h); }};
     d.category = L"Office";
-    d.exts = L"pptx pptm ppsx ppsm potx potm ppt pps odp otp odg otg";
+    d.exts = L"pptx pptm ppsx ppsm potx potm ppt pps pot odp otp odg otg";
     d.about = L"PowerPoint presentations, also the old ones, and OpenDocument presentations and drawings, slide below slide, as they were laid out: pictures, shapes, tables and "
               L"text in their places and colours. PgUp / PgDn turn the slides; after a click the arrow keys do too, and Esc gives them back. "
               L"Drag over text to select it, Ctrl+F searches every slide, Ctrl+wheel zooms, and the menu lists the slides by title. Links "
@@ -184,14 +184,14 @@ void RegisterOfficePreviewer() {
             return true;
         }, 900, 900);
     };
-    PreviewerDesc m{L"files.message", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"msg", L"eml", L"rtf", L"vcf", L"contact"}); }, make};
+    PreviewerDesc m{L"files.message", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"msg", L"eml", L"rtf", L"vcf", L"vcard", L"contact"}); }, make};
     m.category = L"Office";
-    m.exts = L"msg eml rtf vcf contact";
+    m.exts = L"msg eml rtf vcf vcard contact";
     m.about = L"E-mail files, Outlook messages, rich text and contact cards without Office. A message shows who wrote it to whom and when, its text and the "
               L"names and sizes of its attachments; an invitation shows when and where the meeting is. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
               L"text and tables, contact cards every name, number and address in the file.";
     AddPreviewer(m);
-    PreviewerDesc c{L"files.calendar", kPrioDocument + 1, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"ics", L"vcs", L"ical"}); }, [](IHost& h) {
+    PreviewerDesc c{L"files.calendar", kPrioDocument + 1, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"ics", L"vcs", L"ical", L"ifb"}); }, [](IHost& h) {
         return fil::page::CreateView(h, [](const std::wstring& path, const std::wstring&, fil::page::Page& o, std::wstring& err, const Stop& stop) {
             Doc d;
             if (!ReadIcs(path, d, err, stop)) return false;
@@ -199,9 +199,9 @@ void RegisterOfficePreviewer() {
             return true;
         }, 900, 760); }};
     c.category = L"Text & code";
-    c.exts = L"ics vcs ical";
+    c.exts = L"ics vcs ical ifb";
     c.about = L"Invitations and calendars: when an event is, in its own time zone and in yours, where, who is invited and how it repeats. A whole "
-              L"calendar is a list by date. Nothing is added to a calendar and no answer is sent.";
+              L"calendar is a list by date. Free/busy intervals show UTC and your time. Nothing is added to a calendar and no answer is sent.";
     AddPreviewer(c);
     PreviewerDesc x{L"files.sheet", kPrioHandler - 5, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb", L"xls", L"xlt", L"ods", L"ots"}); },
                     [](IHost& h) { return fil::sheet::CreateView(h, [](const std::wstring& p, size_t i, fil::sheet::Book& b, std::wstring& e, const Stop& s) {   // by what is inside: programs save one under the name of another

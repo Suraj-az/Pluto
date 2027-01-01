@@ -12,7 +12,7 @@ using ExtSet = std::unordered_set<std::wstring>;
 
 const ExtSet& TextExts() {
     static const ExtSet s = {
-        L"txt", L"text", L"log", L"md", L"markdown", L"mdown", L"mkd", L"json", L"jsonc", L"json5", L"ipynb", L"xml", L"xaml",
+        L"txt", L"text", L"log", L"md", L"markdown", L"mdown", L"mkd", L"mkdn", L"json", L"jsonc", L"json5", L"ipynb", L"xml", L"xaml",
         L"yaml", L"yml", L"toml", L"ini", L"cfg", L"conf", L"env", L"properties", L"csv", L"tsv", L"c", L"h", L"cpp",
         L"cc", L"cxx", L"hpp", L"hh", L"hxx", L"inl", L"cs", L"java", L"kt", L"kts", L"swift", L"go", L"rs", L"py",
         L"pyw", L"pyi", L"rb", L"php", L"js", L"mjs", L"cjs", L"ts", L"tsx", L"jsx", L"css", L"scss", L"sass", L"less",
@@ -60,7 +60,8 @@ const ExtSet& BinaryExts() {
         L"exe", L"dll", L"sys", L"ocx", L"drv", L"cpl", L"scr", L"msi", L"msp", L"msu", L"cab", L"zip", L"7z", L"rar",
         L"gz", L"tgz", L"bz2", L"xz", L"zst", L"lz4", L"lzma", L"tar", L"iso", L"img", L"vhd", L"vhdx", L"vmdk", L"wim",
         L"esd", L"dmg", L"jpg", L"jpeg", L"png", L"gif", L"bmp", L"tif", L"tiff", L"webp", L"heic", L"heif", L"avif",
-        L"jxl", L"ico", L"cur", L"psd", L"psb", L"ai", L"eps", L"raw", L"cr2", L"cr3", L"nef", L"arw", L"dng", L"orf",
+        L"jxl", L"ico", L"cur", L"psd", L"psb", L"ai", L"eps", L"epsf", L"epsi", L"mef", L"torrent", L"p7s",
+        L"crx", L"ipa", L"xapk", L"ear", L"egg", L"snupkg", L"pyz", L"war", L"raw", L"cr2", L"cr3", L"nef", L"arw", L"dng", L"orf",
         L"rw2", L"raf", L"exr", L"dpx", L"tga", L"hdr", L"mp3", L"mp4", L"m4a", L"m4v", L"mov", L"mkv", L"avi", L"wmv",
         L"webm", L"flv", L"wav", L"flac", L"ogg", L"opus", L"aac", L"aiff", L"aif", L"mxf", L"mts", L"m2ts", L"mpg",
         L"mpeg", L"vob", L"3gp", L"pdf", L"docx", L"xls", L"xlsx", L"ppt", L"pptx", L"odt", L"ods", L"odp",
@@ -77,7 +78,7 @@ const ExtSet& BinaryExts() {
 // Illustrator saves its files as PDF inside ("Create PDF Compatible File"). One without it fails here and shows its details.
 bool MatchPdf(const FileInfo& f) { return !f.isDir && (f.ext == L"pdf" || f.ext == L"ai"); }
 bool MatchMarkdown(const FileInfo& f) {
-    return !f.isDir && (f.ext == L"md" || f.ext == L"markdown" || f.ext == L"mdown" || f.ext == L"mkd" || f.ext == L"mdx");
+    return !f.isDir && (f.ext == L"md" || f.ext == L"markdown" || f.ext == L"mdown" || f.ext == L"mkd" || f.ext == L"mkdn" || f.ext == L"mdx");
 }
 bool MatchCsv(const FileInfo& f) { return f.content != FileInfo::Content::Transport && !f.isDir && (f.ext == L"csv" || f.ext == L"tsv" || f.ext == L"tab"); }
 bool MatchText(const FileInfo& f) {
@@ -138,7 +139,7 @@ void RegisterDocPreviewers() {
     // Markdown and CSV first: at the same priority the text view (registered after) is their fallback.
     PreviewerDesc md{L"docs.markdown", kPrioDocument, MatchMarkdown, CreateMarkdownPreviewer};
     md.category = L"Markdown & CSV";
-    md.exts = L"md markdown mdown mkd mdx";
+    md.exts = L"md markdown mdown mkd mkdn mdx";
     md.about = L"Rendered Markdown in a reading column: headings, lists and task lists, quotes, tables, fenced code with "
                L"syntax highlighting, inline styles. Links are clickable (web links open in your browser, #anchors "
                L"scroll, relative links to local files preview them in place - Backspace returns). Select and copy "

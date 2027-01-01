@@ -15,6 +15,7 @@
 #include "img_range.h"
 #include "img_raw.h"
 #ifdef GLIMPSE_WITH_FILES
+#include "img_eps.h"
 #include "files/fil_layers.h"
 #include "files/fil_picture.h"
 #endif
@@ -38,7 +39,7 @@ constexpr double kHiResMaxBytes = 400.0 * 1024 * 1024;
 constexpr UINT kMaxSide = 16384;
 
 const wchar_t* const kRawExts[] = {L"cr2", L"cr3", L"crw", L"nef", L"nrw", L"arw", L"srf", L"sr2", L"dng", L"orf",
-                                   L"rw2", L"raf", L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mrw",
+                                   L"rw2", L"raf", L"pef", L"srw", L"x3f", L"3fr", L"erf", L"kdc", L"mos", L"mef", L"mrw",
                                    L"raw", L"rwl", L"iiq", L"ori", L"dcr"};
 bool IsRaw(const std::wstring& e) {
     for (auto* r : kRawExts)
@@ -314,15 +315,24 @@ struct AnimShared {
     void Look(const AnimFrame& f) { if (!seeThrough && AnyTransparent(f.px.data(), f.px.size())) seeThrough = true; }
 };
 
-// The JPEG a camera stored in a RAW file, turned upright, at most box on its long side.
+// The picture a camera stored in a RAW file, turned upright, at most box on its long side.
 ComPtr<IWICBitmap> RawBitmap(IWICImagingFactory* f, const std::wstring& path, UINT want, UINT box, const std::function<bool()>& stop) {
-    RawJpeg j;
+    RawPreview j;
     ComPtr<IWICBitmap> bmp;
 #ifdef GLIMPSE_WITH_FILES
     ComPtr<IStream> st;
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> fr;
-    if (!ReadRawJpeg(path, want, stop, j)) return nullptr;
+    const bool mef = path.size() >= 4 && !_wcsicmp(path.c_str() + path.size() - 4, L".mef");
+    if (!ReadRawPreview(path, want, stop, mef, j) || stop()) return nullptr;
+    if (j.rgb) {
+        ComPtr<IWICBitmap> src;
+        UINT w = 0, h = 0;
+        FitInto(j.w, j.h, box, box, w, h);
+        if (FAILED(f->CreateBitmapFromMemory(j.w, j.h, GUID_WICPixelFormat24bppRGB, j.w * 3, UINT(j.data.size()), j.data.data(), &src)) ||
+            FAILED(BuildBitmap(f, src.Get(), w, h, j.orient ? j.orient : 1, nullptr, stop, &bmp, nullptr))) return nullptr;
+        return bmp;
+    }
     st.Attach(SHCreateMemStream(j.data.data(), UINT(j.data.size())));
     if (!st || FAILED(f->CreateDecoderFromStream(st.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrame(0, &fr))) return nullptr;
     const UINT orient = j.orient ? j.orient : ReadOrientation(fr.Get());
@@ -699,6 +709,15 @@ private:
         }
 #ifdef GLIMPSE_WITH_FILES
         if ((ext == L"kra" || ext == L"ora" || ext == L"xcf") && DecodeLayered(r)) return;
+        if (ext == L"eps" || ext == L"epsf" || ext == L"epsi") {
+            thumbs::Pixels p;
+            if (EmbeddedEps(f, file_.path, int(std::max(boxW_, boxH_)), [this] { return Cancelled(); }, p))
+                r.bmp = thumbs::ToBitmap(f, p);
+            r.saved = L"Embedded EPS preview";
+            r.hr = r.bmp ? S_OK : Cancelled() ? E_ABORT : E_FAIL;
+            if (!r.bmp) r.err = L"No supported TIFF or EPSI preview in this drawing";
+            return;
+        }
         if (fil::IsSaved(ext) || fil::IsSavedOffice(ext)) {
             thumbs::Pixels p;
             if (fil::SavedPicture(f, file_.path, ext, 4096, [this] { return Cancelled(); }, p)) r.bmp = thumbs::ToBitmap(f, p);
@@ -754,6 +773,13 @@ private:
             auto own = RawBitmap(f, file_.path, 0xFFFFFF, std::max(boxW_, boxH_), [this] { return Cancelled(); });
             WICPixelFormatGUID pf{};
             const bool sensor = fr && SUCCEEDED(fr->GetPixelFormat(&pf)) && (pf == GUID_WICPixelFormat16bppGray || pf == GUID_WICPixelFormat8bppGray);   // bare values, no colours
+            if (ext == L"mef") {
+                r.bmp = own;
+                r.saved = L"Embedded Mamiya preview";
+                r.hr = own ? S_OK : E_FAIL;
+                if (!own) r.err = L"No supported Mamiya preview";
+                return;
+            }
             if (own && SUCCEEDED(own->GetSize(&bw, &bh)) && (sensor || std::max(bw, bh) >= std::min<UINT>(std::max(w, h), 1600))) { r.bmp = own; r.saved = L"The camera's preview (no RAW codec for this file)"; return; }
         }
         if (FAILED(hr)) {
@@ -1497,7 +1523,7 @@ bool PictureThumb(IWICImagingFactory* f, const std::wstring& path, const std::ws
     }
     if (IsRaw(ext)) {   // the camera's own JPEG: no codec needed, and only that part of the file is read
         auto jpeg = RawBitmap(f, path, UINT(std::max(px, 320)), UINT(px), stop);
-        if (jpeg || stop()) return jpeg && thumbs::FromBitmap(jpeg.Get(), px, f, out);
+        if (jpeg || stop() || ext == L"mef") return jpeg && thumbs::FromBitmap(jpeg.Get(), px, f, out);
     }
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> fr;
@@ -1569,7 +1595,7 @@ void RegisterImagePreviewers() {
     // exts must list exactly what MatchStill / MatchSvg accept (the RAW part is kRawExts).
     AddPreviewer({L"image.wic", kPrioSpecific, &img::MatchStill, &img::CreateStillPreviewer, L"Images",
                   L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng bmp dib gif tif tiff ico cur ani icns webp heic heif avif jxr wdp hdp dds jxl psd psb "
-                  L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw raw rwl iiq ori dcr",
+                  L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mef mrw raw rwl iiq ori dcr",
                   L"Still images through Windows Imaging Component, decoded at display size (JPEG uses DCT scaling) and "
                   L"again at full resolution when you zoom in. EXIF orientation and embedded ICC profiles (Display P3, "
                   L"Adobe RGB, CMYK) are honoured; HEIC/HEIF, AVIF, WebP and JPEG XL use the Microsoft Store extensions when "
@@ -1578,13 +1604,17 @@ void RegisterImagePreviewers() {
                   L"Wheel zooms, drag pans, double-click toggles fit / 100%; right-click to copy the image, rotate it or "
                   L"set it as the desktop background.", &img::ReadStillAhead});
 #ifdef GLIMPSE_WITH_FILES
+    AddPreviewer({L"image.eps", kPrioSpecific,
+                  [](const FileInfo& f) { return !f.isDir && (f.ext == L"eps" || f.ext == L"epsf" || f.ext == L"epsi"); },
+                  &img::CreateStillPreviewer, L"Design files", L"eps epsf epsi",
+                  L"The embedded TIFF or grayscale EPSI preview when present. Pluto never runs the PostScript program."});
     AddPreviewer({L"image.saved", kPrioMediaAlt, &img::MatchSaved, &img::CreateStillPreviewer, L"Design files",
                   L"kra ora xcf sketch xd fig xmind procreate pages numbers key cdr fcstd dwg skp max sldprt sldasm slddrw afdesign afphoto afpub af indd idml clip pdn",
                   L"The preview picture that Krita, OpenRaster, Sketch, Adobe XD, Figma, XMind, Procreate, Apple iWork, CorelDRAW, FreeCAD, AutoCAD, "
                   L"SketchUp, 3ds Max, SolidWorks, Affinity, InDesign, Clip Studio Paint and Paint.NET save inside their files. It is as large as the program made it, marked “saved preview”, "
                   L"and shows how the file looked when it was last saved. Krita and OpenRaster files also list their layers, and the menu shows one of them alone, without its masks and effects. GIMP files keep no preview: Pluto puts their layers together, with folders, masks and blend modes. Artboards and geometry aren't read. A file saved without a preview shows its details."});
     AddPreviewer({L"image.saved_office", kPrioMediaAlt, &img::MatchSavedOffice, &img::CreateStillPreviewer, L"Office",
-                  L"ods odp odg vsdx vsd ppt pps doc xls",
+                  L"ods odp odg vsdx vsd ppt pps pot doc xls",
                   L"The first page as LibreOffice, Visio, PowerPoint, Word or Excel saved it inside the document. Old Office files have one only when it was asked for while saving."});
 #endif
     AddPreviewer({L"image.sprite", kPrioSpecific, [](const FileInfo& f) { return !f.isDir && (f.ext == L"aseprite" || f.ext == L"ase"); }, &img::CreateStillPreviewer, L"Images", L"aseprite ase",

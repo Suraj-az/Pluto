@@ -380,6 +380,7 @@ bool ReadVcf(const std::string& in, Doc& d, const Stop& stop) {
         size_t semi = head.find(';'), dot = head.find('.');
         std::string key = head.substr(dot != head.npos && dot < semi ? dot + 1 : 0, semi == head.npos ? head.npos : semi - (dot != head.npos && dot < semi ? dot + 1 : 0));
         const std::string par = semi == head.npos ? std::string() : head.substr(semi);
+        if ((key == "BEGIN" || key == "END") && (raw.size() != 5 || _stricmp(raw.c_str(), "VCARD"))) continue;
         if (key == "BEGIN") { finish(); if (++cards > 200) { d.truncated = true; break; } open = true; continue; }
         if (key == "END") { finish(); continue; }
         if (!open || raw.empty()) continue;

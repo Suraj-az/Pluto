@@ -46,7 +46,7 @@ struct Type {
 inline const std::vector<Type>& Types() {
     static const std::vector<Type> t = {
         {L"thumbs_photos", Draw::Image, L"jpg jpeg jpe jfif jfi jif pjp pjpeg insp png apng bmp dib gif tif tiff webp heic heif avif ico jxr wdp hdp dds"},
-        {L"thumbs_photos", Draw::Raw, L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mrw rwl iiq ori dcr"},
+        {L"thumbs_photos", Draw::Raw, L"cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mos mef mrw rwl iiq ori dcr"},
         {nullptr, Draw::Raw, L"raw"},
         {nullptr, Draw::Image, L"cur ani hif"},
         {L"thumbs_clips", Draw::Video, L"mp4 m4v mkv webm avi wmv asf mpg mpeg mpe m2v m2ts mts m2t 3gp 3g2 3gpp 3gp2 mp4v wm lrv insv divx ogm"},

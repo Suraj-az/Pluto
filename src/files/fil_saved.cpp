@@ -57,6 +57,7 @@ const Kind kDocs[] = {
     {L"vsd", L"Visio drawing (old format)", L""},
     {L"ppt", L"PowerPoint 97-2003", L""},
     {L"pps", L"PowerPoint 97-2003", L""},
+    {L"pot", L"PowerPoint template", L""},
     {L"doc", L"Word 97-2003", L""},
     {L"xls", L"Excel 97-2003", L""},
 };
@@ -303,9 +304,13 @@ void SolidWorks(const File& f, const std::function<bool()>& stop, Best& best) {
 }
 
 // Compound files (3ds Max, SolidWorks, old Office and Visio): the thumbnail among the document properties, SolidWorks' own streams.
-void Compound(const std::wstring& path, const std::function<bool()>& stop, Best& best) {
+void Compound(const std::wstring& path, const std::function<bool()>& stop, Best& best, bool requireSlides) {
     ComPtr<IStorage> root;
     if (FAILED(StgOpenStorage(path.c_str(), nullptr, STGM_READ | STGM_TRANSACTED | STGM_SHARE_DENY_NONE, nullptr, 0, &root))) return;
+    if (requireSlides) {
+        ComPtr<IStream> slides;
+        if (FAILED(root->OpenStream(L"PowerPoint Document", nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &slides))) return;
+    }
     for (const wchar_t* name : {L"PreviewPNG", L"Preview"}) {   // SolidWorks: a picture, in older files only a bitmap after its size
         ComPtr<IStream> st;
         STATSTG info{};
@@ -389,7 +394,7 @@ bool SavedPicture(IWICImagingFactory* wic, const std::wstring& path, const std::
         else if (ExtIn(ext, {L"sldprt", L"sldasm", L"slddrw"}) && memcmp(h, "\xD0\xCF\x11\xE0", 4)) SolidWorks(f, stop, best);
     }
     if (*k->members) { if (h[0] == 'P' && h[1] == 'K') Package(path, k->members, stop, best); }
-    else if (!best.side && !memcmp(h, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8)) Compound(path, stop, best);
+    else if (!best.side && !memcmp(h, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8)) Compound(path, stop, best, ext == L"pot");
     return best.side > 0 && !stop();
 }
 

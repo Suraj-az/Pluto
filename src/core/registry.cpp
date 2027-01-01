@@ -115,7 +115,7 @@ static bool OfficeFile(const FileInfo& f) {
     return !f.isDir && ExtIn(f.ext, {
         L"docx", L"docm", L"dotx", L"dotm", L"doc", L"dot", L"rtf", L"odt", L"ott",
         L"xlsx", L"xlsm", L"xltx", L"xltm", L"xls", L"xlt", L"xlsb", L"ods", L"ots", L"pptx", L"pptm",
-        L"ppsx", L"ppsm", L"potx", L"potm", L"ppt", L"pps", L"odp", L"otp", L"odg", L"otg", L"msg", L"eml", L"vcf", L"contact", L"pub", L"vsd", L"vsdx"});
+        L"ppsx", L"ppsm", L"potx", L"potm", L"ppt", L"pps", L"pot", L"odp", L"otp", L"odg", L"otg", L"msg", L"eml", L"vcf", L"vcard", L"contact", L"pub", L"vsd", L"vsdx"});
 }
 
 const wchar_t* SwitchedOff(const FileInfo& f) {

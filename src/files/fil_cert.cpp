@@ -175,12 +175,81 @@ private:
     }
 };
 
+// Inspect signer references against the message's in-memory store only.
+// A certificate in the bag is not necessarily one of the signers.
+bool SignedMessage(std::string& data, page::Page& out, const Stop& stop) {
+    struct Message {
+        HCERTSTORE store = nullptr;
+        HCRYPTMSG handle = nullptr;
+        ~Message() {
+            if (handle) CryptMsgClose(handle);
+            if (store) CertCloseStore(store, 0);
+        }
+    } msg;
+    CRYPT_DATA_BLOB blob{DWORD(data.size()), reinterpret_cast<BYTE*>(data.data())};
+    if (!CryptQueryObject(CERT_QUERY_OBJECT_BLOB, &blob, CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED,
+                          CERT_QUERY_FORMAT_FLAG_BINARY | CERT_QUERY_FORMAT_FLAG_BASE64_ENCODED,
+                          0, nullptr, nullptr, nullptr, &msg.store, &msg.handle, nullptr)) return false;
+    DWORD count = 0, bytes = sizeof count;
+    if (!CryptMsgGetParam(msg.handle, CMSG_SIGNER_COUNT_PARAM, 0, &count, &bytes) || !count) return false;
+    Doc doc;
+    doc.textOnly = false;
+    doc.status = L"Digital signature  ·  Not verified";
+    doc.AddW(Block::Heading, L"Digital signature");
+    DWORD content = 0;
+    const bool readable = CryptMsgGetParam(msg.handle, CMSG_CONTENT_PARAM, 0, nullptr, &content) != FALSE;
+    const std::wstring detail = !readable ? L"Content unavailable" : content ? L"Content included" : L"No embedded content";
+    doc.AddW(Block::Para, detail + L". Pluto has not verified the signature or the identity of any signer.");
+    if (readable && !content) doc.AddW(Block::Para, L"A detached signature needs the original file for verification.");
+    doc.info.push_back({L"Signed message", {{L"Signers", std::to_wstring(count)}, {L"Content", detail}, {L"Trust", L"Not checked"}}});
+    for (DWORD i = 0; i < count; ++i) {
+        if (stop()) return false;
+        if (i >= 64) { doc.truncated = true; break; }
+        doc.AddW(Block::Sub, L"Signer " + std::to_wstring(i + 1));
+        DWORD size = 0;
+        if (!CryptMsgGetParam(msg.handle, CMSG_SIGNER_CERT_ID_PARAM, i, nullptr, &size) ||
+            size < sizeof(CERT_ID) || size > (256u << 10)) return false;
+        std::vector<BYTE> id(size);
+        if (!CryptMsgGetParam(msg.handle, CMSG_SIGNER_CERT_ID_PARAM, i, id.data(), &size)) return false;
+        auto signer = reinterpret_cast<const CERT_ID*>(id.data());
+        Table t;
+        t.cols = 2;
+        auto cert = msg.store ? CertFindCertificateInStore(msg.store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                                                           0, CERT_FIND_CERT_ID, signer, nullptr) : nullptr;
+        if (cert) {
+            t.rows.push_back({L"Name", Simple(cert, false)});
+            t.rows.push_back({L"Issued by", Simple(cert, true)});
+            t.rows.push_back({L"Valid dates", ShortDate(cert->pCertInfo->NotBefore) + L" – " + ShortDate(cert->pCertInfo->NotAfter)});
+            CertFreeCertificateContext(cert);
+        } else {
+            t.rows.push_back({L"Certificate", L"Not included"});
+            if (signer->dwIdChoice == CERT_ID_ISSUER_SERIAL_NUMBER)
+                t.rows.push_back({L"Issuer", Name(signer->IssuerSerialNumber.Issuer)});
+        }
+        if (signer->dwIdChoice == CERT_ID_ISSUER_SERIAL_NUMBER) {
+            const auto& serial = signer->IssuerSerialNumber.SerialNumber;
+            t.rows.push_back({L"Certificate serial", Hex(serial.pbData, serial.cbData, true)});
+        } else if (signer->dwIdChoice == CERT_ID_KEY_IDENTIFIER)
+            t.rows.push_back({L"Key identifier", Hex(signer->KeyId.pbData, signer->KeyId.cbData, false)});
+        doc.AddTable(std::move(t));
+    }
+    out = page::FromPlain(std::move(doc));
+    return true;
+}
+
 } // namespace
 
 bool Read(const std::wstring& path, const std::wstring& ext, page::Page& out, std::wstring& err, const Stop& stop) {
     std::string s;
-    if (!doc::ReadAll(path, 16u << 20, s)) { err = L"couldn't read the file"; return false; }
+    bool more = false;
+    if (!doc::ReadAll(path, 16u << 20, s, &more)) { err = L"couldn't read the file"; return false; }
     if (s.size() > 2 && uint8_t(s[0]) == 0xFF && uint8_t(s[1]) == 0xFE) s = WideToUtf8(std::wstring(reinterpret_cast<const wchar_t*>(s.data()) + 1, s.size() / 2 - 1));
+    if (ext == L"p7s") {
+        if (more) { err = L"Signed message exceeds 16 MiB"; return false; }
+        if (SignedMessage(s, out, stop)) return true;
+        err = L"Cannot read a signed message from this file";
+        return false;
+    }
     Doc d;
     Reader r(d);
     const bool box = ext == L"pfx" || ext == L"p12";
@@ -246,12 +315,12 @@ namespace glimpse {
 void RegisterCertPreviewer() {
     // Above the text view, so a private key isn't shown as text. A Keynote file has the same ending as a key and goes on to its own view.
     PreviewerDesc d{L"files.certificate", kPrioDocument + 1, [](const FileInfo& f) {
-                        return !f.isDir && f.size < (64ull << 20) && (ExtIn(f.ext, {L"cer", L"crt", L"der", L"pem", L"p7b", L"p7c", L"crl", L"csr", L"pfx", L"p12", L"ppk"}) ||
+                        return !f.isDir && f.size < (64ull << 20) && (ExtIn(f.ext, {L"cer", L"crt", L"der", L"pem", L"p7b", L"p7c", L"p7s", L"crl", L"csr", L"pfx", L"p12", L"ppk"}) ||
                                                                       (f.ext.empty() && ToLower(f.name).starts_with(L"id_")));
                     }, [](IHost& h) { return fil::page::CreateView(h, fil::cert::Read, 860, 760); }};
     d.category = L"Programs & certificates";
-    d.exts = L"cer crt der pem p7b p7c crl csr pfx p12 ppk";
-    d.about = L"Certificates in words: whose, from whom, for which sites and until when, with their fingerprints. A private key is named but never shown, "
+    d.exts = L"cer crt der pem p7b p7c p7s crl csr pfx p12 ppk";
+    d.about = L"Signed messages list signers without verifying them. Certificates in words: whose, from whom, for which sites and until when, with their fingerprints. A private key is named but never shown, "
               L"and a file that carries one behind a password isn't opened. Nothing is added to Windows, and whether to trust a certificate isn't checked.";
     AddPreviewer(d);
     PreviewerDesc k{L"files.key", 101, [](const FileInfo& f) { return !f.isDir && f.ext == L"key" && f.size < (1ull << 20); }, d.create};

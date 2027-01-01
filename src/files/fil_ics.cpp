@@ -230,6 +230,9 @@ struct Event {
     int64_t length = -1;                                // DURATION, ms
     std::vector<std::string> rules;
     std::vector<Time> also, except;
+    struct Period { int64_t from, to; std::wstring label; };
+    std::vector<Period> periods;
+    bool invalidPeriod = false;
     bool allDay = false, isPrivate = false;
 };
 
@@ -309,6 +312,7 @@ private:
     const Stop& stop_;
     size_t p_ = 0;
     bool utf8_ = true;
+    size_t periods_ = 0;
 
     static std::string Upper(std::string s) { while (!s.empty() && isspace(uint8_t(s.back()))) s.pop_back(); for (char& c : s) c = char(toupper(uint8_t(c))); return s; }
     static int Minutes(const std::string& s) { const int v = atoi(s.c_str()); if (s.size() < 5 || (s[0] != '+' && s[0] != '-')) return INT_MIN; const int a = abs(s.size() > 5 ? v / 100 : v), m = a / 100 * 60 + a % 100; return m > 24 * 60 ? INT_MIN : s[0] == '-' ? -m : m; }
@@ -398,12 +402,63 @@ private:
             if (c == 'T') time = true;
             const int64_t unit = c == 'W' ? 7 * kDay : c == 'D' ? kDay : c == 'H' ? 60 * kMinute : c == 'M' && time ? kMinute : c == 'S' ? 1000 : 0;
             if (unit) any = true;
+            if (all > 3000000 * kDay - n * unit) return -1;
             all += n * unit;
             n = 0;
         }
         return any && s[0] != '-' ? all : -1;
     }
-    void Field(Event& e, const Line& l) const {
+    // FREEBUSY values use UTC even if the containing calendar has a local zone.
+    static bool Period(const std::string& v, int64_t& a, int64_t& b) {
+        auto utc = [](std::string_view s, int64_t& stamp) {
+            Time t;
+            if (s.size() != 16 || s[8] != 'T' || s[15] != 'Z' ||
+                !std::all_of(s.begin() + 9, s.begin() + 15, [](char c) { return c >= '0' && c <= '9'; }) ||
+                !ReadTime(s, t) || !t.utc || s.substr(9, 2) >= "24") return false;
+            stamp = t.wall;
+            return true;
+        };
+        if (v.size() < 20 || v[16] != '/' || !utc(std::string_view(v).substr(0, 16), a)) return false;
+        auto tail = std::string_view(v).substr(17);
+        if (tail.front() == '+') tail.remove_prefix(1);
+        if (tail.empty() || tail.front() != 'P') return utc(tail, b) && b > a;
+        // A positive RFC 5545 duration, with weeks alone or days and a time.
+        bool time = false, digits = false;
+        int last = 0;
+        for (size_t i = 1; i < tail.size(); ++i) {
+            char c = tail[i];
+            if (c >= '0' && c <= '9') { digits = true; continue; }
+            if (c == 'T' && !time && !digits && i + 1 < tail.size()) { time = true; continue; }
+            int unit = !time ? (c == 'D' ? 1 : c == 'W' && i + 1 == tail.size() && !last ? 5 : 0)
+                             : (c == 'H' ? 2 : c == 'M' ? 3 : c == 'S' ? 4 : 0);
+            if (!digits || unit <= last) return false;
+            last = unit;
+            digits = false;
+        }
+        if (digits || !last) return false;
+        const auto span = Length(std::string(tail));
+        b = a + span;
+        return span > 0 && b < Wall(10000, 1, 1);
+    }
+
+    void Field(Event& e, const Line& l) {
+        if (e.kind == "VFREEBUSY" && l.key == "FREEBUSY") {
+            const auto type = Upper(Param(l, "FBTYPE"));
+            const auto label = type == "FREE" ? L"Free" : type == "BUSY-TENTATIVE" ? L"Tentative" :
+                               type == "OOF" ? L"Out of office" : type == "BUSY-UNAVAILABLE" ? L"Unavailable" : L"Busy";
+            for (size_t p = 0; p <= l.raw.size() && !stop_();) {
+                if (periods_ >= 4096) { cut = true; break; }
+                ++periods_;
+                auto end = l.raw.find(',', p);
+                auto n = (end == l.raw.npos ? l.raw.size() : end) - p;
+                int64_t a, b;
+                if (n <= 64 && Period(l.raw.substr(p, n), a, b)) e.periods.push_back({a, b, label});
+                else e.invalidPeriod = true;
+                if (end == l.raw.npos) break;
+                p = end + 1;
+            }
+            return;
+        }
         const std::string& k = l.key;
         if (k == "SUMMARY") e.what = Text(l);
         else if (k == "LOCATION") e.where = Text(l);
@@ -448,6 +503,7 @@ private:
                 if (to != INT_MIN) e.end.wall += (to - o) * kMinute;
             }
         }
+        std::stable_sort(e.periods.begin(), e.periods.end(), [](const auto& a, const auto& b) { return a.from < b.from; });
         events.push_back(std::move(e));
         e = Event{};
     }
@@ -489,6 +545,24 @@ public:
         if (e.isPrivate) row(L"Marked as", L"Private");
         if (e.files) row(L"Attached", e.files == 1 ? L"1 file or link (not opened)" : std::to_wstring(e.files) + L" files or links (not opened)");
         if (!t.rows.empty()) d_.AddTable(std::move(t));
+        if (e.kind == "VFREEBUSY") {
+            if (e.invalidPeriod) d_.AddW(Block::Para, L"Some intervals could not be read.");
+            if (e.periods.empty() && !e.invalidPeriod) d_.AddW(Block::Para, L"No intervals listed.");
+            for (size_t i = 0; i < e.periods.size() && !d_.truncated;) {
+                Table rows;
+                rows.cols = 3;
+                rows.rows.push_back({L"Availability", L"Your time", L"UTC"});
+                for (; i < e.periods.size() && rows.rows.size() < kMaxRows; ++i) {
+                    const auto& x = e.periods[i];
+                    int64_t a, b;
+                    auto local = ToHere(x.from, a) && ToHere(x.to, b) ? Range(a, b, true) : L"—";
+                    auto utc = Range(x.from, x.to, true);
+                    if ((d_.chars += x.label.size() + local.size() + utc.size()) > kMaxChars) { d_.truncated = true; break; }
+                    rows.rows.push_back({x.label, local, utc});
+                }
+                d_.AddTable(std::move(rows));
+            }
+        }
         std::wstring words = e.about.empty() ? HtmlText(e.html) : e.about;
         Trim(words);
         if (!words.empty()) AddLines(d_, words);
@@ -582,7 +656,8 @@ bool AddCalendar(const std::string& in, Doc& d, const Stop& stop, bool inMail) {
         return true;
     }
     if (!n) d.AddW(Block::Para, L"There is nothing in this calendar.");
-    else if (n <= kInFull) for (size_t i = 0; i < n; ++i) { if (i) d.AddW(Block::Rule, L" "); t.Full(r.events[i], r.method); }
+    else if (n <= kInFull || std::all_of(r.events.begin(), r.events.end(), [](const Event& e) { return e.kind == "VFREEBUSY"; }))
+        for (size_t i = 0; i < n && !d.truncated && !stop(); ++i) { if (i) d.AddW(Block::Rule, L" "); t.Full(r.events[i], r.method); }
     else {   // a whole calendar: a list by date
         std::vector<std::pair<int64_t, const Event*>> all;
         for (auto& e : r.events) all.push_back({when(e), &e});
