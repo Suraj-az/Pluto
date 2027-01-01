@@ -1,6 +1,7 @@
 // Pluto - the preview window. Owned by core.
 #pragma once
 #include "previewer.h"
+#include "preview_bench.h"
 #include "editor.h"
 #include "sequence.h"
 #include "util.h"
@@ -41,7 +42,7 @@ struct D2DSurface {
 
 class PreviewHost final : public IHost {
 public:
-    bool Create(HINSTANCE inst, bool testMode);
+    bool Create(HINSTANCE inst, bool testMode, bool prestart = false);
     void Destroy();
 
     // Open items[index]; shows the window if hidden. explorer may be null.
@@ -85,11 +86,14 @@ public:
     struct { bool on = false, seen = false; int at = -1; } book;
     std::function<void()> onSelectionStart;  // invalidate any pending handoff before resolving the new file
     std::function<void(const std::wstring&, bool passive, bool sequence)> onIsolate;
+    bool (*selectionInUse)() = nullptr;   // a protected viewer can navigate while the host is hidden
     // The isolated window owns no original paths. Only the coordinator can
     // change selection or authorize opening the original in an editor.
     enum class Intent { Previous, Next, Edit, Sequence, Open, OpenWith, Reveal };
     std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;
+    PaintTiming* bench = nullptr;   // Timing workers skip diagnostic GPU readback.
+    bool UsesCanvas() const { return cur_ && cur_->DrawsWithD2D(); }
     bool steadyIntents = false;   // the coordinator keeps this window for the next file: a held arrow key may go on
     void ResumeSelection(int delta);
     bool CanMove(int delta) const { const int n = index_ + delta; return subStack_.empty() && delta && n != index_ && n >= 0 && n < int(items_.size()); }
@@ -262,6 +266,7 @@ private:
     Theme barTheme_{};        // text / controls readable on barColor_
     HBRUSH bgBrush_ = nullptr;
     bool softwareRender_ = false;
+    bool lightTarget_ = false;
     D2DSurface titleSurf_, canvasSurf_;
 
     TaskQueue workers_, sta_;
@@ -444,6 +449,13 @@ private:
     std::vector<std::weak_ptr<ui::Overlay>> overlays_;
     POINT lastCursor_{-1, -1};
     bool overlayTimer_ = false;
+
+    // Graphics experiments require an explicit test mode and trial.
+    enum class GraphicsTrial { None, Trim, Light, Warm, Standby, Staged } trial_ = GraphicsTrial::None;
+    bool warming_ = false;
+    unsigned deviceCycle_ = 0;
+    ComPtr<ID2D1Factory1> warmed_;
+    void PrepareNextDevice(bool standby = false);
 };
 
 } // namespace glimpse

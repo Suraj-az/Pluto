@@ -1,10 +1,16 @@
-"""Repeatable local --bench timings. Does not launch resident mode or change settings."""
+"""Repeatable local --bench timings. Does not launch resident mode or change settings.
+
+For paired broker tests use --compare BASELINE CANDIDATE OUT FILE... --condition DESCRIPTION.
+Use --inspect OUT to verify recorded pairs and report process-tree resources without launching Pluto.
+See --compare --help and measure-space.py for the separate Explorer clock.
+"""
 import argparse
 import json
 import math
 import re
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -61,4 +67,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--compare"]:
+        from preview_pairs import main as compare
+        compare(sys.argv[2:])
+    elif sys.argv[1:2] == ["--inspect"]:
+        from preview_pairs import inspect_run
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("folder", type=Path)
+        print(json.dumps(inspect_run(parser.parse_args(sys.argv[2:]).folder), indent=2))
+    else:
+        main()

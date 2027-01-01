@@ -18,7 +18,7 @@ constexpr double kFadeMs = 160;
 const wchar_t* kClass = L"PlutoOverlay";
 } // namespace
 
-Overlay::Overlay(IHost& host, HWND owner) : host_(host) {
+Overlay::Overlay(IHost& host, HWND owner, bool cpuDib) : host_(host), cpuDib_(cpuDib) {
     static ATOM atom = [] {
         WNDCLASSEXW wc{sizeof wc};
         wc.lpfnWndProc = &Overlay::Proc;
@@ -228,7 +228,7 @@ void Overlay::Render() {
         SelectObject(memDc_, dib_);
     }
     if (!rt_) {
-        auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        auto props = D2D1::RenderTargetProperties(cpuDib_ ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                                   D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
                                                   96.f * scale_, 96.f * scale_);
         if (FAILED(host_.D2DFactory()->CreateDCRenderTarget(&props, &rt_))) return;

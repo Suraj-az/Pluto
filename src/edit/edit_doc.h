@@ -112,6 +112,7 @@ public:
     bool Char(wchar_t ch);
     void Resize(D2D1_SIZE_F size);
     void SettingsChanged();                     // font size / wrap / tabs / line numbers
+    void SetWrap(bool on);
     void DropDevice() { if (decorateLine) ResetStyles(); brushes_ = false; for (auto& b : brush_) b.Reset(); }
 
     // commands
@@ -166,6 +167,11 @@ private:
     float TextLeft() const { return gutterW_ + 8.f; }
     float WrapW() const { return std::max(40.f, viewW_ - TextLeft() - 18.f); }
     float CaretX(TPos p);
+    float MaxX() const { return wrap || maxW_ <= WrapW() ? 0.f : maxW_ - WrapW() + 8.f; }
+    float PageHeight() const { return std::max(1.f, viewH_ - (MaxX() > 0 ? 12.f : 0.f)); }
+    bool InHBar(D2D1_POINT_2F pt) const {
+        return hthumb_.right > 0 && pt.y >= hthumb_.top && pt.y < viewH_ && pt.x >= TextLeft() && pt.x < viewW_ - 14;
+    }
     // find
     bool MatchAt(const std::wstring& line, size_t i) const;
     bool FindFrom(TPos from, int dir, TPos* a, TPos* b, bool wrapAround);
@@ -195,6 +201,10 @@ private:
     float vbarGrab_ = 0;
     D2D1_RECT_F vthumb_{};
     bool barHot_ = false;
+    int widest_ = -1;
+    bool revealCaret_ = false, hbarDrag_ = false, hbarHot_ = false;
+    float hbarGrab_ = 0;
+    D2D1_RECT_F hthumb_{};
     double lastClickT_ = 0;
     int clicks_ = 0;
     // find / replace / go to line bar

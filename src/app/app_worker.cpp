@@ -43,7 +43,7 @@ DWORD g_brokerPid = 0;
 uint32_t g_generation = 0;
 constexpr UINT WM_W_HIDE = WM_APP + 82;
 constexpr UINT WM_W_CONFETTI = WM_APP + 84;
-bool g_test = false, g_log = false;
+bool g_test = false, g_log = false, g_measure = false;
 std::wstring g_logName;
 TaskQueue g_isolationQueue;
 protected_view::Active g_isolated;                     // the file the protected viewer shows or is about to show
@@ -174,6 +174,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (const double ms = std::exchange(g_isolated->asked, 0); ms) {
             Log(L"protected viewer: on screen after %.0f ms", NowMs() - ms);
             ToBroker(ipc::kReady, ipc::EncodeNav(nullptr, int64_t((NowMs() - ms) * 1000), g_isolated->path, g_generation));
+            if (g_measure) ToBroker(ipc::kBenchProvider, ipc::EncodeNav(nullptr, 0, L"protected", g_generation));
         }
         return 0;
     case protected_view::kMove: {   // an arrow key in the protected viewer
@@ -317,6 +318,10 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         CancelProtected();
         g_waiting = false;
         g_host->Hide();
+        if (g_measure) {
+            const ipc::BenchHidden ack{*g_host->bench, g_generation};
+            ToBroker(ipc::kBenchHidden, &ack, sizeof ack);
+        }
         return 0;
     case WM_W_SHOW: {
         std::unique_ptr<ipc::ShowMsg> s(reinterpret_cast<ipc::ShowMsg*>(l));
@@ -376,7 +381,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 } // namespace
 
-int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
+int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log, bool prestart) {
     g_broker = broker;
     g_test = test;
     g_log = log;
@@ -412,10 +417,14 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
 
     static PreviewHost host;
     g_host = &host;
-    if (!host.Create(inst, test)) { LogError(L"worker: could not create the preview window"); return 1; }
-    if (!test || _wgetenv(L"PLUTO_TEST_PROTECTED")) {
+    g_measure = test && GetEnvironmentVariableW(L"PLUTO_TEST_BROKER_BENCH", nullptr, 0);
+    static PaintTiming timing;
+    host.bench = g_measure ? &timing : nullptr;
+    if (!host.Create(inst, test, prestart)) { LogError(L"worker: could not create the preview window"); return 1; }
+    if (!test || g_measure || _wgetenv(L"PLUTO_TEST_PROTECTED")) {
         host.needsIsolation = protected_view::Required;
         host.onIsolate = StartProtected;
+        host.selectionInUse = [] { return bool(g_isolated); };
         host.onSelectionStart = [] {
             if (!g_isolated) return;
             // Invalidate the old request before metadata resolution. If our
@@ -450,11 +459,13 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     };
     host.onNavigate = [](HWND explorer, const std::wstring& path) { ToBroker(ipc::kNavigate, ipc::EncodeNav(explorer, 0, path, g_generation)); };
     host.onFirstDraw = [] {
-        if (CfgInt(L"log_level", 1) < 2) return;
+        if (!g_measure && CfgInt(L"log_level", 1) < 2) return;
         ToBroker(ipc::kFirstDraw, ipc::EncodeNav(nullptr, int64_t(g_host->DrawnMs() * 1000), g_host->CurrentPath(), g_generation));
     };
     host.onReady = [] {
         ToBroker(ipc::kReady, ipc::EncodeNav(nullptr, int64_t(g_host->ReadyMs() * 1000), g_host->CurrentPath(), g_generation));
+        if (g_measure) ToBroker(ipc::kBenchProvider, ipc::EncodeNav(nullptr, g_host->UsesCanvas(),
+                                                                  g_host->CurrentPreviewerName(), g_generation));
     };
     host.onSettingWritten = [] { ToBroker(ipc::kSettingsWritten, nullptr, 0); };
     host.onNotice = [](const std::wstring& title, const std::wstring& text) {

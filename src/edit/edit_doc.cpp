@@ -428,7 +428,9 @@ void TextArea::SetText(const std::wstring& t) {
         s = e + 1;
     }
     caret_ = anchor_ = {};
-    scrollY_ = 0; scrollX_ = 0; maxW_ = 0;
+    scrollY_ = 0; scrollX_ = 0; maxW_ = 0; widest_ = -1;
+    hthumb_ = vthumb_ = {};
+    revealCaret_ = hbarDrag_ = vbarDrag_ = hbarHot_ = false;
     group_.reset();
     h_.assign(lines_.size(), 0.f);
     dirtyFrom_ = 0;
@@ -555,6 +557,7 @@ TPos TextArea::Replace(TPos a, TPos b, const std::wstring& s, int kind, const wc
 }
 
 void TextArea::Changed(int fromLine) {
+    if (widest_ >= fromLine) { maxW_ = 0; widest_ = -1; }
     cache_.clear();
     dirtyFrom_ = std::min(dirtyFrom_, (size_t)std::max(0, fromLine));
     if (win) win->Invalidate();
@@ -706,7 +709,20 @@ void TextArea::CreateFormats() {
     dirtyFrom_ = 0;
 }
 
+void TextArea::SetWrap(bool on) {
+    if (wrap == on) return;
+    wrap = on;
+    scrollX_ = 0;
+    desiredX_ = -1;
+    revealCaret_ = true; // wait for the new line metrics before scrolling into view
+    SettingsChanged();
+}
+
 void TextArea::SettingsChanged() {
+    maxW_ = 0;
+    widest_ = -1;
+    hthumb_ = vthumb_ = {};
+    hbarHot_ = hbarDrag_ = vbarDrag_ = false;
     fmt_.Reset();
     if (win) win->Invalidate();
     if (onViewChanged) onViewChanged();
@@ -722,7 +738,10 @@ TextArea::Lay& TextArea::Layout(int line) {
     DWRITE_TEXT_METRICS m{};
     if (L.tl) L.tl->GetMetrics(&m);
     L.h = wrap ? std::max(lineH_, m.height) : lineH_;
-    if (!wrap) maxW_ = std::max(maxW_, m.widthIncludingTrailingWhitespace);
+    if (!wrap && m.widthIncludingTrailingWhitespace > maxW_) {
+        maxW_ = m.widthIncludingTrailingWhitespace;
+        widest_ = line;
+    }
     if (wrap && line < (int)h_.size() && h_[line] != L.h) {
         h_[line] = L.h;
         dirtyFrom_ = std::min(dirtyFrom_, (size_t)line);
@@ -790,7 +809,7 @@ void TextArea::EnsureVisible() {
     double y0 = top + hm.top, y1 = y0 + lineH_;
     float barH = barMode_ ? (barRect_.bottom + 4) : 0.f;
     if (y0 < scrollY_ + barH) scrollY_ = std::max(0.0, y0 - barH);
-    if (y1 > scrollY_ + viewH_) scrollY_ = y1 - viewH_;
+    if (y1 > scrollY_ + PageHeight()) scrollY_ = y1 - PageHeight();
     if (!wrap) {
         float avail = viewW_ - TextLeft() - 16;
         if (cx - scrollX_ < 0) scrollX_ = std::max(0.f, cx - 40);
@@ -831,9 +850,11 @@ void TextArea::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
     for (size_t v = lines_.size(); v >= 10; v /= 10) ++digits;
     float gw = lineNumbers ? std::ceil(std::max(digits, 3) * charW_ * 0.9f + 22.f) : 4.f;
     if (gw != gutterW_) { gutterW_ = gw; if (wrap) { cache_.clear(); std::fill(h_.begin(), h_.end(), 0.f); dirtyFrom_ = 0; } }
+    if (revealCaret_) { revealCaret_ = false; EnsureVisible(); }
     double docH = wrap ? DocH() : lines_.size() * (double)lineH_;
-    scrollY_ = std::clamp(scrollY_, 0.0, std::max(0.0, docH - viewH_ + lineH_ * 2));
-    if (!wrap) scrollX_ = std::clamp(scrollX_, 0.f, std::max(0.f, maxW_ - (viewW_ - TextLeft()) + 40));
+    scrollY_ = std::clamp(scrollY_, 0.0, std::max(0.0, docH - PageHeight() + lineH_ * 2));
+    if (!wrap && maxW_ == 0 && scrollX_ > 0) Layout(LineAtY(scrollY_));
+    scrollX_ = std::clamp(scrollX_, 0.f, MaxX());
     int first = LineAtY(scrollY_);
     firstVisible = afterVisible = first;
     double y = (wrap ? TopOf(first) : first * (double)lineH_) - scrollY_;
@@ -854,10 +875,33 @@ void TextArea::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
         rows.push_back({i, ly});
         if (i == caret_.line && !hasSel) dc->FillRectangle(D2D1::RectF(gutterW_, ly, viewW_, ly + L.h), brush_[4].Get());
         auto fillRange = [&](UINT32 a, UINT32 n, ID2D1Brush* br) {
-            DWRITE_HIT_TEST_METRICS hm[16];
+            // A single selection can span thousands of visual rows in minified data.
+            // Limit hit-test storage to the visible rows, including the two clipped edges.
+            if (wrap && L.h > viewH_ + lineH_ * 2 && n > 256) {
+                auto rowAt = [&](float y, UINT32 fallback) {
+                    DWRITE_HIT_TEST_METRICS hit{};
+                    BOOL trailing{}, inside{};
+                    if (y <= 0 || y >= L.h || FAILED(L.tl->HitTestPoint(0, y, &trailing, &inside, &hit)))
+                        return fallback;
+                    return hit.textPosition;
+                };
+                const auto stop = std::min(a + n, rowAt(viewH_ + lineH_ * 2 - ly, a + n));
+                a = std::max(a, rowAt(-ly - lineH_, a));
+                if (a >= stop) return;
+                n = stop - a;
+            }
+            DWRITE_HIT_TEST_METRICS localHits[16];
+            auto* hm = localHits;
             UINT32 cnt = 0;
-            if (SUCCEEDED(L.tl->HitTestTextRange(a, n, x, ly, hm, 16, &cnt)))
-                for (UINT32 k = 0; k < cnt; ++k) dc->FillRectangle(D2D1::RectF(hm[k].left, hm[k].top, hm[k].left + std::max(hm[k].width, 3.f), hm[k].top + hm[k].height), br);
+            std::vector<DWRITE_HIT_TEST_METRICS> extra;
+            if (FAILED(L.tl->HitTestTextRange(a, n, x, ly, hm, 16, &cnt))) {
+                if (cnt <= 16 || cnt > 65536) return;
+                extra.resize(cnt);
+                hm = extra.data();
+                if (FAILED(L.tl->HitTestTextRange(a, n, x, ly, hm, UINT32(extra.size()), &cnt))) return;
+            }
+            for (UINT32 k = 0; k < cnt; ++k)
+                dc->FillRectangle(D2D1::RectF(hm[k].left, hm[k].top, hm[k].left + std::max(hm[k].width, 3.f), hm[k].top + hm[k].height), br);
         };
         if (!fq.empty()) {
             const std::wstring& l = lines_[i];
@@ -895,11 +939,22 @@ void TextArea::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
             dc->DrawText(num, n, gutterFmt_.Get(), D2D1::RectF(0, r.y + (lineH_ - fontSize * 1.15f) / 2 + 1, gutterW_ - 10, r.y + lineH_), brush_[2].Get());
         }
     }
-    // scrollbar
+    // Use measured lines only. Scanning an entire file for its longest line would block typing.
+    hthumb_ = {};
+    const float page = PageHeight(), track = viewW_ - 14 - TextLeft();
+    if (MaxX() > 0 && track > 28 && viewH_ > 12) {
+        const float len = std::max(28.f, track * WrapW() / (WrapW() + MaxX()));
+        const float x = TextLeft() + (track - len) * (scrollX_ / MaxX());
+        hthumb_ = D2D1::RectF(x, page, x + len, viewH_);
+        brush_[2]->SetColor(th.bg);
+        dc->FillRectangle(D2D1::RectF(gutterW_, page, viewW_, viewH_), brush_[2].Get());
+        ui::DrawScrollThumb(dc, brush_[2].Get(), th, hthumb_, hbarHot_ || hbarDrag_, true);
+    }
     vthumb_ = {};
-    if (docH > viewH_ + 1) {
-        float len = std::max(28.f, float(viewH_ * viewH_ / docH));
-        float ty = 4 + float(scrollY_ / std::max(1.0, docH - viewH_ + lineH_ * 2)) * (viewH_ - 8 - len);
+    if (wrap) docH = DocH();
+    if (docH > page + 1 && page > 36) {
+        float len = std::clamp(float(page * page / docH), 28.f, page - 8.f);
+        float ty = 4 + float(scrollY_ / std::max(1.0, docH - page + lineH_ * 2)) * (page - 8 - len);
         vthumb_ = D2D1::RectF(viewW_ - 9, ty, viewW_ - 3, ty + len);
         ui::DrawScrollThumb(dc, brush_[2].Get(), th, D2D1::RectF(viewW_ - 12, ty, viewW_, ty + len), barHot_ || vbarDrag_);
     }
@@ -912,7 +967,7 @@ void TextArea::Render(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc) {
 // ============================================================================ TextArea: input
 bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     if (!fmt_) return false;
-    if (barMode_ && (ui::InRect(barRect_, pt) || (msg != WM_MOUSEWHEEL && barFocus_ && msg != WM_LBUTTONDOWN && (wp & MK_LBUTTON)))) {
+    if (!hbarDrag_ && !vbarDrag_ && barMode_ && (ui::InRect(barRect_, pt) || (msg != WM_MOUSEWHEEL && barFocus_ && msg != WM_LBUTTONDOWN && (wp & MK_LBUTTON)))) {
         if (BarMouse(msg, pt, wp)) return true;
     }
     switch (msg) {
@@ -920,12 +975,20 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
         float d = GET_WHEEL_DELTA_WPARAM(wp) / 120.f;
         UINT keys = GET_KEYSTATE_WPARAM(wp);
         if (keys & MK_CONTROL) { fontSize = std::clamp(fontSize + (d > 0 ? 1.f : -1.f), 7.f, 48.f); SettingsChanged(); return true; }
-        if (keys & MK_SHIFT) scrollX_ = std::max(0.f, scrollX_ - d * charW_ * 8);
+        if ((keys & MK_SHIFT) && !wrap) scrollX_ = std::clamp(scrollX_ - d * charW_ * 8, 0.f, MaxX());
         else scrollY_ = std::max(0.0, scrollY_ - d * lineH_ * 3);
         win->Invalidate();
         return true;
     }
     case WM_LBUTTONDOWN: {
+        if (InHBar(pt)) {
+            if (pt.x >= hthumb_.left && pt.x <= hthumb_.right) {
+                hbarDrag_ = true;
+                hbarGrab_ = pt.x - hthumb_.left;
+            } else scrollX_ = std::clamp(scrollX_ + (pt.x < hthumb_.left ? -1 : 1) * WrapW() * .9f, 0.f, MaxX());
+            win->Invalidate();
+            return true;
+        }
         barFocus_ = 0;
         findF_.focused = replF_.focused = false;
         if (vthumb_.right > 0 && pt.x >= viewW_ - 14) {
@@ -954,6 +1017,7 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
         return true;
     }
     case WM_LBUTTONDBLCLK: {
+        if (InHBar(pt)) return true;
         TPos p = HitTest(pt);
         const std::wstring& l = lines_[p.line];
         int a = p.col, b = p.col;
@@ -969,10 +1033,18 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
     }
     case WM_MOUSEMOVE:
         if (bool hot = vthumb_.right > 0 && pt.x >= viewW_ - 14 && pt.x < viewW_; hot != barHot_) { barHot_ = hot; win->Invalidate(); }
+        if (hbarHot_ != InHBar(pt)) { hbarHot_ = InHBar(pt); win->Invalidate(); }
+        if (!(wp & MK_LBUTTON)) hbarDrag_ = vbarDrag_ = false;
+        if (hbarDrag_) {
+            const float travel = viewW_ - 14 - TextLeft() - (hthumb_.right - hthumb_.left);
+            if (travel > 0) scrollX_ = std::clamp((pt.x - TextLeft() - hbarGrab_) / travel, 0.f, 1.f) * MaxX();
+            win->Invalidate();
+            return true;
+        }
         if (vbarDrag_) {
             double docH = wrap ? DocH() : lines_.size() * (double)lineH_;
-            float len = vthumb_.bottom - vthumb_.top, track = viewH_ - 8 - len;
-            if (track > 0) scrollY_ = std::clamp((pt.y - vbarGrab_ - 4) / track, 0.f, 1.f) * std::max(1.0, docH - viewH_ + lineH_ * 2);
+            float len = vthumb_.bottom - vthumb_.top, track = PageHeight() - 8 - len;
+            if (track > 0) scrollY_ = std::clamp((pt.y - vbarGrab_ - 4) / track, 0.f, 1.f) * std::max(1.0, docH - PageHeight() + lineH_ * 2);
             win->Invalidate();
             return true;
         }
@@ -986,10 +1058,11 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
         }
         return false;
     case WM_LBUTTONUP:
-        selecting_ = vbarDrag_ = false;
+        if (hbarDrag_ || vbarDrag_) win->Invalidate();
+        selecting_ = hbarDrag_ = vbarDrag_ = false;
         return true;
     case WM_RBUTTONUP: {
-        if ((barMode_ && ui::InRect(barRect_, pt)) || (vthumb_.right > 0 && pt.x >= viewW_ - 14)) return true;
+        if (InHBar(pt) || (barMode_ && ui::InRect(barRect_, pt)) || (vthumb_.right > 0 && pt.x >= viewW_ - 14)) return true;
         barFocus_ = 0;
         findF_.focused = replF_.focused = false;
         const TPos p = HitTest(pt), a = std::min(anchor_, caret_), b = std::max(anchor_, caret_);
@@ -1009,7 +1082,7 @@ bool TextArea::Mouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) {
 
 HCURSOR TextArea::Cursor(D2D1_POINT_2F pt) {
     if (barMode_ && ui::InRect(barRect_, pt)) return findF_.Hit(pt) || replF_.Hit(pt) ? LoadCursor(nullptr, IDC_IBEAM) : nullptr;
-    if (pt.x >= viewW_ - 14 || pt.x < gutterW_) return nullptr;
+    if (InHBar(pt) || hbarDrag_ || pt.x >= viewW_ - 14 || pt.x < gutterW_) return nullptr;
     return LoadCursor(nullptr, IDC_IBEAM);
 }
 

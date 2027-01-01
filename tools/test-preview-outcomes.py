@@ -84,8 +84,40 @@ def main():
             if not hit or int(hit[1]) != round(width * scale) or hit[2] != hit[3]:
                 raise AssertionError(text)
             print("PASS", name, hit.group(0))
-    text = snap("sequence", data / "sequence/png/shot_0001.png", "size:920,480;wait:600;title_layout")
-    if "sequence=1" not in text:
+    # Drive the actual DPI handler, without changing system display settings.
+    # The window keeps its physical size, so relying on WM_SIZE alone leaves
+    # stale hit targets or a blank canvas after dropping old device objects.
+    for kind, fixture in (("pdf", "docs/sample.pdf"), ("image", "sequence/png/shot_0001.png")):
+        text = snap("dpi-" + kind, data / fixture, "size:900,560;action:info.toggle;wait:300;"
+                    "display_dpi:144;wait:250;surface_state;title_layout;"
+                    "display_dpi:96;wait:250;surface_state;title_layout;"
+                    "action:info.toggle;size:720,430;wait:250;surface_state", scale=0)
+        states = [s for s in text.splitlines() if "surfaces dpi=" in s]
+        expected = ["dpi=144 title_px=72 title=1 canvas=1 info=1",
+                    "dpi=96 title_px=48 title=1 canvas=1 info=1",
+                    "dpi=96 title_px=48 title=1 canvas=1 info=-1"]
+        if len(states) != len(expected) or any(e not in s for e, s in zip(expected, states)):
+            raise AssertionError(text)
+        hits = re.findall(r"title width=\d+ ready=1 hits=(\d+)/(\d+) close=1 more=1", text)
+        if len(hits) != 2 or any(a != b or a == "0" for a, b in hits):
+            raise AssertionError(text)
+        print("PASS display recreation", kind)
+
+        # Exercise the worker's explicit device release independently of DPI.
+        # Keep the file open long enough for a stale callback to be observable.
+        provider = "docs.pdf" if kind == "pdf" else "image.wic"
+        turn = "key:pgdn;wait:500;expect:Page 2;" if kind == "pdf" else ""
+        text = snap("reopen-" + kind, data / fixture, "wait:300;device_reopen;wait:400;"
+                    "surface_state;title_layout;" + turn + "device_reopen;wait:400;surface_state;title_layout")
+        if (text.count("device_reopen: fresh factory") + text.count("device_reopen: software targets retired") != 2
+                or text.count("title=1 canvas=1") != 2 or text.count("ready=1 hits=") != 2
+                or "previewer=" + provider not in text):
+            raise AssertionError(text)
+        print("PASS device reopen", kind)
+
+    text = snap("sequence", data / "sequence/png/shot_0001.png",
+                "size:920,480;wait:600;title_layout;trim_reopen;wait:600;title_layout")
+    if text.count("sequence=1") < 2 or "trim_reopen: retained then released" not in text:
         raise AssertionError(text)
 
 

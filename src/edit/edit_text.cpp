@@ -83,11 +83,32 @@ protected:
                 Invalidate();
             },
             JobFlags::Quiet);
-        SetStatusButtons({
-            {ui::Icon::ZoomOut, L"Smaller text", [this] { SetFont(area_.fontSize - 1); }},
-            {ui::Icon::ZoomIn, L"Larger text", [this] { SetFont(area_.fontSize + 1); }},
-        });
         return true;
+    }
+
+    bool viewButtons_ = false, hasWrap_ = false;
+    void SetWrap(bool on) {
+        auto& view = ViewArea();
+        view.SetWrap(on);
+        if (&view == &area_) g_prefs.wrap = on;
+        RebuildPanel();
+    }
+    void UpdateViewButtons() {
+        // The status bar groups view controls together even when the inspector is closed.
+        const bool show = !cueView_ && mdMode_ != 1;
+        const auto caption = ViewArea().wrap ? L"Wrap on" : L"Wrap off";
+        if (viewButtons_ && hasWrap_ == show) {
+            if (show) SetStatusCaption(0, caption);
+            return;
+        }
+        viewButtons_ = true;
+        hasWrap_ = show;
+        std::vector<StatusButton> buttons;
+        if (show) buttons.push_back({0, L"Wrap long lines to the window without adding line breaks",
+            [this] { SetWrap(!ViewArea().wrap); }, caption, true});
+        buttons.push_back({ui::Icon::ZoomOut, L"Smaller text", [this] { SetFont(area_.fontSize - 1); }});
+        buttons.push_back({ui::Icon::ZoomIn, L"Larger text", [this] { SetFont(area_.fontSize + 1); }});
+        SetStatusButtons(std::move(buttons));
     }
 
     int textPage_ = 0;
@@ -95,6 +116,7 @@ protected:
 
     void BuildPanel(Panel& p) override {
         if (!loaded_) return;
+        UpdateViewButtons();
         if (offer_ && (offer_->record.Valid() || offer_->busy)) {
             RecoveryPanel(p);
             if (draftView_) return;
@@ -127,7 +149,7 @@ protected:
         if (textPage_ == 2) {
             p.Section(L"Editor display");
             SyntaxControl(p);
-            p.Toggle(L"Word wrap", area_.wrap, [this](bool on) { area_.wrap = on; g_prefs.wrap = on; area_.SettingsChanged(); });
+            p.Toggle(L"Word wrap", area_.wrap, [this](bool on) { SetWrap(on); });
             p.Toggle(L"Line numbers", area_.lineNumbers, [this](bool on) { area_.lineNumbers = on; g_prefs.lineNumbers = on; area_.SettingsChanged(); });
             p.Slider(L"Font size", 8, 32, area_.fontSize, [](float v) { return Format(L"%.0f pt", v); },
                      [this](float v, bool) { SetFont(v); }, 1, 13);
