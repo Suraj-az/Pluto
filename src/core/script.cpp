@@ -5,6 +5,7 @@
 // Steps (coordinates are relative to the content area; "50%" = percent, "-40" = from the far edge,
 // plain numbers = DIPs):
 //   trim_reopen                   check hidden navigation ownership, trim and reopen the same file
+//   device_reopen                 run the real cold trim, then reopen from a fresh graphics factory
 //   display_dpi:<dpi>             simulate WM_DPICHANGED with the same bounds, leaving Windows alone
 //   surface_state                 check the targets actually recreated by painting after a DPI change
 //   waitfor:waveform               wait for completed analysis (bounded by --timeout)
@@ -156,6 +157,25 @@ int PreviewHost::ScriptStep(const std::wstring& stepIn) {
         IdleTrim();
         const bool released = items_.size() == 1 && !seq_ && CurrentPath() == path;
         say(kept && released ? L"trim_reopen: retained then released" : L"trim_reopen: FAIL");
+        Show({path}, 0, explorer_, false);
+        return 700;
+    }
+    if (testMode_ && op == L"device_reopen") {
+        const auto path = CurrentPath();
+        if (path.empty() || !CurrentReady() || !titleSurf_.rt || !canvasSurf_.rt || selectionInUse) {
+            say(L"device_reopen: FAIL expected a painted local preview");
+            return 0;
+        }
+        Hide();
+        // Keep the old identity alive until the comparison. An allocator
+        // could otherwise give the replacement the very same address.
+        auto previous = d2d_;
+        IdleTrim(true);
+        const bool retired = !titleSurf_.rt && !canvasSurf_.rt && !infoSurf_.rt && !phBmp_;
+        const bool replaced = previous && d2d_ && previous.Get() != d2d_.Get();
+        previous.Reset();
+        say(retired && replaced ? L"device_reopen: fresh factory" :
+            retired && softwareRender_ ? L"device_reopen: software targets retired" : L"device_reopen: FAIL");
         Show({path}, 0, explorer_, false);
         return 700;
     }

@@ -103,6 +103,18 @@ def main():
             raise AssertionError(text)
         print("PASS display recreation", kind)
 
+        # Exercise the worker's explicit device release independently of DPI.
+        # Keep the file open long enough for a stale callback to be observable.
+        provider = "docs.pdf" if kind == "pdf" else "image.wic"
+        turn = "key:pgdn;wait:500;expect:Page 2;" if kind == "pdf" else ""
+        text = snap("reopen-" + kind, data / fixture, "wait:300;device_reopen;wait:400;"
+                    "surface_state;title_layout;" + turn + "device_reopen;wait:400;surface_state;title_layout")
+        if (text.count("device_reopen: fresh factory") + text.count("device_reopen: software targets retired") != 2
+                or text.count("title=1 canvas=1") != 2 or text.count("ready=1 hits=") != 2
+                or "previewer=" + provider not in text):
+            raise AssertionError(text)
+        print("PASS device reopen", kind)
+
     text = snap("sequence", data / "sequence/png/shot_0001.png",
                 "size:920,480;wait:600;title_layout;trim_reopen;wait:600;title_layout")
     if text.count("sequence=1") < 2 or "trim_reopen: retained then released" not in text:
