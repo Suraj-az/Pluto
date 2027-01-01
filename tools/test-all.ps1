@@ -106,6 +106,7 @@ $suites = @(
     @('programs',            'py', @('tools\test-programs.py', $exe, "$out\programs")),
     @('json',                'py', @('tools\test-json.py', $exe, "$out\json")),
     @('logs',                'py', @('tools\test-logs.py', $exe, "$out\logs")),
+    @('progressive-docs',    'py', @('tools\test-progressive-docs.py', $exe, "$out\progressive-docs")),
     @('thumbnails',          'py', @('src\thumbs\tools\thumb_matrix.py', $exe, "$out\thumbs", '--testdata', $TestData)),
     @('thumbnail-service',   'py', @('src\thumbs\tools\test_thumb_service.py', $bin, $TestData, "$out\thumb-service")),
     @('window-size',         'py', @('tools\test-window.py', $bin, $TestData, "$out\window")),
@@ -151,7 +152,7 @@ $suites += ,@('parser-limits',       'py', @('tools\test-parser-limits.py', $har
 
 # What GitHub runs after every push: see .github\workflows\build.yml. Exact names, so a renamed suite is noticed.
 $ciSuites = 'ui-catalog', 'vector-previews', 'vendor-sources', 'format-inventory', 'svg', 'xcf', 'cad', 'lottie', 'palettes', 'gcode', 'layers', 'range', 'sprites', 'old-office',
-            'ebooks', 'books', 'comics', 'databases', 'documents', 'worksheets', 'json', 'logs', 'calendars', 'more-types', 'programs', 'thumbnails',
+            'ebooks', 'books', 'comics', 'databases', 'documents', 'worksheets', 'json', 'logs', 'progressive-docs', 'calendars', 'more-types', 'programs', 'thumbnails',
             'harness-build', 'parser-limits', 'preview-resources', 'damaged-walk', 'pdf-redact', 'pdf-forms', 'large-edits', 'model-fidelity', 'font-axes'
 if ($Ci) {
     $missing = @($ciSuites | Where-Object { $_ -notin @($suites | ForEach-Object { $_[0] }) })

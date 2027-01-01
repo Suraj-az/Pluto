@@ -144,6 +144,19 @@ def main():
         r = run("text", "notes.txt", lambda p: text(p, "old"), lambda p: text(p, "new"), "key:pgdn;wait:500;key:pgdn;wait:700;view;log:change;wait:2800;view")
         check("text keeps its scroll position", r, once=len(r.loads) == 1, view=len(r.views) == 2 and same(*r.views) and r.views[0][0] > 5)
 
+    def long_document(ext):
+        # A position deeper than the opening sample must survive replacement.
+        # Keep line lengths constant so the expected anchor is identical.
+        def write(p, word):
+            data = "kind,value\n" + (f"{word},01234567890123456789\n" * 50000)
+            other = p.with_suffix(".replacement")
+            other.write_bytes(data.encode())
+            other.replace(p)
+        r = run("long-" + ext, "many." + ext, lambda p: write(p, "old"), lambda p: write(p, "new"),
+                "wait:600;key:end;wait:650;view;log:change;wait:3500;view")
+        check("deep scroll survives " + ext + " replacement", r, once=len(r.loads) == 1,
+              view=len(r.views) == 2 and same(*r.views) and r.views[0][0] > 49000)
+
     def log():
         def grow(p):
             def go():
@@ -170,6 +183,7 @@ def main():
     jobs = {"image": image, "bigger": bigger, "half": half, "swapped": swapped, "gone": gone, "folder": folder, "closed": closed, "off": off, "pdf": document, "short": shorter,
             "text": words, "log": log, "rtf": rich, "model": model, "audio": lambda: player("audio", "mix.wav", lambda p, n: sound(p, 300 + n * 200)),
             "video": lambda: player("video", "clip.mp4", lambda p, n: video(p, ["red", "blue"][n]))}
+    jobs.update({"long-text": lambda: long_document("txt"), "long-table": lambda: long_document("csv")})
     if a.only: jobs = {k: v for k, v in jobs.items() if k in a.only.split(",")}
     with concurrent.futures.ThreadPoolExecutor(6) as ex:
         for k, f in {k: ex.submit(v) for k, v in jobs.items()}.items():
