@@ -1,7 +1,11 @@
 // CSV / TSV previewer: aligned table with a sticky bold header row, row numbers, grid lines,
-// column widths measured from a sample, first 10 000 rows, horizontal + vertical scrolling.
+// column widths measured from a sample, quoted record indexing, horizontal + vertical scrolling.
 #include "doc_common.h"
 #include <algorithm>
+#if defined(_M_X64)
+#include <bit>
+#include <emmintrin.h>
+#endif
 #include <cmath>
 #include <shlwapi.h>
 
@@ -9,15 +13,125 @@ namespace glimpse {
 namespace docs {
 namespace {
 
-constexpr size_t kMaxRows = 10000;
+// Keep one immutable, bounded byte snapshot and offsets into it. This
+// avoids millions of allocations, disk faults from a mapped input during
+// paint, and mixing a replaced file with already measured rows.
+using CsvRow = std::vector<std::wstring>;
+constexpr size_t kMaxCsvColumns = 4096, kMaxRecordBytes = 2u << 20;
+struct CsvIndex {
+    struct Span { uint32_t from, to; };
+    std::vector<Span> spans;
+    std::unique_ptr<char[]> raw;
+    size_t cols = 0, sourceEnd = 0;
+    UINT codePage = CP_UTF8;
+    bool limited = false;
+    std::wstring error;
+
+    bool Build(const std::wstring& path, const TextBuf& sample, wchar_t delim,
+               size_t skip, const std::function<bool()>& stop) {
+        constexpr size_t budget = 96u << 20, block = 256u << 10;
+        constexpr size_t maxRecords = 2'000'001;
+        struct Input {
+            HANDLE h;
+            ~Input() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+        } input{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr)};
+        auto unchanged = [&] {
+            BY_HANDLE_FILE_INFORMATION state{};
+            return GetFileInformationByHandle(input.h, &state) && SameSource(state, sample.source);
+        };
+        if (input.h == INVALID_HANDLE_VALUE || !unchanged() || stop()) return false;
+        const auto n = size_t(std::min<uint64_t>(sample.fileSize, budget));
+        const bool wide = sample.kind == TextBuf::Utf16LE || sample.kind == TextBuf::Utf16BE;
+        const bool big = sample.kind == TextBuf::Utf16BE;
+        const size_t stride = wide ? 2 : 1;
+        const size_t start = (sample.bom.empty() ? 0 : wide ? 2 : 3) + skip * stride;
+        if (start >= n || (!wide && delim > 127)) return false;
+        raw = std::make_unique_for_overwrite<char[]>(n);
+        spans.reserve(std::min(n / 48, maxRecords));
+        size_t row = start, fields = 1;
+        bool quote = false;
+        size_t mayQuote = start;
+        // The first byte of a field (or the second of two quotes) can
+        // start a quoted run. Only these four characters change the state.
+        auto token = [&](size_t p, wchar_t c) {
+            if (p - row > kMaxRecordBytes) { limited = true; return; }
+            if (c == L'"') {
+                if (quote) { quote = false; mayQuote = p + stride; }
+                else if (p == mayQuote) quote = true;
+            } else if (!quote) {
+                if (c == delim) {
+                    if (++fields > kMaxCsvColumns) limited = true;
+                    mayQuote = p + stride;
+                } else if (c == L'\r' || c == L'\n') {
+                    if (p > row) {
+                        if (spans.size() == maxRecords) { limited = true; return; }
+                        spans.push_back({uint32_t(row), uint32_t(p)});
+                        cols = std::max(cols, fields);
+                    }
+                    row = mayQuote = p + stride;
+                    fields = 1;
+                }
+            }
+        };
+        for (size_t base = 0; base < n && !limited; base += block) {
+            if (stop()) return false;
+            const size_t take = std::min(block, n - base);
+            DWORD got = 0;
+            if (!ReadFile(input.h, raw.get() + base, DWORD(take), &got, nullptr) || got != take) return false;
+            size_t p = std::max(base, start);
+#if defined(_M_X64)
+            // SSE2 is part of x64. Skip ordinary UTF-8 bytes in groups
+            // without reading past the last complete block.
+            if (!wide) for (; !limited && p + 16 <= base + take; p += 16) {
+                const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(raw.get() + p));
+                auto is = [bytes](char c) { return _mm_cmpeq_epi8(bytes, _mm_set1_epi8(c)); };
+                unsigned mask = _mm_movemask_epi8(_mm_or_si128(
+                    _mm_or_si128(is(char(delim)), is('"')), _mm_or_si128(is('\r'), is('\n'))));
+                while (mask && !limited) {
+                    const auto at = p + std::countr_zero(mask);
+                    token(at, BYTE(raw[at]));
+                    mask &= mask - 1;
+                }
+            }
+#endif
+            for (; !limited && p + stride <= base + take; p += stride)
+                token(p, wide ? wchar_t(BYTE(raw[p + big]) | BYTE(raw[p + !big]) << 8) : BYTE(raw[p]));
+            if (p > row + kMaxRecordBytes) limited = true;
+        }
+        if (!limited && row < n) {
+            if (n < sample.fileSize || quote || (wide && n % 2) || n - row > kMaxRecordBytes) limited = true;
+            else token(n, L'\n');
+        }
+        limited |= n < sample.fileSize;
+        // Reuse the immutable bytes for Copy source. A partial copy ends at
+        // a whole record and fits the original text preview budget.
+        constexpr size_t sourceCap = 8u << 20;
+        if (!limited && n <= sourceCap) sourceEnd = n;
+        else {
+            auto end = std::upper_bound(spans.begin(), spans.end(), sourceCap,
+                [](size_t cap, const Span& r) { return cap < r.to; });
+            if (end != spans.begin()) sourceEnd = std::prev(end)->to;
+        }
+        if (sample.kind == TextBuf::Ansi) codePage = sample.cp;
+        else if (!wide && sample.bom.empty() && !spans.empty()) {
+            // The sample can be ASCII even though later rows use the local code page.
+            size_t valid = 0;
+            if (!IsValidUtf8(raw.get(), spans.back().to, false, &valid)) codePage = AnsiCodePage();
+        }
+        return !spans.empty() && !stop() && unchanged();
+    }
+};
+
+
 constexpr float kRowH = 26.f, kCellPad = 8.f, kFontSize = 13.f, kMaxColW = 380.f, kMinColW = 36.f;
 
 struct CsvData {
     TextBuf buf;
     std::vector<std::vector<std::wstring>> rows;   // rows[0] = header
     size_t cols = 0;
-    uint64_t totalRows = 0;                        // data rows in the file part we read (estimate if capped)
-    bool capped = false;
+    size_t skip = 0;
+    bool pending = false;
     TextStats stats;                               // info panel, counted before parsing
     wchar_t delim = L',';
     std::vector<float> widths;                     // DIPs at zoom 100%
@@ -55,44 +169,83 @@ wchar_t DetectDelimiter(const std::wstring& t, bool tsv) {
     return counts[best] ? cand[best] : L',';
 }
 
-// Parse up to maxRows+1 records. Returns the offset where parsing stopped.
-size_t ParseCsv(const std::wstring& t, wchar_t d, size_t maxRecords, std::vector<std::vector<std::wstring>>& rows) {
-    size_t i = 0, n = t.size();
-    if (n && t[0] == 0xFEFF) ++i;
-    i = std::max(i, SepLine(t).second);
-    std::vector<std::wstring> row;
-    std::wstring field;
-    while (i < n && rows.size() < maxRecords) {
-        wchar_t c = t[i];
-        if (c == L'"' && field.empty()) {
+// Decode a single record. Embedded line breaks are part of the field.
+// Only the one-line grid display flattens them. Copy and search see them.
+static void DecodeRecord(std::wstring_view text, wchar_t delim, CsvRow& row) {
+    row.clear();
+    size_t i = 0;
+    do {
+        auto& field = row.emplace_back();
+        if (i < text.size() && text[i] == L'"') {
             ++i;
-            while (i < n) {
-                if (t[i] == L'"') {
-                    if (i + 1 < n && t[i + 1] == L'"') { field += L'"'; i += 2; continue; }
-                    ++i;
-                    break;
-                }
-                wchar_t ch = t[i++];
-                field += (ch == L'\n' || ch == L'\r') ? L' ' : ch;
+            while (i < text.size()) {
+                const auto ch = text[i++];
+                if (ch != L'"') field += ch;
+                else if (i < text.size() && text[i] == L'"') { field += ch; ++i; }
+                else break;
             }
-            continue;
         }
-        if (c == d) { row.push_back(std::move(field)); field.clear(); ++i; continue; }
-        if (c == L'\r' || c == L'\n') {
-            row.push_back(std::move(field));
-            field.clear();
-            // A blank line is not a record (trailing empty lines would show as an empty row).
-            if (!(row.size() == 1 && row[0].empty())) rows.push_back(std::move(row));
-            row.clear();
-            if (c == L'\r' && i + 1 < n && t[i + 1] == L'\n') ++i;
-            ++i;
-            continue;
-        }
-        field += c;
-        ++i;
+        while (i < text.size() && text[i] != delim) field += text[i++];
+    } while (i++ < text.size());
+}
+
+static std::wstring DecodeSlice(const CsvData& d, const CsvIndex& index, size_t from, size_t to) {
+    const auto* src = index.raw.get() + from;
+    const size_t n = to - from;
+    std::wstring text;
+    if (d.buf.kind == TextBuf::Utf16LE || d.buf.kind == TextBuf::Utf16BE) {
+        text.resize(n / 2);
+        memcpy(text.data(), src, text.size() * 2);
+        if (d.buf.kind == TextBuf::Utf16BE)
+            for (auto& c : text) c = wchar_t((c >> 8) | (c << 8));
+    } else {
+        DecodeText(src, n, index.codePage, text);
     }
-    if (rows.size() < maxRecords && (!field.empty() || !row.empty())) { row.push_back(std::move(field)); rows.push_back(std::move(row)); }
-    return i;
+    return text;
+}
+
+static CsvRow ReadRow(const CsvData& d, const CsvIndex* index, size_t key) {
+    if (!index) return d.rows[key];
+    const auto span = index->spans[key];
+    const auto text = DecodeSlice(d, *index, span.from, span.to);
+    CsvRow row;
+    DecodeRecord(text, d.delim, row);
+    return row;
+}
+
+static bool SampleRows(CsvData& d) {
+    const auto& text = d.buf.text;
+    const auto sep = SepLine(text).second;
+    d.skip = std::max<size_t>(sep, !text.empty() && text.front() == 0xfeff);
+    size_t start = d.skip, fields = 1;
+    bool quote = false, opening = true;
+    for (size_t i = start; i < text.size(); ++i) {
+        const auto c = text[i];
+        if (quote) {
+            if (c == L'"') {
+                if (i + 1 < text.size() && text[i + 1] == L'"') ++i;
+                else quote = false;
+            }
+        } else if (c == L'"' && opening) {
+            quote = true; opening = false;
+        } else if (c == L'\r' || c == L'\n') {
+            if (i > start) {
+                DecodeRecord(std::wstring_view(text).substr(start, i - start), d.delim, d.rows.emplace_back());
+                if (d.rows.size() == 513) {
+                    d.pending = d.buf.truncated || i + 1 < text.size();
+                    return true;
+                }
+            }
+            start = i + 1; opening = true; fields = 1;
+        } else {
+            opening = c == d.delim;
+            if (opening && ++fields > kMaxCsvColumns) return false;
+        }
+    }
+    if (start < text.size() && !d.buf.truncated && !quote)
+        DecodeRecord(std::wstring_view(text).substr(start), d.delim, d.rows.emplace_back());
+    d.pending = d.buf.truncated || quote;
+    return true;
 }
 
 bool LooksNumeric(const std::wstring& s) {
@@ -118,26 +271,25 @@ public:
         bool tsv = f.ext == L"tsv" || f.ext == L"tab";
         IDWriteFactory* dw = host.DWrite();
         std::wstring uiFont = host.GetTheme().uiFont;
+        path_ = path;
         Async(
             [this, d, path, tsv, dw, uiFont] {
                 auto cancelled = [this] { return Cancelled(); };
-                d->ok = LoadText(path, 8ull << 20, LoadMode::Normal, CP_ACP, d->buf, d->err, cancelled);
-                if (!d->ok) return;
-                const std::wstring& t = d->buf.text;
-                d->stats = CountText(d->buf);
-                d->delim = DetectDelimiter(t, tsv);
-                size_t stop = ParseCsv(t, d->delim, kMaxRows + 1, d->rows);
-                if (d->rows.empty()) { d->ok = false; d->err = L"empty table"; return; }
-                for (auto& r : d->rows) d->cols = std::max(d->cols, r.size());
-                d->totalRows = d->rows.size() - 1;
-                if (stop < t.size()) {
-                    d->capped = true;
-                    // rough count of the remaining records (line breaks)
-                    uint64_t more = 0;
-                    for (size_t k = stop; k < t.size(); ++k) more += t[k] == L'\n';
-                    d->totalRows += more;
+                // Only complete records reach the first frame. Widen the
+                // sample when a large quoted value straddles the boundary.
+                for (uint64_t cap = kFirstWindow;; cap *= 2) {
+                    d->buf = {};
+                    d->rows.clear();
+                    if (!LoadText(path, cap, LoadMode::Normal, CP_ACP, d->buf, d->err, cancelled)) return;
+                    d->delim = DetectDelimiter(d->buf.text, tsv);
+                    if (!SampleRows(*d)) { d->err = L"too many columns"; return; }
+                    if (!d->buf.truncated || d->rows.size() >= 2 || cap >= kMaxRecordBytes) break;
+                    if (Cancelled()) return;
                 }
-                // Copy uses the original delimiters and quoting, even after sorting.
+                if (d->rows.empty()) { d->err = L"no complete records"; return; }
+                d->ok = true;
+                d->stats = CountText(d->buf);
+                for (auto& r : d->rows) d->cols = std::max(d->cols, r.size());
                 d->buf.starts.clear();
                 d->buf.starts.shrink_to_fit();
                 if (Cancelled()) return;
@@ -147,7 +299,7 @@ public:
                 dw->CreateTextFormat(uiFont.c_str(), nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kFontSize, L"", &bold);
                 d->widths.assign(d->cols, kMinColW);
                 d->numeric.assign(d->cols, false);
-                size_t sample = std::min<size_t>(d->rows.size(), 1000);
+                size_t sample = d->rows.size();
                 auto measure = [&](IDWriteTextFormat* f, const std::wstring& s) {
                     if (s.empty() || !f) return 0.f;
                     ComPtr<IDWriteTextLayout> tl;
@@ -157,6 +309,8 @@ public:
                     return m.widthIncludingTrailingWhitespace;
                 };
                 for (size_t c = 0; c < d->cols; ++c) {
+                    if (Cancelled()) return;
+                    if (c >= 128) { d->widths[c] = 112.f; continue; }
                     size_t best[3] = {SIZE_MAX, SIZE_MAX, SIZE_MAX}, bestLen[3] = {};
                     size_t num = 0, nonEmpty = 0;
                     for (size_t r = 1; r < sample; ++r) {
@@ -186,22 +340,30 @@ public:
     void Close() override {
         ScrollView::Close();
         cache_.Clear(); headerValid_ = false; headerRow_.clear(); data_.reset();
-        order_.clear(); order_.shrink_to_fit();
-        HeapCompact(GetProcessHeap(), 0);
+        ++sortGen_;
+        ++copyGen_;
+        decoded_.Clear();
+        order_.reset();
+        index_.reset();
     }
     void OnDeviceLost() override { brush_.Reset(); ResetHitBrushes(); }
+
+    void RestoreView(const std::vector<double>& v) override {
+        if (indexing_ && v.size() == 3 && v[0] >= Count()) restore_ = v;
+        else ScrollView::RestoreView(v);
+    }
 
     void BuildMenu(Menu& m) override {
         bool any = Count() > 0;
         m.Add(kCmdCopy, L"Copy", m.Shortcut(L"doc.copy", hasSel_), hasSel_);
         m.Add(kCmdCopyCell, L"Copy cell", nullptr, hasSel_);
         m.Add(kCmdCopyRow, L"Copy row", nullptr, hasSel_ && active_.row >= 0);
-        m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), any);
+        m.Add(kCmdSelectAll, L"Select all", keys::First(L"doc.select_all").c_str(), any && !indexing_);
         m.Separator();
         AddTextActions(m);
         AddFindItem(m);
         int col = MenuCol();
-        Menu& s = m.Sub(L"Sort", any && col >= 0);
+        Menu& s = m.Sub(L"Sort", any && !indexing_ && col >= 0);
         std::wstring name = col >= 0 && col < (int)data_->rows[0].size() && !data_->rows[0][col].empty()
                                 ? L"“" + data_->rows[0][col].substr(0, 40) + L"”" : Format(L"column %d", col + 1);
         s.Radio(kCmdSortAsc, L"Sort " + name + L" ascending", sortCol_ == col && sortDir_ > 0);
@@ -228,7 +390,9 @@ public:
     }
 
     bool DocKey(UINT vk, bool ctrl, bool shift) override {
-        (void)shift;
+        restore_.clear();
+        if (indexing_ && keys::Is(L"doc.bottom", vk, ctrl, shift)) { jumpEnd_ = true; return true; }
+        if (keys::Is(L"doc.top", vk, ctrl, shift)) jumpEnd_ = false;
         if (keys::Is(L"doc.select_all", vk, ctrl, shift)) { SelectAll(); return true; }
         if (hasSel_ && keys::Is(L"doc.copy", vk, ctrl, shift)) { CopySelection(); return true; }   // else the host copies the file
         return false;
@@ -236,6 +400,10 @@ public:
 
     bool OnMouse(UINT msg, D2D1_POINT_2F pt, WPARAM wp) override {
         if (!data_) return false;
+        if (msg == WM_LBUTTONDOWN || msg == WM_MOUSEWHEEL) {
+            jumpEnd_ = false;
+            restore_.clear();
+        }
         float hh = kRowH * Z();
         bool inHeader = pt.y >= 0 && pt.y < hh && pt.x >= rowNumW_ && pt.x < viewW_ - 2;
         switch (msg) {
@@ -267,8 +435,28 @@ public:
 
 protected:
     const std::wstring& SourceText() const override { return data_->buf.text; }
-    bool PartialSource() const override { return data_->buf.truncated; }
-    int Count() const override { return data_ ? (int)data_->rows.size() - 1 : 0; }
+    bool PartialSource() const override {
+        return index_ ? index_->sourceEnd != data_->buf.fileSize : data_->buf.truncated;
+    }
+    void CopySource() override {
+        if (indexing_) { host.SetStatusNote(L"Wait for the table to finish loading before copying the source."); return; }
+        if (!index_) {
+            if (limited_) { host.SetStatusNote(L"Source unavailable. Reopen the table to retry."); return; }
+            ++copyGen_;
+            ScrollView::CopySource();
+            return;
+        }
+        const auto gen = ++copyGen_;
+        auto text = std::make_shared<std::wstring>();
+        Async([d = data_, index = index_, text] {
+            const auto& b = d->buf;
+            const size_t bom = b.bom.empty() ? 0 : b.kind == TextBuf::Utf8 ? 3 : 2;
+            if (index->sourceEnd > bom) *text = DecodeSlice(*d, *index, bom, index->sourceEnd);
+        }, [this, gen, text] {
+            if (gen == copyGen_) PublishSource(*text, PartialSource());
+        });
+    }
+    int Count() const override { return data_ ? int(index_ ? index_->spans.size() : data_->rows.size()) - 1 : 0; }
     float ItemHeight(int) override { return kRowH * Z(); }
     float PadTop() const override { return kRowH * Z(); }       // room for the sticky header
     float PadBottom() const override { return 8.f; }
@@ -322,10 +510,9 @@ protected:
     SearchFn MakeSearch(const std::wstring& q, bool mc) override {
         auto d = data_;
         if (!d) return {};
-        auto order = std::make_shared<std::vector<int>>(order_);
-        return [d, order, q, mc](std::vector<FindMatch>& out, const std::function<bool()>& stop) {
-            for (size_t i = 0; i < order->size() && out.size() < kMaxMatches; ++i) {
-                const auto& row = d->rows[(*order)[i]];
+        return [d, index = index_, order = order_, n = Count(), q, mc](std::vector<FindMatch>& out, const std::function<bool()>& stop) {
+            for (int i = 0; i < n && out.size() < kMaxMatches; ++i) {
+                const auto row = ReadRow(*d, index.get(), order ? (*order)[i] : i + 1);
                 for (size_t c = 0; c < row.size(); ++c) {
                     bool hit = false;
                     FindAll(row[c].data(), row[c].size(), q, mc, [&](size_t) { hit = true; return false; });
@@ -348,6 +535,7 @@ protected:
     void BeginFrame(ID2D1DeviceContext* dc) override {
         EnsureHitBrushes(dc);
         cache_.Trim(top_, 400, 150);
+        decoded_.Trim(top_, 192, 80);
         drawn_.clear();
         dc->PushAxisAlignedClip(D2D1::RectF(rowNumW_, 0, viewW_, viewH_), D2D1_ANTIALIAS_MODE_ALIASED);
     }
@@ -378,8 +566,7 @@ protected:
                 dc->FillRectangle(D2D1::RectF(x0 + colX_[c0], y, x0 + colX_[c1 + 1] - 1, y + h - 1), brush_.Get());
             }
         }
-        int key = order_[i];
-        DrawCells(dc, data_->rows[key], cache_, key, x0, y, h, false, current);
+        DrawCells(dc, Row(i), cache_, i, x0, y, h, false, current);
         brush_->SetColor(th.border);
         dc->FillRectangle(D2D1::RectF(rowNumW_, y + h - 1, std::min(right, viewW_), y + h), brush_.Get());
     }
@@ -390,7 +577,7 @@ protected:
         ScrollView::SayContent(lines);
     }
     void SayItem(int i, float y, std::vector<std::wstring>& lines) const override {
-        if (y > 0 && size_t(i) < order_.size()) SayRow(data_->rows[size_t(order_[size_t(i)])], lines);   // not one under the header
+        if (y > 0 && i >= 0 && i < Count()) SayRow(Row(i), lines);   // not one under the header
     }
     void SayRow(const std::vector<std::wstring>& row, std::vector<std::wstring>& lines) const {   // the columns on screen
         std::wstring t;
@@ -403,6 +590,12 @@ protected:
     }
 
     void EndFrame(ID2D1DeviceContext* dc) override {
+        if (indexing_ && !indexStarted_) {
+            indexStarted_ = true;
+            host.Post([this, weak = weak_from_this()] {
+                if (auto self = weak.lock(); self && !self->Cancelled()) IndexRows();
+            });
+        }
         const Theme& th = host.GetTheme();
         float h = kRowH * Z();
         float x0 = rowNumW_ - scrollX_, right = std::min(x0 + ContentWidth(), viewW_);
@@ -501,12 +694,23 @@ private:
                c >= std::min(anchor_.col, active_.col) && c <= std::max(anchor_.col, active_.col);
     }
     int MenuCol() const { return ctxCol_ >= 0 ? ctxCol_ : hasSel_ ? active_.col : sortCol_ >= 0 ? sortCol_ : 0; }
+    const CsvRow& Row(int i) const {
+        const auto key = order_ ? (*order_)[i] : i + 1;
+        if (!index_) return data_->rows[key];
+        if (auto* row = decoded_.Find(i)) return *row;
+        auto row = ReadRow(*data_, index_.get(), key);
+        // Keep only the display prefix in the layout cache. Copy, sort and
+        // search decode the full cell independently on a worker.
+        for (auto& cell : row) if (cell.size() > 2000) cell = cell.substr(0, 2000);
+        return decoded_.Put(i, std::move(row));
+    }
     const std::wstring& CellText(int row, int col) const {
         static const std::wstring empty;
-        const auto& r = data_->rows[order_[row]];
+        const auto& r = Row(row);
         return col < (int)r.size() ? r[col] : empty;
     }
     void SelectAll() {
+        if (indexing_) { host.SetStatusNote(L"Still counting rows. Select all once the table is ready."); return; }
         if (!Count()) return;
         anchor_ = {0, 0};
         active_ = {Count() - 1, (int)data_->cols - 1};
@@ -517,17 +721,39 @@ private:
     void CopyRange(Cell a, Cell b) {
         int r0 = std::min(a.row, b.row), r1 = std::max(a.row, b.row);
         int c0 = std::min(a.col, b.col), c1 = std::max(a.col, b.col);
-        std::wstring out;
-        for (int r = r0; r <= r1; ++r) {
-            for (int c = c0; c <= c1; ++c) {
-                std::wstring s = CellText(r, c);
-                for (auto& ch : s) if (ch == L'\t' || ch == L'\n' || ch == L'\r') ch = L' ';
-                out += s;
-                if (c < c1) out += L'\t';
-            }
-            if (r < r1) out += L"\r\n";
+        constexpr size_t limit = 16u << 20; // UTF-16 units. Reject instead of silently clipping.
+        if (uint64_t(r1 - r0 + 1) * (c1 - c0 + 1) > limit) {
+            host.SetStatusNote(L"Selection too large. Copy fewer cells."); return;
         }
-        CopyTextToClipboard(host.Window(), out);
+        const auto gen = ++copyGen_;
+        auto text = std::make_shared<std::wstring>();
+        auto convert = [=, this, d = data_, index = index_, order = order_] {
+            for (int r = r0; r <= r1; ++r) {
+                if (Cancelled() || gen != copyGen_) return;
+                const auto row = ReadRow(*d, index.get(), order ? (*order)[r] : r + 1);
+                for (int c = c0; c <= c1; ++c) {
+                    if (size_t(c) < row.size()) {
+                        const auto& s = row[c];
+                        if ((c1 != c0 || r1 != r0) && s.find_first_of(L"\t\r\n\"") != s.npos) {
+                            *text += L'"';
+                            for (auto ch : s) { if (ch == L'"') *text += ch; *text += ch; }
+                            *text += L'"';
+                        } else *text += s;
+                    }
+                    if (c < c1) *text += L'\t';
+                    if (text->size() > limit) return;
+                }
+                if (r < r1) *text += L"\r\n";
+            }
+        };
+        auto publish = [=, this] {
+            if (gen != copyGen_) return;
+            if (text->size() > limit) host.SetStatusNote(L"Selection too large. Copy fewer cells.");
+            else if (text->find(L'\0') != std::wstring::npos) host.SetStatusNote(L"Cannot copy text containing null characters");
+            else if (!CopyTextToClipboard(host.Window(), *text)) host.SetStatusNote(L"Could not copy the selection");
+        };
+        if (r0 == r1 && !index_ && data_->buf.bytesRead <= kFirstWindow) { convert(); publish(); }
+        else Async(convert, publish);
     }
     void CopySelection() { if (hasSel_) CopyRange(anchor_, active_); }
     void RevealCol(int c) {
@@ -592,51 +818,115 @@ private:
     }
 
     void SortBy(int col, int dir) {
-        if (!data_) return;
-        int n = Count();
-        order_.resize(n);
-        for (int i = 0; i < n; ++i) order_[i] = i + 1;
-        sortCol_ = dir ? col : -1;
-        sortDir_ = dir;
-        if (dir && col >= 0) {
-            const auto& rows = data_->rows;
-            auto cell = [&](int r) -> const std::wstring& {
-                static const std::wstring empty;
-                return col < (int)rows[r].size() ? rows[r][col] : empty;
-            };
-            // numeric when every non-empty cell parses as a number
-            std::vector<double> num(rows.size(), 0.0);
-            bool numeric = true;
-            int nonEmpty = 0;
-            for (int r = 1; r <= n && numeric; ++r) {
-                const std::wstring& s = cell(r);
-                if (s.empty()) continue;
-                ++nonEmpty;
-                numeric = ParseNumber(s, &num[r]);
+        if (!data_ || (dir && (col < 0 || size_t(col) >= data_->cols))) return;
+        if (indexing_) { host.SetStatusNote(L"Still counting rows. Sort once the table is ready."); return; }
+        const auto gen = ++sortGen_;
+        auto order = std::make_shared<std::vector<int>>();
+        auto done = [=, this] {
+            if (gen != sortGen_) return;
+            if (dir && order->empty()) {
+                UpdateStatus();
+                host.SetStatusNote(L"Column too large to sort in preview");
+                return;
             }
-            numeric = numeric && nonEmpty > 0;
-            double t0 = NowMs();
-            std::stable_sort(order_.begin(), order_.end(), [&](int a, int b) {
-                const std::wstring &sa = cell(a), &sb = cell(b);
-                if (sa.empty() != sb.empty()) return sb.empty();   // empty cells last either way
-                if (sa.empty()) return false;
-                int c = numeric ? (num[a] < num[b] ? -1 : num[a] > num[b] ? 1 : 0) : StrCmpLogicalW(sa.c_str(), sb.c_str());
-                return dir > 0 ? c < 0 : c > 0;
-            });
-            Log(L"csv: sorted %d rows by column %d (%s) in %.1f ms", n, col + 1, numeric ? L"numeric" : L"text", NowMs() - t0);
-        }
-        hasSel_ = false;
-        headerValid_ = false;   // header layouts leave room for the sort arrow
-        UpdateStatus();
-        Research();
-        host.Invalidate();
+            order_ = dir ? order : nullptr;
+            sortCol_ = dir ? col : -1;
+            sortDir_ = dir;
+            hasSel_ = headerValid_ = false;
+            decoded_.Clear();
+            cache_.Clear();
+            matches_.clear();
+            curMatch_ = -1;
+            UpdateStatus();
+            Research();
+            host.Invalidate();
+        };
+        if (!dir) { done(); return; }
+        host.SetStatus(L"Sorting…");
+        Async([=, this, n = Count(), index = index_, d = data_] {
+            if (n > 500000) return;
+            std::vector<std::wstring> values(n + 1);
+            std::vector<double> num(n + 1);
+            bool numeric = true;
+            size_t chars = 0;
+            std::vector<int> result;
+            result.reserve(n);
+            for (int i = 1; i <= n; ++i) {
+                if (Cancelled() || gen != sortGen_) return;
+                result.push_back(i);
+                auto row = ReadRow(*d, index.get(), i);
+                if (col < int(row.size())) {
+                    auto& value = values[i];
+                    value = std::move(row[col]);
+                    if ((chars += value.size()) > (8u << 20)) return;
+                    if (numeric && !value.empty()) numeric = ParseNumber(value, &num[i]);
+                }
+            }
+            struct Stopped {};
+            try {
+                size_t comparisons = 0;
+                std::stable_sort(result.begin(), result.end(), [&](int a, int b) {
+                    if ((++comparisons & 4095) == 0 && (Cancelled() || gen != sortGen_)) throw Stopped{};
+                    const auto& sa = values[a];
+                    const auto& sb = values[b];
+                    if (sa.empty() != sb.empty()) return sb.empty();
+                    if (sa.empty()) return false;
+                    const int c = numeric ? (num[a] < num[b] ? -1 : num[a] > num[b] ? 1 : 0)
+                                          : StrCmpLogicalW(sa.c_str(), sb.c_str());
+                    return dir > 0 ? c < 0 : c > 0;
+                });
+            } catch (const Stopped&) { return; }
+            *order = std::move(result);
+        }, done);
+    }
+
+    void IndexRows() {
+        auto next = std::make_shared<CsvIndex>();
+        Async([this, next, d = data_, path = path_] {
+            try {
+                if (next->Build(path, d->buf, d->delim, d->skip, [this] { return Cancelled(); }) &&
+                    next->spans.size() >= d->rows.size()) return;
+            } catch (const std::bad_alloc&) {}
+            next->error = L"Only the first rows could be read. Reopen to retry.";
+        }, [this, next] {
+            indexing_ = false;
+            if (!next->error.empty()) {
+                limited_ = true;
+                UpdateStatus();
+                host.SetStatusNote(next->error);
+                return;
+            }
+            const bool wasPartial = PartialSource();
+            index_ = next;
+            limited_ = index_->limited;
+            if (bar_ && wasPartial != PartialSource()) bar_->Invalidate();
+            // Keep measured widths and viewport. Late columns use a
+            // conservative default without re-measuring earlier cells.
+            if (next->cols > data_->cols) {
+                data_->cols = next->cols;
+                data_->widths.resize(next->cols, 112.f);
+                data_->numeric.resize(next->cols, false);
+                headerValid_ = false;
+                cache_.Clear();
+                CreateFormats();
+            } else if (data_->buf.kind == TextBuf::Utf8 && index_->codePage != CP_UTF8) {
+                cache_.Clear();
+            }
+            ResetScrollCache();
+            if (jumpEnd_) ToBottom();
+            else if (!restore_.empty()) ScrollView::RestoreView(restore_);
+            restore_.clear();
+            UpdateStatus();
+            Research();
+            host.InfoChanged();
+            host.Invalidate();
+        });
     }
 
     void OnLoaded(const std::shared_ptr<CsvData>& d) {
         if (!d->ok) { host.Fail(L"csv: " + d->err); return; }
         data_ = d;
-        order_.resize(Count());
-        for (int i = 0; i < Count(); ++i) order_[i] = i + 1;
+        indexing_ = d->pending;
         InitView();
         CreateFormats();
         UpdateStatus();
@@ -654,7 +944,7 @@ private:
         auto& d = *data_;
         const wchar_t* dn = d.delim == L'\t' ? L"Tab" : d.delim == L';' ? L"Semicolon" : d.delim == L'|' ? L"Pipe" : L"Comma";
         InfoSection t{L"Table", {}};
-        t.rows.push_back({L"Rows", d.buf.truncated ? RowCount() : FormatCount(d.totalRows) + (d.capped ? L" (estimated)" : L"")});
+        t.rows.push_back({L"Rows", RowCount()});
         t.rows.push_back({L"Columns", FormatCount(d.cols)});
         t.rows.push_back({L"Delimiter", dn});
         if (!d.rows.empty()) {
@@ -663,17 +953,16 @@ private:
             if (d.rows[0].size() > 8) hdr += L", …";
             t.rows.push_back({L"Header", hdr});
         }
-        if (d.buf.truncated) t.rows.push_back({L"Read", L"First " + FormatSize(d.buf.bytesRead) + L" of " + FormatSize(d.buf.fileSize)});
-        if (d.capped) t.rows.push_back({L"Shown", L"First " + FormatCount(kMaxRows) + L" rows"});
+        if (d.buf.truncated) t.rows.push_back({L"Source sample", FormatSize(d.buf.bytesRead) + L" of " + FormatSize(d.buf.fileSize)});
+        if (limited_) t.rows.push_back({L"Shown", L"Complete rows within the preview limit"});
         out.push_back(std::move(t));
         out.push_back(TextInfo(d.buf, d.stats, d.delim == L'\t' ? L"TSV" : L"CSV"));
         out.push_back(TextAdvancedInfo(d.buf, d.stats));
     }
 
-    // A file that was read in part has more rows than were counted.
     std::wstring RowCount() const {
-        const CsvData& d = *data_;
-        return (d.buf.truncated ? d.capped ? L"More than " : L"First " : L"") + FormatCount(d.totalRows) + (d.totalRows == 1 ? L" row" : L" rows");
+        if (indexing_) return FormatCount(Count()) + L"+ rows · counting…";
+        return (limited_ ? L"First " : std::wstring()) + FormatCount(Count()) + (Count() == 1 ? L" row" : L" rows");
     }
 
     void UpdateStatus() {
@@ -681,8 +970,7 @@ private:
         const wchar_t* dn = d->delim == L'\t' ? L"Tab" : d->delim == L';' ? L"Semicolon" : d->delim == L'|' ? L"Pipe" : L"Comma";
         std::wstring st = std::wstring(d->delim == L'\t' ? L"TSV" : L"CSV") + L" · " + RowCount() + L" · " + FormatCount(d->cols) +
                           (d->cols == 1 ? L" column" : L" columns") + L" · " + dn + L" · " + d->buf.encoding;
-        if (d->capped) st += L" · showing first " + FormatCount(kMaxRows) + L" rows";
-        if (d->buf.truncated) st += L" · read first " + FormatSize(d->buf.bytesRead) + L" of " + FormatSize(d->buf.fileSize);
+        if (limited_) st += L" · preview limit";
         if (sortCol_ >= 0) {
             std::wstring name = sortCol_ < (int)d->rows[0].size() ? d->rows[0][sortCol_] : Format(L"column %d", sortCol_ + 1);
             st += L" · sorted by " + name.substr(0, 40) + (sortDir_ > 0 ? L" ↑" : L" ↓");
@@ -721,7 +1009,7 @@ private:
         // +14 DIP per column keeps room for the sort arrow without truncating the header
         for (float w : data_->widths) colX_.push_back(colX_.back() + std::round((w + 14.f) * Z()));
         int digits = 1;
-        for (size_t v = data_->rows.size(); v >= 10; v /= 10) ++digits;
+        for (size_t v = data_->pending ? 2000000 : size_t(Count()); v >= 10; v /= 10) ++digits;
         rowNumW_ = std::ceil((std::max(digits, 2) * 7.5f + 18.f) * Z());
     }
 
@@ -742,14 +1030,22 @@ private:
                 IDWriteTextFormat* f = header ? headFmt_.Get() : data_->numeric[c] ? numCellFmt_.Get() : cellFmt_.Get();
                 UINT32 len = (UINT32)std::min<size_t>(row[c].size(), 2000);
                 float lw = cw - kCellPad * 2 * z - (header ? 12.f * z : 0.f);
-                host.DWrite()->CreateTextLayout(row[c].c_str(), len, f, std::max(1.f, lw), h, &tl);
+                std::wstring shown = row[c].substr(0, len);
+                for (auto& ch : shown) if (ch == L'\r' || ch == L'\n') ch = L' ';
+                host.DWrite()->CreateTextLayout(shown.c_str(), len, f, std::max(1.f, lw), h, &tl);
             }
             if (tl) dc->DrawTextLayout(D2D1::Point2F(cx + kCellPad * z, y), tl.Get(), int(c) == current ? curInk_.Get() : brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
 
     std::shared_ptr<CsvData> data_;
-    std::vector<int> order_;   // display row -> data row index (rows[0] is the header)
+    std::wstring path_;
+    std::shared_ptr<const CsvIndex> index_;
+    std::shared_ptr<const std::vector<int>> order_;   // null means physical order
+    std::atomic<uint64_t> sortGen_{0}, copyGen_{0};
+    mutable ItemCache<CsvRow> decoded_;
+    std::vector<double> restore_;
+    bool indexing_ = false, indexStarted_ = false, limited_ = false, jumpEnd_ = false;
     ComPtr<IDWriteTextFormat> cellFmt_, numCellFmt_, headFmt_, numFmt_, iconFmt_;
     std::vector<float> colX_;
     float rowNumW_ = 40;
