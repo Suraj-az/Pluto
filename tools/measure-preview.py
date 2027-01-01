@@ -1,10 +1,15 @@
-"""Repeatable local --bench timings. Does not launch resident mode or change settings."""
+"""Repeatable local --bench timings. Does not launch resident mode or change settings.
+
+For paired broker tests use --compare BASELINE CANDIDATE OUT FILE... --condition DESCRIPTION.
+See --compare --help and measure-space.py for the separate Explorer clock.
+"""
 import argparse
 import json
 import math
 import re
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -61,4 +66,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--compare"]:
+        from preview_pairs import main as compare
+        compare(sys.argv[2:])
+    else:
+        main()

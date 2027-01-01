@@ -49,6 +49,7 @@ $suites = @(
     @('format-inventory',    'py', @('tools\format-inventory.py', $exe, "$out\formats.json", '--check')),
     @('format-samples',      'py', @('tools\test-format-samples.py', $exe, $TestData, "$out\format-samples")),
     @('preview-contracts',   'py', @('tools\test-preview-contracts.py', $exe, $TestData)),
+    @('preview-metrics',     'py', @('tools\test-preview-metrics.py')),
     @('preview-outcomes',    'py', @('tools\test-preview-outcomes.py', $exe, $TestData, "$out\outcomes")),
     @('screen-reader',       'py', @('tools\test-screen-reader.py', $exe, $TestData, "$out\screen-reader")),
     @('fallback-a11y',       'ps', @('src\files\tools\test-fallback-accessibility.ps1', '-Exe', $exe, '-Out', "$out\fallback")),

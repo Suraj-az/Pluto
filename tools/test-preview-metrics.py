@@ -1,0 +1,74 @@
+"""Offline benchmark contract tests. No Explorer, running Pluto or machine-speed assumptions."""
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+from preview_pairs import compare, read_run
+
+correlate = runpy.run_path(str(Path(__file__).with_name("measure-space.py")))["correlate"]
+
+
+def trial(value):
+    def resources(t):
+        return (f"resources idle_ms={t} elapsed_ms={max(0,t)} cpu_ms={50+t/10000} private_mb=100 worker_mb=90 "
+                "working_mb=70 handles=1 active=2 processes=2 peak_mb=133 read_bytes=100 write_bytes=0\n")
+
+    def sample(i, rep):
+        return (f"sample request={i} rep={rep} file_index=0 cold={int(rep == 0)} provider=docs.text "
+                f"outcome=canvas handoff_ms=0 provider_ms=2 observed_ready_ms=3 first_canvas_ms={value} hide_ms=1\n")
+    return resources(-1) + sample(1, 0) + sample(3, 1) + "".join(
+        resources(t) for t in (0, 15000, 17000, 60000)) + sample(5, -1)
+
+
+class Metrics(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"input"
+            path.write_text(text, encoding="utf8")
+            return read_run(path, 1, 60000)
+
+    def test_regression(self):
+        a, b = self.read(trial(5)), self.read(trial(8))
+        controls = [(a, a)] * 3
+        result = compare([(a, b)] * 7, 1, 60000, controls)
+        self.assertEqual(result["scores"]["M4"], dict(median="regression", p95="regression"))
+        self.assertEqual(result["scores"]["M3"], "miss")
+        result = compare([(a, a)] * 7, 1, 60000, controls)
+        self.assertEqual(result["scores"]["M4"]["median"], "inconclusive")
+        self.assertEqual(compare([(b, a)], 1, 60000, controls)["scores"]["M4"]["p95"], "inconclusive")
+
+    def test_missing(self):
+        raw = trial(5)
+        for line in raw.splitlines(True):
+            with self.assertRaises(ValueError):
+                self.read(raw.replace(line, ""))
+        for bad in ("fallback", "provider_only", "timeout", "wrong_file", "protected_shown"):
+            with self.assertRaises(ValueError):
+                self.read(raw.replace("outcome=canvas", "outcome=" + bad))
+        with self.assertRaises(ValueError):
+            compare([(self.read(raw),)], 1, 60000)
+        with self.assertRaises(ValueError):
+            self.read(raw.replace("private_mb=100", "private_mb=0"))
+        with self.assertRaises(ValueError):
+            self.read(trial("nan"))
+        with self.assertRaises(ValueError):
+            compare([(self.read(raw), self.read(raw.replace("docs.text", "docs.csv")))], 1, 60000)
+
+    def test_wraparound_and_evidence(self):
+        events = ["selection=12 stage=trigger tick=4294967292 key_ms=0",
+                  "request=1 stage=selection key_ms=3", "request=1 stage=handoff key_ms=4",
+                  "selection=12 stage=opened request=1", "request=1 stage=provider_ready key_ms=5",
+                  "request=1 stage=hidden key_ms=75", "selection=13 stage=trigger tick=90 key_ms=0",
+                  "selection=13 stage=failed key_ms=300"]
+        frame = dict(selection="12", first_tick=8, settled_tick=14, result="match")
+        self.assertEqual(correlate(events)[0]["result"], "unverified")
+        good, bad = correlate(events, [frame])
+        self.assertEqual((good["first_useful_ms"], good["settled_ms"], bad["result"]), (12, 18, "failed"))
+        self.assertEqual(correlate(events[:5], [frame])[0]["result"], "incomplete")
+        frame["result"] = "wrong_file"
+        self.assertNotIn("first_useful_ms", correlate(events, [frame])[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
