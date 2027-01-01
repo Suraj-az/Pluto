@@ -949,7 +949,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
         // device on the UI thread here stalls the second selection.
         const bool reuse = trial_ == GraphicsTrial::Staged && lightTarget_ && warming_ &&
             ExtIn(ext, {L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb", L"xls", L"xlt", L"ods", L"ots",
-                        L"msg", L"eml", L"rtf", L"vcf", L"contact", L"tsv"});
+                        L"msg", L"eml", L"rtf", L"vcf", L"contact", L"tsv", L"pdf"});
         const bool simple = !warmed_ && !grid && (reuse ||
             ExtIn(ext, {L"txt", L"log", L"csv", L"zip", L"json", L"geojson", L"md"}));
         if (lightTarget_ && !simple) {
@@ -984,6 +984,12 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
                 selectionPending_ = false;
                 isolated_ = true;
                 if (onIsolate) onIsolate(path, !activateOnShow_, false);
+                // With lazy startup a protected first selection never draws
+                // in this host. Prime an empty target while the other process
+                // owns the view, without reading any of its content here.
+                if (!canvasSurf_.rt && !titleSurf_.rt && !cur_ &&
+                    (trial_ == GraphicsTrial::Staged || trial_ == GraphicsTrial::Standby))
+                    PrepareNextDevice(!lightTarget_);
             });
             return;
         }
