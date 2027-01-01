@@ -318,7 +318,10 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         CancelProtected();
         g_waiting = false;
         g_host->Hide();
-        if (g_measure) ToBroker(ipc::kBenchHidden, &g_generation, sizeof g_generation);
+        if (g_measure) {
+            const ipc::BenchHidden ack{*g_host->bench, g_generation};
+            ToBroker(ipc::kBenchHidden, &ack, sizeof ack);
+        }
         return 0;
     case WM_W_SHOW: {
         std::unique_ptr<ipc::ShowMsg> s(reinterpret_cast<ipc::ShowMsg*>(l));
@@ -415,11 +418,13 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log, bool prestart) {
     static PreviewHost host;
     g_host = &host;
     g_measure = test && GetEnvironmentVariableW(L"PLUTO_TEST_BROKER_BENCH", nullptr, 0);
-    host.captureTestFrames = !g_measure;
+    static PaintTiming timing;
+    host.bench = g_measure ? &timing : nullptr;
     if (!host.Create(inst, test, prestart)) { LogError(L"worker: could not create the preview window"); return 1; }
     if (!test || g_measure || _wgetenv(L"PLUTO_TEST_PROTECTED")) {
         host.needsIsolation = protected_view::Required;
         host.onIsolate = StartProtected;
+        host.selectionInUse = [] { return bool(g_isolated); };
         host.onSelectionStart = [] {
             if (!g_isolated) return;
             // Invalidate the old request before metadata resolution. If our

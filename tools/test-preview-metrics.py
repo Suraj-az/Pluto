@@ -81,6 +81,22 @@ class Metrics(unittest.TestCase):
                 inspect_run(folder)
             self.assertEqual(set(folder.iterdir()), before)
 
+    def test_paint_timing(self):
+        lines = []
+        for line in trial(8).splitlines():
+            lines.append(line)
+            if line.startswith("sample "):
+                lines.append("paint " + line.split()[1] +
+                             " show_at_ms=2 show_ms=1 title_setup_ms=0 canvas_setup_ms=0.1"
+                             " paint_at_ms=4 end_draw_ms=2 submitted_at_ms=7")
+        report = "\n".join(lines)
+        self.assertEqual(self.read(report)[0][0]["paint"]["submitted_at_ms"], 7)
+        for bad in (report.replace("paint request=1", "paint request=7"),
+                    report.replace("end_draw_ms=2", "end_draw_ms=5"),
+                    report.replace("paint request=1", "missing request=1")):
+            with self.assertRaises(ValueError):
+                self.read(bad)
+
     def test_machine_load(self):
         def measured(percent):
             return trial(5) + "".join(f"load rep={i} busy_pct={percent}\n" for i in (0, 1, -2, -1))

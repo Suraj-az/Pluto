@@ -45,6 +45,7 @@ constexpr UINT WM_B_SENT = WM_APP + 74;
 struct BenchSample {
     double delivered = -1, ready = -1, drawn = -1, hidden = -1, workerReady = -1;
     bool wrongFile = false, canvas = false;
+    PaintTiming timing;
     std::wstring provider;
 };
 
@@ -364,6 +365,19 @@ void Broker::Watchdog() {
     if (retryThumbnailsAt && now >= retryThumbnailsAt) EnableThumbnails();
     WatchMemory(now);
     if (recycle && !visible && !pendingShow) Recycle();
+    // A full Explorer listing is only needed for navigation or a worker
+    // restart while previewing. A minimized window can still be restored.
+    if (!visible && !pendingShow && hiddenSince > 0 && now - hiddenSince > 15000 &&
+        (lastShow.items.size() > 1 || pending.items.size() > 1 ||
+         lastShow.items.capacity() > 64 || pending.items.capacity() > 64) &&
+        (!preview || !IsIconic(preview))) {
+        auto retired = std::make_shared<std::vector<std::wstring>>();
+        auto waiting = std::make_shared<std::vector<std::wstring>>();
+        retired->swap(lastShow.items);
+        waiting->swap(pending.items);
+        haveLast = false;
+        if (sender.Started()) sender.Push([retired, waiting] {});
+    }
     // The machine slept (our own timer didn't run either): nobody missed a heartbeat.
     if (lastTick > 0 && now - lastTick > 3000) lastBeat = now;
     lastTick = now;
@@ -580,10 +594,13 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         return true;
     }
     case ipc::kBenchHidden: {
-        if (!sample || cd->cbData != sizeof generation) return false;
-        uint32_t reported;
-        memcpy(&reported, cd->lpData, sizeof reported);
-        if (reported == generation) sample->hidden = now;
+        if (!sample || cd->cbData != sizeof(ipc::BenchHidden)) return false;
+        ipc::BenchHidden ack;
+        memcpy(&ack, cd->lpData, sizeof ack);
+        if (ack.generation == generation) {
+            sample->hidden = now;
+            sample->timing = ack.timing;
+        }
         return true;
     }
     case ipc::kBenchProvider:
@@ -1059,6 +1076,11 @@ int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int r
         Result(L"sample request=%u rep=%d file_index=%zu cold=%d provider=%s outcome=%s handoff_ms=%.2f provider_ms=%.2f observed_ready_ms=%.2f first_canvas_ms=%.2f hide_ms=%.2f",
                id, rep, i, cold, name.empty() ? L"unknown" : name.c_str(), status, delta(sample.delivered),
                sample.workerReady, delta(sample.ready), delta(sample.drawn), hidden ? sample.hidden - close : -1.);
+        if (sample.canvas && hidden && sample.drawn >= 0) {
+            const auto& d = sample.timing;
+            Result(L"paint request=%u show_at_ms=%.3f show_ms=%.3f title_setup_ms=%.3f canvas_setup_ms=%.3f paint_at_ms=%.3f end_draw_ms=%.3f submitted_at_ms=%.3f",
+                   id, d.showAt, d.showDuration, d.titleSetup, d.canvasSetup, d.paintAt, d.endDraw, d.submittedAt);
+        }
         return settled && hidden && !sample.wrongFile && !b.restarts && name != L"files.info" && name != L"core.info";
     };
     for (int rep = 0; rep < repeat && ok; ++rep) {
@@ -1164,9 +1186,17 @@ int RunBrokerTest(HINSTANCE inst, const std::wstring& file) {
         Result(L"  of which process split (IPC both ways): median %.2f ms, max %.2f ms", ipcCost[ipcCost.size() / 2], ipcCost.back());
     }
     mem(L"previewing");
+    // Simulate the full folder result arriving after the focused file.
+    ipc::ShowMsg listing;
+    listing.update = true;
+    listing.items.assign(512, file);
+    b.RequestShow(listing);
+    check(b.lastShow.items.size() == 512, L"navigation list lost while previewing");
     hideAndWait();
     PumpUntil([] { return false; }, 17000);   // the worker's idle trim runs 15 s after hiding
     mem(L"hidden, settled 17 s");
+    check(!b.haveLast && b.lastShow.items.empty() && b.pending.items.empty(),
+          L"broker retained navigation lists after close");
 
     // 3. crash while previewing: kill the worker, the broker restarts it and shows the file again
     check(showAndWait(ms), L"Show before the crash test");

@@ -84,8 +84,28 @@ def main():
             if not hit or int(hit[1]) != round(width * scale) or hit[2] != hit[3]:
                 raise AssertionError(text)
             print("PASS", name, hit.group(0))
-    text = snap("sequence", data / "sequence/png/shot_0001.png", "size:920,480;wait:600;title_layout")
-    if "sequence=1" not in text:
+    # Drive the actual DPI handler, without changing system display settings.
+    # The window keeps its physical size, so relying on WM_SIZE alone leaves
+    # stale hit targets or a blank canvas after dropping old device objects.
+    for kind, fixture in (("pdf", "docs/sample.pdf"), ("image", "sequence/png/shot_0001.png")):
+        text = snap("dpi-" + kind, data / fixture, "size:900,560;action:info.toggle;wait:300;"
+                    "display_dpi:144;wait:250;surface_state;title_layout;"
+                    "display_dpi:96;wait:250;surface_state;title_layout;"
+                    "action:info.toggle;size:720,430;wait:250;surface_state", scale=0)
+        states = [s for s in text.splitlines() if "surfaces dpi=" in s]
+        expected = ["dpi=144 title_px=72 title=1 canvas=1 info=1",
+                    "dpi=96 title_px=48 title=1 canvas=1 info=1",
+                    "dpi=96 title_px=48 title=1 canvas=1 info=-1"]
+        if len(states) != len(expected) or any(e not in s for e, s in zip(expected, states)):
+            raise AssertionError(text)
+        hits = re.findall(r"title width=\d+ ready=1 hits=(\d+)/(\d+) close=1 more=1", text)
+        if len(hits) != 2 or any(a != b or a == "0" for a, b in hits):
+            raise AssertionError(text)
+        print("PASS display recreation", kind)
+
+    text = snap("sequence", data / "sequence/png/shot_0001.png",
+                "size:920,480;wait:600;title_layout;trim_reopen;wait:600;title_layout")
+    if text.count("sequence=1") < 2 or "trim_reopen: retained then released" not in text:
         raise AssertionError(text)
 
 

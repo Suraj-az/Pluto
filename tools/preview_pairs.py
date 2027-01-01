@@ -41,6 +41,18 @@ def number(row, key):
 def read_run(path, count, idle, prestart=False):
     samples, mem, load, startup = [], {}, {}, None
     for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if line.startswith("paint "):
+            row = dict(x.split("=", 1) for x in line.split()[1:])
+            if not samples or row["request"] != samples[-1]["request"] or "paint" in samples[-1]:
+                raise ValueError("unmatched paint sample")
+            timing = {k: number(row, k) for k in ("show_at_ms", "show_ms", "title_setup_ms",
+                      "canvas_setup_ms", "paint_at_ms", "end_draw_ms", "submitted_at_ms")}
+            # The worker clock starts after IPC. Only compare worker times
+            # with each other. Allow for rounding to microseconds.
+            if timing["paint_at_ms"] + timing["end_draw_ms"] > timing["submitted_at_ms"] + .002:
+                raise ValueError("invalid paint interval")
+            samples[-1]["paint"] = timing
+            continue
         if line.startswith("load "):
             fields = dict(x.split("=", 1) for x in line.split()[1:])
             rep = int(fields["rep"])
@@ -82,6 +94,8 @@ def read_run(path, count, idle, prestart=False):
         raise ValueError("incomplete or reordered workload")
     if len(set(r["request"] for r in samples)) != len(order):
         raise ValueError("duplicate request")
+    if len({"paint" in r for r in samples}) != 1:
+        raise ValueError("incomplete paint breakdown")
     if samples[0]["cold"] != ("0" if prestart else "1") or any(r["cold"] != "0" for r in samples[1:count * 2]):
         raise ValueError("unexpected worker lifetime")
     if prestart:
@@ -297,7 +311,17 @@ def inspect_run(folder):
     # children. Never sum the worker column with the process-tree total.
     stages = [{"idle_ms": tick, "baseline": snapshot(0, tick), "candidate": snapshot(1, tick)}
               for tick in sorted(pairs[0][0][1])]
+    # Older traces have no per-draw diagnostics. Report the first file
+    # separately to expose a cold-start stall hidden by pooled warm data.
+    first = {}
+    for side, label in enumerate(("baseline", "candidate")):
+        rows = [pair[side][0][0].get("paint") for pair in pairs]
+        if all(rows):
+            first[label] = {k: median(r[k] for r in rows) for k in rows[0]}
+        elif any(rows):
+            raise ValueError("inconsistent paint diagnostics")
     return dict(scope=checked["scope"], controls=len(controls), pairs=len(pairs), files=count,
+                first_worker_paint_medians=first,
                 prestarted=info.get("prestart", False), resource_medians=stages,
                 scores=checked["scores"], review_latency=checked["review_latency"],
                 system_load=checked["system_load"])

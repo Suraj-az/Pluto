@@ -4,6 +4,9 @@
 //
 // Steps (coordinates are relative to the content area; "50%" = percent, "-40" = from the far edge,
 // plain numbers = DIPs):
+//   trim_reopen                   check hidden navigation ownership, trim and reopen the same file
+//   display_dpi:<dpi>             simulate WM_DPICHANGED with the same bounds, leaving Windows alone
+//   surface_state                 check the targets actually recreated by painting after a DPI change
 //   waitfor:waveform               wait for completed analysis (bounded by --timeout)
 //   wait:<ms>                     move:<x>,<y>        click:<x>,<y>      dblclick:<x>,<y>
 //   rclick:<x>,<y>                drag:<x1>,<y1>,<x2>,<y2>               wheel:<x>,<y>,<delta>
@@ -136,6 +139,55 @@ int PreviewHost::ScriptStep(const std::wstring& stepIn) {
         return std::wstring(cls);
     };
 
+    if (testMode_ && op == L"trim_reopen") {
+        const auto path = CurrentPath();
+        const auto inUse = selectionInUse;
+        if (path.empty() || !seq_ || !seq_->files || seq_->files->size() < 3 || inUse) {
+            say(L"trim_reopen: FAIL expected a local sequence");
+            return 0;
+        }
+        items_ = *seq_->files;
+        index_ = seq_->index;
+        Hide();
+        selectionInUse = [] { return true; };
+        IdleTrim();
+        const bool kept = items_.size() >= 3 && seq_ && CurrentPath() == path;
+        selectionInUse = inUse;
+        IdleTrim();
+        const bool released = items_.size() == 1 && !seq_ && CurrentPath() == path;
+        say(kept && released ? L"trim_reopen: retained then released" : L"trim_reopen: FAIL");
+        Show({path}, 0, explorer_, false);
+        return 700;
+    }
+    if (testMode_ && op == L"display_dpi") {
+        const int dpi = _wtoi(arg.c_str());
+        RECT rect{};
+        if (dpi < 96 || dpi > 480 || !GetWindowRect(hwnd_, &rect)) {
+            say(L"display_dpi: FAIL");
+            return 0;
+        }
+        // A snapped window can retain its physical dimensions across a
+        // monitor change. Do not manufacture a WM_SIZE to hide that case.
+        SendMessageW(hwnd_, WM_DPICHANGED, MAKELONG(dpi, dpi), reinterpret_cast<LPARAM>(&rect));
+        return 100;
+    }
+    if (testMode_ && op == L"surface_state") {
+        auto valid = [this](HWND h, const D2DSurface& s) {
+            RECT r{};
+            if (!s.rt || !GetClientRect(h, &r)) return false;
+            float x = 0, y = 0;
+            s.rt->GetDpi(&x, &y);
+            auto sz = s.rt->GetPixelSize();
+            return LONG(sz.width) == r.right && LONG(sz.height) == r.bottom &&
+                   std::abs(x - 96.f * scale_) < .1f && std::abs(y - 96.f * scale_) < .1f;
+        };
+        RECT r{};
+        GetClientRect(title_, &r);
+        say(Format(L"surfaces dpi=%d title_px=%ld title=%d canvas=%d info=%d", int(96.f * scale_ + .5f),
+                   r.bottom, valid(title_, titleSurf_), valid(canvas_, canvasSurf_),
+                   infoOpen_ && info_ ? int(valid(info_, infoSurf_)) : -1));
+        return 0;
+    }
     if (op == L"size") { // exercise the same user-sized flag as an interactive resize
         int width = 0, height = 0;
         if (swscanf_s(arg.c_str(), L"%d,%d", &width, &height) == 2 && width >= 360 && height >= 240) {

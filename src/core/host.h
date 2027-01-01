@@ -1,6 +1,7 @@
 // Pluto - the preview window. Owned by core.
 #pragma once
 #include "previewer.h"
+#include "preview_bench.h"
 #include "editor.h"
 #include "sequence.h"
 #include "util.h"
@@ -85,12 +86,13 @@ public:
     struct { bool on = false, seen = false; int at = -1; } book;
     std::function<void()> onSelectionStart;  // invalidate any pending handoff before resolving the new file
     std::function<void(const std::wstring&, bool passive, bool sequence)> onIsolate;
+    bool (*selectionInUse)() = nullptr;   // a protected viewer can navigate while the host is hidden
     // The isolated window owns no original paths. Only the coordinator can
     // change selection or authorize opening the original in an editor.
     enum class Intent { Previous, Next, Edit, Sequence, Open, OpenWith, Reveal };
     std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;
-    bool captureTestFrames = true;   // Unattended timing workers skip diagnostic GPU readback.
+    PaintTiming* bench = nullptr;   // Timing workers skip diagnostic GPU readback.
     bool UsesCanvas() const { return cur_ && cur_->DrawsWithD2D(); }
     bool steadyIntents = false;   // the coordinator keeps this window for the next file: a held arrow key may go on
     void ResumeSelection(int delta);

@@ -595,6 +595,23 @@ void PreviewHost::IdleTrim(bool dropGpu) {
     const double t0 = NowMs();
     const unsigned epoch = ++trimEpoch_;
     const bool cold = dropGpu || !KeepReady() || !MemoryNow().roomy;
+    // Keep the current path, but release the potentially very large folder
+    // and sequence listings after close. Protected navigation still uses
+    // the hidden host. Never touch a new selection from the deferred job.
+    if (!IsVisible() && !cur_ && !selectionPending_ && subStack_.empty() &&
+        !(selectionInUse && selectionInUse())) {
+        if (items_.size() > 1 || items_.capacity() > 64 || seq_) {
+            auto path = CurrentPath();
+            auto old = std::make_shared<std::vector<std::wstring>>();
+            items_.swap(*old);
+            index_ = 0;
+            if (!path.empty()) items_.push_back(std::move(path));
+            workers_.Push([old, frames = std::move(seq_)] {});
+        }
+        info_s_.clear();
+        infoHits_.clear();
+        infoHover_ = infoSel_ = -1;
+    }
     // Snapshot *before* queuing. The worker may run after the next Show.
     if (subStack_.empty()) {
         auto old = std::make_shared<preview_temp::Batch>(preview_temp::Retire());
@@ -660,6 +677,7 @@ void PreviewHost::IdleTrim(bool dropGpu) {
 void PreviewHost::ShowNow() {
     KillTimer(hwnd_, TIMER_SHOW);
     if (!pendingShow_) return;
+    const double showStart = bench ? NowMs() : 0;
     pendingShow_ = false;
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);   // hidden while minimized: open normal-sized
     if (IsZoomed(hwnd_)) SetWindowLongPtrW(hwnd_, GWL_STYLE, GetWindowLongPtrW(hwnd_, GWL_STYLE) & ~LONG_PTR(WS_MAXIMIZE));   // or closed while maximized
@@ -694,6 +712,10 @@ void PreviewHost::ShowNow() {
     }
     RepositionOverlays();
     PokeOverlays();
+    if (bench) {
+        bench->showAt = showStart - openT0_;
+        bench->showDuration = NowMs() - showStart;
+    }
     if (onVisibility) onVisibility(true);
 }
 
@@ -863,6 +885,7 @@ void PreviewHost::CloseCurrent() {
     filedrag::Cancel(title_);
     drawnMs_ = -1;
     ++selectionGen_;
+    selectionPending_ = false;   // cancelled metadata can no longer finish this generation
     ++thumbGen_;
     ++infoGen_;
     ++seqGen_;
@@ -903,6 +926,7 @@ void PreviewHost::OpenCurrent(bool deferPreviewer) {
     contentSize_ = {};
     readyMs_ = -1;
     openT0_ = NowMs();
+    if (bench) *bench = {};
     Opening(true);
     status_.clear();
     previewIssue_ = PreviewIssue::None;
@@ -2137,6 +2161,8 @@ void PreviewHost::PrepareNextDevice(bool standby) {
 
 bool PreviewHost::EnsureSurface(HWND w, D2DSurface& s) {
     if (s.rt) return true;
+    const bool measuring = bench && drawnMs_ < 0;
+    const double start = measuring ? NowMs() : 0;
     RECT rc; GetClientRect(w, &rc);
     auto props = D2D1::RenderTargetProperties(
         softwareRender_ || lightTarget_ ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -2152,6 +2178,10 @@ bool PreviewHost::EnsureSurface(HWND w, D2DSurface& s) {
     // ClearType needs an opaque background: grey-scale text on the see-through title bar.
     if (w == title_ && titleTheme_.backdrop) s.rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     s.rt.As(&s.dc);
+    if (measuring) {
+        if (w == title_) bench->titleSetup += NowMs() - start;
+        if (w == canvas_) bench->canvasSetup += NowMs() - start;
+    }
     // A new canvas device: grid thumbnails made on the old one are useless (they are asked for again).
     if (w == canvas_) for (auto& c : grid_) if (c.bmp) { c.bmp.Reset(); if (!c.wic) c.state = 0; }
     return s.dc != nullptr;
@@ -2349,6 +2379,8 @@ void PreviewHost::DrawPlaceholder(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc)
 }
 
 void PreviewHost::PaintCanvas() {
+    const bool measuring = bench && drawnMs_ < 0;
+    const double paintStart = measuring ? NowMs() : 0;
     if (!EnsureSurface(canvas_, canvasSurf_)) return;
     auto* dc = canvasSurf_.dc.Get();
     RECT rc; GetClientRect(canvas_, &rc);
@@ -2375,9 +2407,16 @@ void PreviewHost::PaintCanvas() {
         if (FAILED(dc->CreateBitmap(sz, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, dc->GetPixelFormat()), &live_.old)) ||
             FAILED(live_.old->CopyFromRenderTarget(nullptr, dc, nullptr))) live_.old.Reset();
     }
+    const double submitting = measuring ? NowMs() : 0;
     HRESULT hr = dc->EndDraw();
     if (rendered && SUCCEEDED(hr) && drawnMs_ < 0) {
-        drawnMs_ = NowMs() - openT0_;
+        const double submitted = NowMs();
+        drawnMs_ = submitted - openT0_;
+        if (measuring) {
+            bench->paintAt = paintStart - openT0_;
+            bench->endDraw = submitted - submitting;
+            bench->submittedAt = drawnMs_;
+        }
         if (onFirstDraw) onFirstDraw();
         if (lightTarget_ && (trial_ == GraphicsTrial::Warm || trial_ == GraphicsTrial::Staged))
             PrepareNextDevice();
@@ -2394,7 +2433,7 @@ void PreviewHost::PaintCanvas() {
 
 // =============================================================== capture (--snap)
 void PreviewHost::KeepShot(D2DSurface& s) {
-    if ((!shotOnce_ && !(testMode_ && captureTestFrames)) || !s.dc) return;
+    if (!s.dc || (!shotOnce_ && (!testMode_ || bench))) return;
     s.dc->Flush();
     D2D1_SIZE_U sz = s.dc->GetPixelSize();
     if (s.shot && (s.shot->GetPixelSize().width != sz.width || s.shot->GetPixelSize().height != sz.height)) s.shot.Reset();
@@ -2724,10 +2763,21 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         ResetOpenApps();
         scale_ = TestScale() > 0 ? TestScale() : HIWORD(w) / 96.f;
         auto* r = reinterpret_cast<RECT*>(l);
+        RECT before{}, after{};
+        GetClientRect(h, &before);
         titleSurf_ = {}; canvasSurf_ = {}; infoSurf_ = {}; phBmp_.Reset();
+        live_.old.Reset();
         if (cur_) { try { cur_->OnDeviceLost(); } catch (...) {} }
         CreateTextFormats();
         SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        // SetWindowPos sends WM_SIZE for changed dimensions. A snapped or
+        // maximized preview can keep the same pixels at a different scale.
+        GetClientRect(h, &after);
+        if (EqualRect(&before, &after) && !IsIconic(h)) {
+            ReleasePicture();
+            Layout();
+        }
+        if (infoOpen_ && info_) InvalidateRect(info_, nullptr, FALSE);
         return 0;
     }
     case WM_SETTINGCHANGE: case WM_DWMCOLORIZATIONCOLORCHANGED: case WM_SYSCOLORCHANGE: case WM_POWERBROADCAST:

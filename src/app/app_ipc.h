@@ -16,6 +16,7 @@
 #endif
 #include <windows.h>
 #include <cstdint>
+#include "core/preview_bench.h"
 #include <cstring>
 #include <string>
 #include <vector>
@@ -49,6 +50,14 @@ constexpr ULONG_PTR kFirstDraw = 0x504C5428;
 constexpr ULONG_PTR kBenchProvider = 0x504C5429;
 constexpr ULONG_PTR kBenchHidden = 0x504C542A;
 constexpr DWORD kHeartbeatMs = 2000, kHeartbeatTimeoutMs = 6000;
+
+// Sent only with the existing benchmark hide acknowledgement. No extra
+// messaging between selection and first draw.
+struct BenchHidden {
+    PaintTiming timing;
+    uint32_t generation;
+    uint32_t reserved = 0;
+};
 
 #pragma pack(push, 4)
 struct ShowHeader {
