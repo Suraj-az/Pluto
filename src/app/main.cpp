@@ -735,11 +735,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         LogInit(!measure, true);
         if (!g_args.outFile.empty())
             g_outFile = CreateFileW(g_args.outFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
-        int code = g_args.files.empty() || (measure && (g_args.waitMs < 0 || g_args.waitMs > 3600000 ||
-                   g_args.timeoutMs < 1 || g_args.timeoutMs > 600000)) ? 1 :
-            measure ? (g_outFile == INVALID_HANDLE_VALUE ? 1 :
-                RunBrokerBench(inst, g_args.files, g_args.repeat, g_args.timeoutMs, g_args.waitMs)) :
-            RunBrokerTest(inst, g_args.files[0]);
+        int code = 1;
+        if (!g_args.files.empty()) {
+            if (!measure) code = RunBrokerTest(inst, g_args.files[0]);
+            else if (g_outFile != INVALID_HANDLE_VALUE && g_args.waitMs >= 0 && g_args.waitMs <= 3600000 &&
+                     g_args.timeoutMs >= 1 && g_args.timeoutMs <= 600000)
+                code = RunBrokerBench(inst, g_args.files, g_args.repeat, g_args.timeoutMs, g_args.waitMs);
+        }
         if (g_outFile != INVALID_HANDLE_VALUE) CloseHandle(g_outFile);
         ConfigFlush();
         ExitProcess(code);

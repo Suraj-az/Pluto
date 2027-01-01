@@ -24,7 +24,7 @@ enum class Anchor { BottomCenter, BottomLeft, BottomRight, TopCenter, TopLeft, T
 
 class Overlay {
 public:
-    Overlay(IHost& host, HWND owner);
+    Overlay(IHost& host, HWND owner, bool cpuDib = false);
     ~Overlay();
     Overlay(const Overlay&) = delete;
     Overlay& operator=(const Overlay&) = delete;
@@ -92,6 +92,7 @@ private:
     HBITMAP dib_ = nullptr;
     void* bits_ = nullptr;
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> rt_;
+    const bool cpuDib_;    // Match a lightweight host when drawing this memory bitmap.
 };
 
 } // namespace glimpse::ui

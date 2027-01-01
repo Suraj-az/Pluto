@@ -264,6 +264,7 @@ private:
     Theme barTheme_{};        // text / controls readable on barColor_
     HBRUSH bgBrush_ = nullptr;
     bool softwareRender_ = false;
+    bool lightTarget_ = false;
     D2DSurface titleSurf_, canvasSurf_;
 
     TaskQueue workers_, sta_;
@@ -446,6 +447,13 @@ private:
     std::vector<std::weak_ptr<ui::Overlay>> overlays_;
     POINT lastCursor_{-1, -1};
     bool overlayTimer_ = false;
+
+    // Graphics experiments are restricted to the isolated broker harness.
+    enum class GraphicsTrial { None, Trim, Light, Warm } trial_ = GraphicsTrial::None;
+    bool warming_ = false;
+    unsigned deviceCycle_ = 0;
+    ComPtr<ID2D1Factory1> warmed_;
+    void PrepareNextDevice();
 };
 
 } // namespace glimpse
