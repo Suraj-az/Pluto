@@ -51,6 +51,7 @@ std::shared_ptr<protected_view::Session> g_session;    // its process. Kept whil
 DWORD g_isolationId = 0, g_sessionId = 0, g_viewerPid = 0;
 bool g_waiting = false;   // our own window still shows the last picture, until the protected viewer is on screen
 bool g_ourHide = false;
+DWORD g_stepSource = 0;   // only the viewer that initiated the current arrow handoff
 WPARAM g_latestShow = 0;   // UI thread only, for replaceable requests still in the message queue
 
 void ToBroker(ULONG_PTR kind, const void* data, size_t bytes) {
@@ -104,8 +105,8 @@ PreviewHost::Stance ViewerStance() {
     return s;
 }
 
-void ProtectedVisibility(bool visible) {
-    ipc::VisMsg v{visible ? 1u : 0u, 0, uint64_t(uintptr_t(g_host->Explorer())), g_generation};
+void ProtectedVisibility(bool visible, HWND window = nullptr) {
+    ipc::VisMsg v{visible ? 1u : 0u, uint64_t(uintptr_t(window)), uint64_t(uintptr_t(g_host->Explorer())), g_generation};
     ToBroker(ipc::kVisibility, &v, sizeof v);
 }
 
@@ -171,6 +172,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!g_isolated || g_isolated->generation != w || g_isolated->cancelled) return 0;
         LogDebug(L"protected viewer: file %lu is on screen", DWORD(w));
         if (g_waiting) HideOwn();
+        if (CfgBool(L"hold_preview", false)) ProtectedVisibility(true, ViewerStance().window);
         if (const double ms = std::exchange(g_isolated->asked, 0); ms) {
             Log(L"protected viewer: on screen after %.0f ms", NowMs() - ms);
             ToBroker(ipc::kReady, ipc::EncodeNav(nullptr, int64_t((NowMs() - ms) * 1000), g_isolated->path, g_generation));
@@ -178,12 +180,20 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case protected_view::kMove: {   // an arrow key in the protected viewer
-        if (!g_isolated || !g_session || g_session->id != w) return 0;
-        int by = std::clamp(int(l), -8, 8);
+        if (g_test) LogDebug(L"protected step request=%lu current=%lu cancelled=%d by=%d at=%d", DWORD(w),
+            g_isolated ? g_isolated->generation : 0, int(g_isolated && g_isolated->cancelled), int(l), g_host->Position().first);
+        if (!g_isolated || !g_session || g_isolated->generation != w ||
+            (g_isolated->cancelled && (!g_stepSource || g_stepSource != w))) return 0;
+        constexpr int limit = PreviewHost::kMaxStepBatch;
+        int by = int(std::clamp<LPARAM>(l, -limit, limit));
         while (by && !g_host->CanMove(by)) by += by > 0 ? -1 : 1;
         if (!by) return 0;
         g_host->TakeOverFrom(ViewerStance());
         g_host->ResumeSelection(by);
+        // Starting metadata resolution cancels decoding, not key events
+        // already sent by this same viewer. Any unrelated selection or a
+        // newer viewer revokes this before it can affect another file.
+        g_stepSource = DWORD(w);
         return 0;
     }
     case protected_view::kFinished: {
@@ -426,6 +436,7 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log, bool prestart) {
         host.onIsolate = StartProtected;
         host.selectionInUse = [] { return bool(g_isolated); };
         host.onSelectionStart = [] {
+            g_stepSource = 0;
             if (!g_isolated) return;
             // Invalidate the old request before metadata resolution. If our
             // own window never hid, there won't be a visibility transition

@@ -383,6 +383,8 @@ private:
                  CfgBool(L"follow_selection", true), [](bool on) { SetBool(L"follow_selection", on); });
         b.Toggle(0xE72C, L"Update when the file changes", L"Show the new content when the previewed file is saved again. Zoom, page and playback position stay",
                  CfgBool(L"live_refresh", true), [](bool on) { SetBool(L"live_refresh", on); });
+        b.Toggle(0xE765, L"Hold to preview", L"Hold the preview key for half a second and release to close. A tap still toggles the preview.",
+                 CfgBool(L"hold_preview", false), [](bool on) { SetBool(L"hold_preview", on); });
         Appearance(b);
         Thumbnails(b, dev);
         b.Section(L"Your settings");

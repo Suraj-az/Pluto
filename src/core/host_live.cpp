@@ -85,7 +85,7 @@ void PreviewHost::Reload() {
         }
     }
     live_.reloading = live_.mine = true;
-    OpenCurrent(false);
+    OpenCurrent();
     live_.mine = false;
 }
 

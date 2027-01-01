@@ -63,6 +63,7 @@ void SetFileManagerList(const std::wstring& extra);   // defaults + `file_manage
 // top belongs to a known file-manager process (cached per window; safe in the hook callback).
 bool IsFileManager(HWND top);
 // STA worker. follow = arrow keys while the preview shows (UI Automation first, clipboard as fallback).
+bool EverythingSelection(HWND top, std::wstring& path);
 bool OtherSelection(HWND top, bool follow, HWND clipOwner, std::vector<std::wstring>& items, int& index);
 void OtherThreadExit();
 
@@ -75,6 +76,9 @@ struct HookStats {
 HookStats GetHookStats();
 void ResetHookStats();
 // Non-null: the hook and poller use this instead of GetForegroundWindow().
+#ifdef PLUTO_SHELL_TEST
+bool TestFilter(WPARAM message, const KBDLLHOOKSTRUCT& key);
+#endif
 void TestSetForegroundOverride(HWND fg);
 // Non-zero: the hook only looks at events whose dwExtraInfo == tag (everything else passes untouched)
 // and tracks modifier state from those events instead of GetAsyncKeyState.

@@ -1,6 +1,8 @@
 // Pluto shell module test harness (console; built by build_test.ps1, not by build.ps1).
 //
 //   shell_test.exe --requests             broker reply ordering only (no hook, windows or settings)
+//   shell_test.exe --input-state          --requests plus synthetic key and manager cases, private desktop, no input injection
+//   shell_test.exe --everything HWND      single-result probe on a dedicated test instance
 //   shell_test.exe --hook                 hook filter tests against fake windows (injected keys)
 //   shell_test.exe --select [--scratch D] read the selection of open Explorer windows (read-only), then
 //                                          open own Explorer windows on testdata\video and a generated
@@ -61,6 +63,19 @@ void RequestTests() {
     Check(sd::MatchesParent(L"D:\\Archive", L"d:\\archive\\image.jpg"), L"same local folder");
     Check(!sd::MatchesParent(L"C:\\Archive", L"D:\\Archive\\image.jpg"), L"other drive with duplicate name");
     Check(!sd::MatchesParent(L"D:\\A", L"D:\\AB\\image.jpg"), L"similarly named folder");
+    using End = app::PreviewPress::End;
+    app::PreviewPress press{100, 2};
+    Check(press.Release(100, 499, 2, 1, true) == End::Nothing, L"short tap keeps preview");
+    press = {100, 2};
+    Check(press.Release(100, 500, 2, 1, true) == End::CancelLookup, L"hold released before selection");
+    press = {200, 3};
+    press.Opened(3, 7);
+    Check(press.Release(100, 600, 2, 7, true) == End::Nothing &&
+          press.Release(200, 600, 3, 7, true) == End::Hide, L"stale release leaves the new gesture alone");
+    press = {200, 3, 7};
+    Check(press.Release(200, 600, 4, 8, true) == End::Nothing, L"new generation remains open");
+    press = {200, 3, 7};
+    Check(press.Release(200, 600, 3, 7, false) == End::Nothing, L"focus loss keeps preview");
     using Result = app::SelectionRequests::Result;
     app::SelectionRequests r;
     r.Begin(false);
@@ -93,12 +108,12 @@ void RequestTests() {
 }
 
 // ---------------------------------------------------------------- notify window (records shell messages)
-struct Note { UINT msg; WPARAM w; double t; shell::Selection* sel; };
+struct Note { UINT msg; WPARAM w; double t; shell::Selection* sel; LPARAM value; };
 std::vector<Note> g_notes;
 
 LRESULT CALLBACK NotifyProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == shell::WM_GLIMPSE_TRIGGER || m == shell::WM_GLIMPSE_NAVHINT || m == shell::WM_GLIMPSE_SELECTION) {
-        g_notes.push_back({m, w, NowMs(), m == shell::WM_GLIMPSE_SELECTION ? (shell::Selection*)l : nullptr});
+    if (m == shell::WM_GLIMPSE_RELEASE || m == shell::WM_GLIMPSE_TRIGGER || m == shell::WM_GLIMPSE_NAVHINT || m == shell::WM_GLIMPSE_SELECTION) {
+        g_notes.push_back({m, w, NowMs(), m == shell::WM_GLIMPSE_SELECTION ? (shell::Selection*)l : nullptr, l});
         return 0;
     }
     return DefWindowProcW(h, m, w, l);
@@ -201,6 +216,84 @@ void Scene(HWND fg, HWND focus) {
     if (focus) SetFocus(focus);
 }
 
+#ifdef PLUTO_SHELL_TEST
+// Event records in this process only. Never install a hook or use SendInput.
+void PressTests() {
+    CreateFakes();
+    sd::g_notify = Make(L"PlutoKeyReceiver", nullptr);
+    SetWindowLongPtrW(sd::g_notify.load(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(NotifyProc));
+    sd::TestSetExtraInfoTag(kTag);
+    auto key = [](DWORD vk, DWORD tick, bool up = false) {
+        KBDLLHOOKSTRUCT event{vk, 0, up ? DWORD(LLKHF_UP) : 0u, tick, kTag};
+        return sd::TestFilter(up ? WM_KEYUP : WM_KEYDOWN, event);
+    };
+    Scene(g_cab, g_dui);
+    Check(key(VK_SPACE, 100) && key(VK_SPACE, 400) && key(VK_SPACE, 610, true), L"one continuous Space press");
+    Pump(10);
+    Check(g_notes.size() == 2 && g_notes[0].msg == shell::WM_GLIMPSE_TRIGGER && g_notes[0].value == 100 &&
+          g_notes[1].msg == shell::WM_GLIMPSE_RELEASE && g_notes[1].w == 100 && g_notes[1].value == 510,
+          L"release identifies the first press and elapsed time, exactly once");
+    ClearNotes();
+    Scene(g_cab, g_edit);
+    Check(!key(VK_SPACE, 800) && !key(VK_SPACE, 900, true), L"typing in rename is untouched");
+    Scene(g_preview, g_preview);
+    Check(!key(VK_SPACE, 1000) && !key(VK_SPACE, 1100, true), L"Space in playback is untouched");
+    Scene(g_cab, g_dui);
+    sd::g_ctrlSpace = true;
+    Check(!key(VK_SPACE, 1200) && !key(VK_SPACE, 1300, true), L"respect the configured modifier");
+    key(VK_LCONTROL, 1310);
+    bool down = key(VK_SPACE, 1350);
+    key(VK_LCONTROL, 1450, true);
+    Check(down && key(VK_SPACE, 1950, true), L"Ctrl may be released before Space");
+    Pump(10);
+    Check(g_notes.size() == 2 && CountNotes(shell::WM_GLIMPSE_RELEASE, 1350) == 1, L"release pairs only with the accepted shortcut");
+    ClearNotes();
+    sd::g_ctrlSpace = false;
+    Check(key(VK_SPACE, 2100) && key(VK_SPACE, 4100) && key(VK_SPACE, 4150, true), L"fresh press recovers after missing key-up");
+    Pump(10);
+    Check(CountNotes(shell::WM_GLIMPSE_RELEASE, 4100) == 1 && CountNotes(shell::WM_GLIMPSE_RELEASE, 2100) == 0,
+          L"the stale press cannot close a later preview");
+    ClearNotes();
+
+    // Simulate only the two list queries made by the direct reader.
+    static int selected = 1;
+    static bool stall = false, changeRow = false;
+    static int row = 0;
+    const auto before = GetClipboardSequenceNumber();
+    HWND top = Make(L"PlutoManagerTest", nullptr);
+    HWND list = Make(L"SysListView32", top);
+    HWND label = Make(L"EVERYTHING_RESULT_LIST_FOCUS", top, L"C:\\Only here\\image 1.png");
+    WNDPROC respond = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+        if (m == LVM_GETSELECTEDCOUNT) { if (stall) Sleep(130); return selected; }
+        if (m == LVM_GETNEXTITEM) return changeRow ? row++ : row;
+        return DefWindowProcW(h, m, w, l);
+    };
+    SetWindowLongPtrW(list, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(respond));
+    SetActiveWindow(top);
+    Scene(top, list);
+    std::wstring path;
+    auto read = [&] { return sd::EverythingSelection(top, path); };
+    Check(read() && path == L"C:\\Only here\\image 1.png", L"manager reads one local result");
+    selected = 2;
+    Check(!read(), L"manager rejects multiple selections");
+    selected = 1;
+    changeRow = true;
+    Check(!read(), L"manager rejects a changing row");
+    changeRow = false;
+    stall = true;
+    Check(!read(), L"manager drops an overdue reply");
+    stall = false;
+    SetCapture(list);
+    Check(!read(), L"manager ignores a drag");
+    ReleaseCapture();
+    SetWindowTextW(label, L"relative.txt");
+    Check(!read(), L"manager never guesses a path");
+    Scene(top, Make(L"Edit", top));
+    Check(!read(), L"manager ignores a rename or search");
+    Check(before == GetClipboardSequenceNumber(), L"manager never takes the clipboard");
+}
+#endif
+
 // ---------------------------------------------------------------- key injection
 void Key(WORD vk, bool up) {
     INPUT in{};
@@ -258,6 +351,7 @@ bool HookTests(bool injectedAllowed) {
         Key(VK_SPACE, false); Key(VK_SPACE, false); Key(VK_SPACE, false); Key(VK_SPACE, true);
         int s = SinkSince(p);
         Check(CountNotes(shell::WM_GLIMPSE_TRIGGER) == 1 && s == 0, L"auto-repeat: one TRIGGER, repeats + key-up swallowed");
+        Check(CountNotes(shell::WM_GLIMPSE_RELEASE) == 1, L"one matching release for a held trigger");
     }
     { // rename edit
         Scene(g_cab, g_edit);
@@ -969,8 +1063,21 @@ void DialogTests(const std::wstring& root) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 2 && !wcscmp(argv[1], L"--requests")) {
+    if (argc == 3 && !wcscmp(argv[1], L"--everything")) {
+        HWND top = reinterpret_cast<HWND>(_wcstoui64(argv[2], nullptr, 10));
+        sd::TestSetForegroundOverride(top);   // private desktops have no foreground
+        std::wstring path;
+        const DWORD before = GetClipboardSequenceNumber();
+        const bool read = sd::EverythingSelection(top, path);
+        Out(L"selected: %s", path.c_str());
+        if (GetClipboardSequenceNumber() != before) return 2;
+        return read ? 0 : 1;
+    }
+    if (argc == 2 && (!wcscmp(argv[1], L"--requests") || !wcscmp(argv[1], L"--input-state"))) {
         RequestTests();
+#ifdef PLUTO_SHELL_TEST
+        if (!wcscmp(argv[1], L"--input-state")) PressTests();
+#endif
         Out(L"%d passed, %d failed", g_pass, g_fail);
         return g_fail ? 1 : 0;
     }

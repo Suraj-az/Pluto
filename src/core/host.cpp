@@ -38,7 +38,7 @@ constexpr UINT WM_HOST_ASSOC = WM_APP + 103;
 constexpr UINT WM_HOST_RUN = WM_APP + 100;
 constexpr UINT WM_HOST_FAIL = WM_APP + 101;
 constexpr UINT WM_HOST_INFO = WM_APP + 102;   // InfoChanged from any thread
-constexpr UINT_PTR TIMER_GPU_DROP = 21, TIMER_SHOW = 1, TIMER_PREV = 2, TIMER_LOADING = 3, TIMER_NAV = 4, TIMER_IDLE_TRIM = 5, TIMER_OVERLAY = 6,
+constexpr UINT_PTR TIMER_GPU_DROP = 21, TIMER_SHOW = 1, TIMER_PREV = 2, TIMER_LOADING = 3, TIMER_STEP = 4, TIMER_IDLE_TRIM = 5, TIMER_OVERLAY = 6,
                    TIMER_NOTE = 7, TIMER_THUMB = 8, TIMER_INFO = 9,
                    TIMER_OVERLAY_FRAME = 10;   // OverlayTick once per display frame while anything moves (ui::SetFrameTimer)
 enum HostMenu : UINT {
@@ -519,7 +519,7 @@ void PreviewHost::Show(const std::vector<std::wstring>& items, int index, HWND e
     KillTimer(hwnd_, TIMER_GPU_DROP);
     mayStartFull_ = !visible_ && !pendingShow_ && !from_.on;
     startFull_ = false;
-    OpenCurrent(false);
+    OpenCurrent();
     if (activate && visible_ && IsIconic(hwnd_) && !ForegroundGestureActive()) {   // minimized: Space brings it back
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
         if (!testMode_) ActivatePreview(hwnd_, explorer_);
@@ -558,7 +558,6 @@ void PreviewHost::Hide() {
     ReleasePreviewCapture(hwnd_);
     ui::Flyout::CloseAll();
     KillTimer(hwnd_, TIMER_SHOW);
-    KillTimer(hwnd_, TIMER_NAV);
     KillTimer(hwnd_, TIMER_LOADING);
     bool was = visible_ || pendingShow_;
     if (visible_) SaveSpot();   // "where I left it": before full screen is undone below
@@ -879,6 +878,8 @@ static void Opening(bool on) {
 }
 
 void PreviewHost::CloseCurrent() {
+    KillTimer(hwnd_, TIMER_STEP);
+    repeatSteps_ = 0;
     if (!live_.mine) ForgetReload();
     Opening(false);
     filedrag::Cancel(canvas_);
@@ -909,13 +910,12 @@ void PreviewHost::CloseCurrent() {
     ShowWindow(canvas_, SW_SHOWNA);
 }
 
-void PreviewHost::OpenCurrent(bool deferPreviewer) {
+void PreviewHost::OpenCurrent() {
     if (onSelectionStart) onSelectionStart();
     ui::Flyout::CloseAll();   // dropdowns belong to the file that is going away
     HoldPicture();
     CloseCurrent();
     if (aheadStop_ && CurrentPath() != aheadPath_) *aheadStop_ = true;   // another one than expected
-    KillTimer(hwnd_, TIMER_NAV);
     KillTimer(hwnd_, TIMER_THUMB);
     phShow_ = false;
     phBmp_.Reset();
@@ -930,12 +930,12 @@ void PreviewHost::OpenCurrent(bool deferPreviewer) {
     Opening(true);
     status_.clear();
     previewIssue_ = PreviewIssue::None;
-    LoadSelection(false, deferPreviewer);
+    LoadSelection(false);
     SetTimer(hwnd_, TIMER_LOADING, kLoadingTextMs, nullptr);
     Invalidate();
 }
 
-void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
+void PreviewHost::LoadSelection(bool grid) {
     const UINT gen = ++selectionGen_;
     FileInfo initial{};
     initial.path = CurrentPath();
@@ -973,7 +973,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
     if (!metadata_.Started()) metadata_.Start(2, false, L"pluto-selection");
     const bool simulateSlowRead = testMode_ && !testSlowMetadataName_.empty() && initial.name == testSlowMetadataName_;
     previewIssue_ = refused_;
-    metadata_.Push([this, gen, initial, grid, deferPreviewer, simulateSlowRead, refused = refused_ != PreviewIssue::None]() mutable {
+    metadata_.Push([this, gen, initial, grid, simulateSlowRead, refused = refused_ != PreviewIssue::None]() mutable {
         if (gen != selectionGen_) return;
         if (simulateSlowRead) Sleep(900); // an uncancellable provider call on a worker
         if (gen != selectionGen_) return;
@@ -998,7 +998,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
         if (gen != selectionGen_) return;
         if (error && !refused) Log(L"preview: metadata lookup failed (Windows error %lu)", error);
         if (!error && !grid && !refused && gen == selectionGen_) ProbeAmbiguousType(initial);
-        Post([this, gen, f = std::move(initial), grid, deferPreviewer, error]() mutable {
+        Post([this, gen, f = std::move(initial), grid, error]() mutable {
             if (gen != selectionGen_) return;
             selectionPending_ = false;
             file_ = std::move(f);
@@ -1014,7 +1014,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
                 EnumOpenAppsAsync();
                 RebuildInfo();
                 Invalidate();
-            } else OpenResolved(deferPreviewer);
+            } else OpenResolved();
         });
     }, true);
 }
@@ -1028,7 +1028,7 @@ bool PreviewHost::CanSwitchTextView() const {
     return text && rendered;
 }
 
-void PreviewHost::OpenResolved(bool deferPreviewer) {
+void PreviewHost::OpenResolved() {
     if (live_.reloading && !file_.attrs && RetryReload()) return;   // just being replaced
     bool metadataOnly = !file_.attrs || OnlineOnly(file_) || KeptClosed(previewIssue_);
     cands_ = FindPreviewers(file_, metadataOnly);
@@ -1074,12 +1074,10 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     SetTimer(hwnd_, TIMER_LOADING, kLoadingTextMs, nullptr);
     InvalidateRect(title_, nullptr, FALSE);
     InvalidateRect(canvas_, nullptr, FALSE);
-    if (deferPreviewer && !(hold_.on && PictureNext())) SetTimer(hwnd_, TIMER_NAV, 40, nullptr);   // pictures: Navigate keeps the pace
-    else StartCandidate();
+    StartCandidate();
 }
 
 void PreviewHost::StartCandidate() {
-    KillTimer(hwnd_, TIMER_NAV);
     if (candIdx_ >= cands_.size()) return;
     const PreviewerDesc* d = cands_[candIdx_];
     if (std::exchange(mayStartFull_, false) && d->category && !wcscmp(d->category, L"Video") && CfgBool(L"fullscreen_video", false)) {
@@ -1136,7 +1134,7 @@ void PreviewHost::PreviewPath(const std::wstring& path) {
     subStack_.push_back({items_, index_, file_.name});
     items_ = {path};
     index_ = 0;
-    OpenCurrent(false);
+    OpenCurrent();
 }
 
 bool PreviewHost::PopSub() {
@@ -1145,7 +1143,7 @@ bool PreviewHost::PopSub() {
     subStack_.pop_back();
     items_ = std::move(f.items);
     index_ = f.index;
-    OpenCurrent(false);
+    OpenCurrent();
     return true;
 }
 
@@ -1195,30 +1193,56 @@ void PreviewHost::ResumeSelection(int delta) {
 }
 
 void PreviewHost::Navigate(int delta, bool repeat) {
-    if (readOnlyPreview && onIntent) {
-        // Pace auto-repeat in the viewer that actually paints the frame.
-        // A fresh tap or a new Explorer selection still takes effect at once.
-        if (repeat && (!steadyIntents || (!CurrentReady() && NowMs() - openT0_ < 100))) return;
-        onIntent(delta < 0 ? Intent::Previous : Intent::Next);
+    if (readOnlyPreview && !onStep) return;
+    // Keep the destination, even when a large file is still being decoded.
+    // An isolated viewer has to hand a relative move to another process.
+    // Collapse keys already in the input queue before that handoff. A key-up
+    // flushes immediately, a held key goes out on the first timer tick.
+    const bool handoff = readOnlyPreview && repeatKey_;
+    if (handoff || repeat || repeatSteps_) {
+        const auto [at, count] = Position();
+        if (count > 1) delta = std::clamp(repeatSteps_ + delta, 1 - at, count - at);
+        const double left = repeat && !CurrentReady() ? 95 - (NowMs() - openT0_) : 0;
+        if (delta && std::abs(delta) < kMaxStepBatch && (handoff || left > 0)) {
+            const UINT delay = UINT(std::clamp(left, 0.0, 48.0)) + 1;
+            if (repeatSteps_ || SetTimer(hwnd_, TIMER_STEP, delay, nullptr)) {
+                repeatSteps_ = delta;
+                return;
+            }
+        }
+        KillTimer(hwnd_, TIMER_STEP);
+        repeatSteps_ = 0;
+    }
+    if (delta) CommitStep(delta);
+}
+
+void PreviewHost::FinishRepeat() {
+    KillTimer(hwnd_, TIMER_STEP);
+    const int delta = repeatSteps_;
+    repeatSteps_ = 0;
+    if (delta) CommitStep(delta);
+}
+
+void PreviewHost::CommitStep(int delta) {
+    if (readOnlyPreview) {
+        if (onStep) onStep(delta);
         return;
     }
     if (items_.size() < 2) return;
     int ni = std::clamp(index_ + delta, 0, (int)items_.size() - 1);
     if (ni == index_) return;
-    // The key is held down: go on when the picture is on screen, so that one after the other is seen. A slow one isn't waited for long.
-    if (repeat && hold_.on && NowMs() - openT0_ < 100) return;
     // Keep key repeat on the host if the old viewer destroys its focused
     // child window. A selection following Explorer must never take focus.
     if (GetForegroundWindow() == hwnd_ && IsChild(hwnd_, GetFocus())) SetFocus(hwnd_);
     cameFrom_ = CurrentPath();
     dir_ = delta < 0 ? -1 : 1;
     index_ = ni;
-    OpenCurrent(repeat);
+    OpenCurrent();
     // Trial only. Use just the extension already present in the selection.
     // No attribute reads, decoding or access to a neighboring file. Do not
     // speculate in ordinary builds until a latency win has been demonstrated.
     const int ahead = ni + delta;
-    if (testMode_ && !repeat && ahead >= 0 && ahead < int(items_.size()) &&
+    if (testMode_ && !repeatKey_ && ahead >= 0 && ahead < int(items_.size()) &&
         !readOnlyPreview && _wgetenv(L"PLUTO_TEST_WARM_ASSOC")) {
         const auto& next = items_[ahead];
         const auto dot = next.find_last_of(L".\\/");
@@ -1405,6 +1429,9 @@ void PreviewHost::OnPreviewerReady(Previewer* p) {
     ReloadDone();
     ui::Announce(hwnd_, status_.empty() ? DisplayName() : DisplayName() + L", " + status_);
     if (onReady) onReady();
+    // A repeat waiting for a slow decode can now advance. Let this frame
+    // finish first, even if the user has already pressed the arrow again.
+    if (repeatSteps_) Post([this, serial = serial_] { if (serial == serial_ && repeatSteps_) FinishRepeat(); });
     ReadAhead();
     // Do not enumerate shell handlers or load all their icons for files
     // skipped during navigation. The dropdown also starts this on demand.
@@ -1668,6 +1695,7 @@ bool PreviewHost::HandleKey(UINT vk, bool ctrl, bool shift, bool repeat) {
         // Only navigation auto-repeats; a held Space (the key that opened us) must not close again.
         bool nav = !wcscmp(id, L"next") || !wcscmp(id, L"prev");
         if (repeat && !nav) return true;
+        if (nav) repeatKey_ = (readOnlyPreview || repeat) ? vk : 0;
         if (RunAction(id, repeat)) return true;
     }
     if (ctrl && !shift && !k.alt && vk == 'W') { Hide(); return true; }   // Ctrl+W: fixed alias for close
@@ -1748,10 +1776,10 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
         textView_.switching = true;
         textView_.restore = std::move(textView_.other);
         textView_.other = cur_->SaveView();
-        OpenCurrent(false);
+        OpenCurrent();
         return true;
     }
-    if (a == L"reload") { OpenCurrent(false); return true; }
+    if (a == L"reload") { OpenCurrent(); return true; }
     if (a == L"reload_live") { Reload(); return true; }   // the file on disk is another one now; the view stays where it is
     if (a == L"fullscreen") { ToggleFullscreen(); return true; }
     if (a == L"quick_edit") return OpenQuickEdit();
@@ -1794,7 +1822,7 @@ void PreviewHost::SetStatusNote(const std::wstring& note) {
 }
 
 void PreviewHost::FileSaved(const std::wstring& path) {
-    if (IsVisible() && _wcsicmp(path.c_str(), CurrentPath().c_str()) == 0) OpenCurrent(false);
+    if (IsVisible() && _wcsicmp(path.c_str(), CurrentPath().c_str()) == 0) OpenCurrent();
 }
 
 bool PreviewHost::StartEditorProcess(const std::wstring& path) {
@@ -1857,7 +1885,7 @@ bool PreviewHost::OpenQuickEdit() {
     ctx.owner = nullptr;
     ctx.onSaved = [this](const std::wstring& saved) {
         // If the preview is showing the edited file again, reload it.
-        if (IsVisible() && _wcsicmp(saved.c_str(), CurrentPath().c_str()) == 0) OpenCurrent(false);
+        if (IsVisible() && _wcsicmp(saved.c_str(), CurrentPath().c_str()) == 0) OpenCurrent();
     };
     if (scriptOut) scriptOut(std::wstring(L"quick edit: ") + ed->name);
     if (testMode_ && !_wgetenv(L"PLUTO_TEST_OPEN_EDITOR") && !_wgetenv(L"PLUTO_TEST_SAVE_COPY")) return true;   // tests: report only
@@ -2656,7 +2684,7 @@ LRESULT CALLBACK PreviewHost::CanvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 LRESULT CALLBACK PreviewHost::ContentProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* self = SelfFrom<PreviewHost>(h, m, l);
-    if (self && (m == WM_KEYDOWN || m == WM_SYSKEYDOWN)) return SendMessageW(self->hwnd_, m, w, l);
+    if (self && (m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_KEYUP || m == WM_SYSKEYUP)) return SendMessageW(self->hwnd_, m, w, l);
     if (m == WM_ERASEBKGND && self) {
         RECT rc; GetClientRect(h, &rc);
         FillRect((HDC)w, &rc, self->bgBrush_);
@@ -2790,6 +2818,9 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         // Dark mode, accent colour, transparency effects, high contrast, energy saver.
         if (ui::IsLookChange(m, w, l)) ReloadSettings();   // window frame, menus and overlays too
         break;
+    case WM_KEYUP: case WM_SYSKEYUP:
+        if (repeatKey_ == w) { repeatKey_ = 0; FinishRepeat(); }
+        break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
@@ -2846,17 +2877,12 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         break;
     }
     case WM_TIMER:
+        if (w == TIMER_STEP) { FinishRepeat(); return 0; }
         if (w == TIMER_SHOW) { ShowNow(); return 0; }
         if (w == kTimerLive) { LiveTick(); return 0; }
         if (w == TIMER_PREV) { if (cur_) { try { cur_->OnTimer(); } catch (...) {} } return 0; }
         if (w == TIMER_LOADING) { KillTimer(h, TIMER_LOADING); ReleasePicture(); Invalidate(); return 0; }
         if (w == kTimerHold) { KillTimer(h, kTimerHold); InvalidateRect(title_, nullptr, FALSE); return 0; }
-        if (w == TIMER_NAV) {
-            // Killing a timer does not remove an already queued WM_TIMER.
-            if (!selectionPending_ && !cur_ && IsVisible()) StartCandidate();
-            else KillTimer(h, TIMER_NAV);
-            return 0;
-        }
         if (w == TIMER_INFO) { KillTimer(h, TIMER_INFO); RebuildInfo(); return 0; }
         if (w == TIMER_THUMB) {
             KillTimer(h, TIMER_THUMB);
@@ -3060,7 +3086,7 @@ LRESULT PreviewHost::OnTitle(UINT m, WPARAM w, LPARAM l) {
 LRESULT PreviewHost::OnCanvas(UINT m, WPARAM w, LPARAM l) {
     HWND h = canvas_;
     switch (m) {
-    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+    case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP:
         return SendMessageW(hwnd_, m, w, l);
     case WM_PAINT: {
         PAINTSTRUCT ps; BeginPaint(h, &ps);

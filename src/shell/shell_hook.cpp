@@ -40,7 +40,7 @@ std::atomic<ULONG_PTR> g_testTag{0};
 // ---- hook-thread-only state (the callback always runs on the hook thread, so no atomics needed)
 bool  g_spaceDown = false;      // we saw a Space key-down without its key-up
 bool  g_spaceSwallowed = false; // that press was ours: swallow its repeats and key-up
-DWORD g_spaceLastDown = 0;
+DWORD g_spaceLastDown = 0, g_spaceStart = 0;
 DWORD g_lastTypeTime = 0;       // last printable key that went to a file view (event time)
 HWND  g_lastTypeWnd = nullptr;  // ...and which top-level window it went to
 bool  g_typed = false;
@@ -107,6 +107,10 @@ bool Filter(WPARAM msg, const KBDLLHOOKSTRUCT* k) {
     if (vk == VK_SPACE) {
         if (!down) {
             bool ours = g_spaceSwallowed;
+            if (ours) {
+                if (HWND target = g_notify.load(std::memory_order_relaxed))
+                    PostMessageW(target, WM_GLIMPSE_RELEASE, g_spaceStart, DWORD(k->time - g_spaceStart));
+            }
             g_spaceDown = g_spaceSwallowed = false;
             return ours;
         }
@@ -162,6 +166,7 @@ bool Filter(WPARAM msg, const KBDLLHOOKSTRUCT* k) {
     g_typed = false;
     HWND notify = g_notify.load(std::memory_order_relaxed);
     if (!notify || !PostMessageW(notify, WM_GLIMPSE_TRIGGER, (WPARAM)fg, (LPARAM)k->time)) return false;
+    g_spaceStart = k->time;
     g_spaceSwallowed = true;
     return true;
 }
@@ -365,6 +370,9 @@ HookStats GetHookStats() {
     return s;
 }
 void ResetHookStats() { g_statCalls = 0; g_statMaxTicks = 0; g_statTotalTicks = 0; }
+#ifdef PLUTO_SHELL_TEST
+bool TestFilter(WPARAM message, const KBDLLHOOKSTRUCT& key) { return Filter(message, &key); }
+#endif
 void TestSetForegroundOverride(HWND fg) { g_fgOverride = fg; }
 void TestSetExtraInfoTag(ULONG_PTR tag) { g_testTag = tag; }
 HWND TestHookWindow() { return g_hookWnd.load(); }

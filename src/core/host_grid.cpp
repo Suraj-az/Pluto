@@ -109,7 +109,6 @@ void PreviewHost::EnterGrid(int sel) {
     ui::Flyout::CloseAll();
     CloseCurrent();
     KillTimer(hwnd_, 3 /*TIMER_LOADING*/);
-    KillTimer(hwnd_, 4 /*TIMER_NAV*/);
     KillTimer(hwnd_, 8 /*TIMER_THUMB*/);
     phShow_ = false; phWic_.Reset(); phBmp_.Reset();
     // The single view may have moved through the same items: keep the cell of the file it was showing.
@@ -152,7 +151,7 @@ void PreviewHost::OpenFromGrid(int i) {
     gridMode_ = false;
     gridHover_ = -1;
     index_ = std::clamp(i, 0, (int)items_.size() - 1);
-    OpenCurrent(false);
+    OpenCurrent();
 }
 
 void PreviewHost::GridSelect(int i, bool ensureVisible) {
@@ -160,7 +159,7 @@ void PreviewHost::GridSelect(int i, bool ensureVisible) {
     gridSel_ = std::clamp(i, 0, (int)grid_.size() - 1);
     index_ = gridSel_;
     // Title bar, menus, Open / Open with, info panel all act on the selected cell.
-    LoadSelection(true, false);
+    LoadSelection(true);
     fileTypeName_.clear();
     infoSel_ = -1;
     RebuildInfo();

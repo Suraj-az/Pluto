@@ -161,6 +161,7 @@ Broker* g_b = nullptr;
 #ifdef GLIMPSE_WITH_SHELL
 DWORD g_triggerTick = 0;
 SelectionRequests g_selection;
+PreviewPress g_press;
 #endif
 
 VOID CALLBACK WorkerExited(PVOID ctx, BOOLEAN) {
@@ -575,6 +576,7 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         if (!visible) { hiddenSince = now; gridSession = false; }
 #ifdef GLIMPSE_WITH_SHELL
         if (!visible && g_selection.follow) g_selection.Cancel();
+        if (!visible && g_press.generation) g_press = {};
         if (!test) shell::SetPreviewVisible(visible, preview);
 #endif
         return true;
@@ -589,6 +591,7 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
         curPath = path;
         Track(path);
 #ifdef GLIMPSE_WITH_SHELL
+        g_press = {};
         if (explorer && !test) shell::SelectInExplorer(explorer, path);
 #endif
         return true;
@@ -644,6 +647,9 @@ bool Broker::OnCopyData(const COPYDATASTRUCT* cd) {
 #endif
         return true;
     case ipc::kSettingsWritten:
+#ifdef GLIMPSE_WITH_SHELL
+        g_press = {};
+#endif
         // The preview changed a setting itself (Keep on top): re-read the ini here and show it in an open Settings window.
         ConfigReloadThen(msg, WM_APP + 177);
         return true;
@@ -696,9 +702,22 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (b.paused) return 0;
         g_selection.Begin(false);
         g_triggerTick = DWORD(l);
+        g_press = CfgBool(L"hold_preview", false) ? PreviewPress{g_triggerTick, g_selection.id} : PreviewPress{};
         LogDebug(L"selection=%u stage=trigger tick=%lu key_ms=%lu", g_selection.id, g_triggerTick, GetTickCount() - g_triggerTick);
         shell::RequestSelection((HWND)w, g_selection.id);
         return 0;
+    case shell::WM_GLIMPSE_RELEASE: {
+        if (!g_press.selection) return 0;
+        HWND fg = GetForegroundWindow();
+        const bool sameWindow = fg && (fg == b.lastShow.explorer || fg == b.preview);
+        const auto end = g_press.Release(DWORD(w), DWORD(l), g_selection.id, b.generation, sameWindow);
+        if (end == PreviewPress::End::CancelLookup) g_selection.Cancel();
+        if (end == PreviewPress::End::Hide && b.visible && !ForegroundGestureActive()) {
+            g_selection.Cancel();
+            b.RequestHide();
+        }
+        return 0;
+    }
     case shell::WM_GLIMPSE_NAVHINT:
         if (b.paused || !b.visible || !CfgBool(L"follow_selection", true)) return 0;
         if (!g_selection.Begin(true)) return 0;
@@ -757,6 +776,7 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             } else b.RequestHide();
         } else {
             b.RequestShow(sm);
+            g_press.Opened(s->requestId, b.generation);
             if (sm.triggerTick) LogDebug(L"selection=%u stage=opened request=%u", s->requestId, b.generation);
         }
         return 0;

@@ -17,6 +17,7 @@
 #include "shell_clipboard.h"
 #include "core/util.h"
 #include <shellapi.h>
+#include <commctrl.h>
 #include <shlwapi.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
@@ -227,6 +228,47 @@ int Resolve(const std::vector<std::wstring>& items, const std::wstring& uiaName)
 
 } // namespace
 
+// Everything 1.5 exposes the focused result's full path as the caption of a
+// sibling control. No cross-process buffers, simulated keys or clipboard access.
+// Only opt-in instances use this adapter. Never guess at additional selections.
+bool EverythingSelection(HWND top, std::wstring& path) {
+    DWORD pid = 0;
+    DWORD thread = GetWindowThreadProcessId(top, &pid);
+    if (!thread || !pid || ForegroundForShell() != top) return false;
+    auto focused = [&]() -> HWND {
+        GUITHREADINFO gi{sizeof gi};
+        wchar_t name[64]{};
+        if (!GetGUIThreadInfo(thread, &gi) || gi.hwndActive != top || gi.hwndCapture ||
+            (gi.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_INMOVESIZE)) ||
+            GetParent(gi.hwndFocus) != top || !GetClassNameW(gi.hwndFocus, name, _countof(name)) ||
+            _wcsicmp(name, WC_LISTVIEWW)) return nullptr;
+        return gi.hwndFocus;
+    };
+    HWND list = focused(), label = FindWindowExW(top, nullptr, L"EVERYTHING_RESULT_LIST_FOCUS", nullptr);
+    if (!list || !label || GetWindowThreadProcessId(list, nullptr) != thread || GetWindowThreadProcessId(label, nullptr) != thread) return false;
+    const auto end = GetTickCount64() + 120;
+    auto selection = [&]() -> int {
+        DWORD_PTR count = 0, row = 0;
+        if (GetTickCount64() >= end ||
+            !SendMessageTimeoutW(list, LVM_GETSELECTEDCOUNT, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 30, &count) || count != 1 ||
+            !SendMessageTimeoutW(list, LVM_GETNEXTITEM, WPARAM(-1), LVNI_SELECTED | LVNI_FOCUSED, SMTO_ABORTIFHUNG | SMTO_BLOCK, 30, &row))
+            return -1;
+        return int(row);
+    };
+    int at = selection();
+    if (at < 0) return false;
+    std::wstring first(32768, 0), second(32768, 0);
+    int length = GetWindowTextW(label, first.data(), int(first.size()));
+    if (length < 4 || length >= int(first.size()) - 1 || !iswalpha(first[0]) || first[1] != L':' || first[2] != L'\\') return false;
+    first.resize(length);
+    if (first.find_first_of(L":*?\"<>|\r\n", 2) != first.npos ||
+        selection() != at || focused() != list || ForegroundForShell() != top ||
+        GetWindowTextW(label, second.data(), int(second.size())) != length || first != second.c_str() ||
+        GetTickCount64() > end) return false;
+    path = std::move(first);
+    return true;
+}
+
 void SetFileManagerList(const std::wstring& extra) {
     std::wstring all = std::wstring(kDefaultManagers) + L" " + extra;
     for (auto& c : all) if (c == L',' || c == L';' || c == L'|') c = L' ';
@@ -266,6 +308,17 @@ static void ReinjectSpace(HWND top) {
 
 bool OtherSelection(HWND top, bool follow, HWND clipOwner, std::vector<std::wstring>& items, int& index) {
     if (!CanSendSelectionKeys(top)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(top, &pid);
+    auto program = ExeNameOfPid(pid);
+    if (program.empty()) return false;   // do not fall back to Ctrl+C if a direct-only host disappeared
+    if (program == L"everything.exe" || program == L"everything64.exe") {
+        std::wstring path;
+        if (!EverythingSelection(top, path) || !CanSendSelectionKeys(top)) return false;
+        items = {std::move(path)};
+        index = 0;
+        return true;
+    }
     OtherState& st = St();
     FocusInfo fi = Focus(top);
     if (fi.ok && (!fi.sameProcess || fi.text)) {

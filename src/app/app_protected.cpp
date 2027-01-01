@@ -74,9 +74,17 @@ struct Staging {
             else ++i;
     }
     ~Staging() {
-        for (auto& d : documents) Delete(d);
-        for (auto it = created.rbegin(); it != created.rend(); ++it) DeleteFileW(it->c_str());
-        if (!dir.empty()) RemoveDirectoryW(dir.c_str());
+        // A scanner can still hold a handle just after the child exits. Retry only
+        // our tracked files and empty directories, with one budget for the entire
+        // stage on the supervisor thread. Never recursively sweep the temp tree.
+        for (DWORD delay = 0; !dir.empty() && delay <= 128; delay = delay ? delay * 2 : 8) {
+            if (delay) Sleep(delay);
+            for (auto& d : documents) if (!d.dir.empty() && Delete(d)) d.dir.clear();
+            std::erase_if(created, [](const std::wstring& path) {
+                return DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+            });
+            if (RemoveDirectoryW(dir.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) break;
+        }
         if (sd) LocalFree(sd);
         if (sid) FreeSid(sid);
         if (!profile.empty()) DeleteAppContainerProfile(profile.c_str());
@@ -736,10 +744,11 @@ struct Session::Work {
         View& v = *view;
         const Signs& n = *v.link.s;
         const LONG next = n.next, previous = n.previous, shown = n.shown;
-        const LONG by = std::clamp<LONG>((next - v.next) - (previous - v.previous), -8, 8);
+        constexpr int limit = PreviewHost::kMaxStepBatch;
+        const LONG by = LONG(std::clamp<int64_t>((int64_t(next) - v.next) - (int64_t(previous) - v.previous), -limit, limit));
         v.next = next;
         v.previous = previous;
-        if (by && cur && cur->receiver && (cur->lab || Asked(v))) PostMessageW(cur->receiver, kMove, s.id, by);
+        if (by && cur && cur->receiver && (cur->lab || Asked(v))) PostMessageW(cur->receiver, kMove, cur->generation, by);
         s.sized = n.sized != 0;
         if (shown != v.shown) {
             v.shown = shown;
@@ -926,7 +935,7 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
     static PreviewHost host;
-    host.readOnlyPreview = host.steadyIntents = true;
+    host.readOnlyPreview = true;
     host.book.on = first.bookOn != FALSE;
     host.book.at = first.bookAt;
     static const auto leave = [](places::End end, DWORD plain) {
@@ -934,15 +943,13 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         PostQuitMessage(int(at < 0 ? plain : places::Pack(end, host.book.on, at)));
     };
     using Intent = PreviewHost::Intent;
+    host.onStep = [](int delta) {
+        volatile LONG& n = delta > 0 ? told.signs->next : told.signs->previous;
+        AllowSetForegroundWindow(ASFW_ANY);
+        told.Say(n, LONG(ULONG(n) + ULONG(std::abs(delta))));
+    };
     host.onIntent = [](Intent request) {
         switch (request) {
-        case Intent::Previous:
-        case Intent::Next: {   // the coordinator answers with the next file. Its own window may have to come to the front for it
-            volatile LONG& n = request == Intent::Next ? told.signs->next : told.signs->previous;
-            AllowSetForegroundWindow(ASFW_ANY);
-            told.Say(n, n + 1);
-            break;
-        }
         case Intent::Edit: {
             // Let the coordinator finish observing a release before this
             // top-level window vanishes. Do not block dispatch or teardown.

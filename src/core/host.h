@@ -89,12 +89,15 @@ public:
     bool (*selectionInUse)() = nullptr;   // a protected viewer can navigate while the host is hidden
     // The isolated window owns no original paths. Only the coordinator can
     // change selection or authorize opening the original in an editor.
-    enum class Intent { Previous, Next, Edit, Sequence, Open, OpenWith, Reveal };
+    enum class Intent { Edit, Sequence, Open, OpenWith, Reveal };
     std::function<void(Intent)> onIntent;
     bool readOnlyPreview = false;
     PaintTiming* bench = nullptr;   // Timing workers skip diagnostic GPU readback.
     bool UsesCanvas() const { return cur_ && cur_->DrawsWithD2D(); }
-    bool steadyIntents = false;   // the coordinator keeps this window for the next file: a held arrow key may go on
+    // Bound an entire burst consistently on both sides of the viewer.
+    // The coordinator still owns the list and clamps to its actual ends.
+    static constexpr int kMaxStepBatch = 64;
+    std::function<void(int)> onStep;   // signed, bounded motion in an isolated viewer
     void ResumeSelection(int delta);
     bool CanMove(int delta) const { const int n = index_ + delta; return subStack_.empty() && delta && n != index_ && n >= 0 && n < int(items_.size()); }
     // Another window (the protected viewer's, or this one for it) shows the preview now and this one takes over: the next file opens at
@@ -165,9 +168,9 @@ private:
     RECT FitRect(bool again = false);   // again: also while the window already has the size the user chose
     void Refit();
     void ShowNow();
-    void OpenCurrent(bool deferPreviewer);
-    void LoadSelection(bool grid, bool deferPreviewer);
-    void OpenResolved(bool deferPreviewer);
+    void OpenCurrent();
+    void LoadSelection(bool grid);
+    void OpenResolved();
     std::wstring testSlowMetadataName_; // scripted preview harness only
     TaskQueue metadata_;
     std::atomic<UINT> selectionGen_{0};
@@ -211,6 +214,10 @@ private:
     Stance from_;
     int place_ = 0, places_ = 0;
     void Navigate(int delta, bool repeat);
+    void CommitStep(int delta);
+    void FinishRepeat();
+    int repeatSteps_ = 0;
+    UINT repeatKey_ = 0;
     void ToggleFullscreen();
     bool HandleKey(UINT vk, bool ctrl, bool shift, bool repeat);       // host shortcuts, before the previewer
     bool HandleFallbackKey(UINT vk, bool ctrl, bool shift);            // after the previewer ignored the key

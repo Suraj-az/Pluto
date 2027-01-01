@@ -3,6 +3,24 @@
 
 namespace glimpse::app {
 
+// A key-up may cancel the pending lookup or close precisely the generation
+// it opened. A later tap, a different item or a pin invalidates that lease.
+struct PreviewPress {
+    enum class End { Nothing, CancelLookup, Hide };
+    unsigned tick = 0, selection = 0, generation = 0;
+    void Opened(unsigned request, unsigned shown) {
+        if (selection == request) generation = shown;
+    }
+    End Release(unsigned down, unsigned elapsed, unsigned request, unsigned shown, bool sameWindow) {
+        if (!selection || tick != down) return End::Nothing;
+        const auto started = *this;
+        *this = {};
+        if (elapsed < 500 || elapsed > 60000) return End::Nothing;
+        if (!started.generation) return started.selection == request ? End::CancelLookup : End::Nothing;
+        return sameWindow && started.generation == shown ? End::Hide : End::Nothing;
+    }
+};
+
 struct SelectionRequests {
     enum class Result { Ignore, Failed, Act, UpdateList };
     unsigned id = 0;

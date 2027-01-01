@@ -13,6 +13,7 @@ namespace glimpse::shell {
 // Messages posted (PostMessage) to the notify window given to Start().
 constexpr UINT WM_GLIMPSE_TRIGGER   = WM_APP + 1; // wParam = Explorer/desktop top-level HWND. Trigger key pressed in a file view.
 constexpr UINT WM_GLIMPSE_SELECTION = WM_APP + 2; // lParam = Selection* (receiver deletes it).
+constexpr UINT WM_GLIMPSE_RELEASE   = WM_APP + 4; // original trigger tick and elapsed ms, only for an accepted press
 constexpr UINT WM_GLIMPSE_NAVHINT   = WM_APP + 3; // wParam = Explorer HWND. Selection probably changed (keys in Explorer while preview visible).
 
 struct Selection {

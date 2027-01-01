@@ -171,7 +171,31 @@ if 'locked' in only or not only:
         kernel.CloseHandle(C.c_void_p(denied))
     check(w.show(web, 2) is not None, 'locked download: next preview opens')
     check(pump(6, lambda: not first.exists()), 'locked download: released copy removed')
-    check(w.hide() and pump(6, lambda: not copies()), 'locked download: no abandoned stage')
+    current = next(Path(temp).glob('Pluto.View.*/input*/*.jpg'))
+    with current.open('rb'):
+        check(w.hide(), 'locked download: close while a scanner still has the copy open')
+        pump(.06)
+    check(pump(6, lambda: not copies()), 'locked download: no abandoned stage')
+def burst(items, steps=None):
+    check(w.show(items, 0) is not None, 'burst: first picture')
+    for count, vk, end in steps or [(4, RIGHT, 4), (3, LEFT, 1), (12, RIGHT, len(items)-1), (9, LEFT, 0)]:
+        n, h = len(events), previews()[0][0]
+        for i in range(count): u.PostMessageW(h, 0x100, vk, 0x40000001 if i else 1)
+        u.PostMessageW(h, 0x101, vk, 0)
+        elapsed = w.ready(items[end], n, 5)
+        check(elapsed is not None, f'burst: {count} steps to {end} on release ({elapsed} ms)')
+        pump(.15)
+        last = seen(READY, n)
+        check(last and last[-1][2][20:].decode('utf-16le').rstrip('\0').lower() == items[end].lower(), 'burst: no stale frame')
+    check(w.key(RIGHT, items[1]) is not None, 'burst: next single press')
+    check(w.hide(), 'burst: preview closes')
+if 'burst' in only or not only: burst(own)
+if 'isolated-keys' in only or not only:
+    burst(web)
+    # The protected handoff used to cap motion at eight. Short lists masked
+    # dropped steps when testing both reversals and clamping at the edges.
+    series = [picture(f'series {i}.jpg', 640, 400, colours[i % len(colours)], True) for i in range(24)]
+    burst(series, [(13, RIGHT, 13), (11, LEFT, 2), (26, RIGHT, 23), (25, LEFT, 0)])
 if 'own' in only or not only:
     check(w.show(own, 0) is not None, 'own pictures: the first one opens')
     t, watch = walk(w, own, [RIGHT] * 5 + [LEFT] * 5); report('own pictures', t, watch)

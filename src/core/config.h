@@ -15,6 +15,8 @@
 //   mute=0
 //   hwdec=1                GPU video decoding (falls back to CPU automatically)
 //   software_render=0      draw with the CPU (WARP) instead of the GPU
+//   file_managers=         extra executable names, e.g. Everything.exe for direct single-result preview in Everything 1.5
+//   hold_preview=0         release the preview key after a half-second hold to dismiss
 //   follow_selection=1     update the preview when the Explorer selection changes
 //   live_refresh=1         show the new content when the open file is saved again
 //   keep_size=0            keep the window size the user chose instead of fitting each file

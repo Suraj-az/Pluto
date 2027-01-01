@@ -20,6 +20,7 @@ const std::vector<Pref>& Prefs() {
             {L"autostart", P::Bool, L"1", L"", gen},
             {L"update.auto", P::Bool, L"1", L"", gen},
             {L"trigger", P::Choice, L"space", L"space ctrlspace", gen},
+            {L"hold_preview", P::Bool, L"0", L"", gen},
             {L"follow_selection", P::Bool, L"1", L"", gen},
             {L"live_refresh", P::Bool, L"1", L"", gen},
             {L"thumbs", P::Bool, L"1", L"", gen},

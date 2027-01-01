@@ -15,7 +15,7 @@ $files = @("$src\shell\test\shell_test.cpp", "$src\shell\shell_hook.cpp", "$src\
            "$src\shell\shell_main.cpp", "$src\shell\shell_dialog.cpp", "$src\shell\shell_other.cpp", "$src\core\util.cpp", "$src\core\config.cpp")
 $clArgs = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/permissive-', '/O2', '/MT', '/Zi', '/DNDEBUG',
             '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS',
-            '/DGLIMPSE_WITH_SHELL', "/I$src", "/Fo$Out\", "/Fd$Out\vc.pdb", "/Fe$Out\shell_test.exe") + $files +
+            '/DPLUTO_SHELL_TEST', '/DGLIMPSE_WITH_SHELL', "/I$src", "/Fo$Out\", "/Fd$Out\vc.pdb", "/Fe$Out\shell_test.exe") + $files +
            @('/link', '/SUBSYSTEM:CONSOLE', 'user32.lib', 'gdi32.lib', 'shell32.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib',
              'uuid.lib', 'advapi32.lib', 'windowscodecs.lib', 'propsys.lib')
 & cl.exe @clArgs

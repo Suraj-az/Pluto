@@ -10,7 +10,7 @@
 namespace glimpse::app::protected_view {
 constexpr UINT kFinished = WM_APP + 238;
 constexpr UINT kOpened = WM_APP + 240;
-constexpr UINT kMove = WM_APP + 241;    // wParam = the session, lParam = how many files on
+constexpr UINT kMove = WM_APP + 241;    // wParam = the request generation, lParam = how many files on
 constexpr UINT kShown = WM_APP + 242;   // the file is on screen
 // Only the supervisor consumes these exit values. They never authorize a
 // write or a process launch. The original path stays in the supervisor.
