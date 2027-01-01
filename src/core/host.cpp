@@ -1020,9 +1020,10 @@ void PreviewHost::OpenResolved(bool deferPreviewer) {
     status_.clear();
     editor_ = metadataOnly || file_.ext == L"gseq" ? nullptr : FindEditor(file_);
     if (!metadataOnly && !readOnlyPreview) {
-        // Start after isolation and metadata checks. Overlap the first
-        // decode instead of waiting for its canvas to finish drawing.
-        if (lightTarget_ && trial_ == GraphicsTrial::Staged) PrepareNextDevice();
+        // A short archive decode can overlap device startup. For text,
+        // starting graphics here delayed first paint in the cold test.
+        if (lightTarget_ && trial_ == GraphicsTrial::Staged && file_.ext == L"zip")
+            PrepareNextDevice();
         DetectSequenceAsync();
         if (!live_.reloading) FetchPlaceholder();
     }
@@ -1587,9 +1588,18 @@ void PreviewHost::Layout() {
     dwp = DeferWindowPos(dwp, content_, nullptr, c.left, c.top, c.right - c.left, c.bottom - c.top, SWP_NOZORDER | SWP_NOACTIVATE);
     EndDeferWindowPos(dwp);
     ApplyTitleGlass();   // the band follows the title bar (full screen, DPI)
-    if (infoSurf_.rt) infoSurf_.rt->Resize(D2D1::SizeU(std::max(panel, 1), std::max(H - title - inset, 1)));
-    if (titleSurf_.rt) titleSurf_.rt->Resize(D2D1::SizeU(std::max(W, 1), std::max(title, 1)));
-    if (canvasSurf_.rt) canvasSurf_.rt->Resize(D2D1::SizeU(std::max<LONG>(c.right - c.left, 1), std::max<LONG>(c.bottom - c.top, 1)));
+    // EndDeferWindowPos normally delivered WM_SIZE to each child already.
+    // Keep the fallback for unchanged windows and failed resizes, but avoid
+    // asking Direct2D to discard an existing, correctly sized surface.
+    auto fit = [](D2DSurface& surface, int width, int height) {
+        if (!surface.rt) return;
+        const auto want = D2D1::SizeU(std::max(1, width), std::max(1, height));
+        const auto have = surface.rt->GetPixelSize();
+        if (have.width != want.width || have.height != want.height) surface.rt->Resize(want);
+    };
+    fit(infoSurf_, panel, H - title - inset);
+    fit(titleSurf_, W, title);
+    fit(canvasSurf_, c.right - c.left, c.bottom - c.top);
     if (cur_) {
         RECT cr{0, 0, c.right - c.left, c.bottom - c.top};
         try { cur_->OnResize(cr); } catch (...) {}
@@ -2369,7 +2379,8 @@ void PreviewHost::PaintCanvas() {
     if (rendered && SUCCEEDED(hr) && drawnMs_ < 0) {
         drawnMs_ = NowMs() - openT0_;
         if (onFirstDraw) onFirstDraw();
-        if (lightTarget_ && trial_ == GraphicsTrial::Warm) PrepareNextDevice();
+        if (lightTarget_ && (trial_ == GraphicsTrial::Warm || trial_ == GraphicsTrial::Staged))
+            PrepareNextDevice();
     }
     if (hr == D2DERR_RECREATE_TARGET) {
         Log(L"render target lost; recreating");
