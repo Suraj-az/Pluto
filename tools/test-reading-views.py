@@ -180,7 +180,10 @@ def main():
     def check(name, res, viewer, need, never):
         nonlocal failed
         code, text = res
-        bad = [n for n in need if n not in text] + ["NOT " + n for n in never if n in text]
+        # The snap summary contains paths and timings. A Jan 2 run directory alone
+        # matches the "0102" payload we must never render in the RTF document.
+        content = "\n".join(line for line in text.splitlines() if not line.startswith("snap file="))
+        bad = [n for n in need if n not in content] + ["NOT " + n for n in never if n in content]
         seen = text.split("previewer=")[-1].split()[0] if "previewer=" in text else "?"
         if code or (viewer and not (seen.endswith(".info") if viewer == INFO else seen == viewer)): bad.append(f"viewer {seen}, exit {code}")
         failed += bool(bad)

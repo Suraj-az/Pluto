@@ -3,6 +3,8 @@
 // One long column, as wide as the document's own text. Only what is near the window is laid out; the rest has an estimated height until
 // an idle moment measures it, so a book opens as fast as a letter.
 #include "fil_epub.h"
+#include "fil_mail.h"
+#include "fil_picture.h"
 #include "fil_pill.h"
 #include "fil_textview.h"
 #include "core/menu.h"
@@ -12,6 +14,68 @@
 
 namespace glimpse::fil::page {
 namespace {
+
+// Keep the attachment inside this reader. Never turn its name into a path,
+// run a handler, or expose the parent host's Open and Edit actions to its bytes.
+constexpr UINT kAttachment = 8000, kMessage = 8300, kEarlier = 8301, kLater = 8302;
+void MailLink(Page& p, UINT action, const std::wstring& title) {
+    Block b;
+    b.text = title;
+    Look l;
+    l.link = int(p.links.size());
+    l.underline = true;
+    b.runs.push_back({0, uint32_t(title.size()), l});
+    p.links.push_back(L"#mail" + std::to_wstring(action));
+    p.blocks.push_back(std::move(b));
+}
+
+bool AttachmentPage(Page& p, IWICImagingFactory* wic, const std::wstring& path, const doc::Attachment& a,
+                    int number, int side, const Stop& stop) {
+    auto bytes = std::make_shared<std::string>();
+    if (!doc::ReadAttachment(path, a, *bytes, stop)) return false;
+    const auto ext = ToLower(a.name.substr(a.name.rfind(L'.') + 1));
+    doc::Doc body;
+    body.textOnly = false;
+    body.status = L"Attachment  ·  " + a.name;
+    body.AddW(doc::Block::Heading, a.name);
+    auto px = std::make_shared<thumbs::Pixels>();
+    int count = 1;
+    if (ext == L"pdf") {
+#ifdef GLIMPSE_WITH_DOCS
+        if (!bytes->starts_with("%PDF-") || !docs::PdfAttachment(bytes, number, side, stop, *px, count)) return false;
+        body.status += Format(L"  ·  Page %d of %d", number + 1, count);
+#else
+        return false;
+#endif
+    } else if (ExtIn(ext, {L"jpg", L"jpeg", L"png", L"gif", L"bmp"})) {
+        const std::string_view data = *bytes;
+        if (!(data.starts_with("\xFF\xD8\xFF") || data.starts_with("\x89PNG\r\n\x1A\n") ||
+              data.starts_with("GIF87a") || data.starts_with("GIF89a") || data.starts_with("BM"))) return false;
+        if (!fil::Decode(wic, reinterpret_cast<const uint8_t*>(bytes->data()), bytes->size(), side, *px)) return false;
+    } else {
+        if (bytes->size() > doc::kTextAttachmentBytes || bytes->find('\0') != bytes->npos) return false;
+        auto t = doc::Decode(bytes->data(), bytes->size(), doc::IsUtf8(*bytes) ? CP_UTF8 : a.charset);
+        if (t.empty()) return false;
+        doc::AddLines(body, t);
+    }
+    if (stop()) return false;
+    p = FromPlain(std::move(body));
+    MailLink(p, kMessage, L"Back to message");
+    std::rotate(p.blocks.begin(), p.blocks.end() - 1, p.blocks.end());
+    if (number > 0) MailLink(p, kEarlier, L"Previous page");
+    if (number + 1 < count) MailLink(p, kLater, L"Next page");
+    if (px->w > 0 && px->h > 0) {
+        Picture pic;
+        pic.pixels = px;
+        p.pictures.push_back(std::move(pic));
+        Block b;
+        b.text = L"\uFFFC";
+        const float scale = std::min(p.width / px->w, 1350.f / px->h);
+        b.pictures.push_back({0, 0, px->w * scale, px->h * scale});
+        p.blocks.push_back(std::move(b));
+    }
+    return true;
+}
 
 class PageView final : public TextView {
 public:
@@ -50,6 +114,7 @@ public:
         items_.clear();
         leaves_.clear();
         page_.reset();
+        message_.reset();
     }
     void OnDeviceLost() override { br_.Reset(); gallery_.DropDevice(); flow_.DropDevice(); for (auto& i : items_) i.laid.reset(); }
 
@@ -180,9 +245,13 @@ public:
         PieceAt(pt, &over);
         return over ? LoadCursorW(nullptr, IDC_IBEAM) : nullptr;
     }
+    bool WantsKey(UINT vk) override {
+        return ((message_ || opening_) && vk == VK_BACK) || TextView::WantsKey(vk);
+    }
     bool OnKey(UINT vk, bool ctrl, bool shift) override {
         if (!page_) return false;
         if (TextKey(vk, ctrl, shift)) return true;
+        if ((message_ || opening_) && keys::Is(L"back", vk, ctrl, shift)) { ReturnToMail(); return true; }
         if (page_->book) {
             if (vk == VK_BACK && !ctrl && !back_.empty()) { Back(); return true; }
             if (ctrl && (vk == VK_LEFT || vk == VK_RIGHT)) { Chapter(vk == VK_LEFT ? -1 : 1); return true; }
@@ -220,6 +289,23 @@ public:
     enum : UINT { kCopy = 1, kAll, kFind, kOpen, kCopyLink, kBack, kPrev, kNext, kAsText, kAsTree, kHeading = 1000, kChapter = 5000 };
     void BuildMenu(Menu& m) override {
         if (!page_) return;
+        if (message_ || opening_) {
+            m.Add(kMessage, L"Back to message", keys::First(L"back"));
+            if (message_) {
+                if (HasMailLink(kEarlier)) m.Add(kEarlier, L"Previous page");
+                if (HasMailLink(kLater)) m.Add(kLater, L"Next page");
+            }
+            m.Separator();
+        } else if (!page_->attachments.empty()) {
+            auto& sub = m.Sub(L"Preview attachment");
+            for (size_t i = 0; i < page_->attachments.size(); ++i) {
+                const auto& a = page_->attachments[i];
+                std::wstring label = Flat(a.name).substr(0, 90);
+                for (size_t j = 0; (j = label.find(L'&', j)) != label.npos; j += 2) label.insert(j, 1, L'&');
+                sub.Add(kAttachment + UINT(i), Format(L"%zu. ", i + 1) + label, L"", doc::CanPreview(a));
+            }
+            m.Separator();
+        }
         m.Add(kCopy, L"Copy", m.Shortcut(L"doc.copy", Selected()), Selected());
         m.Add(kAll, L"Select all", keys::First(L"doc.select_all"));
         m.Add(kFind, L"Find...", keys::First(L"doc.find"));
@@ -234,7 +320,7 @@ public:
             m.Add(kAsTree, L"Show as tree");
         }
         if (menuLink_ >= 0 && page_->links[size_t(menuLink_)] == kShowWhole) menuLink_ = -1;
-        if (menuLink_ >= 0) { m.Separator(); m.Add(kOpen, page_->links[size_t(menuLink_)][0] == L'#' ? L"Go to" : L"Open link"); m.Add(kCopyLink, L"Copy link"); }
+        if (!message_ && page_->attachments.empty() && menuLink_ >= 0) { m.Separator(); m.Add(kOpen, page_->links[size_t(menuLink_)][0] == L'#' ? L"Go to" : L"Open link"); m.Add(kCopyLink, L"Copy link"); }
         if (page_->book) {
             const int now = ChapterNow();
             m.Separator();
@@ -254,6 +340,15 @@ public:
     }
     void OnMenu(UINT id) override {
         if (!page_) return;
+        if (id == kMessage) { ReturnToMail(); return; }
+        if (id == kEarlier || id == kLater) {
+            if (message_ && HasMailLink(id)) ReadPart(part_, partPage_ + (id == kEarlier ? -1 : 1));
+            return;
+        }
+        if (id >= kAttachment && id < kAttachment + 200 && !page_->attachments.empty()) {
+            ReadPart(id - kAttachment, 0);
+            return;
+        }
         if (id == kCopy) Copy();
         else if (id == kAll) SelectAll();
         else if (id == kFind) OpenFind();
@@ -269,6 +364,61 @@ public:
 private:
     struct Item { const Block* b; int r0, r1; float y = 0, h = 0; bool known = false; std::unique_ptr<Laid> laid; };   // a paragraph, or rows of a table
     enum class Drag { None, Text, Bar };
+
+    std::shared_ptr<Page> message_;
+    std::vector<double> mailPosition_;
+    size_t part_ = 0;
+    int partPage_ = 0;
+    bool opening_ = false;
+    std::shared_ptr<std::atomic<bool>> cancelPart_;
+    bool HasMailLink(UINT id) const {
+        return std::find(page_->links.begin(), page_->links.end(), L"#mail" + std::to_wstring(id)) != page_->links.end();
+    }
+    void SwapPage(std::shared_ptr<Page> next) {
+        if (find_) find_->Close();
+        find_.reset();
+        matches_.clear(); cur_ = -1;
+        focus_ = anchor_ = {};
+        items_.clear(); leaves_.clear();
+        next_ = live_ = 0; want_ = menuLink_ = down_ = -1;
+        drag_ = Drag::None;
+        layoutW_ = -1; scroll_.y = 0;
+        page_ = std::move(next);
+        gallery_.Open(file_.path, &page_->pictures);
+        flow_.tables = &page_->tables;
+        Number();
+        host.SetStatus(page_->status + (page_->cut.empty() ? L"" : L"  ·  not shown: " + page_->cut));
+        Dump();
+        host.Invalidate();
+    }
+    void ReturnToMail() {
+        if (cancelPart_) *cancelPart_ = true;
+        opening_ = false;
+        if (!message_) { host.SetStatus(page_->status); return; }
+        SwapPage(std::move(message_));
+        RestoreView(mailPosition_);
+    }
+    void ReadPart(size_t i, int number) {
+        auto source = message_ ? message_ : page_;
+        if (opening_ || i >= source->attachments.size() || !doc::CanPreview(source->attachments[i])) return;
+        opening_ = true;
+        host.SetStatus(L"Reading attachment…");
+        auto next = std::make_shared<Page>();
+        auto ok = std::make_shared<bool>(false);
+        auto token = cancelPart_ = std::make_shared<std::atomic<bool>>(false);
+        const int side = std::clamp(int(std::max(W_, scroll_.view) * host.Scale()), 512, 2400);
+        Async([=, self = shared_from_this(), wic = host.WIC(), path = file_.path, part = source->attachments[i]] {
+            try { *ok = AttachmentPage(*next, wic, path, part, number, side, [&] { return *token || self->Cancelled(); }); }
+            catch (...) { *ok = false; }
+        }, [=, this] {
+            if (*token) return;
+            opening_ = false;
+            if (!*ok) { host.SetStatus(page_->status); host.SetStatusNote(L"Couldn’t preview this attachment"); return; }
+            if (!message_) { mailPosition_ = SaveView(); message_ = page_; }
+            part_ = i; partPage_ = number;
+            SwapPage(next);
+        });
+    }
 
     void Number() {
         for (auto& b : page_->blocks) {
@@ -499,6 +649,10 @@ private:
     void Follow(int link) {
         const std::wstring& l = page_->links[size_t(link)];
         if (TestDump()) Out(L"doc follow = %s", l.c_str());
+        if ((message_ || !page_->attachments.empty()) && l.starts_with(L"#mail")) {
+            OnMenu(UINT(_wtoi(l.c_str() + 5)));
+            return;
+        }
         if (WebLink(l)) { docs::LaunchUrl(host, l); return; }
         if (l == kShowWhole) { notebook::ShowWhole(file_.path, true); host.HostAction(L"reload_live"); return; }
         if (l[0] != L'#') { host.SetStatusNote(L"This link points to a file. Right-click to copy it."); return; }
@@ -608,6 +762,7 @@ Page FromPlain(doc::Doc&& d) {
     p.width = 760;
     p.status = d.status + (d.textOnly ? L"  ·  text only" : L"");
     p.info = std::move(d.info);
+    p.attachments = std::move(d.attachments);
     if (d.truncated) p.cut = L"the end of a very long document";
     auto text = [&](std::wstring&& s, float size, bool bold) {
         Block b;
@@ -632,6 +787,12 @@ Page FromPlain(doc::Doc&& d) {
                     cell.col = int(c);
                     for (auto& e : cell.edge) e = 0xC0C0C0;
                     cell.blocks.push_back(text(std::wstring(r[c]), 9.75f, false));
+                    if (!c && t.attachments && o.rows.size() < p.attachments.size() && doc::CanPreview(p.attachments[o.rows.size()])) {
+                        Look& l = cell.blocks.back().runs.front().look;
+                        l.link = int(p.links.size());
+                        l.underline = true;
+                        p.links.push_back(L"#mail" + std::to_wstring(kAttachment + o.rows.size()));
+                    }
                     row.cells.push_back(std::move(cell));
                 }
                 o.rows.push_back(std::move(row));

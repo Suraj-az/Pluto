@@ -59,6 +59,7 @@ struct Picture {
     std::shared_ptr<std::string> data;          // instead of part: the picture itself
     uint64_t at = 0;                            // or where it lies in the file
     uint32_t size = 0;
+    std::shared_ptr<thumbs::Pixels> pixels;   // already decoded, in-memory attachment
 };
 
 struct Chapter { std::wstring title; size_t leaf = 0; int depth = 0; };   // leaf: how many paragraphs come before it
@@ -76,6 +77,7 @@ struct Page {
     bool book = false;
     std::wstring status, cut;
     std::vector<InfoSection> info;
+    std::vector<doc::Attachment> attachments;
 };
 
 using Stop = std::function<bool()>;

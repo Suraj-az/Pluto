@@ -110,6 +110,13 @@ ID2D1Bitmap* Gallery::Get(ID2D1DeviceContext* dc, int i, int px) {
     it.used = ++tick_;
     if (it.failed) return nullptr;
     px = std::clamp((px + 127) / 128 * 128, 128, 4096);
+    if (auto& decoded = (*all_)[size_t(i)].pixels; decoded && !it.bmp) {
+        const auto pr = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+            decoded->alpha ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
+        dc->CreateBitmap(D2D1::SizeU(decoded->w, decoded->h), decoded->bgra.data(), decoded->w * 4, pr, &it.bmp);
+        it.size = 4096;
+        return it.bmp.Get();
+    }
     const bool have = it.bmp || !it.px.bgra.empty();
     // A picture that lost its pixels with the device, or is now shown much larger, is read again.
     if (!it.asked && (!have || px > it.size * 5 / 4)) {

@@ -3,6 +3,7 @@
 #include "util.h"
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,7 @@ bool MakeThumb(IWICImagingFactory* wic, const std::wstring& path, const std::wst
                const std::function<bool()>& cancelled, thumbs::Pixels& out);
 }
 namespace glimpse::docs {
+bool PdfAttachment(std::shared_ptr<const std::string> data, int page, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out, int& count);
 bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out);
 }
 namespace glimpse::img {

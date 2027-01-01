@@ -1,5 +1,5 @@
 // Pluto "files" module - Outlook messages (.msg), contact cards (.vcf) and Windows contacts (.contact) for the reading view.
-// Text only: nothing a message points at is fetched, attachments are listed by name and size and never opened.
+// Text only: nothing a message points at is fetched, attachment data is read from storage only on request.
 #include "fil_mail.h"
 #include <objbase.h>
 #include <objidl.h>
@@ -211,6 +211,15 @@ std::wstring WhenText(uint64_t ft) {
 
 } // namespace
 
+bool ReadMsgPart(const std::wstring& path, const Attachment& a, std::string& data) {
+    ComPtr<IStorage> root, part;
+    if (!a.length || a.length > kAttachmentBytes ||
+        FAILED(StgOpenStorage(path.c_str(), nullptr, STGM_READ | STGM_TRANSACTED | STGM_SHARE_DENY_NONE, nullptr, 0, &root)) ||
+        FAILED(root->OpenStorage(a.storage.c_str(), nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, nullptr, 0, &part))) return false;
+    Store s(part.Get());
+    return s.Size(0x3701, 0x0102) == a.length && s.Raw(0x3701, 0x0102, data, size_t(a.length)) && data.size() == a.length;
+}
+
 bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop) {
     ComPtr<IStorage> root;
     HRESULT hr = StgOpenStorage(path.c_str(), nullptr, STGM_READ | STGM_TRANSACTED | STGM_SHARE_DENY_NONE, nullptr, 0, &root);
@@ -268,6 +277,7 @@ bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
 
     // ---- attachments
     Table files;
+    files.attachments = true;
     files.cols = 2;
     size_t count = 0;
     ComPtr<IEnumSTATSTG> en;
@@ -286,10 +296,12 @@ bool ReadMsg(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
             if (file.empty()) file = a.Text(0x3704, cp);
             if (file.empty()) file = a.Text(0x3001, cp);
             const uint64_t n = a.Size(0x3701, 0x0102);
+            d.attachments.push_back({file.substr(0, 400), name, {}, 0, n, 0, n > 0 && n <= kAttachmentBytes, n});
             files.rows.push_back({file.empty() ? L"(no name)" : file, n ? FormatSize(n) : L"message or object"});
         }
     }
     if (!files.rows.empty()) {
+        d.textOnly = false;
         d.AddW(Block::Rule, L" ");
         d.AddW(Block::Label, count == 1 ? L"1 ATTACHMENT" : Format(L"%zu ATTACHMENTS", count));
         d.AddTable(std::move(files));

@@ -116,11 +116,23 @@ inline std::string Attr(std::string_view attrs, std::string_view name) {
 }
 
 // ---------------------------------------------------------------- document model
+// The name is display text only. Read the exact MIME span or MSG storage
+// entry lazily, even when different attachments have identical names.
+struct Attachment {
+    std::wstring name, storage;
+    std::string encoding;
+    uint64_t offset = 0, length = 0;
+    UINT charset = 0;
+    bool available = false;
+    uint64_t decoded = 0;   // upper bound for quoted-printable
+};
+
 struct Table {
     std::vector<std::vector<std::wstring>> rows;
     size_t cols = 0;
     bool sheet = false;   // spreadsheet: draw A B C / 1 2 3 headers
     std::vector<std::wstring> heads;   // sheet: these instead of A B C (database columns)
+    bool attachments = false;
 };
 
 struct Block {
@@ -140,6 +152,8 @@ struct Doc {
     size_t chars = 0;
     bool truncated = false;
     std::vector<InfoSection> info;   // document properties (fil::ReadOfficeInfo)
+
+    std::vector<Attachment> attachments;
 
     void Add(Block::Kind k, const std::string& utf8) { AddW(k, Utf8ToWide(utf8.c_str(), utf8.size())); }
     void AddW(Block::Kind k, std::wstring w) {

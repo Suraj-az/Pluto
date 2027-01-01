@@ -1,6 +1,7 @@
 // Pluto "files" module - e-mail files (.eml, RFC 5322 and MIME) for the reading view. Text only: plain text where the message has it,
-// else the words of its HTML. Nothing it points at is fetched, attachments are listed by name and size and never opened or run.
+// else the words of its HTML. Nothing it points at is fetched, eligible attachments are decoded in memory on demand.
 #include "fil_mail.h"
+#include "fil_package.h"
 #include <unordered_map>
 
 namespace glimpse::fil::doc {
@@ -167,6 +168,8 @@ size_t ReadHeads(std::string_view s, Heads& h) {
 }
 
 struct Mail {
+    const char* start = nullptr;
+    std::vector<Attachment> attachments;
     std::wstring plain, html;
     std::vector<std::pair<std::wstring, uint64_t>> files;       // ~0 = no size to tell
     size_t fileCount = 0, pictures = 0, parts = 0;
@@ -222,7 +225,13 @@ void Walk(std::string_view s, Mail& m, int depth, bool inDigest, const Stop& sto
                 const std::string_view rest = Strip(body.substr(p + mark.size(), e - p - mark.size()));
                 if (rest.empty() || rest == "--") {
                     any = true;
-                    if (from != body.npos) Walk(body.substr(from, p > from ? p - from - 1 : 0), m, depth + 1, digest, stop);
+                    if (from != body.npos) {
+                        // The CRLF before a MIME boundary belongs to the delimiter.
+                        size_t end = p;
+                        if (end > from && body[end-1] == '\n') --end;
+                        if (end > from && body[end-1] == '\r') --end;
+                        Walk(body.substr(from, end - from), m, depth + 1, digest, stop);
+                    }
                     from = rest.empty() ? std::min(e + 1, body.size()) : body.npos;
                     if (!rest.empty() || stop() || m.cut) break;
                 }
@@ -273,7 +282,19 @@ void Walk(std::string_view s, Mail& m, int depth, bool inDigest, const Stop& sto
             const std::wstring subject = Header(in.Get("subject"));
             name = subject.empty() ? L"A message" : L"Message: " + subject;
         }
-        const uint64_t size = how == "base64" ? FromBase64(body, nullptr) : how == "quoted-printable" ? FromQuoted(body).size() : body.size();
+        const uint64_t size = how == "base64" ? FromBase64(body, nullptr) : body.size();
+        Attachment a;
+        a.name = name.substr(0, 400);
+        a.encoding = how;
+        a.length = body.size();
+        a.decoded = size;
+        a.charset = CodePage(type.Mark("charset"));
+        if (m.start && !kind.starts_with("message/") && a.length <= (18u << 20) && size <= kAttachmentBytes &&
+            (how.empty() || how == "binary" || how == "7bit" || how == "8bit" || how == "base64" || how == "quoted-printable")) {
+            a.offset = uint64_t(body.data() - m.start);
+            a.available = true;
+        }
+        m.attachments.push_back(std::move(a));
         m.files.push_back({name.empty() ? kind == "text/calendar" ? L"Invitation" : L"(no name)  " + Utf8ToWide(kind.c_str(), std::min<size_t>(kind.size(), 80)) : name.substr(0, 400), size});
         return;
     }
@@ -337,11 +358,41 @@ UINT CodePage(std::string n) {
     return cp && IsValidCodePage(cp) ? cp : 0;
 }
 
+bool CanPreview(const Attachment& a) {
+    if (!a.available || !a.length || a.name.size() >= 400 || a.name.find_first_of(L"/\\:\r\n") != a.name.npos ||
+        a.name.find(wchar_t(0)) != a.name.npos) return false;
+    const auto dot = a.name.rfind(L'.');
+    if (dot == a.name.npos) return false;
+    auto ext = ToLower(a.name.substr(dot + 1));
+    if (ext == L"pdf") {
+#ifdef GLIMPSE_WITH_DOCS
+        return true;
+#else
+        return false;
+#endif
+    }
+    if (ExtIn(ext, {L"jpg", L"jpeg", L"png", L"gif", L"bmp"})) return true;
+    return a.decoded <= kTextAttachmentBytes && ExtIn(ext, {L"txt", L"csv", L"log", L"md", L"json"});
+}
+
+bool ReadAttachment(const std::wstring& path, const Attachment& a, std::string& data, const Stop& stop) {
+    if (stop() || !CanPreview(a)) return false;
+    if (!a.storage.empty()) return ReadMsgPart(path, a, data);
+    if (a.length > (18u << 20)) return false;
+    auto raw = package::File(path).At(a.offset, size_t(a.length));
+    if (raw.size() != a.length || stop()) return false;
+    if (a.encoding == "base64") FromBase64(raw, &data);
+    else if (a.encoding == "quoted-printable") data = FromQuoted(raw);
+    else data = std::move(raw);
+    return !data.empty() && data.size() <= kAttachmentBytes && !stop();
+}
+
 bool ReadEml(const std::wstring& path, Doc& d, std::wstring& err, const Stop& stop) {
     std::string s;
     bool more = false;
     if (!ReadAll(path, 96u << 20, s, &more)) { err = L"couldn't read the file"; return false; }
-    if (s.size() > 2 && uint8_t(s[0]) == 0xFF && uint8_t(s[1]) == 0xFE) s = WideToUtf8(std::wstring(reinterpret_cast<const wchar_t*>(s.data()) + 1, s.size() / 2 - 1));
+    const bool utf16 = s.size() > 2 && uint8_t(s[0]) == 0xFF && uint8_t(s[1]) == 0xFE;
+    if (utf16) s = WideToUtf8(std::wstring(reinterpret_cast<const wchar_t*>(s.data()) + 1, s.size() / 2 - 1));
     std::string_view all = s;
     if (all.rfind("\xEF\xBB\xBF", 0) == 0) all.remove_prefix(3);
     while (!all.empty() && (all[0] == '\r' || all[0] == '\n')) all.remove_prefix(1);
@@ -351,6 +402,7 @@ bool ReadEml(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
     for (const char* k : {"from", "to", "subject", "date", "received", "message-id", "mime-version", "return-path", "x-unsent", "cc", "bcc", "content-type"}) known += !h.Get(k).empty();
     if (known < 2) { err = L"not an e-mail message"; return false; }
     Mail m;
+    if (!more && !utf16) m.start = s.data();
     Walk(all, m, 0, false, stop);
     if (stop()) return false;
 
@@ -376,6 +428,9 @@ bool ReadEml(const std::wstring& path, Doc& d, std::wstring& err, const Stop& st
 
     if (!m.files.empty()) {
         Table files;
+        files.attachments = true;
+        d.attachments = std::move(m.attachments);
+        d.textOnly = false;
         files.cols = 2;
         for (auto& [n, size] : m.files) files.rows.push_back({n, FormatSize(size)});
         d.AddW(Block::Rule, L" ");

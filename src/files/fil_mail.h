@@ -4,6 +4,10 @@
 
 namespace glimpse::fil::doc {
 
+constexpr uint64_t kAttachmentBytes = 12u << 20, kTextAttachmentBytes = 1u << 20;
+bool CanPreview(const Attachment& a);
+bool ReadAttachment(const std::wstring& path, const Attachment& a, std::string& data, const Stop& stop);
+bool ReadMsgPart(const std::wstring& path, const Attachment& a, std::string& data);
 std::wstring Decode(const char* s, size_t n, UINT cp);
 bool IsUtf8(const std::string& s);
 void Trim(std::wstring& s);

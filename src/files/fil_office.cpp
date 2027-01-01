@@ -188,7 +188,7 @@ void RegisterOfficePreviewer() {
     m.category = L"Office";
     m.exts = L"msg eml rtf vcf vcard contact";
     m.about = L"E-mail files, Outlook messages, rich text and contact cards without Office. A message shows who wrote it to whom and when, its text and the "
-              L"names and sizes of its attachments; an invitation shows when and where the meeting is. Pictures and links in it are never fetched and attachments are never opened. RTF shows "
+              L"names and sizes of its attachments; an invitation shows when and where the meeting is. Click a supported attachment to read it here. Remote pictures and links are never fetched. RTF shows "
               L"text and tables, contact cards every name, number and address in the file.";
     AddPreviewer(m);
     PreviewerDesc c{L"files.calendar", kPrioDocument + 1, [](const FileInfo& f) { return !f.isDir && ExtIn(f.ext, {L"ics", L"vcs", L"ical", L"ifb"}); }, [](IHost& h) {

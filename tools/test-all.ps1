@@ -81,6 +81,8 @@ $suites = @(
     @('archives',            'py', @('src\files\tools\test-archives.py', $exe, "$out\archives")),
     @('media-lists',         'py', @('tools\test-media-lists.py', $exe, "$out\media-lists")),
     @('navigation',          'py', @('tools\test-navigation.py', $exe, "$out\navigation", $pdf, $film)),
+    @('pdf-tiles',           'py', @('tools\test-pdf-tiles.py', $exe, "$out\pdf-tiles")),
+    @('attachments',         'py', @('tools\test-attachments.py', $exe, "$out\attachments")),
     @('reading-views',       'py', @('tools\test-reading-views.py', $exe, "$out\reading")),
     @('comics',              'py', @('src\files\tools\test-comics.py', $exe, "$out\comics")),
     @('books',               'py', @('tools\test-books.py', $exe, "$out\books")),

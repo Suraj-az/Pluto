@@ -13,6 +13,7 @@
 #include "app/app_edit_gesture.h"
 #include "core/isolated_edit.h"
 #include "core/keymap.h"
+#include "core/menu.h"
 #include "core/places.h"
 #include "core/quick_actions.h"
 #include "core/host.h"
@@ -462,6 +463,7 @@ DWORD Launch(View& v, const Active& r) {
         DWORD len = GetEnvironmentVariableW(key, value, _countof(value));
         if (len && len < _countof(value)) env += std::wstring(key) + L"=" + value + L'\0';
     }
+    if (r->test && _wgetenv(L"PLUTO_TEST_ISOLATED_MAIL")) env += std::wstring(L"PLUTO_TEST_ISOLATED_MAIL=1") + L'\0';
     if (r->test && _wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) env += std::wstring(L"PLUTO_TEST_ISOLATED_WAVE=1") + L'\0';
     if (!CategoryOn(L"Office")) env += std::wstring(L"PLUTO_OFFICE_OFF=1") + L'\0';
     v.bindings = keys::Get(L"quick_edit");
@@ -596,8 +598,11 @@ DWORD Prepare(const Active& r, Staging& stage, LONG number, Original& original) 
     if (err) return err;
     const auto kind = qa::KindOfName(name.c_str());
     const auto ext = ToLower(name.substr(name.find_last_of(L'.') + 1));
-    // Pictures need the media engine when Windows' decoder doesn't take them, or may not have the codec.
-    const bool pdf = Lists(L"docs.pdf", ext) || kind == qa::kPdf;
+    // The mail reader can open a PDF in memory. Give the isolated child
+    // the same read-only engine as a standalone PDF, without parsing any
+    // message in this supervisor or loading the DLL until a part is opened.
+    const bool mail = ExtIn(ext, {L"eml", L"msg"}) && Lists(L"docs.pdf", L"pdf");
+    const bool pdf = mail || Lists(L"docs.pdf", ext) || kind == qa::kPdf;
     const bool still = Lists(L"media.still", ext) && (!Lists(L"image.wic", ext) || ExtIn(ext, {L"dds", L"heic", L"heif", L"avif", L"jxl"}));
     bool video = kind == qa::kVideo || Lists(L"media.video", ext);
     if (ExtIn(ext, {L"ts", L"mts", L"tsv"})) {
@@ -616,7 +621,8 @@ DWORD Prepare(const Active& r, Staging& stage, LONG number, Original& original) 
     if (lib && !r->sequence) {
         Handle file(CreateFileW((ExeDir() + L"\\" + lib).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                                 nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
-        if (!file.valid()) return GetLastError();
+        // A missing optional engine must not prevent reading the message.
+        if (!file.valid()) return mail ? ERROR_SUCCESS : GetLastError();
         if (r->receiver) {
             // Alternating PDFs and movies must not recopy the large media DLL
             // every time. Each slot still validates identity and resets both ACLs.
@@ -987,7 +993,24 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     if (test) host.onReady = [] {
         const auto& name = host.CurrentPreviewerName();
         if (name.empty() || name == L"core.info" || name == L"files.info") PostQuitMessage(46);
-        else if (_wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) {
+        else if (_wgetenv(L"PLUTO_TEST_ISOLATED_MAIL")) {
+            // Exercise the actual restricted reader with the two-page fixture.
+            // No script, path or user input crosses the process boundary.
+            if (name != L"files.message") { PostQuitMessage(50); return; }
+            SetMenuTestMode(true);
+            if (!SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR timer, DWORD) {
+                static int step = 0, ticks = 0;
+                const auto& status = host.Status();
+                if (++ticks > 160) { KillTimer(nullptr, timer); PostQuitMessage(51); return; }
+                if (!step || (step == 1 && status.find(L"Page 1 of 2") != status.npos)) {
+                    SetMenuTestChoice(step++ ? L"Next page" : L"4. pages.pdf");
+                    host.ShowContextMenu({150, 160});
+                } else if (step == 2 && status.find(L"Page 2 of 2") != status.npos) {
+                    KillTimer(nullptr, timer);
+                    PostQuitMessage(0);
+                }
+            })) PostQuitMessage(49);
+        } else if (_wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) {
             // A ready player does not mean it has decoded a waveform.
             // The parent owns the hard timeout for this opt-in check.
             if (!SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR timer, DWORD) {

@@ -316,12 +316,14 @@ public:
         ClearOcr();
         find_.reset();
         pill_.reset();
+        ClearTiles();
         Shutdown();
         pages_.clear();
         pages_.shrink_to_fit();
     }
 
     void OnDeviceLost() override {
+        ClearTiles();
         brush_.Reset();
         for (auto& p : pages_) { p.bmp.Reset(); p.bmpW = p.bmpH = 0; p.reqW = 0; }
     }
@@ -384,9 +386,11 @@ public:
                     dc->FillRectangle(D2D1::RectF(x0 + m, ly, x1 - m, ly + lh), brush_.Get());
                 }
             }
+            if (Tiled(p)) DrawTiles(dc, p, x0, y0, scale);
             DrawMatches(dc, p, o);
             DrawSelection(dc, p, o);
         }
+        FinishTiles();
         // scrollbar
         if (docH_ > viewH_ + 1) {
             float len = std::max(28.f, viewH_ * viewH_ / docH_);
@@ -809,6 +813,24 @@ public:
     }
 
 private:
+    struct Clip {
+        int page = 0, fullW = 0, fullH = 0;
+        int x = 0, y = 0, w = 0, h = 0;   // page pixels, excluding the gutter
+        std::shared_ptr<std::atomic<bool>> stop;
+    };
+    struct Tile {
+        Clip clip;
+        uint64_t seen = 0;
+        double distance = 0;
+        bool queued = false;
+        ComPtr<ID2D1Bitmap> bmp;
+        std::shared_ptr<std::vector<uint8_t>> pixels;
+    };
+    static constexpr int kTile = 768, kBleed = 2;
+    std::vector<Tile> tiles_;
+    int inFlight_ = 0;
+    bool wholePages_ = false;   // device or rendering failure: return to the old path
+
     struct Page {
         float wPt = 612, hPt = 792;
         bool sized = false;
@@ -1097,14 +1119,18 @@ private:
         }, [this,token,text,note] { FinishOcr(token,std::move(*note),std::move(*text)); });
     }
 #endif
-    static void RenderJob(std::shared_ptr<PdfSession> s, int page, int w, int h, OcrToken token = {}) {
+    static void RenderJob(std::shared_ptr<PdfSession> s, int page, int w, int h, OcrToken token = {}, Clip clip = {}) {
         auto skip = [&](bool failed) {
+            if (clip.stop) {
+                s->ToUi<PdfPreviewer>([clip, failed](PdfPreviewer* p) { p->OnTile(clip, {}, failed); });
+                return;
+            }
 #ifdef GLIMPSE_WITH_IMAGE
             if (token) { s->ToUi<PdfPreviewer>([token](PdfPreviewer* p) { p->FinishOcr(token,L"Could not render this page for OCR"); }); return; }
 #endif
             s->ToUi<PdfPreviewer>([page, w, failed](PdfPreviewer* p) { p->OnSkipped(page, w, failed); }); };
         if (s->cancelled || !s->doc) return;
-        auto wanted = [&] { return token ? !token->load() : s->Wanted(page,w); };
+        auto wanted = [&] { return clip.stop ? !clip.stop->load() : token ? !token->load() : s->Wanted(page,w); };
         if (!wanted()) { skip(false); return; }
         auto& api = PdfEngine::Get().api;
 #ifdef GLIMPSE_WITH_IMAGE
@@ -1121,8 +1147,10 @@ private:
         FPDF_BITMAP bmp = api.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRx, px->data(), w * 4);
         if (!bmp) { api.FPDF_ClosePage(pg); skip(true); return; }
         api.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
-        PauseCtx ctx{{1, NeedToPause, nullptr}, s.get(), page, w, 0, token.get()};
-        int r = api.FPDF_RenderPageBitmap_Start(bmp, pg, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_LCD_TEXT, &ctx.pause);
+        PauseCtx ctx{{1, NeedToPause, nullptr}, s.get(), page, w, 0, clip.stop ? clip.stop.get() : token.get()};
+        const bool tile = bool(clip.stop);
+        int r = api.FPDF_RenderPageBitmap_Start(bmp, pg, tile ? kBleed - clip.x : 0, tile ? kBleed - clip.y : 0,
+            tile ? clip.fullW : w, tile ? clip.fullH : h, 0, FPDF_ANNOT | FPDF_LCD_TEXT, &ctx.pause);
         bool aborted = false;
         while (r == FPDF_RENDER_TOBECONTINUED) {
             if (s->cancelled || !wanted()) { aborted = true; break; }
@@ -1138,6 +1166,13 @@ private:
             return;
         }
 #endif
+        if (clip.stop) {
+            if (GetEnvironmentVariableW(L"PLUTO_TEST_PDF_TILES", nullptr, 0))
+                Out(L"tile page=%d x=%d y=%d size=%dx%d of %dx%d", page+1, clip.x, clip.y, clip.w, clip.h, clip.fullW, clip.fullH);
+            LogDebug(L"pdf tile page=%d x=%d y=%d size=%dx%d of %dx%d ms=%.1f", page+1, clip.x, clip.y, clip.w, clip.h, clip.fullW, clip.fullH, NowMs()-t0);
+            s->ToUi<PdfPreviewer>([clip, px](PdfPreviewer* p) { p->OnTile(clip, px, false); });
+            return;
+        }
         Log(L"pdf page %d rendered %dx%d in %.1f ms", page + 1, w, h, NowMs() - t0);
         s->ToUi<PdfPreviewer>([page, w, h, px](PdfPreviewer* p) { p->OnRendered(page, w, h, px); });
     }
@@ -1721,6 +1756,92 @@ private:
         PdfEngine::Get().Push([s, p, w, h] { TextJob(s, p, w, h); }, true);
     }
 
+    // Whole-page renders are cheaper at reading scale. At high zoom use the
+    // embedded page rotation and the same rounded physical dimensions as Render.
+    // Document identity belongs to this session. Zoom and DPI are in fullW/H.
+    bool Tiled(int page) const {
+        if (!IsReady() || wholePages_ || viewW_ <= 0 || viewH_ <= 0 || maxBmp_ < kTile + 2 * kBleed) return false;
+        const double scale = host.Scale();
+        const double w = pages_[page].wPt * s_ * scale, h = pages_[page].hPt * s_ * scale;
+        return w > 0 && h > 0 && w <= 131072 && h <= 131072 &&
+               w * h > std::max(5e6, 2.5 * viewW_ * viewH_ * scale * scale) &&
+               (std::ceil(viewW_ * scale / kTile) + 1) * (std::ceil(viewH_ * scale / kTile) + 1) <= 36;
+    }
+
+    void ClearTiles() {
+        for (auto& t : tiles_) *t.clip.stop = true;
+        tiles_.clear();
+    }
+
+    void OnTile(const Clip& clip, std::shared_ptr<std::vector<uint8_t>> px, bool failed) {
+        --inFlight_;
+        if (!*clip.stop) {
+            if (failed) wholePages_ = true;
+            for (auto& t : tiles_) if (t.clip.stop == clip.stop) t.pixels = std::move(px);
+        }
+        host.Invalidate();
+    }
+
+    void DrawTiles(ID2D1DeviceContext* dc, int page, float x0, float y0, float scale) {
+        const int w = int(std::lround(pages_[page].wPt * s_ * scale)), h = int(std::lround(pages_[page].hPt * s_ * scale));
+        const int x1 = std::min(w, int(std::ceil((viewW_ - x0) * scale)));
+        const int y1 = std::min(h, int(std::ceil((viewH_ - y0) * scale)));
+        const int left = std::max(0, int(std::lround(-x0 * scale))), top = std::max(0, int(std::lround(-y0 * scale)));
+        for (int y = top / kTile * kTile; y < y1; y += kTile) for (int x = left / kTile * kTile; x < x1; x += kTile) {
+            auto at = std::find_if(tiles_.begin(), tiles_.end(), [&](const Tile& t) {
+                const Clip& c = t.clip;
+                return c.page == page && c.fullW == w && c.fullH == h && c.x == x && c.y == y;
+            });
+            if (at == tiles_.end()) {
+                if (tiles_.size() >= 80) { wholePages_ = true; return; }
+                auto& t = tiles_.emplace_back();
+                t.clip = {page, w, h, x, y, std::min(w - x, kTile), std::min(h - y, kTile), std::make_shared<std::atomic<bool>>(false)};
+                at = tiles_.end() - 1;
+            }
+            auto& t = *at;
+            const Clip& c = t.clip;
+            t.seen = frame_;
+            t.distance = std::abs(x0 + (x + c.w * .5f) / scale - viewW_ / 2) + std::abs(y0 + (y + c.h * .5f) / scale - viewH_ / 2);
+            if (t.pixels) {
+                auto bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+                const int stride = c.w + 2 * kBleed;
+                if (FAILED(dc->CreateBitmap(D2D1::SizeU(stride, c.h + 2 * kBleed), t.pixels->data(), stride * 4, bp, &t.bmp))) wholePages_ = true;
+                t.pixels.reset();
+            }
+            if (t.bmp) {
+                const auto dst = D2D1::RectF(x0 + x / scale, y0 + y / scale, x0 + (x + c.w) / scale, y0 + (y + c.h) / scale);
+                const auto src = D2D1::RectF(kBleed, kBleed, float(c.w + kBleed), float(c.h + kBleed));
+                dc->DrawBitmap(t.bmp.Get(), dst, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, src);
+            }
+        }
+    }
+
+    void FinishTiles() {
+        if (tiles_.empty()) return;
+        // Drop offscreen buffers immediately. Token identity fences late
+        // replies even after returning to the same area or losing the device.
+        std::erase_if(tiles_, [&](Tile& t) {
+            if (!wholePages_ && t.seen == frame_) return false;
+            *t.clip.stop = true;
+            return true;
+        });
+        if (tiles_.size() > 40) { wholePages_ = true; ClearTiles(); }
+        if (wholePages_) { host.Invalidate(); return; }
+        if (!session_ || NowMs() < settleAt_) return;
+        while (inFlight_ < 2) {
+            Tile* best = nullptr;
+            for (auto& t : tiles_) if (!t.queued && (!best || t.distance < best->distance)) best = &t;
+            if (!best) break;
+            // Account for the tile buffers before scheduling new work.
+            if (!inFlight_) Evict();
+            best->queued = true;
+            ++inFlight_;
+            PdfEngine::Get().Push([s = session_, c = best->clip] {
+                RenderJob(s, c.page, c.w + 2 * kBleed, c.h + 2 * kBleed, {}, c);
+            });
+        }
+    }
+
     void RequestRenders() {
         if (!session_ || pages_.empty()) return;
         int a, b;
@@ -1736,12 +1857,15 @@ private:
             if (mid + d <= b) order.push_back(mid + d);
             if (mid - d >= a) order.push_back(mid - d);
         }
-        if (b + 1 <= hi) order.push_back(b + 1);
-        if (a - 1 >= lo) order.push_back(a - 1);
+        if (tiles_.empty()) {
+            if (b + 1 <= hi) order.push_back(b + 1);
+            if (a - 1 >= lo) order.push_back(a - 1);
+        }
         std::vector<std::pair<int, int>> wanted;
         std::vector<std::tuple<int, int, int>> jobs;
         for (int p : order) {
             Page& pg = pages_[p];
+            if (Tiled(p)) continue;
             double w = pg.wPt * s_ * scale, h = pg.hPt * s_ * scale;
             double k = std::min({1.0, std::sqrt(kMaxPagePixels / std::max(1.0, w * h)), maxBmp_ / std::max(w, h)});
             int needW = std::max(1, int(std::lround(w * k))), needH = std::max(1, int(std::lround(h * k)));
@@ -1763,7 +1887,7 @@ private:
     }
 
     void Evict() {
-        double total = 0;
+        double total = double(tiles_.size()) * (kTile + 2 * kBleed) * (kTile + 2 * kBleed) * 4;
         for (auto& p : pages_) total += double(p.bmpW) * p.bmpH * 4 + (p.px ? double(p.pxW) * p.pxH * 4 : 0);
         if (total <= kCacheBytes) return;
         int a, b;
@@ -1771,7 +1895,8 @@ private:
         while (total > kCacheBytes) {
             int victim = -1;
             for (int i = 0; i < (int)pages_.size(); ++i) {
-                if (i >= a - 1 && i <= b + 1) continue;
+                const int margin = tiles_.empty() ? 1 : 0;
+                if (i >= a - margin && i <= b + margin) continue;
                 if (!pages_[i].bmp && !pages_[i].px) continue;
                 if (victim < 0 || pages_[i].used < pages_[victim].used) victim = i;
             }
@@ -2090,32 +2215,44 @@ void PdfEngineRun(std::function<void()> fn, bool low) { PdfEngine::Get().Push(st
 bool PdfEngineEnsure(std::wstring& err) { return PdfEngine::Get().Ensure(err); }   // engine thread only
 
 // First page as a picture (core/thumbs.h). Any thread but the engine's own.
-bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
-    struct Job { thumbs::Pixels px; bool ok = false; std::atomic<bool> stop{false}; HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Job() { CloseHandle(done); } };
+static bool PageRaster(const std::wstring& path, std::shared_ptr<const std::string> data, int page, int px,
+                       const std::function<bool()>& cancelled, thumbs::Pixels& out, int* count) {
+    struct Job { int pages = 0; thumbs::Pixels px; bool ok = false; std::atomic<bool> stop{false}; HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Job() { CloseHandle(done); } };
     auto job = std::make_shared<Job>();   // outlives a timed out wait
-    PdfEngine::Get().Push([job, path, px] {
+    PdfEngine::Get().Push([job, path, data, page, px] {
         struct Done { HANDLE e; ~Done() { SetEvent(e); } } done{job->done};
         auto& eng = PdfEngine::Get();
         std::wstring err;
         if (!eng.Ensure(err)) return;
         auto& api = eng.api;
         PdfSession s;
-        s.file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                             FILE_FLAG_RANDOM_ACCESS, nullptr);
-        if (s.file == INVALID_HANDLE_VALUE) return;
-        struct Close { PdfSession& s; PdfApi& a; ~Close() { if (s.doc) a.FPDF_CloseDocument(s.doc); CloseHandle(s.file); } } close{s, api};
-        LARGE_INTEGER sz{};
-        if (!GetFileSizeEx(s.file, &sz) || sz.QuadPart <= 0 || sz.QuadPart >= 0xFFFFFFFFll) return;
-        s.access.m_FileLen = (unsigned long)sz.QuadPart;
-        s.access.m_GetBlock = GetBlock;
-        s.access.m_Param = &s;
+        struct Close { PdfSession& s; PdfApi& a; ~Close() { if (s.doc) a.FPDF_CloseDocument(s.doc); if (s.file != INVALID_HANDLE_VALUE) CloseHandle(s.file); } } close{s, api};
+        if (data) {
+            s.access.m_FileLen = static_cast<unsigned long>(data->size());
+            s.access.m_Param = const_cast<std::string*>(data.get());
+            s.access.m_GetBlock = [](void* p, unsigned long pos, unsigned char* dst, unsigned long n) -> int {
+                const auto& src = *static_cast<const std::string*>(p);
+                if (pos > src.size() || n > src.size() - pos) return 0;
+                memcpy(dst, src.data() + pos, n);
+                return 1;
+            };
+        } else {
+            s.file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_RANDOM_ACCESS, nullptr);
+            if (s.file == INVALID_HANDLE_VALUE) return;
+            LARGE_INTEGER sz{};
+            if (!GetFileSizeEx(s.file, &sz) || sz.QuadPart <= 0 || sz.QuadPart >= 0xFFFFFFFFll) return;
+            s.access.m_FileLen = (unsigned long)sz.QuadPart;
+            s.access.m_GetBlock = GetBlock;
+            s.access.m_Param = &s;
+        }
         s.doc = api.FPDF_LoadCustomDocument(&s.access, nullptr);
         FS_SIZEF ps{};
-        if (!s.doc || api.FPDF_GetPageCount(s.doc) < 1 || !api.FPDF_GetPageSizeByIndexF(s.doc, 0, &ps) || ps.width <= 0 || ps.height <= 0) return;
+        if (!s.doc || (job->pages = api.FPDF_GetPageCount(s.doc)) <= page || !api.FPDF_GetPageSizeByIndexF(s.doc, page, &ps) || !std::isfinite(ps.width) || !std::isfinite(ps.height) || ps.width <= 0 || ps.height <= 0) return;
         if (NoArtwork(api, s.doc, path)) return;
         double k = double(px) / std::max(ps.width, ps.height);
         int w = std::max(1, int(ps.width * k + .5)), h = std::max(1, int(ps.height * k + .5));
-        FPDF_PAGE pg = api.FPDF_LoadPage(s.doc, 0);
+        FPDF_PAGE pg = api.FPDF_LoadPage(s.doc, page);
         if (!pg) return;
         job->px.bgra.resize(size_t(w) * h * 4);
         FPDF_BITMAP bmp = api.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRx, job->px.bgra.data(), w * 4);
@@ -2132,15 +2269,25 @@ bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& can
             for (size_t i = 3; i < job->px.bgra.size(); i += 4) job->px.bgra[i] = 255;
             job->px.w = w;
             job->px.h = h;
-            job->ok = r != FPDF_RENDER_FAILED && !job->stop;
+            job->ok = (data ? r == FPDF_RENDER_DONE : r != FPDF_RENDER_FAILED) && !job->stop;
         }
         api.FPDF_ClosePage(pg);
     }, true);
     for (const ULONGLONG end = GetTickCount64() + 10000; WaitForSingleObject(job->done, 50) != WAIT_OBJECT_0;)
         if ((cancelled && cancelled()) || GetTickCount64() > end) { job->stop = true; return false; }
     if (!job->ok) return false;
+    if (count) *count = job->pages;
     out = std::move(job->px);
     return true;
+}
+
+bool PdfThumb(const std::wstring& path, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out) {
+    return PageRaster(path, {}, 0, px, cancelled, out, nullptr);
+}
+
+bool PdfAttachment(std::shared_ptr<const std::string> data, int page, int px, const std::function<bool()>& cancelled, thumbs::Pixels& out, int& count) {
+    if (!data || data->empty() || data->size() > (12u << 20) || page < 0 || px < 1 || px > 2400) return false;
+    return PageRaster({}, std::move(data), page, px, cancelled, out, &count);
 }
 
 } // namespace docs
