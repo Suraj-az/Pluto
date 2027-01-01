@@ -1,4 +1,4 @@
-// Written for Pluto: the decoder features of Draco 1.5.7 that are compiled in (no encoder, no transcoder).
+// Written for Pluto: the decoder features of Draco 1.5.9 that are compiled in (no encoder, no transcoder).
 #ifndef DRACO_FEATURES_H_
 #define DRACO_FEATURES_H_
 #define DRACO_POINT_CLOUD_COMPRESSION_SUPPORTED

@@ -9,7 +9,7 @@ $work = Join-Path $root 'build\model-readers'
 New-Item -ItemType Directory -Force $work | Out-Null
 $cube = Join-Path $work 'cube.drc'
 if (-not (Test-Path -LiteralPath $cube)) {
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -OutFile $cube -Uri 'https://raw.githubusercontent.com/google/draco/8786740086a9f4d83f44aa83badfbea4dce7a1b5/testdata/cube_att.obj.edgebreaker.cl10.2.2.drc'
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -OutFile $cube -Uri 'https://raw.githubusercontent.com/google/draco/554628821c3448319d7d4ae48db170b8c63e1aaf/testdata/cube_att.obj.edgebreaker.cl10.2.2.drc'
 }
 if ((Get-FileHash -LiteralPath $cube -Algorithm SHA256).Hash -ne '6509b7600bfe3bb395881ac536a787f32d079eca652c7ac05e61938c86641088') {
     throw 'Unexpected Draco fixture'
