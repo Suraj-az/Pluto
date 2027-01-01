@@ -194,7 +194,7 @@ const std::vector<Category>& Table() {
          {{L"Windows programs", L"exe dll sys ocx cpl scr drv efi"}, {L"Installers", L"msi msp"}, {L"Linux programs", L"so ko elf appimage"},
           {L"Certificates and keys", L"cer crt der pem p7b p7c p7s crl csr pfx p12 ppk key"}},
          {},
-         {{0xE7EF, L"Programs", L"See the version, processor, maker and the name in the signature without running the file. Pluto doesn't check whether it is safe."},
+         {{0xE7EF, L"Programs", L"See the version, processor, maker and an offline Windows signature check for local programs. This does not scan for malware."},
           {0xE72E, L"Certificates and keys", L"See whose a certificate is, who issued it and when it ends. A private key is never shown."}}},
         {L"Office", 0xE8A5, L"Read Word, Excel, PowerPoint, e-mail and Outlook messages, rich text and contacts without Office",
          L"Edit cells and formulas, correct passages or speaker notes.",
@@ -203,7 +203,10 @@ const std::vector<Category>& Table() {
           {L"PowerPoint & presentations", L"pptx pptm ppsx ppsm potx potm ppt pps pot odp otp odg otg"},
           {L"Outlook & more", L"msg eml vcf vcard contact pub vsd vsdx"}},
          {}, {{0xE946, L"Without Office", L"Workbooks open as a real grid: click a cell for its value and formula, and pick the sheet at the bottom. Documents keep their headings, tables and pictures, and slides look as they were laid out. Ctrl+F searches all of it. "
-                                                  L"Older DOC and PPT files open as well. To see any of them drawn by Office itself, enable installed Office preview handlers in File types."}}},
+                                                  L"Older DOC and PPT files open as well. To see any of them drawn by Office itself, enable installed Office preview handlers in File types."},
+              {0xE723, L"Email attachments", L"Select an attachment name or choose Preview attachment from the menu in an EML or MSG message. "
+                                               L"Read text up to 1 MiB, or view common images and PDFs up to 12 MiB. Backspace returns to the message. "
+                                               L"Nested messages and programs stay listed only."}}},
         {L"Everything else", 0xE9CE, L"Any other file",
          L"",
          {}, {},
@@ -473,6 +476,8 @@ private:
         b.Link(0xE765, L"Change shortcuts\u2026", L"Settings > Shortcuts", [] { detail::OpenSettingsPage(detail::kSetShortcuts); });
         b.Section(L"In File Explorer, dialogs and file managers");
         b.Keys({{{key}, L"Preview the selected file. Change the preview key in General."}});
+        b.Para(L"For a quick glance, turn on Hold to preview in Settings > General. Hold " + key +
+               L" for at least half a second, then release to close. A short tap works as usual.");
         for (auto& area : keys::Areas()) {
             std::vector<std::pair<std::vector<std::wstring>, std::wstring>> rows;
             for (auto& a : keys::Actions()) {
@@ -628,8 +633,8 @@ private:
                        L"Nothing inside a book runs, and nothing is fetched from the internet; sound and video are left out.");
         } else if (cat == L"Programs & certificates") {
             b.Para(L"See what a program, installer or certificate says about itself before you open it: its name, version, maker and what it is for. "
-                   L"Pluto reads the file and never runs, installs or checks it.");
-            b.TextCard(0xE72E, L"What is not checked", L"A name in a signature or certificate is what the file says. Whether it can be trusted is up to Windows. "
+                   L"Pluto reads the file without running or installing it.");
+            b.TextCard(0xE72E, L"Windows signature", L"Windows checks local programs against embedded signatures and local catalogs offline. A name alone is unverified. This does not scan for malware or check online for revocation. "
                        L"Private keys are never shown.");
         } else if (cat == L"Fonts") {
             b.Step(1, L"Try a phrase", L"Open Edit on a supported font. Type sample text, try Languages or Symbols and check for missing characters. "
