@@ -1,4 +1,4 @@
-// Draco 1.5.7 decoder (third_party/draco, Apache-2.0) compiled as one unit.
+// Draco 1.5.9 decoder (third_party/draco, Apache-2.0) compiled as one unit.
 #pragma warning(push, 0)
 #pragma warning(disable : 4018 4244 4267 4996 4101 4146 4334 4477)
 #include "draco/attributes/attribute_octahedron_transform.cc"
@@ -32,7 +32,6 @@
 #include "draco/compression/point_cloud/point_cloud_kd_tree_decoder.cc"
 #include "draco/compression/point_cloud/point_cloud_sequential_decoder.cc"
 #include "draco/core/bit_utils.cc"
-#include "draco/core/bounding_box.cc"
 #include "draco/core/data_buffer.cc"
 #include "draco/core/decoder_buffer.cc"
 #include "draco/core/divide.cc"

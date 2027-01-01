@@ -55,33 +55,29 @@ bool NamesOtherFiles(const std::wstring& path) {
     return i < n ? b[i] == '<' || (n - i >= 8 && !memcmp(b + i, "ffconcat", 8)) : n == sizeof b;
 }
 
-bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& args, bool wantIn, bool wantErr, bool urgent) {
+bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& args, bool wantErr, bool urgent) {
     if (exe.empty()) return false;
     if (std::find(args.begin(), args.end(), L"concat") == args.end())   // Pluto's own list of a sequence's frames
         for (auto& a : args)
             if (a.size() > 2 && (a[1] == L':' || a[1] == L'\\') && NamesOtherFiles(a)) { Log(L"media: %s is a list of other files", a.c_str()); return false; }
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE outR = nullptr, outW = nullptr, inR = nullptr, inW = nullptr, errR = nullptr, errW = nullptr;
+    HANDLE outR = nullptr, outW = nullptr, errR = nullptr, errW = nullptr;
     auto closeAll = [&] {
-        for (HANDLE* h : {&outR, &outW, &inR, &inW, &errR, &errW})
+        for (HANDLE* h : {&outR, &outW, &errR, &errW})
             if (*h && *h != INVALID_HANDLE_VALUE) { CloseHandle(*h); *h = nullptr; }
     };
     if (!CreatePipe(&outR, &outW, &sa, 1 << 20)) return false;
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    if (wantIn) {
-        if (!CreatePipe(&inR, &inW, &sa, 1 << 16)) { closeAll(); CloseHandle(nul); return false; }
-        SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
-    }
     if (wantErr) {
         if (!CreatePipe(&errR, &errW, &sa, 1 << 16)) { closeAll(); CloseHandle(nul); return false; }
         SetHandleInformation(errR, HANDLE_FLAG_INHERIT, 0);
     }
-    HANDLE hin = wantIn ? inR : nul, herr = wantErr ? errW : nul;
-    HANDLE inherit[3] = {outW, hin, herr};
+    HANDLE herr = wantErr ? errW : nul;
+    HANDLE inherit[3] = {outW, nul, herr};
     int nInherit = 1;
-    if (hin && hin != INVALID_HANDLE_VALUE) inherit[nInherit++] = hin;
-    if (herr && herr != INVALID_HANDLE_VALUE && herr != hin) inherit[nInherit++] = herr;
+    if (nul != INVALID_HANDLE_VALUE) inherit[nInherit++] = nul;
+    if (herr && herr != INVALID_HANDLE_VALUE && herr != nul) inherit[nInherit++] = herr;
     SIZE_T attrSize = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
     std::vector<uint8_t> attrBuf(attrSize);
@@ -92,7 +88,7 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = hin != INVALID_HANDLE_VALUE ? hin : nullptr;
+    si.StartupInfo.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
     si.StartupInfo.hStdOutput = outW;
     si.StartupInfo.hStdError = herr != INVALID_HANDLE_VALUE ? herr : nullptr;
     si.lpAttributeList = attrOk ? attrs : nullptr;
@@ -106,7 +102,6 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
     if (attrOk) DeleteProcThreadAttributeList(attrs);
     // The child's ends: ours to close now.
     CloseHandle(outW); outW = nullptr;
-    if (inR) { CloseHandle(inR); inR = nullptr; }
     if (errW) { CloseHandle(errW); errW = nullptr; }
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
@@ -118,30 +113,13 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     std::lock_guard<std::mutex> lk(killMx_);
-    for (HANDLE h : {proc_, in_, out_, err_})   // of an earlier run, which has been read to its end
+    for (HANDLE h : {proc_, out_, err_})   // of an earlier run, which has been read to its end
         if (h) CloseHandle(h);
     proc_ = pi.hProcess;
     out_ = outR;
-    in_ = inW;
     err_ = errR;
     if (killed_) TerminateProcess(proc_, 1);   // Kill() raced with Start()
     return true;
-}
-
-bool ChildProc::WriteIn(const void* data, size_t n) {
-    if (!in_) return false;
-    const char* p = static_cast<const char*>(data);
-    while (n > 0) {
-        DWORD w = 0;
-        if (!WriteFile(in_, p, (DWORD)std::min<size_t>(n, 1 << 16), &w, nullptr) || w == 0) return false;
-        p += w;
-        n -= w;
-    }
-    return true;
-}
-
-void ChildProc::CloseIn() {
-    if (in_) { CloseHandle(in_); in_ = nullptr; }
 }
 
 bool ChildProc::ReadOut(void* buf, size_t n) {
@@ -224,7 +202,7 @@ ChildProc::~ChildProc() {
         if (WaitForSingleObject(proc_, 0) != WAIT_OBJECT_0) TerminateProcess(proc_, 1);
         CloseHandle(proc_);
     }
-    for (HANDLE h : {in_, out_, err_})
+    for (HANDLE h : {out_, err_})
         if (h) CloseHandle(h);
 }
 

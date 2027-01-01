@@ -59,7 +59,7 @@ Compiled into Pluto.exe - 3D model loaders (MIT License)
     and this permission notice shall be included in all copies or substantial portions of the
     Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 
-Draco 1.5.7 (decoder only)  -  https://github.com/google/draco  -  Apache License 2.0
+Draco 1.5.9 (decoder only)  -  https://github.com/google/draco  -  Apache License 2.0
   Reads Draco-compressed glTF models. Compiled into Pluto.exe. The license text is in licenses\Draco-Apache-2.0.txt.
 
 

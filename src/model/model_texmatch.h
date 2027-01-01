@@ -11,7 +11,6 @@ enum class TexRole { None, Base, Normal, NormalDx, Rough, Gloss, Metal, Ao, Emis
 // What a file name says: "T_Old_Wood_BaseColor_4K.png" -> key "oldwood", role Base.
 struct TexName { std::wstring key; TexRole role = TexRole::None; std::vector<std::wstring> words; };
 TexName ParseTexName(const std::wstring& fileName);
-std::wstring MaterialKey(const std::wstring& name);   // "M_Old_Wood.001" -> "oldwood"
 
 struct TexMatchResult { int textures = 0, materials = 0; };
 // Fills the empty texture slots of the materials from these image files. certain: only unmistakable matches (a folder with

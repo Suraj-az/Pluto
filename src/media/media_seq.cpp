@@ -190,7 +190,6 @@ public:
     }
     int Capacity() const { return cap_; }
     int AheadCapacity() const { return cap_ - back_; }
-    bool AllFit() const { return cap_ >= n_; }
     const DecodeSpec& Spec() const { return spec_; }
     double DecodeFps() const {
         double dt = (lastDoneAt_.load() - t0_) / 1000.0;
@@ -362,7 +361,7 @@ private:
             if (!stop_ && written) { procs_.push_back(proc.get()); started = true; }
         }
         double tStart = NowMs();
-        if (started && proc->Start(spec_.ffmpeg, args, false, false, true)) {
+        if (started && proc->Start(spec_.ffmpeg, args, false, true)) {
             LogDebug(L"seq: ffmpeg run %d..%d started (%.0f ms to spawn)", run.front(), run.back(), NowMs() - tStart);
             for (; got < run.size(); ++got) {
                 int i = run[got];
@@ -573,7 +572,7 @@ void SequencePreviewer::Open(const FileInfo& file) {
                 if (!probe.empty()) {
                     ChildProc p;
                     if (p.Start(probe, {L"-v", L"error", L"-select_streams", L"v:0", L"-show_entries", L"stream=width,height,pix_fmt",
-                                        L"-of", L"default=nw=1", first}, false, false, true))
+                                        L"-of", L"default=nw=1", first}, false, true))
                         txt = p.ReadAllOut();
                     auto val = [&](const char* k) {
                         size_t a = txt.find(k);
@@ -588,7 +587,7 @@ void SequencePreviewer::Open(const FileInfo& file) {
                 }
                 if (pr->w <= 0 || pr->h <= 0) {
                     ChildProc p;
-                    if (p.Start(pr->ffmpeg, {L"-hide_banner", L"-i", first}, false, true, true)) txt = p.ReadAllErr();
+                    if (p.Start(pr->ffmpeg, {L"-hide_banner", L"-i", first}, true, true)) txt = p.ReadAllErr();
                     // "Stream #0:0: Video: exr, gbrpf32le(...), 480x270, ..."
                     size_t v = txt.find("Video:");
                     if (v != std::string::npos) {
@@ -1351,7 +1350,7 @@ void SequencePreviewer::CopyFrame() {
                 ChildProc p;
                 ok = p.Start(ff, {L"-hide_banner", L"-v", L"error", L"-i", path, L"-vf", FfmpegFilter(w, h, lin), L"-frames:v", L"1", L"-f",
                                   L"rawvideo", L"-pix_fmt", L"bgra", L"-"},
-                             false, false) &&
+                             false) &&
                      p.ReadOut(px->data(), px->size());
             }
             if (!ok) px->clear();
@@ -1410,7 +1409,7 @@ void SequencePreviewer::SaveFrame() {
             } else {
                 ChildProc p;
                 std::wstring vf = lin ? L"zscale=transferin=linear:transfer=iec61966-2-1" : L"null";
-                *ok = p.Start(ff, {L"-hide_banner", L"-v", L"error", L"-n", L"-i", src, L"-vf", vf, L"-frames:v", L"1", out}, false, false) &&
+                *ok = p.Start(ff, {L"-hide_banner", L"-v", L"error", L"-n", L"-i", src, L"-vf", vf, L"-frames:v", L"1", out}, false) &&
                       p.Wait(60000) == 0;
             }
         },

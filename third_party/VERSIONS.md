@@ -5,7 +5,7 @@
 | Source | Version and immutable revision | Files carried in Pluto |
 | --- | --- | --- |
 | ufbx | [v0.23.1](https://github.com/ufbx/ufbx/tree/26a482ae66871d7de36eb722aa060bce95bce274) | model/ufbx, source, header and license |
-| Google Draco | [1.5.7](https://github.com/google/draco/tree/8786740086a9f4d83f44aa83badfbea4dce7a1b5) | draco, decoder subset and license. Pluto supplies src/draco/draco_features.h |
+| Google Draco | [1.5.9](https://github.com/google/draco/tree/554628821c3448319d7d4ae48db170b8c63e1aaf) | draco, decoder subset and license. Pluto supplies src/draco/draco_features.h |
 | cgltf | [v1.15](https://github.com/jkuhlmann/cgltf/tree/360db1a95480fe102ae9c69b27c5d101167ff5ba) | model/cgltf with a local parser adjustment. Preserve the local diff when updating |
 | tinyobjloader | [v2.0.0rc13](https://github.com/tinyobjloader/tinyobjloader/tree/2945a967c5303b2c8c14174117c45f3302591150) | model/tinyobj |
 

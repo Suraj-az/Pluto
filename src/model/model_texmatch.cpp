@@ -136,7 +136,6 @@ static std::vector<std::wstring> MaterialWords(const std::wstring& name) {
     }
     return o;
 }
-std::wstring MaterialKey(const std::wstring& name) { return Join(MaterialWords(name)); }
 
 std::wstring DropCopyNumber(const std::wstring& n) {
     size_t d = n.find_last_of(L'.');

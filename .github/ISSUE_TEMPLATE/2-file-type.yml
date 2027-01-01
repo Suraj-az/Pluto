@@ -24,6 +24,6 @@ body:
     id: version
     attributes:
       label: Pluto version
-      placeholder: Pluto 1.0.0
+      placeholder: Pluto 2.0.0
     validations:
       required: true

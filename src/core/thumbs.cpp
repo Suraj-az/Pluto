@@ -29,7 +29,7 @@ std::string Ffmpeg(std::vector<std::wstring> a, DWORD ms, const std::function<bo
     if (ff.empty()) return {};
     a.insert(a.begin(), {L"-hide_banner", L"-nostdin", L"-v", L"error"});
     media::ChildProc p;
-    if (!p.Start(ff, a, false, false, true)) return {};
+    if (!p.Start(ff, a, false, true)) return {};
     const auto end = GetTickCount64() + ms;
     return p.ReadAllOut([&] { return (stop && stop()) || GetTickCount64() >= end; });
 }

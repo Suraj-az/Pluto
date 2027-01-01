@@ -943,7 +943,7 @@ void ModelPreviewer::StartFullScene() {
             if (!ready) { DeleteFileW(script.c_str()); *log = "Cannot write conversion script"; return; }
             work->key=out;
             work->path=part;
-            if (proc->Start(exe, {L"-b", L"--factory-startup", L"-Y", file, L"--python-exit-code", L"3", L"--python", script, L"--", part}, false, false, false)) {
+            if (proc->Start(exe, {L"-b", L"--factory-startup", L"-Y", file, L"--python-exit-code", L"3", L"--python", script, L"--", part}, false, false)) {
                 bool timedOut = false;
                 std::thread watchdog([&] {
                     if (proc->Wait(120000) == STILL_ACTIVE) { timedOut = true; proc->Kill(); }

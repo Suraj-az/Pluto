@@ -23,13 +23,13 @@ It asks for a passphrase, writes the encrypted private key to the place you choo
 3. Sign the description of the update:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File tools\sign-update.ps1 -Setup dist\PlutoSetup-1.2.0.exe -Key "D:\Safe place\pluto.plutokey"
+   powershell -ExecutionPolicy Bypass -File tools\sign-update.ps1 -Setup dist\PlutoSetup-X.Y.Z.exe -Key "D:\Safe place\pluto.plutokey"
    ```
 
 4. Install the setup over the previous version in Windows Sandbox.
-5. Merge `dev` into `main` and tag it `v1.2.0`.
+5. Merge `dev` into `main` and tag it `vX.Y.Z`.
 6. Make the GitHub release for that tag as a **draft**. Upload exactly three files.
-   - `PlutoSetup-1.2.0.exe`
+   - `PlutoSetup-X.Y.Z.exe`
    - `pluto-update.txt`
    - `Pluto-Dependency-Sources.zip` containing the original dependency source archives and build scripts described below
 
@@ -64,16 +64,7 @@ For each release, match the actual shipped binaries against `installer/THIRD-PAR
    Run `python tools/test-media-tools.py build/Release` on Windows. This includes portrait Gaussian blur on unaligned rows and codec round trips. Also run the full video editor suite against the same tools. Confirm that seeking while a timeline reloads keeps the selected frame and that exported portrait frames match the preview.
 4. Run `python tools/check-media.py pluto-x64.zip Pluto-Dependency-Sources.zip` against the two downloads. This checks the archive digests, revision, package inventory, headers, binaries, license pins and generated notices together. Repeat against the release downloads before announcing the build.
 
-## Historical inventory
-
-The 1.0.0 through 1.0.2 ZIPs have four files at their root. This inventory does not include the transitive media libraries. Never reuse it as the source set for a new build.
-
-| File | Covers |
-| --- | --- |
-| `ffmpeg-9.1.tar.xz` | FFmpeg and FFprobe command-line tools |
-| `ffmpeg-cd4e96eb3.tar.gz` | FFmpeg inside libmpv |
-| `mpv-bcde6b93cc.tar.gz` | mpv source |
-| `mpv-winbuild-cmake-20261111.tar.gz` | Windows build scripts |
+## Checking the source archive
 
 Keep the input archives intact. Use an explicit file list and store the already compressed archives without recompressing them. Keep inputs outside the upload directory. Never upload them separately. Do not include logs, keys, symbols or unrelated files.
 
@@ -89,8 +80,8 @@ Use the same output directory for all checks. For example, after packaging with 
 ```powershell
 python tools\check-vendors.py
 .\tools\test-model-readers.ps1 -Build build\Release
-.\tools\test-hardening.ps1 -Build build\Release -Setup dist\PlutoSetup-1.0.2.exe
-python installer\verify-payload.py dist\PlutoSetup-1.0.2.exe build\setup-1.0.2\payload-inventory.json
+.\tools\test-hardening.ps1 -Build build\Release -Setup dist\PlutoSetup-X.Y.Z.exe
+python installer\verify-payload.py dist\PlutoSetup-X.Y.Z.exe build\setup-X.Y.Z\payload-inventory.json
 ```
 
 For local preview regression checks on Windows, run the following against a development build. The routing test creates its own coordinator window and runs a separate worker on disposable copies. It never starts a resident. Add `-Measure` for five timings per marked file from request to window visibility. Decoder readiness is a separate measure.

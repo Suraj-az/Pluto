@@ -25,13 +25,11 @@ public:
     ChildProc(const ChildProc&) = delete;
     ChildProc& operator=(const ChildProc&) = delete;
 
-    // args: already quoted command-line tail. wantIn: stdin is a pipe (else NUL). wantErr: stderr is a pipe
+    // args: already quoted command-line tail. stdin is NUL. wantErr: stderr is a pipe
     // (else NUL). False if the process could not be started.
     // urgent: normal priority (the user is waiting for it: sequence frames). Otherwise below normal (metadata,
     // waveform), so background analysis never competes with the apps the user works in.
-    bool Start(const std::wstring& exe, const std::vector<std::wstring>& args, bool wantIn, bool wantErr, bool urgent = false);
-    bool WriteIn(const void* data, size_t n);
-    void CloseIn();
+    bool Start(const std::wstring& exe, const std::vector<std::wstring>& args, bool wantErr, bool urgent = false);
     // Reads exactly n bytes from stdout; false on EOF / error / Kill.
     bool ReadOut(void* buf, size_t n);
     // Reads up to n bytes (at least 1 unless EOF); returns 0 at EOF.
@@ -48,7 +46,7 @@ public:
     static void QuoteArg(std::wstring& cmd, const std::wstring& a);
 
 private:
-    HANDLE proc_ = nullptr, in_ = nullptr, out_ = nullptr, err_ = nullptr;
+    HANDLE proc_ = nullptr, out_ = nullptr, err_ = nullptr;
     std::mutex killMx_;
     std::atomic<bool> killed_{false};
 };

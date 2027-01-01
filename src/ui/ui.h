@@ -227,8 +227,6 @@ D2D1_COLOR_F AccentFor(bool dark);
 enum class WindowRole { Main, Tool, Dialog, Transient };
 constexpr int kMica = 2, kAcrylic = 3;   // DWM_SYSTEMBACKDROP_TYPE values; 0 = solid
 int BackdropFor(WindowRole role);        // the material to use right now (0 = solid)
-int BackdropKind();                      // = BackdropFor(WindowRole::Main)
-bool BackdropSupported();                // Windows 11 22H2 or later (DWMWA_SYSTEMBACKDROP_TYPE)
 // Why windows are solid right now ("" when transparency is on and works): for Settings and diagnostics.
 std::wstring MaterialReason();
 
