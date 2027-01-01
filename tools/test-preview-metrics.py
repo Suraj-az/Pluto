@@ -4,7 +4,7 @@ import runpy
 import tempfile
 import unittest
 
-from preview_pairs import compare, read_run
+from preview_pairs import compare, read_run, run_pair
 
 correlate = runpy.run_path(str(Path(__file__).with_name("measure-space.py")))["correlate"]
 
@@ -22,11 +22,67 @@ def trial(value):
 
 
 class Metrics(unittest.TestCase):
-    def read(self, text):
+    def read(self, text, prestart=False):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)/"input"
             path.write_text(text, encoding="utf8")
-            return read_run(path, 1, 60000)
+            return read_run(path, 1, 60000, prestart)
+
+    def test_restart_only_complete_pairs(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder, order = Path(d), []
+
+            def launch(side, path):
+                order.append(side)
+                path.write_text(trial(5 + side), encoding="utf8")
+                if len(order) == 2:
+                    raise RuntimeError("interrupted after writing the second trace")
+
+            def read(path):
+                return read_run(path, 1, 60000)
+
+            with self.assertRaises(RuntimeError):
+                run_pair(folder, "ab-1", 1, launch, read)
+            self.assertFalse((folder/"ab-1.complete").exists())
+            expected = run_pair(folder, "ab-1", 1, launch, read)
+            self.assertEqual(run_pair(folder, "ab-1", 1, launch, read), expected)
+            self.assertEqual(order, [1, 0, 1, 0])
+            self.assertTrue((folder/"ab-1-b.txt").exists())
+            (folder/"ab-1-retry1-a.txt").write_text(trial(7), encoding="utf8")
+            with self.assertRaises(ValueError):
+                run_pair(folder, "ab-1", 1, launch, read)
+
+    def test_machine_load(self):
+        def measured(percent):
+            return trial(5) + "".join(f"load rep={i} busy_pct={percent}\n" for i in (0, 1, -2, -1))
+
+        quiet = self.read(measured(5))
+        busy = self.read(measured(95))
+        result = compare([(quiet, busy)], 1, 60000)
+        self.assertTrue(result["system_load"]["recorded"])
+        self.assertIn({"pair": 0, "phase": "warm"}, result["system_load"]["review"])
+        self.assertEqual(result["system_load"]["pairs"][0]["warm"]["gap_pp"], 90)
+        self.assertEqual(result["candidate"]["warm_ms"]["n"], 1)
+        with self.assertRaises(ValueError):
+            self.read(measured(101))
+        with self.assertRaises(ValueError):
+            self.read(measured(5).replace("load rep=-1 busy_pct=5\n", ""))
+        with self.assertRaises(ValueError):
+            compare([(quiet, self.read(trial(5)))], 1, 60000)
+
+    def test_prestarted(self):
+        hot = trial(6).replace("cold=1", "cold=0")
+        header = "startup worker_ms=220.5\n"
+        warm = self.read(header + hot, True)
+        with self.assertRaises(ValueError):
+            self.read(hot, True)
+        with self.assertRaises(ValueError):
+            self.read(header + hot)
+        with self.assertRaises(ValueError):
+            compare([(warm, self.read(trial(6)))], 1, 60000)
+        result = compare([(warm, warm)], 1, 60000)["baseline"]
+        self.assertNotIn("cold_ms", result)
+        self.assertEqual((result["startup_ms"]["median"], result["prestarted_first_ms"]["median"]), (220.5, 6))
 
     def test_regression(self):
         a, b = self.read(trial(5)), self.read(trial(8))

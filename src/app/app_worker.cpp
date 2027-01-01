@@ -378,7 +378,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 } // namespace
 
-int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
+int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log, bool prestart) {
     g_broker = broker;
     g_test = test;
     g_log = log;
@@ -416,7 +416,7 @@ int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log) {
     g_host = &host;
     g_measure = test && GetEnvironmentVariableW(L"PLUTO_TEST_BROKER_BENCH", nullptr, 0);
     host.captureTestFrames = !g_measure;
-    if (!host.Create(inst, test)) { LogError(L"worker: could not create the preview window"); return 1; }
+    if (!host.Create(inst, test, prestart)) { LogError(L"worker: could not create the preview window"); return 1; }
     if (!test || g_measure || _wgetenv(L"PLUTO_TEST_PROTECTED")) {
         host.needsIsolation = protected_view::Required;
         host.onIsolate = StartProtected;

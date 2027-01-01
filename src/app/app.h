@@ -34,11 +34,11 @@ void Result(const wchar_t* fmt, ...);
 // startPreview: files to preview right away (Pluto.exe <file> with no resident running); openWhat: 0, 1 Settings,
 // 2 Guide.
 int RunBroker(HINSTANCE inst, const std::vector<std::wstring>& startPreview, int openWhat, bool log, const std::wstring& startAction = {});
-int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log);
+int RunWorker(HINSTANCE inst, HWND broker, bool test, bool log, bool prestart);
 // --broker-test <file>: a broker without hook / tray drives a real worker: start, Show, warm Shows, memory, kill the
 // worker mid-preview (restart + preview again), hang it (watchdog), idle exit + cold restart. Results to --out.
 int RunBrokerTest(HINSTANCE inst, const std::wstring& file);
-int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs);
+int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs, bool prestart);
 
 // "Pluto.exe --job <action> <files...>" (app_job.cpp; actions in core/quick_actions.h). Background work: progress window, results
 // next to the originals; returns the exit code (0 done, 1 failed, 2 cancelled). Actions that show something go to the resident

@@ -38,9 +38,23 @@ def number(row, key):
     return x
 
 
-def read_run(path, count, idle):
-    samples, mem = [], {}
+def read_run(path, count, idle, prestart=False):
+    samples, mem, load, startup = [], {}, {}, None
     for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if line.startswith("load "):
+            fields = dict(x.split("=", 1) for x in line.split()[1:])
+            rep = int(fields["rep"])
+            if rep in load:
+                raise ValueError("duplicate CPU load record")
+            load[rep] = number(fields, "busy_pct")
+            if load[rep] > 100:
+                raise ValueError("invalid CPU load")
+            continue
+        if line.startswith("startup "):
+            if startup is not None or samples or not prestart:
+                raise ValueError("unexpected startup record")
+            startup = number(dict(x.split("=", 1) for x in line.split()[1:]), "worker_ms")
+            continue
         if not line.startswith(("sample ", "resources ")):
             continue
         row = dict(x.split("=", 1) for x in line.split()[1:])
@@ -66,11 +80,19 @@ def read_run(path, count, idle):
         raise ValueError("incomplete or reordered workload")
     if len(set(r["request"] for r in samples)) != len(order):
         raise ValueError("duplicate request")
-    if samples[0]["cold"] != "1" or any(r["cold"] != "0" for r in samples[1:count * 2]):
+    if samples[0]["cold"] != ("0" if prestart else "1") or any(r["cold"] != "0" for r in samples[1:count * 2]):
         raise ValueError("unexpected worker lifetime")
+    if prestart:
+        if startup is None:
+            raise ValueError("missing worker startup")
+        samples[0]["startup_ms"] = startup
     families = [r["provider"] for r in samples[:count]]
     if any(r["provider"] != families[i] for r, (_, i) in zip(samples, order)):
         raise ValueError("viewer changed between passes")
+    if load:
+        if set(load) != ({0, 1, -2, -1} if idle >= 15000 else {0, 1}):
+            raise ValueError("incomplete CPU load records")
+        samples[0]["load"] = load
     if set(mem) != {t for t in (-1, 0, 15000, 17000, 60000, 300000, idle) if t <= idle}:
         raise ValueError("incomplete resource timeline")
     if any(float(r["private_mb"]) <= 0 or float(r["active"]) < 1 for r in mem.values()):
@@ -100,7 +122,11 @@ def summarize(runs, count, idle):
             metrics["file_" + r["file_index"] + "_ms"].append(ms)
         for key, group in groups.items():
             metrics[key + "_ms"].extend(group)
-        metrics["cold_ms"].append(float(samples[0]["first_canvas_ms"]))
+        if "startup_ms" in samples[0]:
+            metrics["startup_ms"].append(samples[0]["startup_ms"])
+            metrics["prestarted_first_ms"].append(float(samples[0]["first_canvas_ms"]))
+        else:
+            metrics["cold_ms"].append(float(samples[0]["first_canvas_ms"]))
         if idle >= 15000:
             metrics["reopen_ms"].append(float(samples[-1]["first_canvas_ms"]))
         metrics["work_cpu_ms"].append(float(mem[0]["cpu_ms"]) - float(mem[-1]["cpu_ms"]))
@@ -122,7 +148,8 @@ def compare(pairs, count, idle, calibration=()):
         raise ValueError("missing pairs")
     providers = {tuple(r["provider"] for r in rows[:count])
                  for pair in [*calibration, *pairs] for rows, mem in pair}
-    if len(providers) != 1:
+    starts = {"startup_ms" in rows[0] for pair in [*calibration, *pairs] for rows, mem in pair}
+    if len(providers) != 1 or len(starts) != 1:
         raise ValueError("unmatched comparison")
     a, b = [summarize([p[side] for p in pairs], count, idle) for side in (0, 1)]
     # Use the largest observed A/A paired difference as a conservative
@@ -139,6 +166,22 @@ def compare(pairs, count, idle, calibration=()):
         observed, noise = deltas(measurements), deltas(controls)
         return dict(deltas=observed, median_delta=median(observed), controls=noise,
                     faster=sum(d < 0 for d in observed), slower=sum(d > 0 for d in observed))
+
+    def load_info(blocks):
+        rows = []
+        for (left, _), (right, _) in blocks:
+            x, y = (s[0].get("load", {}) for s in (left, right))
+            if x.keys() != y.keys():
+                raise ValueError("inconsistent load reporting")
+            rows.append({name: {"baseline": x[i], "candidate": y[i], "gap_pp": round(abs(y[i]-x[i]), 2)}
+                         for i, name in ((0, "initial"), (1, "warm"), (-2, "idle"), (-1, "reopen")) if i in x})
+        return rows
+
+    observed = load_info(pairs)
+    # A diagnostic flag, not an adjustment. Retain every measured pair.
+    # The 15 percentage point threshold is a review prompt, not a speed target.
+    mismatches = [{"pair": i, "phase": k} for i, row in enumerate(observed)
+                  for k, v in row.items() if v["gap_pp"] > 15]
 
     def verdict(key, stat="median", ratio=1.):
         if key not in a:
@@ -158,8 +201,40 @@ def compare(pairs, count, idle, calibration=()):
                      for k in ("work_cpu_ms", "idle_cpu_ms", "total_cpu_ms")}}
     return dict(scope="resolved selection, canvas submissions only", pairs=len(pairs),
                 providers=list(next(iter(providers))), controls=len(controls), scores=scores, baseline=a, candidate=b,
+                system_load=dict(pairs=observed, controls=load_info(calibration), review=mismatches,
+                                 recorded=all(observed)),
                 matched={k: {s: paired(k, s) for s in ("median", "p95")} for k in a},
                 changes={k: {s: verdict(k, s) for s in ("median", "p95")} for k in a})
+
+
+def run_pair(out, name, index, launch, read):
+    # Checkpoint only after both arms exit successfully and parse. A partial
+    # pair stays in its own files. Never combine it with a later retry.
+    marker = out / f"{name}.complete"
+    if marker.exists():
+        record = json.loads(marker.read_text(encoding="utf8"))
+        attempt = int(record["attempt"])
+    else:
+        record, attempt = None, 0
+    while True:
+        prefix = name if not attempt else f"{name}-retry{attempt}"
+        paths = [out / f"{prefix}-{side}.txt" for side in "ab"]
+        if record is not None or not any(path.exists() for path in paths):
+            break
+        attempt += 1
+    if record is not None:
+        if record["hashes"] != [digest(path) for path in paths]:
+            raise ValueError(f"{name} changed since completion")
+        return [read(path) for path in paths]
+    pair = [None, None]
+    for side in ((1, 0) if index % 2 else (0, 1)):
+        launch(side, paths[side])
+        pair[side] = read(paths[side])
+    staging = out / f"{prefix}.pending"
+    with staging.open("x", encoding="utf8") as dest:
+        json.dump(dict(attempt=attempt, hashes=[digest(path) for path in paths]), dest)
+    staging.rename(marker)
+    return pair
 
 
 def main(argv):
@@ -170,6 +245,8 @@ def main(argv):
     p.add_argument("files", type=Path, nargs="+")
     p.add_argument("--trial", choices=("trim", "light", "warm", "standby", "staged"),
                    help="broker experiment for candidate only")
+    p.add_argument("--prestart", action="store_true", help="launch the worker before the first selection, like the resident")
+    p.add_argument("--resume", action="store_true", help="reuse verified complete pairs from an interrupted run")
     p.add_argument("--pairs", type=int, default=7)
     p.add_argument("--controls", type=int, default=3)
     p.add_argument("--idle-ms", type=int, default=60000)
@@ -182,32 +259,38 @@ def main(argv):
 
     def fingerprint():
         return dict(platform=platform.platform(), processor=platform.processor(), cpus=os.cpu_count(),
-                    condition=args.condition, idle_ms=args.idle_ms, trial=args.trial, baseline=profile(a), candidate=profile(b),
+                    condition=args.condition, idle_ms=args.idle_ms, trial=args.trial, prestart=args.prestart,
+                    controls=args.controls, pairs=args.pairs, baseline=profile(a), candidate=profile(b),
                     fixtures=[dict(bytes=x.stat().st_size, sha256=digest(x)) for x in paths])
 
     info = fingerprint()
     if info["baseline"]["dependencies"] != info["candidate"]["dependencies"]:
         p.error("use matching dependencies and settings")
     out = args.out.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    (out/"profile.json").write_text(json.dumps(info, indent=2), encoding="utf8")
+    if args.resume:
+        if (out/"comparison.json").exists():
+            p.error("comparison already finished")
+        if json.loads((out/"profile.json").read_text(encoding="utf8")) != info:
+            p.error("cannot resume with changed settings, builds, conditions or fixtures")
+    else:
+        out.mkdir(parents=True, exist_ok=False)
+        (out/"profile.json").write_text(json.dumps(info, indent=2), encoding="utf8")
 
     def trials(label, n, second):
-        pairs = []
-        for i in range(n):
-            pair = [None, None]
-            for side in ((1, 0) if i % 2 else (0, 1)):
-                path = out/f"{label}-{i}-{'ab'[side]}.txt"
-                env = os.environ.copy()
-                env.pop("PLUTO_TEST_GRAPHICS", None)
-                if label == "ab" and side and args.trial:
-                    env["PLUTO_TEST_GRAPHICS"] = args.trial
-                subprocess.run([second if side else a, "--broker-bench", *paths, "--repeat", "2",
-                                "--timeout", "6000", "--wait", str(args.idle_ms), "--out", path],
-                               check=True, env=env, timeout=40 + len(paths) * 20 + args.idle_ms / 1000)
-                pair[side] = read_run(path, len(paths), args.idle_ms)
-            pairs.append(pair)
-        return pairs
+        def launch(side, path):
+            env = os.environ.copy()
+            env.pop("PLUTO_TEST_GRAPHICS", None)
+            if label == "ab" and side and args.trial:
+                env["PLUTO_TEST_GRAPHICS"] = args.trial
+            prep = ["--prestart"] if args.prestart else []
+            subprocess.run([second if side else a, "--broker-bench", *prep, *paths, "--repeat", "2",
+                            "--timeout", "6000", "--wait", str(args.idle_ms), "--out", path],
+                           check=True, env=env, timeout=40 + len(paths) * 20 + args.idle_ms / 1000)
+
+        def read(path):
+            return read_run(path, len(paths), args.idle_ms, args.prestart)
+
+        return [run_pair(out, f"{label}-{i}", i, launch, read) for i in range(n)]
 
     controls = trials("aa", args.controls, a)
     runs = trials("ab", args.pairs, b)
@@ -216,3 +299,8 @@ def main(argv):
     result = compare(runs, len(paths), args.idle_ms, controls)
     (out/"comparison.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     print(json.dumps(result["scores"], indent=2))
+    load = result["system_load"]
+    if not load["recorded"]:
+        print("System load unavailable. Review the conditions before interpreting timing.")
+    elif load["review"]:
+        print("System load differed by over 15 percentage points. Review system_load in comparison.json.")

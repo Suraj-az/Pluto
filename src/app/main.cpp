@@ -162,6 +162,7 @@ struct Args {
     bool grid = false;   // --snap/--bench with --grid: show all files as the grid view
     HWND broker = nullptr;   // --worker <hwnd>
     bool test = false;       // --worker --test (started by --broker-test)
+    bool prestart = false;   // --broker-bench --prestart or a worker launched ahead of any request
     bool passive = false;
     bool sequenceTest = false;
     int welcome = 0;         // --welcome-tour 1 (setup: show it), --no-welcome-tour -1 (setup: unchecked)
@@ -200,6 +201,7 @@ Args ParseArgs() {
         else if (s == L"--edit") { a.mode = Mode::Edit; a.files.push_back(FullPath(next())); }
         else if (s == L"--worker") { a.mode = Mode::Worker; a.broker = (HWND)(uintptr_t)_wcstoui64(next().c_str(), nullptr, 10); }
         else if (s == L"--test") a.test = true;
+        else if (s == L"--prestart") a.prestart = true;
         else if (s == L"--protected-worker") { a.mode = Mode::Protected; a.files.push_back(FullPath(next())); }
         else if (s == L"--isolation-test") { a.mode = Mode::IsolationTest; a.files.push_back(FullPath(next())); }
         else if (s == L"--sequence-test") a.sequenceTest = true;
@@ -728,7 +730,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     if (g_args.mode == Mode::Thumb || g_args.mode == Mode::ThumbPlan) return RunThumbTest();
     if (g_args.mode == Mode::Capabilities) return RunCapabilities();
     if (g_args.mode == Mode::Analyze) return RunAnalyzeTest();
-    if (g_args.mode == Mode::Worker) return RunWorker(inst, g_args.broker, g_args.test, g_args.log);
+    if (g_args.mode == Mode::Worker) return RunWorker(inst, g_args.broker, g_args.test, g_args.log, g_args.prestart);
     if (g_args.mode == Mode::BrokerTest || g_args.mode == Mode::BrokerBench) {
         ConfigLoad();
         const bool measure = g_args.mode == Mode::BrokerBench;
@@ -742,7 +744,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             if (!measure) code = RunBrokerTest(inst, g_args.files[0]);
             else if (g_outFile != INVALID_HANDLE_VALUE && g_args.waitMs >= 0 && g_args.waitMs <= 600000 &&
                      g_args.timeoutMs >= 1 && g_args.timeoutMs <= 600000)
-                code = RunBrokerBench(inst, g_args.files, g_args.repeat, g_args.timeoutMs, g_args.waitMs);
+                code = RunBrokerBench(inst, g_args.files, g_args.repeat, g_args.timeoutMs, g_args.waitMs, g_args.prestart);
         }
         if (g_outFile != INVALID_HANDLE_VALUE) CloseHandle(g_outFile);
         ConfigFlush();

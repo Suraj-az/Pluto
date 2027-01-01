@@ -212,6 +212,7 @@ void Broker::StartWorker() {
     GetModuleFileNameW(nullptr, exe, _countof(exe));
     std::wstring cmd = Format(L"\"%s\" --worker %llu", exe, (unsigned long long)(uintptr_t)msg);
     if (test) cmd += L" --test";
+    if (test && !pendingShow) cmd += L" --prestart";
     if (log) cmd += L" --log";
     PROCESS_INFORMATION pi{};
     startedAt = NowMs();
@@ -962,6 +963,25 @@ static bool BenchResources(HANDLE tree, const Broker& b, int idleMs, double elap
     return true;
 }
 
+// Sample the machine at phase boundaries only. Job CPU tells us what Pluto
+// spent. These separate counters reveal when the two runs had unlike load.
+struct BenchLoad {
+    ULONGLONG idle = 0, total = 0;
+    BenchLoad() {
+        FILETIME i{}, k{}, u{};
+        if (!GetSystemTimes(&i, &k, &u)) return;
+        auto ticks = [](FILETIME t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+        idle = ticks(i);
+        total = ticks(k) + ticks(u); // kernel time includes idle
+    }
+    void Report(int pass) const {
+        BenchLoad end;
+        if (total && end.total > total && end.idle >= idle && end.idle - idle <= end.total - total)
+            Result(L"load rep=%d busy_pct=%.2f", pass, 100. * (1. - double(end.idle - idle) / double(end.total - total)));
+        else Result(L"load rep=%d busy_pct=unavailable", pass);
+    }
+};
+
 // Don't wake every 15 ms like the short test waits do. Only real broker
 // messages (including heartbeats) and the next sample should interrupt idle.
 static bool BenchWaitUntil(double deadline) {
@@ -981,7 +1001,7 @@ static bool BenchWaitUntil(double deadline) {
 
 // No hooks, tray, Explorer input or settings writes. This starts at the resolved
 // selection. The real key-to-selection interval lives in the debug trace.
-int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs) {
+int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int repeat, int timeoutMs, int idleMs, bool prestart) {
     if (files.empty() || timeoutMs <= 0 || idleMs < 0 || idleMs > 600000) return 1;
     HANDLE tree = CreateJobObjectW(nullptr, nullptr);
     if (!tree || !AssignProcessToJobObject(tree, GetCurrentProcess()) ||
@@ -1004,6 +1024,14 @@ int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int r
         return 1;
     }
     bool ok = BenchResources(tree, b, -1, 0);
+    if (prestart && ok) {
+        // Match the resident's eager start. Account for its CPU in the job,
+        // but keep startup time out of the subsequent selection latency.
+        const double start = NowMs();
+        b.StartWorker();
+        ok = b.proc && PumpUntil([&] { return b.helloed; }, timeoutMs) && !b.restarts;
+        if (ok) Result(L"startup worker_ms=%.2f", NowMs() - start);
+    }
     auto measure = [&](int rep, size_t i) {
         BenchSample sample;
         ipc::ShowMsg sm;
@@ -1033,16 +1061,25 @@ int RunBrokerBench(HINSTANCE inst, const std::vector<std::wstring>& files, int r
                sample.workerReady, delta(sample.ready), delta(sample.drawn), hidden ? sample.hidden - close : -1.);
         return settled && hidden && !sample.wrongFile && !b.restarts && name != L"files.info" && name != L"core.info";
     };
-    for (int rep = 0; rep < repeat && ok; ++rep)
+    for (int rep = 0; rep < repeat && ok; ++rep) {
+        BenchLoad load;
         for (size_t i = 0; i < files.size(); ++i)
             if (!measure(rep, i)) { ok = false; break; }
+        if (ok) load.Report(rep);
+    }
     const double closed = NowMs();
+    BenchLoad idle;
     for (int ms : {0, 15000, 17000, 60000, 300000, idleMs}) {
         if (!ok || ms > idleMs) continue;
         ok = BenchWaitUntil(closed + ms) && BenchResources(tree, b, ms, NowMs() - closed);
         if (ms == idleMs) break;
     }
-    if (ok && idleMs >= 15000) ok = measure(-1, 0); // Reopen outside the idle and CPU totals.
+    if (ok && idleMs >= 15000) {
+        idle.Report(-2);
+        BenchLoad reopen;
+        ok = measure(-1, 0); // Reopen outside the idle and CPU totals.
+        if (ok) reopen.Report(-1);
+    }
     b.Quit();
     CloseHandle(tree);
     OleUninitialize();

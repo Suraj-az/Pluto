@@ -41,7 +41,7 @@ struct D2DSurface {
 
 class PreviewHost final : public IHost {
 public:
-    bool Create(HINSTANCE inst, bool testMode);
+    bool Create(HINSTANCE inst, bool testMode, bool prestart = false);
     void Destroy();
 
     // Open items[index]; shows the window if hidden. explorer may be null.

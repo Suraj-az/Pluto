@@ -230,7 +230,7 @@ void TaskQueue::Run(bool sta) {
 }
 
 // =============================================================== create / destroy
-bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
+bool PreviewHost::Create(HINSTANCE inst, bool testMode, bool prestart) {
     inst_ = inst;
     testMode_ = testMode;
     softwareRender_ = CfgBool(L"software_render", false);
@@ -313,7 +313,9 @@ bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
             if (!wcscmp(trial, L"light")) trial_ = GraphicsTrial::Light;
             if (!wcscmp(trial, L"warm")) trial_ = GraphicsTrial::Warm;
             if (!wcscmp(trial, L"standby")) trial_ = GraphicsTrial::Standby;
-            if (!wcscmp(trial, L"staged")) trial_ = GraphicsTrial::Staged;
+            // If Space hasn't been pressed yet, prepare hardware now. Deferring
+            // startup here would charge the first photo or video for device setup.
+            if (!wcscmp(trial, L"staged")) trial_ = prestart ? GraphicsTrial::Standby : GraphicsTrial::Staged;
         }
     }
     if (readOnlyPreview || trial_ == GraphicsTrial::Light || trial_ == GraphicsTrial::Warm ||
