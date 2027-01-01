@@ -306,14 +306,18 @@ bool PreviewHost::Create(HINSTANCE inst, bool testMode) {
     LogDebug(L"host mem: windows + threads %.1f MB", PrivateMemoryMB());
     // The long-lived worker warms its surfaces ahead of Space. A single-use
     // renderer already has a request waiting, so start decoding first.
-    if (testMode && !captureTestFrames && !softwareRender_ && ReadyMode() == Ready::Auto) {
+    // --snap may opt into the same trial for an independent correctness check.
+    if (testMode && !readOnlyPreview && !softwareRender_ && ReadyMode() == Ready::Auto) {
         if (const auto* trial = _wgetenv(L"PLUTO_TEST_GRAPHICS")) {
             if (!wcscmp(trial, L"trim")) trial_ = GraphicsTrial::Trim;
             if (!wcscmp(trial, L"light")) trial_ = GraphicsTrial::Light;
             if (!wcscmp(trial, L"warm")) trial_ = GraphicsTrial::Warm;
+            if (!wcscmp(trial, L"standby")) trial_ = GraphicsTrial::Standby;
+            if (!wcscmp(trial, L"staged")) trial_ = GraphicsTrial::Staged;
         }
     }
-    if (readOnlyPreview || trial_ == GraphicsTrial::Light || trial_ == GraphicsTrial::Warm) return true;
+    if (readOnlyPreview || trial_ == GraphicsTrial::Light || trial_ == GraphicsTrial::Warm ||
+        trial_ == GraphicsTrial::Staged) return true;
     EnsureSurface(canvas_, canvasSurf_);
     LogDebug(L"host mem: canvas render target %.1f MB", PrivateMemoryMB());
     EnsureSurface(title_, titleSurf_);
@@ -596,11 +600,12 @@ void PreviewHost::IdleTrim(bool dropGpu) {
     }
     if (cold) ResetOpenApps();
     const auto size = canvasSurf_.rt ? canvasSurf_.rt->GetPixelSize() : D2D1_SIZE_U{};
-    // Benchmark hypothesis only. On some drivers a small title target can retain
-    // well over 100 MiB. Dropping it indiscriminately hurts the next heavy open.
-    const bool trialTrim = trial_ != GraphicsTrial::None && ReadyMode() == Ready::Auto && PrivateMemoryMB() > 112.;
-    const bool reset = cold || trialTrim || uint64_t(size.width) * size.height >= 8000000;
-    if (trial_ == GraphicsTrial::Warm) {
+    // An oversized driver pool can outlive every photo. Test replacing it
+    // while the old device is still available to an intervening Show.
+    const bool swap = trial_ == GraphicsTrial::Standby || trial_ == GraphicsTrial::Staged;
+    const bool high = trial_ != GraphicsTrial::None && ReadyMode() == Ready::Auto && PrivateMemoryMB() > 112.;
+    const bool reset = cold || (high && !swap) || uint64_t(size.width) * size.height >= 8000000;
+    if (trial_ == GraphicsTrial::Warm || swap) {
         ++deviceCycle_;
         warming_ = false;
         warmed_.Reset();
@@ -632,6 +637,8 @@ void PreviewHost::IdleTrim(bool dropGpu) {
                                         reinterpret_cast<void**>(fresh.GetAddressOf()))))
             d2d_ = fresh;
     }
+    if (swap && high && !reset && !lightTarget_ && !softwareRender_ && titleSurf_.rt)
+        PrepareNextDevice(true);
     // Release memory on a worker. Skip each optional stage if a new preview
     // has arrived. Never enumerate process heaps while codecs can unload.
     workers_.Push([this, epoch] {
@@ -906,7 +913,7 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
     const UINT gen = ++selectionGen_;
     FileInfo initial{};
     initial.path = CurrentPath();
-    if ((trial_ == GraphicsTrial::Light || trial_ == GraphicsTrial::Warm) &&
+    if ((trial_ == GraphicsTrial::Light || trial_ == GraphicsTrial::Warm || trial_ == GraphicsTrial::Staged) &&
         (lightTarget_ || (!canvasSurf_.rt && !titleSurf_.rt && !softwareRender_ && ReadyMode() == Ready::Auto))) {
         const auto dot = initial.path.find_last_of(L".\\/");
         const auto ext = dot != std::wstring::npos && initial.path[dot] == L'.' && initial.path.size() - dot <= 10
@@ -920,6 +927,9 @@ void PreviewHost::LoadSelection(bool grid, bool deferPreviewer) {
             if (warmed_) d2d_ = std::move(warmed_);
         }
         lightTarget_ = simple;
+        // After the first hardware selection, retain the primed standby
+        // factory on subsequent reopens even when there is no canvas yet.
+        if (!simple && trial_ == GraphicsTrial::Staged) trial_ = GraphicsTrial::Standby;
     }
     const auto slash = initial.path.find_last_of(L"\\/");
     initial.name = initial.path.substr(slash == std::wstring::npos ? 0 : slash + 1);
@@ -2063,12 +2073,16 @@ bool PreviewHost::PlaySequence() {
 }
 
 // =============================================================== surfaces & painting
-// Warm off-thread only after a real lightweight frame. Never change the device of
-// an open document. A later selection can consume it, and idle trim retires it.
-void PreviewHost::PrepareNextDevice() {
+// Create a device on its own multithreaded factory. Don't touch the live
+// surfaces from this thread or replace them underneath an active preview.
+void PreviewHost::PrepareNextDevice(bool standby) {
     if (warming_ || warmed_ || OnConstrainedPower() || !MemoryNow().roomy) return;
     warming_ = true;
-    workers_.Push([this, cycle = deviceCycle_] {
+    workers_.Push([this, standby, epoch = trimEpoch_.load(), cycle = deviceCycle_] {
+        if (standby && epoch != trimEpoch_) {
+            Post([this, cycle] { if (cycle == deviceCycle_) warming_ = false; });
+            return;
+        }
         ComPtr<ID2D1Factory1> fresh;
         D2D1_FACTORY_OPTIONS fo{};
         if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), &fo,
@@ -2084,10 +2098,19 @@ void PreviewHost::PrepareNextDevice() {
                 DestroyWindow(scratch);
             } else fresh.Reset();
         }
-        Post([this, cycle, fresh] {
+        Post([this, cycle, epoch, standby, fresh] {
             if (cycle != deviceCycle_) return;
             warming_ = false;
-            if (lightTarget_) warmed_ = fresh;
+            if (!fresh || softwareRender_ || ReadyMode() != Ready::Auto ||
+                !MemoryNow().roomy || OnConstrainedPower()) return;
+            if (standby) {
+                if (epoch != trimEpoch_ || IsVisible() || selectionPending_ || cur_ || gridMode_) return;
+                titleSurf_ = {}; canvasSurf_ = {}; infoSurf_ = {}; phBmp_.Reset();
+                live_.old.Reset();
+                auto retired = std::move(d2d_);
+                d2d_ = fresh;
+                workers_.Push([device = std::move(retired)]() mutable { device.Reset(); });
+            } else if (lightTarget_) warmed_ = fresh;
         });
     });
 }
@@ -2336,7 +2359,8 @@ void PreviewHost::PaintCanvas() {
     if (rendered && SUCCEEDED(hr) && drawnMs_ < 0) {
         drawnMs_ = NowMs() - openT0_;
         if (onFirstDraw) onFirstDraw();
-        if (lightTarget_ && trial_ == GraphicsTrial::Warm) PrepareNextDevice();
+        if (lightTarget_ && (trial_ == GraphicsTrial::Warm || trial_ == GraphicsTrial::Staged))
+            PrepareNextDevice();
     }
     if (hr == D2DERR_RECREATE_TARGET) {
         Log(L"render target lost; recreating");

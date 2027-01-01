@@ -448,12 +448,12 @@ private:
     POINT lastCursor_{-1, -1};
     bool overlayTimer_ = false;
 
-    // Graphics experiments are restricted to the isolated broker harness.
-    enum class GraphicsTrial { None, Trim, Light, Warm } trial_ = GraphicsTrial::None;
+    // Graphics experiments require an explicit test mode and trial.
+    enum class GraphicsTrial { None, Trim, Light, Warm, Standby, Staged } trial_ = GraphicsTrial::None;
     bool warming_ = false;
     unsigned deviceCycle_ = 0;
     ComPtr<ID2D1Factory1> warmed_;
-    void PrepareNextDevice();
+    void PrepareNextDevice(bool standby = false);
 };
 
 } // namespace glimpse
