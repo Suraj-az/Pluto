@@ -99,7 +99,7 @@ class Watch(threading.Thread):   # is a preview on screen all the time?
 class Worker:
     def __init__(self, extra=''):
         settings(extra); events.clear()
-        self.p = subprocess.Popen([app + r'\Pluto.exe', '--worker', str(broker), '--test'], env=dict(os.environ, PLUTO_TEST_PROTECTED='1'))
+        self.p = subprocess.Popen([app + r'\Pluto.exe', '--worker', str(broker), '--test'], env=dict(os.environ, PLUTO_TEST_PROTECTED='1', PLUTO_TEST_POSTED_KEYS='1'))
         self.gen = 0; workers.append(self)
         assert pump(30, lambda: seen(HELLO)), 'the worker never said hello'
         self.msg, self.host, _ = struct.unpack('<QQI', seen(HELLO)[0][2])
@@ -235,8 +235,8 @@ def burst(items, steps=None):
     check(w.show(items, 0) is not None, 'burst: first picture')
     for count, vk, end in steps or [(4, RIGHT, 4), (3, LEFT, 1), (12, RIGHT, len(items)-1), (9, LEFT, 0)]:
         n, h = len(events), previews()[0][0]
-        for i in range(count): u.PostMessageW(h, 0x100, vk, 0x40000001 if i else 1)
-        u.PostMessageW(h, 0x101, vk, 0)
+        for i in range(count): assert u.PostMessageW(h, 0x100, vk, 0x40000001 if i else 1)
+        assert u.PostMessageW(h, 0x101, vk, 0)
         elapsed = w.ready(items[end], n, 5)
         check(elapsed is not None, f'burst: {count} steps to {end} on release ({elapsed} ms)')
         pump(.15)
@@ -247,6 +247,21 @@ def burst(items, steps=None):
 if 'burst' in only or not only: burst(own)
 if 'isolated-keys' in only or not only:
     burst(web)
+    # Distinct taps can reverse before the broker acknowledges a new file.
+    # Check both the destination and the last frame after the queue drains.
+    for start, taps, target in [(0, [RIGHT, RIGHT, LEFT], 1), (3, [LEFT, LEFT, RIGHT], 2),
+                                (0, [RIGHT] * 11 + [LEFT] * 2, len(web) - 3)]:
+        check(w.show(web, start) is not None, 'reverse: first picture')
+        pump(.15)
+        n, h = len(events), previews()[0][0]
+        for vk in taps:
+            check(u.PostMessageW(h, 0x100, vk, 1) and u.PostMessageW(h, 0x101, vk, 0), 'reverse: deliver tap')
+        check(w.ready(web[target], n, 5) is not None, f'reverse: reaches picture {target}')
+        pump(.3)
+        last = seen(READY, n)
+        check(last and last[-1][2][20:].decode('utf-16le').rstrip('\0').lower() == web[target].lower(),
+              'reverse: stays on requested picture')
+        check(w.hide(), 'reverse: preview closes')
     # The protected handoff used to cap motion at eight. Short lists masked
     # dropped steps when testing both reversals and clamping at the edges.
     series = [picture(f'series {i}.jpg', 640, 400, colours[i % len(colours)], True) for i in range(24)]
@@ -386,7 +401,7 @@ if 'follow' in only or not only:
         if len(view) != 1: return False
         h = view[0][0]
         u.PostMessageW(h, 0x100, vk, 0x40000001 if repeat else 1)
-        u.PostMessageW(h, 0x101, vk, 0)
+        assert u.PostMessageW(h, 0x101, vk, 0)
         changed = pump(.45 if expected is None else 4, lambda: seen(0x504C5425, n))
         if expected is None: return not changed
         def saved():

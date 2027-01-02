@@ -215,6 +215,7 @@ private:
     int dir_ = 1;
     Stance from_;
     int place_ = 0, places_ = 0;
+    int requestedPlace_ = -1;   // relative keys can outrun the next protected file
     void Navigate(int delta, bool repeat);
     void CommitStep(int delta);
     void FinishRepeat();
@@ -463,6 +464,7 @@ private:
     enum class GraphicsTrial { None, Trim, Light, Warm, Standby, Staged } trial_ = GraphicsTrial::None;
     bool warming_ = false;
     unsigned deviceCycle_ = 0;
+    ULONGLONG lastStandby_ = 0;
     ComPtr<ID2D1Factory1> warmed_;
     void PrepareNextDevice(bool standby = false);
 };

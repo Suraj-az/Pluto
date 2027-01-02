@@ -473,6 +473,7 @@ DWORD Launch(View& v, const Active& r) {
         DWORD len = GetEnvironmentVariableW(key, value, _countof(value));
         if (len && len < _countof(value)) env += std::wstring(key) + L"=" + value + L'\0';
     }
+    if (r->lab && _wgetenv(L"PLUTO_TEST_POSTED_KEYS")) env += std::wstring(L"PLUTO_TEST_POSTED_KEYS=1") + L'\0';
     if (r->test && _wgetenv(L"PLUTO_TEST_ISOLATED_MAIL")) env += std::wstring(L"PLUTO_TEST_ISOLATED_MAIL=1") + L'\0';
     if (r->test && _wgetenv(L"PLUTO_TEST_ISOLATED_WAVE")) env += std::wstring(L"PLUTO_TEST_ISOLATED_WAVE=1") + L'\0';
     if (!CategoryOn(L"Office")) env += std::wstring(L"PLUTO_OFFICE_OFF=1") + L'\0';
@@ -839,11 +840,16 @@ struct Session::Work {
                 }
                 view->link.Tell(view->order);
             }
-            if (resting && now - resting > 120000) { view.reset(); continue; }
+            constexpr ULONGLONG restLimit = 120000;
+            if (resting && now - resting >= restLimit) { view.reset(); continue; }
             if (leaving && now - left > 3000) leaving.reset();
             const bool active = cur && cur->receiver && !cur->sequence && ObserveEdit(view->pid, view->bindings, view->gesture);
             HANDLE wait[] = {view->process.h, view->link.answer.h, s.wake};
-            WaitForMultipleObjects(3, wait, FALSE, busy ? 5 : active ? 12 : 50);
+            // A parked viewer has no gesture to observe. New requests, close
+            // and process exit all signal a handle. Avoid 20 idle wakes/sec.
+            const DWORD timeout = resting && !leaving ? DWORD(restLimit - (now - resting)) :
+                                  busy ? 5 : active ? 12 : 50;
+            WaitForMultipleObjects(3, wait, FALSE, timeout);
             Listen();
             if (!view->Alive()) {
                 DWORD code = 1;

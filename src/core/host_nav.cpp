@@ -109,6 +109,7 @@ void PreviewHost::LeaveOnScreen() {
 }
 
 void PreviewHost::SetPosition(int index, int count) {
+    requestedPlace_ = -1;
     if (place_ == index && places_ == count) return;
     place_ = index;
     places_ = count;

@@ -60,6 +60,7 @@ void ToBroker(ULONG_PTR kind, const void* data, size_t bytes) {
 void ToBroker(ULONG_PTR kind, const std::vector<uint8_t>& b) { ToBroker(kind, b.data(), b.size()); }
 
 void CancelProtected() {
+    g_stepSource = 0;
     if (g_session) LogDebug(L"protected viewer: closed");
     if (g_isolated) g_isolated->cancelled = true;
     g_isolated.reset();
@@ -72,6 +73,7 @@ void CancelProtected() {
 
 // An ordinary file is on screen: the viewer goes out of sight but stays ready for the next file that needs it.
 void RestProtected() {
+    g_stepSource = 0;
     if (g_isolated) g_isolated->cancelled = true;
     g_isolated.reset();
     if (g_session) { LogDebug(L"protected viewer: rests"); g_session->Rest(); }
@@ -143,6 +145,7 @@ void StartProtected(const std::wstring& path, bool passive, bool sequence) {
     ProtectedVisibility(true);
     if (!passive && g_viewerPid) AllowSetForegroundWindow(g_viewerPid);
     if (!g_session || !g_session->Offer(request)) {
+        g_stepSource = 0;
         g_session = std::make_shared<protected_view::Session>(++g_sessionId);
         g_session->Offer(request);
         if (!g_isolationQueue.Started()) g_isolationQueue.Start(1, false, L"pluto-protected");
@@ -170,6 +173,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case protected_view::kShown:
         if (!g_isolated || g_isolated->generation != w || g_isolated->cancelled) return 0;
+        g_stepSource = 0;
         LogDebug(L"protected viewer: file %lu is on screen", DWORD(w));
         if (g_waiting) HideOwn();
         if (CfgBool(L"hold_preview", false)) ProtectedVisibility(true, ViewerStance().window);
@@ -189,8 +193,12 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case protected_view::kMove: {   // an arrow key in the protected viewer
         if (g_test) LogDebug(L"protected step request=%lu current=%lu cancelled=%d by=%d at=%d", DWORD(w),
             g_isolated ? g_isolated->generation : 0, int(g_isolated && g_isolated->cancelled), int(l), g_host->Position().first);
-        if (!g_isolated || !g_session || g_isolated->generation != w ||
-            (g_isolated->cancelled && (!g_stepSource || g_stepSource != w))) return 0;
+        // Queued taps from the same visible viewer may arrive after the next
+        // request was issued but before its first frame. Allow only that
+        // source until kShown, an unrelated selection or a session change.
+        const bool continuing = g_stepSource && g_stepSource == w;
+        if (!g_isolated || !g_session || (!continuing &&
+            (g_isolated->generation != w || g_isolated->cancelled))) return 0;
         constexpr int limit = PreviewHost::kMaxStepBatch;
         int by = int(std::clamp<LPARAM>(l, -limit, limit));
         while (by && !g_host->CanMove(by)) by += by > 0 ? -1 : 1;
@@ -200,7 +208,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // Starting metadata resolution cancels decoding, not key events
         // already sent by this same viewer. Any unrelated selection or a
         // newer viewer revokes this before it can affect another file.
-        g_stepSource = DWORD(w);
+        if (g_isolated && g_session) g_stepSource = DWORD(w);
         return 0;
     }
     case protected_view::kFinished: {

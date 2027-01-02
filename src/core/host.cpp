@@ -629,10 +629,16 @@ void PreviewHost::IdleTrim(bool dropGpu) {
     }
     if (cold) ResetOpenApps();
     const auto size = canvasSurf_.rt ? canvasSurf_.rt->GetPixelSize() : D2D1_SIZE_U{};
-    // An oversized driver pool can outlive every photo. Test replacing it
-    // while the old device is still available to an intervening Show.
-    const bool swap = trial_ == GraphicsTrial::Standby || trial_ == GraphicsTrial::Staged;
-    const bool high = trial_ != GraphicsTrial::None && ReadyMode() == Ready::Auto && PrivateMemoryMB() > 112.;
+    // A large hardware upload pool can stay committed until the device dies.
+    // Prepare a small replacement away from the UI only after a costly session.
+    // Small views, minimized windows and short gaps keep their warm surfaces.
+    const bool automatic = trial_ == GraphicsTrial::None && !readOnlyPreview && !softwareRender_ &&
+        !cold && !IsVisible() && !cur_ && !selectionPending_ && !gridMode_ && !IsIconic(hwnd_) &&
+        !(selectionInUse && selectionInUse()) && ReadyMode() == Ready::Auto && titleSurf_.dc &&
+        (!lastStandby_ || GetTickCount64() - lastStandby_ >= 60000);
+    const bool swap = automatic || trial_ == GraphicsTrial::Standby || trial_ == GraphicsTrial::Staged;
+    const bool high = (automatic || trial_ != GraphicsTrial::None) && ReadyMode() == Ready::Auto &&
+                      PrivateMemoryMB() > (automatic ? 160. : 112.);
     const bool reset = cold || (high && !swap) || uint64_t(size.width) * size.height >= 8000000;
     if (trial_ == GraphicsTrial::Warm || swap) {
         ++deviceCycle_;
@@ -1208,10 +1214,13 @@ void PreviewHost::Navigate(int delta, bool repeat) {
     // Keep the destination, even when a large file is still being decoded.
     // An isolated viewer has to hand a relative move to another process.
     // Collapse keys already in the input queue before that handoff. A key-up
-    // flushes immediately, a held key goes out on the first timer tick.
+    // queues a flush. A held key goes out on the first timer tick.
     const bool handoff = readOnlyPreview && repeatKey_;
     if (handoff || repeat || repeatSteps_) {
-        const auto [at, count] = Position();
+        auto [at, count] = Position();
+        // A reverse tap can arrive while the previous arrow is still being
+        // staged. Clamp against the requested cursor, not the old title.
+        if (readOnlyPreview && requestedPlace_ >= 0) at = requestedPlace_ + 1;
         if (count > 1) delta = std::clamp(repeatSteps_ + delta, 1 - at, count - at);
         const double left = repeat && !CurrentReady() ? 95 - (NowMs() - openT0_) : 0;
         if (delta && std::abs(delta) < kMaxStepBatch && (handoff || left > 0)) {
@@ -1236,6 +1245,8 @@ void PreviewHost::FinishRepeat() {
 
 void PreviewHost::CommitStep(int delta) {
     if (readOnlyPreview) {
+        if (places_ > 1)
+            requestedPlace_ = std::clamp((requestedPlace_ < 0 ? place_ : requestedPlace_) + delta, 0, places_ - 1);
         if (onStep) onStep(delta);
         return;
     }
@@ -2197,12 +2208,17 @@ void PreviewHost::PrepareNextDevice(bool standby) {
             if (!fresh || softwareRender_ || ReadyMode() != Ready::Auto ||
                 !MemoryNow().roomy || OnConstrainedPower()) return;
             if (standby) {
-                if (epoch != trimEpoch_ || IsVisible() || selectionPending_ || cur_ || gridMode_) return;
+                if (epoch != trimEpoch_ || IsVisible() || IsIconic(hwnd_) || selectionPending_ || cur_ || gridMode_ ||
+                    (selectionInUse && selectionInUse())) return;
+                lastStandby_ = GetTickCount64();
                 titleSurf_ = {}; canvasSurf_ = {}; infoSurf_ = {}; phBmp_.Reset();
                 live_.old.Reset();
                 auto retired = std::move(d2d_);
                 d2d_ = fresh;
-                workers_.Push([device = std::move(retired)]() mutable { device.Reset(); });
+                workers_.Push([device = std::move(retired)]() mutable {
+                    device.Reset();
+                    LogDebug(L"idle: retired graphics pool, private %.1f MiB", PrivateMemoryMB());
+                });
             } else if (lightTarget_) warmed_ = fresh;
         });
     });
@@ -2834,10 +2850,27 @@ LRESULT PreviewHost::OnMain(UINT m, WPARAM w, LPARAM l) {
         if (ui::IsLookChange(m, w, l)) ReloadSettings();   // window frame, menus and overlays too
         break;
     case WM_KEYUP: case WM_SYSKEYUP:
-        if (repeatKey_ == w) { repeatKey_ = 0; FinishRepeat(); }
+        if (repeatKey_ == w) {
+            repeatKey_ = 0;
+            // Fold taps already queued for this viewer into one signed
+            // movement. The short step timer remains the fallback under load.
+            if (readOnlyPreview && repeatSteps_)
+                Post([this, serial = serial_] { if (serial == serial_ && repeatSteps_) FinishRepeat(); });
+            else FinishRepeat();
+        }
         break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
+        // A test desktop inherits modifier state at launch but never receives
+        // the matching physical key-up. Posted navigation uses bare keys.
+        // SetKeyboardState only affects this input queue, never the user.
+        if (testMode_ || readOnlyPreview) {
+            static const bool posted = _wgetenv(L"PLUTO_TEST_POSTED_KEYS") != nullptr;
+            if (posted) {
+                BYTE keys[256]{};
+                SetKeyboardState(keys);
+            }
+        }
         bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
         bool repeat = (l & (1 << 30)) != 0;
         keys::g_repeat = repeat;
