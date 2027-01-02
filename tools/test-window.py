@@ -52,6 +52,24 @@ image, pdf, video, audio = first("*.png"), first("*.pdf"), first("*.mp4"), first
 model, other = first("*.glb", "*.obj", "*.fbx", "*.stl"), out/"unknown.zzz"
 other.write_bytes(bytes(range(256)) * 4)
 
+# The three-dot menu, the shortcut and Settings all change one preference.
+settings()
+follow_menu = ["menu:Follow Explorer selection", "action:menu", "wait:400"]
+run(image, follow_menu)
+check(value("follow_selection") == "0", "menu turns off the default Explorer follow preference")
+run(image, ["cskey:F", "wait:400"])
+check(value("follow_selection") == "1", "default shortcut restores following after reopening")
+settings(follow_selection=1, key__view__follow_selection="Ctrl+Shift+Y")
+run(image, ["cskey:F", "wait:350"])
+check(value("follow_selection") == "1", "rebinding releases the default shortcut")
+run(image, ["cskey:Y", "wait:400"])
+check(value("follow_selection") == "0", "custom follow shortcut persists across windows")
+settings(follow_selection=0, key__view__follow_selection="none")
+run(image, ["cskey:F", "wait:350"])
+check(value("follow_selection") == "0", "follow shortcut can be unbound")
+run(image, follow_menu)
+check(value("follow_selection") == "1", "menu still works without a shortcut")
+
 settings(keep_size=0)
 fit = {f: run(f, ["wait:400", "window"])[0][0]["size"] for f in (image, pdf, video)}
 w, _ = run(image, ["wait:300", "size:777,555", "window", "window:reopen", "wait:300", "window"])

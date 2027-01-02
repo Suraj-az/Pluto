@@ -312,11 +312,14 @@ struct Order {
     unsigned long long made = 0, saved = 0;
     BOOL over = FALSE, full = FALSE, zoomed = FALSE, sized = FALSE;   // where the preview is on screen already
     RECT rect{};
+    BOOL follow = TRUE;
+    wchar_t followBinding[256]{};
     wchar_t engine[MAX_PATH]{}, path[MAX_PATH]{};
 };
 struct Orders { volatile LONG turn; Order order; };   // turn is odd while the order is being written
 struct Signs {
     volatile LONG file, ready, shown;     // opened, drawn, on screen
+    volatile LONG followFile, followSerial;   // signed file number encodes just on or off
     volatile LONG next, previous;         // how often that was pressed
     volatile LONG sized;                  // the window has a size the user chose
     volatile LONG place, bookOn, placeFile;
@@ -358,7 +361,7 @@ struct View {
     std::unique_ptr<Original> original;
     std::vector<std::pair<LONG, std::wstring>> shownFiles;   // for the page a book was left at
     Order order;
-    LONG next = 0, previous = 0, shown = 0, placed = 0;
+    LONG next = 0, previous = 0, shown = 0, placed = 0, followSerial = 0;
     ULONGLONG told = 0;
     bool alone = false;   // this file gets no successor in the same viewer
     ~View() {
@@ -369,10 +372,17 @@ struct View {
     bool Alive() const { return process.valid() && WaitForSingleObject(process.h, 0) == WAIT_TIMEOUT; }
 };
 
+void FillFollow(Order& o) {
+    o.follow = CfgBool(L"follow_selection", true);
+    const auto binding = CfgStr(L"key.view.follow_selection", L"");
+    wcscpy_s(o.followBinding, binding.size() < _countof(o.followBinding) ? binding.c_str() : L"none");
+}
+
 void Fill(View& v, const Active& r) {
     Order& o = v.order;
     ++o.file;
     o.rest = FALSE;
+    FillFollow(o);
     o.passive = r->passive;
     o.bookOn = places::On();
     o.bookAt = places::Get(r->path);
@@ -755,6 +765,17 @@ struct Session::Work {
         v.next = next;
         v.previous = previous;
         if (by && cur && cur->receiver && (cur->lab || Asked(v))) PostMessageW(cur->receiver, kMove, cur->generation, by);
+        if (const LONG serial = n.followSerial; serial != v.followSerial) {
+            v.followSerial = serial;
+            const LONG file = n.followFile;
+            // A renderer cannot send an arbitrary setting. Only accept this
+            // choice from the visible, current file after foreground input.
+            if (cur && cur->receiver && !cur->cancelled && shown == v.order.file &&
+                (file == shown || file == -shown) && (cur->lab || Asked(v)))
+                PostMessageW(cur->receiver, kFollow, cur->generation, file > 0);
+            else
+                s.SyncFollow();   // restore the authoritative value
+        }
         s.sized = n.sized != 0;
         if (shown != v.shown) {
             v.shown = shown;
@@ -803,15 +824,19 @@ struct Session::Work {
                 continue;
             }
             if (!view) { if (s.End(false)) return; continue; }
+            const bool syncFollow = s.followChanged_.exchange(false);
             if (rest && !resting) {
                 resting = now;
                 cur.reset();
                 ++view->order.file;
                 view->order.rest = TRUE;
                 view->link.Tell(view->order);
-            } else if (placed && cur) {
-                view->order.index = index;
-                view->order.count = count;
+            } else if ((placed || syncFollow) && cur) {
+                if (syncFollow) FillFollow(view->order);
+                if (placed) {
+                    view->order.index = index;
+                    view->order.count = count;
+                }
                 view->link.Tell(view->order);
             }
             if (resting && now - resting > 120000) { view.reset(); continue; }
@@ -893,7 +918,13 @@ void Apply(PreviewHost& host, const Order& o) {   // what comes with a file, bef
     host.TakeOverFrom(at);
 }
 
+void TakeFollow(const Order& o) {
+    CfgGiven(L"follow_selection", o.follow ? L"1" : L"0");
+    CfgGiven(L"key.view.follow_selection", o.followBinding);
+}
+
 void Obey(PreviewHost& host, const Order& o) {
+    TakeFollow(o);
     if (o.file <= told.file) { host.SetPosition(o.index, o.count); return; }
     if (const int at = host.CurrentPlace(); at >= 0) {
         InterlockedExchange(&told.signs->place, at);
@@ -938,6 +969,7 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
     if (count && count < _countof(binding)) keys::SetIsolatedEditKeys(binding);
     RestrictPreviewCategories(!GetEnvironmentVariableW(L"PLUTO_OFFICE_OFF", nullptr, 0));
     TakeSettings();
+    TakeFollow(first);
     if (FAILED(OleInitialize(nullptr))) return 44;
     RegisterAllPreviewers();
     static PreviewHost host;
@@ -949,6 +981,11 @@ int Child(HINSTANCE inst, const std::wstring& input, bool passive, bool test) {
         PostQuitMessage(int(at < 0 ? plain : places::Pack(end, host.book.on, at)));
     };
     using Intent = PreviewHost::Intent;
+    host.onFollowSelection = [](bool enabled) {
+        InterlockedExchange(&told.signs->followFile, enabled ? told.file : -told.file);
+        InterlockedIncrement(&told.signs->followSerial);
+        SetEvent(told.answer);
+    };
     host.onStep = [](int delta) {
         volatile LONG& n = delta > 0 ? told.signs->next : told.signs->previous;
         AllowSetForegroundWindow(ASFW_ANY);

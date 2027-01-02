@@ -65,6 +65,8 @@ public:
     bool CaptureToPng(const std::wstring& file);
     // what the preview shows (the content area, no title bar, info panel or playback bar) as an image on the clipboard.
     bool CopyViewAsImage();
+    void SetFollowSelection(bool enabled);
+    std::function<void(bool)> onFollowSelection;   // isolated views only request this one preference
     void ReloadSettings();   // theme / render mode changed in pluto.ini
     void IdleTrim(bool dropGpu = false);         // release caches after the preview has been hidden a while
     const std::wstring& Status() const { return status_; }

@@ -435,7 +435,8 @@ private:
         if (query_.find_first_not_of(L' ') != std::wstring::npos) return Results(b);
         b.Para(L"Start with a picture in File Explorer. Select it once and leave the folder open.");
         b.Step(1, L"Select a file and press " + TriggerKey(), L"Click the file once. Move the pointer over the preview to see its controls.");
-        b.Step(2, WithKey(L"next", L"Try the next file"), L"With Follow the File Explorer selection enabled, click another file to switch previews. "
+        b.Step(2, WithKey(L"next", L"Try the next file"), L"Click another file in Explorer to switch previews. To keep the current file open, turn off " +
+               WithKey(L"view.follow_selection", L"Follow Explorer selection") + L" in the preview menu. "
                L"To compare several files, select them together before opening the preview. Save or export the open file again and its preview updates by itself.");
         b.Step(3, WithKey(L"quick_edit", L"Choose Edit"), L"Try a crop. Choose Save a copy and a new name to keep the original. "
                L"No Edit button? See Supported files for the tools available for that format.");

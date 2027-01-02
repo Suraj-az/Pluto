@@ -686,6 +686,12 @@ LRESULT CALLBACK BrokerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_APP + 176 || m == WM_APP + 177) {
         if (!b.test) keys::SyncConfettiHotkeys(h);
         if (m == WM_APP + 176) { b.SettingsChanged(); ui::BroadcastLookChanged(); }
+#ifdef GLIMPSE_WITH_SHELL
+        // A change made inside the preview also needs to reach the shell
+        // watcher. Do not recycle the preview or cancel a direct Space request.
+        if (m == WM_APP + 177) shell::ReloadSettings();
+        if (!CfgBool(L"follow_selection", true) && g_selection.follow) g_selection.Cancel();
+#endif
 #ifdef GLIMPSE_WITH_TRAY
         if (m == WM_APP + 176) tray::SettingsReloaded();
         tray::RefreshSettingsWindow();

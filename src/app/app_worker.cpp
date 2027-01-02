@@ -179,6 +179,13 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (g_measure) ToBroker(ipc::kBenchProvider, ipc::EncodeNav(nullptr, 0, L"protected", g_generation));
         }
         return 0;
+    case protected_view::kFollow:
+        if (g_isolated && g_session && g_isolated->generation == w && !g_isolated->cancelled &&
+            (l == 0 || l == 1)) {
+            g_host->SetFollowSelection(l != 0);
+            g_session->SyncFollow();
+        }
+        return 0;
     case protected_view::kMove: {   // an arrow key in the protected viewer
         if (g_test) LogDebug(L"protected step request=%lu current=%lu cancelled=%d by=%d at=%d", DWORD(w),
             g_isolated ? g_isolated->generation : 0, int(g_isolated && g_isolated->cancelled), int(l), g_host->Position().first);
@@ -360,6 +367,7 @@ LRESULT CALLBACK WorkerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         LogInit(g_log || CfgBool(L"log", true), false, g_logName.c_str());
         LogSetLevel(CfgInt(L"log_level", 1));
         g_host->ReloadSettings();
+        if (g_session) g_session->SyncFollow();
         return 0;
     case WM_W_CMD: {
         std::unique_ptr<std::wstring> arg(reinterpret_cast<std::wstring*>(l));

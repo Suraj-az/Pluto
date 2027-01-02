@@ -375,4 +375,37 @@ if 'settings' in only or not only:   # the viewer of downloaded files looks and 
         check(w.show(own, 0) is not None, f'settings, {theme}: an ordinary file'); pump(.4)
         o = title(previews()[0][0]); check(abs(o - c) < 12, f'settings, {theme}: both windows look the same ({c // 3}, {o // 3})')
         w.hide(); w.quit()
+if 'follow' in only or not only:
+    # Only this private worker may save the toggle. Its protected viewer
+    # receives the chosen shortcut but has no direct access to the INI.
+    os.environ['PLUTO_TEST_WRITE_SETTINGS'] = '1'
+    w = Worker('follow_selection=1\nkey.view.follow_selection=F8\n')
+    def follow_key(vk, expected=None, repeat=False):
+        n = len(events)
+        view = previews()
+        if len(view) != 1: return False
+        h = view[0][0]
+        u.PostMessageW(h, 0x100, vk, 0x40000001 if repeat else 1)
+        u.PostMessageW(h, 0x101, vk, 0)
+        changed = pump(.45 if expected is None else 4, lambda: seen(0x504C5425, n))
+        if expected is None: return not changed
+        def saved():
+            try:
+                with open(app + r'\pluto.ini', encoding='utf-8-sig') as f:
+                    return ('follow_selection=' + str(expected)) in f.read().splitlines()
+            except (PermissionError, FileNotFoundError):   # save in progress
+                return False
+        return changed and pump(4, saved)
+    check(w.show(web, 0) is not None, 'follow: protected file opens')
+    pump(.4)
+    check(follow_key(0x77, 0), 'follow: protected viewer relays a custom shortcut to the worker and broker')
+    check(follow_key(0x77, repeat=True), 'follow: key repeat does not toggle twice')
+    check(w.key(RIGHT, web[1]) is not None, 'follow: explicit arrow navigation still works while off')
+    settings('follow_selection=1\nkey.view.follow_selection=F9\n')
+    w.send(0x504C5412)
+    pump(.6)
+    check(follow_key(0x77), 'follow: settings reload releases the previous shortcut')
+    check(follow_key(0x78, 0), 'follow: changed setting and binding reach the open protected preview')
+    check(follow_key(0x78, 1), 'follow: protected preview can turn following back on')
+    w.hide(); w.quit()
 print('FAILED (%d)' % fails if fails else 'ALL PASSED'); sys.exit(fails != 0)

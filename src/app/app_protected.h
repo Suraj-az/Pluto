@@ -11,6 +11,7 @@ namespace glimpse::app::protected_view {
 constexpr UINT kFinished = WM_APP + 238;
 constexpr UINT kOpened = WM_APP + 240;
 constexpr UINT kMove = WM_APP + 241;    // wParam = the request generation, lParam = how many files on
+constexpr UINT kFollow = WM_APP + 243;   // current request only, never a key or a path
 constexpr UINT kShown = WM_APP + 242;   // the file is on screen
 // Only the supervisor consumes these exit values. They never authorize a
 // write or a process launch. The original path stays in the supervisor.
@@ -50,6 +51,7 @@ public:
     void Rest() { std::lock_guard lock(mx_); next_.reset(); rest_ = true; SetEvent(wake); }   // an ordinary file is shown for now
     void Close() { std::lock_guard lock(mx_); closed_ = true; SetEvent(wake); }
     void Place(int index, int count) { std::lock_guard lock(mx_); index_ = index; count_ = count; placed_ = true; SetEvent(wake); }
+    void SyncFollow() { followChanged_ = true; SetEvent(wake); }
     void Serve();
     // Only the serial supervisor queue prepares or consumes the single unused identity.
     static void PrepareNext();
@@ -58,6 +60,7 @@ public:
     std::atomic<bool> sized{};    // the viewer's window has a size the user chose
 private:
     struct Work;
+    std::atomic<bool> followChanged_{};
     bool Closed() { std::lock_guard lock(mx_); return closed_; }
     bool End(bool anyway) { std::lock_guard lock(mx_); if (next_ && !anyway) return false; return ended_ = true; }
     bool Take(bool file, Active& r, bool& rest, int& index, int& count) {

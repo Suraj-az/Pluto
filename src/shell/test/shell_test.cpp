@@ -219,6 +219,16 @@ void Scene(HWND fg, HWND focus) {
 #ifdef PLUTO_SHELL_TEST
 // Event records in this process only. Never install a hook or use SendInput.
 void PressTests() {
+    // A preview-side change must update the watcher while the preview stays
+    // open. Use only the in-memory profile and synthetic key events here.
+    sd::g_previewVisible = true;
+    CfgGiven(L"follow_selection", L"0");
+    shell::ReloadSettings();
+    Check(!sd::g_follow && sd::g_previewVisible, L"turn off following without closing the preview");
+    CfgGiven(L"follow_selection", L"1");
+    shell::ReloadSettings();
+    Check(sd::g_follow && sd::g_previewVisible, L"resume following on the same preview");
+    sd::g_previewVisible = false;
     CreateFakes();
     sd::g_notify = Make(L"PlutoKeyReceiver", nullptr);
     SetWindowLongPtrW(sd::g_notify.load(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(NotifyProc));

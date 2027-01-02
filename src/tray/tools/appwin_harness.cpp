@@ -468,6 +468,16 @@ static void ShortcutTests(AppWindow* s) {
     s->Select(detail::kSetShortcuts); Pump(80);
     Check(s->FindBlock(L"Close the preview") && s->FindBlock(L"Zoom in"), "Shortcuts page lists actions");
     int c0 = g_changed;
+    constexpr auto follow = L"Follow Explorer selection";
+    Check(keys::First(L"view.follow_selection") == L"Ctrl+Shift+F" &&
+          s->TestClickPart(follow, Block::PartRow), "Follow Explorer selection has a default shortcut and a capture row");
+    s->TestKeyCombo(VK_F8, false, false, false); Pump(100);
+    Check(KeyIni(L"view.follow_selection") == L"F8" && g_changed > c0, "rebind follow and notify the preview");
+    s->TestClickPart(follow, Block::PartChipX, 0); Pump(100);
+    Check(KeyIni(L"view.follow_selection") == L"none", "remove the follow shortcut");
+    s->TestClickPart(follow, Block::PartLabel, 0); Pump(100);
+    Check(keys::IsDefault(L"view.follow_selection"), "reset the follow shortcut");
+    c0 = g_changed;
     // replace the first binding of Zoom in
     Check(s->TestClickPart(L"Zoom in", Block::PartRow), "click the Zoom in row");
     Pump(60);
@@ -649,7 +659,7 @@ static void ToggleMotionTests(AppWindow* s, const std::wstring& shots = {}) {
     s->Select(detail::kSetGeneral); Pump(400);
     auto knob = [&](const wchar_t* t) { Block* b = s->FindBlock(t); return b ? b->toggle.knob.Value() : -1.f; };
     auto shot = [&](const wchar_t* n) { if (!shots.empty()) s->SavePng(shots + L"\\switch-" + n + L".png"); };
-    for (const wchar_t* t : {L"Follow the File Explorer selection", L"Use the Windows accent colour"}) {   // the second rebuilds its page
+    for (const wchar_t* t : {L"Follow Explorer selection", L"Use the Windows accent colour"}) {   // the second rebuilds its page
         printf("  %ls\n", t);
         if (!shots.empty()) { if (Block* b = s->FindBlock(t)) s->ScrollTo(b->card.top - 60, false); Pump(100); }
         const float from = knob(t), to = 1 - from;
@@ -698,13 +708,13 @@ static void ToggleMotionTests(AppWindow* s, const std::wstring& shots = {}) {
     }
     shot(L"end");
     CfgSet(L"animations", L"off");
-    s->TestClick(L"Follow the File Explorer selection");
-    const float now = knob(L"Follow the File Explorer selection");
+    s->TestClick(L"Follow Explorer selection");
+    const float now = knob(L"Follow Explorer selection");
     Check(now == 0.f || now == 1.f, "switch: animations off - there at once");
-    s->TestClick(L"Follow the File Explorer selection"); Pump(100);
+    s->TestClick(L"Follow Explorer selection"); Pump(100);
     const bool was = CfgBool(L"follow_selection", true);
     while (s->FocusIndex() < 0) s->TestKey(VK_TAB);
-    for (int i = 0; i < 60 && !(s->FindBlock(L"Follow the File Explorer selection") && s->FocusIndex() == s->FocusIndexOf(L"Follow the File Explorer selection")); ++i) s->TestKey(VK_TAB);
+    for (int i = 0; i < 60 && !(s->FindBlock(L"Follow Explorer selection") && s->FocusIndex() == s->FocusIndexOf(L"Follow Explorer selection")); ++i) s->TestKey(VK_TAB);
     SendMessageW(s->Hwnd(), WM_KEYDOWN, VK_SPACE, 1);
     for (int i = 0; i < 5; ++i) SendMessageW(s->Hwnd(), WM_KEYDOWN, VK_SPACE, 1 | (1 << 30));
     Pump(60);
@@ -734,7 +744,7 @@ static void ExportSettingsTests(AppWindow* s, const std::wstring& shots = {}) {
     SetEnvironmentVariableW(L"PLUTO_TEST_SETTINGS_FILE", file.c_str());
     keys::Set(L"close", keys::ParseList(L"Q"));
     const bool was = CfgBool(L"follow_selection", true);
-    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
+    s->TestClick(L"Follow Explorer selection"); Pump(50);
     s->TestClick(L"Export settings"); Pump(120);
     const std::string t = text();
     Check(t.find(was ? "\r\nfollow_selection=0\r\n" : "\r\nfollow_selection=1\r\n") != std::string::npos, "export: a switch flipped a moment ago is in the file");
@@ -742,7 +752,7 @@ static void ExportSettingsTests(AppWindow* s, const std::wstring& shots = {}) {
     Block* m = s->FindBlock(L"Exported your settings to " + file);
     Check(m != nullptr, "export: says where the file is");
     if (!shots.empty()) { if (m) s->ScrollTo(m->card.top - 300, false); Pump(250); s->SavePng(shots + L"\\export.png"); }
-    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
+    s->TestClick(L"Follow Explorer selection"); Pump(50);
     s->TestClick(L"Export shortcuts"); Pump(80);
     Check(s->CurrentPage() == detail::kSetShortcuts, "export: the link opens Shortcuts");
     keys::ResetAll();
@@ -1101,9 +1111,9 @@ static int SelfTest() {
     SetMenuTestChoice(L"Ctrl+Space");
     s->TestClick(L"Preview key"); Pump(50);
     Check(Ini(L"trigger") == L"ctrlspace", "trigger=ctrlspace written");
-    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
+    s->TestClick(L"Follow Explorer selection"); Pump(50);
     Check(Ini(L"follow_selection") == L"0", "follow_selection=0 written (toggle off)");
-    s->TestClick(L"Follow the File Explorer selection"); Pump(50);
+    s->TestClick(L"Follow Explorer selection"); Pump(50);
     Check(Ini(L"follow_selection") == L"1", "follow_selection=1 written (toggle on again)");
     s->TestClick(L"Start with Windows"); Pump(50);
     Check(Ini(L"autostart") == L"0", "autostart=0 written");

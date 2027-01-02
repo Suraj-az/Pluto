@@ -29,6 +29,7 @@ const std::vector<Action> kActions = {
     {L"view.on_top",    L"General", L"Keep the preview on top",      L"Ctrl+T"},
     {L"view.focus_controls", L"General", L"Focus preview controls", L"F6"},
     {L"view.center",    L"General", L"Centre the preview window",    L"Ctrl+M"},
+    {L"view.follow_selection", L"General", L"Follow Explorer selection", L"Ctrl+Shift+F"},
     {L"view.keep_size", L"General", L"Remember the window size, on / off", L""},
     {L"fun.confetti",   L"General", L"Confetti",                     L"Ctrl+Alt+Shift+F"},
     {L"quick.search", L"General", L"Find a quick action", L"Ctrl+Shift+P"},

@@ -44,7 +44,7 @@ constexpr UINT_PTR TIMER_GPU_DROP = 21, TIMER_SHOW = 1, TIMER_PREV = 2, TIMER_LO
 enum HostMenu : UINT {
     kHmOpen = kMenuHostBase, kHmOpenWith, kHmShowInFolder, kHmCopy, kHmCopyPath, kHmProperties, kHmFullscreen, kHmClose,
     kHmOnTop, kHmInfo, kHmInfoCopyValue, kHmInfoCopyRow, kHmInfoCopyAll, kHmCenter, kHmEdit, kHmSequence, kHmMinimize,
-    kHmCopyView, kHmKeepSize, kHmPlace, kHmKeepPosition,
+    kHmCopyView, kHmKeepSize, kHmPlace, kHmKeepPosition, kHmFollowSelection,
 };
 constexpr UINT kInfoDebounceMs = 120;   // metadata often arrives in bursts (ffprobe, EXIF, ...)
 constexpr int kIdleTrimMs = 15000;   // default; Settings > Performance "trim_delay" (seconds)
@@ -390,6 +390,17 @@ void PreviewHost::ToggleOnTop() {
     }
     ApplyOnTop();
     SetStatusNote(onTop_ ? L"Stays on top" : L"Normal window (not on top)");
+}
+
+void PreviewHost::SetFollowSelection(bool enabled) {
+    if (readOnlyPreview || !WritesSettings()) {
+        CfgGiven(L"follow_selection", enabled ? L"1" : L"0");
+        if (onFollowSelection) onFollowSelection(enabled);
+    } else {
+        CfgSetInt(L"follow_selection", enabled);
+        if (onSettingWritten) onSettingWritten();
+    }
+    if (visible_) SetStatusNote(enabled ? L"Following Explorer selection" : L"Following Explorer selection is off");
 }
 
 void PreviewHost::ReloadSettings() {
@@ -1535,6 +1546,8 @@ void PreviewHost::ShowContextMenu(POINT pt) {
     if (IsRectEmpty(&btnRect_[8])) m.Add(kHmMinimize, msg::Id::MenuMinimize);
     m.Add(kHmFullscreen, fullscreen_ ? msg::Id::MenuExitScreen : msg::Id::MenuFullScreen, keys::First(L"fullscreen"));
     m.Add(kHmInfo, msg::Id::MenuInfo, keys::First(L"info.toggle"), true, infoOpen_);
+    m.Add(kHmFollowSelection, msg::Id::MenuFollowSelection, m.Shortcut(L"view.follow_selection"),
+          true, CfgBool(L"follow_selection", true));
     auto& window = m.Sub(L"Window options");
     window.Add(kHmOnTop, msg::Id::MenuPin, keys::First(L"view.on_top"), true, onTop_);
     window.Add(kHmCenter, msg::Id::MenuCenter, keys::First(L"view.center"), visible_ && !fullscreen_);
@@ -1599,6 +1612,7 @@ void PreviewHost::RunHostMenuCommand(UINT id) {
             SetStatusNote(remember ? L"Window position remembered" : L"New previews will open centred");
         }
         break;
+    case kHmFollowSelection: SetFollowSelection(!CfgBool(L"follow_selection", true)); break;
     case kHmKeepSize: ToggleKeepSize(); break;
     case kHmPlace: {
         const bool on = readOnlyPreview ? (book.on = !book.on) : !places::On();
@@ -1672,7 +1686,7 @@ static const wchar_t* const kHostActions[] = {
     L"close", L"back", L"open_default", L"open_with", L"quick_edit", L"copy_path", L"show_in_folder",
     L"properties", L"menu", L"settings", L"next", L"prev", L"sequence_play", L"fullscreen", L"view.on_top", L"info.toggle",
     L"view.grid", L"view.center", L"quick.search", L"fun.confetti", L"view.focus_controls", L"copy_view",
-    L"view.keep_size",
+    L"view.keep_size", L"view.follow_selection",
 };
 
 bool PreviewHost::HandleKey(UINT vk, bool ctrl, bool shift, bool repeat) {
@@ -1787,6 +1801,7 @@ bool PreviewHost::RunAction(const wchar_t* id, bool repeat) {
     if (a == L"settings") { if (!onSettings) return false; onSettings(); return true; }
     if (a == L"view.on_top") { ToggleOnTop(); return true; }
     if (a == L"view.center") { CenterNow(); return true; }
+    if (a == L"view.follow_selection") { RunHostMenuCommand(kHmFollowSelection); return true; }
     if (a == L"view.keep_size") { ToggleKeepSize(); return true; }
     if (a == L"fun.confetti") { setup::ConfettiShow(hwnd_, true); return true; }   // ui/ui_confetti.cpp
     if (a == L"info.toggle" || a == L"info.advanced") { ToggleInfo(); return true; }

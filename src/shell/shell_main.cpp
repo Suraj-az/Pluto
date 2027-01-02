@@ -47,7 +47,9 @@ void SetEnabled(bool enabled) {
 
 void ReloadSettings() {
     detail::g_ctrlSpace = ToLower(CfgStr(L"trigger", L"space")) == L"ctrlspace";
-    detail::g_follow = CfgBool(L"follow_selection", true);
+    const bool follow = CfgBool(L"follow_selection", true);
+    if (detail::g_follow.exchange(follow) != follow && detail::g_previewVisible.load())
+        detail::StaPreviewVisibilityChanged();   // wake a sleeping poller on re-enable
     detail::SetFileManagerList(CfgStr(L"file_managers", L""));   // extra process names, e.g. "myfm.exe other.exe"
 }
 
