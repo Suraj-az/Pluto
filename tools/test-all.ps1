@@ -58,6 +58,7 @@ $suites = @(
     @('save',                'ps', @('src\edit\tools\test-save.ps1', '-Exe', $exe, '-OutParent', $out)),
     @('editor-preservation', 'py', @('src\edit\tools\test-editor-preservation.py', $exe, $TestData, "$out\edit")),
     @('preview-resources',   'ps', @('tools\test-preview-resources.ps1')),
+    @('reader-recovery',     'py', @('tools\test-reader-recovery.py', $exe, "$out\reader-recovery")),
     @('damaged-walk',        'py', @('tools\test-damaged-walk.py', $exe, "$out\damaged-walk", $TestData)),
     @('killed-save',         'py', @('src\edit\tools\test-killed-save.py', $exe, $TestData, "$out\killed-save")),
     @('every-editor',        'py', @('src\edit\tools\test-every-editor.py', $exe, $TestData, "$out\every-editor")),
@@ -165,7 +166,7 @@ if ($Ci) {
 
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 # Builds come first: other suites need them. Suites that time something get the PC to themselves at the end.
-$alone = 'video-editor', 'screen-reader', 'window-reader', 'harness-build', 'idle', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
+$alone = 'video-editor', 'screen-reader', 'window-reader', 'harness-build', 'idle', 'reader-recovery', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
 $suites = @($suites | Where-Object { $n = $_[0]; -not $Only.Count -or ($Only | Where-Object { $n -like "*$_*" }) })
 if ($Lanes -gt 1) {
     $suites = @($suites | Where-Object { $_[0] -like '*build*' }) + @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -notin $alone }) +

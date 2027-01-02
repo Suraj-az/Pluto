@@ -153,6 +153,61 @@ temp = out + r'\temp'; os.makedirs(temp); os.environ['TEMP'] = os.environ['TMP']
 def copies(): return [d for d in os.listdir(temp) if d.startswith('Pluto.View.') and not d.endswith('.engine')]
 
 w = Worker()
+if only == 'reader-recovery':
+    # Generated inputs only. The host can deliberately route broken inputs to
+    # details. Verify the *next* request and that cancelled copy jobs drain.
+    import json
+    from pathlib import Path
+    import psutil
+
+    root = Path(sys.argv[3])
+    case_list = json.loads((root / "results.json").read_text())["readers"]
+    worker = psutil.Process(w.p.pid)
+    peak_mb = peak_handles = 0
+    results = []
+    for i, case in enumerate(case_list):
+        source = root / case["reader"] / case["sample"]
+        if source.is_dir():
+            continue
+        bad = Path(out) / "pics" / source.name
+        shutil.copyfile(source, bad)
+        marked(str(bad))
+        n = len(events)
+        w.request([str(bad)], 0)
+        # Mix interrupted loads with ones allowed to reach a fallback.
+        pump(.001 if i % 2 else .45)
+        interrupted = not seen(READY, n)
+        target = web[i % len(web)]
+        n_next = len(events)
+        # As in Broker::OnCopyData, ignore an older generation already in
+        # flight. A wrong file reported for the new generation is a failure.
+        start = time.perf_counter()
+        w.request([target], 0)
+        def current():
+            return [e[2][20:].decode('utf-16le').rstrip('\0').lower() for e in seen(READY, n_next)
+                    if struct.unpack_from('<I', e[2], 16)[0] == w.gen]
+        ok = pump(8, lambda: target.lower() in current())
+        elapsed = (time.perf_counter() - start) * 1000 if ok else None
+        pump(.1)
+        stale = any(path != target.lower() for path in current())
+        superseded = len(seen(READY, n_next)) - len(current())
+        check(ok and not stale, f'{case["reader"]}: next marked picture, no stale ready')
+        family = [worker] + worker.children(recursive=True)
+        try:
+            peak_mb = max(peak_mb, sum(p.memory_info().private for p in family) >> 20)
+            peak_handles = max(peak_handles, sum(p.num_handles() for p in family))
+        except psutil.NoSuchProcess:
+            pass
+        results.append(dict(reader=case["reader"], interrupted=interrupted,
+                            next_ms=elapsed, stale=stale, superseded=superseded))
+        check(source.read_bytes() == bad.read_bytes(), f'{case["reader"]}: marked source unchanged')
+    check(any(r['interrupted'] for r in results), 'interrupted at least one pending request')
+    check(w.hide(), 'recovery preview closes')
+    check(pump(10, lambda: not copies()), 'no protected copies remain')
+    check('protected viewer: on screen' in w.log(), 'protected viewer used')
+    check(0 < peak_mb <= 1024 and 0 < peak_handles <= 4096, f'peak sampled {peak_mb} MiB, {peak_handles} handles')
+    (root / 'protected.json').write_text(json.dumps(dict(cases=results, peak_mib=peak_mb,
+        peak_handles=peak_handles, failures=fails), indent=2))
 if 'locked' in only or not only:
     # One input is still being read while the next original is locked.
     # The copy must stay tracked until it can be removed after recovery.

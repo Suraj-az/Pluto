@@ -17,6 +17,14 @@ def office_extensions():
     return set(re.findall(r'L"(\w+)"', policy))
 
 
+def compiled_routes(exe):
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "routes.tsv"
+        subprocess.run([exe, "--capabilities", "--out", out], timeout=30, check=True)
+        lines = out.read_text("utf-8-sig").splitlines()
+    return lines
+
+
 def inventory(exe):
     rows = {}
     generic = []
@@ -24,10 +32,7 @@ def inventory(exe):
     def entry(ext):
         return rows.setdefault(ext, dict(format=CANONICAL.get(ext, ext), preview=[], edit=[], thumbnail=None))
 
-    with tempfile.TemporaryDirectory() as d:
-        out = Path(d) / "routes.tsv"
-        subprocess.run([exe, "--capabilities", "--out", out], timeout=30, check=True)
-        lines = out.read_text("utf-8-sig").splitlines()
+    lines = compiled_routes(exe)
     for line in lines:
         kind, name, category, *fields = line.split("\t")
         if kind == "thumb":

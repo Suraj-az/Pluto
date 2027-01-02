@@ -1,5 +1,6 @@
 """App packages, programs, installers and certificates: what they say about themselves, compared with files made here and with Windows' own answer.
 Nothing is run or installed; private keys never appear. usage: test-programs.py <Pluto.exe> <new work folder>"""
+from sample_certificate import CERT
 import argparse, base64, concurrent.futures, datetime as dt, gzip, hashlib, io, json, lzma, os, random, re, struct, subprocess, sys, tarfile, threading, zipfile
 from pathlib import Path
 
@@ -124,23 +125,6 @@ def programs():
     check("40 damaged programs", not bad, bad)
 
 # ---------------------------------------------------------------- certificates, with values that were read by OpenSSL when they were made
-CERT = """-----BEGIN CERTIFICATE-----
-MIICfTCCAWWgAwIBAgIUI8IrwUAkfEj3IpNWnIWoxwPiHbAwDQYJKoZIhvcNAQEL
-BQAwMjELMAkGA1UEBhMCREUxETAPBgNVBAoMCFRlc3QgT3JnMRAwDgYDVQQDDAdU
-ZXN0IENBMB4XDTI2MTIyMzEyMDcyNVoXDTI3MDEyMjEyMDcyNVowFzEVMBMGA1UE
-AwwMZXhhbXBsZS50ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgYx0OUuI
-ZAHuRiDfimmzQ0IR1+X3doPZ+riWPU5oIV9bkwMqovkB0rGwt7QKow8yAtR1rXSS
-0TfwDz/UQnxHrKNxMG8wLQYDVR0RBCYwJIIMZXhhbXBsZS50ZXN0gg4qLmV4YW1w
-bGUudGVzdIcECgAAATAdBgNVHQ4EFgQUijhe2gSHmbOaUXb+BeAndu/cY00wHwYD
-VR0jBBgwFoAUnJiFjXDqkgr12NdVcn9sQcBPJy0wDQYJKoZIhvcNAQELBQADggEB
-AJltZVaZ84VzzXwJ/X1eLPaqxNN3/AejXXtQv5zpLu0n+JGjgClJwM/AAja7OA59
-7m5HV/e+fuE14Ubhhw00megW7H6gRAjDMNQ4mv/DAg3TSp2eKMbhHdLIXve9xWBJ
-rgunqnffXwawwReK2Z84NIKqxH+rPhrsVkCwgL6gL8i2Yvbpzu89Oy5FciRuTYm2
-oIZS35ycTI0fc6JzuDkq/SWvgcjJfVQwEd8QWHGxFdZs4UlFctMc2SpQW/JFXYiL
-3eBg8mGqE52xM/8fG2cnxr54N7RbJu0t5XOw+uX8GZCNM0lPGEOMzDpaYarVxhtp
-Mlw/x3qDBtlixC7FjEsGdk0=
------END CERTIFICATE-----
-"""
 KEYWORDS = "c2VjcmV0LWtleS1ieXRlcy10aGF0LW11c3Qtbm90LWFwcGVhcg=="
 def certificates():
     fp = "12:6C:D0:7A:57:EC:91:08:13:56:5F:4E:8B:6B:48:58:BD:F9:3F:04:86:44:53:AF:F0:C5:A8:90:BC:2B:10:E3"; der = base64.b64decode("".join(CERT.split("\n")[1:-2]))

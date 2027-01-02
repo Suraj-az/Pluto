@@ -33,6 +33,14 @@ powershell -ExecutionPolicy Bypass -File tools\test-all.ps1 -Build build\Release
 build\pyenv\Scripts\python.exe tools\measure-preview.py build\Release\Pluto.exe build\timings testdata\image\alpha.png testdata\docs\sample.pdf testdata\video\h264.mp4 --repeat 31
 ~~~
 
+For damaged inputs, run `-Only reader-recovery,parser-limits,damaged-walk` on a full Windows test desktop with NTFS. The first suite checks actual reader dispatch, a damaged or oversized input and the next image, then repeats file transitions in the protected worker. Every new reader needs an entry in `tools/reader_samples.py`. The machine-specific Windows handler is reported separately. The rapid walk keeps navigating before many readers finish.
+
+For a longer local check, alternate each damaged file with a distinct known image. The test records early readiness and checks the settled pixels without retrying the process. Use a new output path. This pass generates hundreds of small captures.
+
+~~~powershell
+build\pyenv\Scripts\python.exe tools\test-damaged-walk.py build\Release\Pluto.exe build\paired-walk testdata --paired
+~~~
+
 The inventory reads the actual preview, editor and thumbnail registrations. It checks the README and Guide, lists conditional formats and keeps installed Office handlers separate. A declared route cannot guarantee a decoder on every PC. Sample checks record the selected provider, input hash and image checks. Put an optional local camera sample at testdata\image\camera.dng. Keep customer files and raw reports private.
 
 The first cycle and warm cycles are separate. Provider ready, window visible and first canvas draw describe different events. A negative timestamp means no observation. The local CPU and transfer byte deltas cover selection through hide in the test process. Use -Extended with a marked routing test for PNG, code and FBX alongside PDF and video. Supply alpha.png, code_sample.cpp and cube_ascii.fbx in the fixtures directory. Video and 3D may draw into a separate window. To time marked copies of sample.pdf and h264.mp4, use tools\test-preview-routing.ps1 with -Measure as described in [the release guide](releasing.md).
