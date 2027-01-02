@@ -23,6 +23,7 @@ $tool = [IO.Path]::GetFileNameWithoutExtension($Source)
 # app\main.obj has its own wWinMain; shellhook\ objects belong to the hook DLLs (x86 among them).
 $objs = Get-ChildItem (Join-Path $from 'obj') -Recurse -Filter *.obj |
     Where-Object { $_.Directory.Name -ne 'app' -and $_.FullName -notmatch '\\obj\\(shellhook|menu)\\' } | ForEach-Object FullName
+if ($tool -eq 'file_drag_test') { $objs = $objs | Where-Object { (Split-Path $_ -Leaf) -ne 'file_drag.obj' } }
 $res = Join-Path $from 'obj\tray\tray.res'
 $defs = @('/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS',
           '/DGLIMPSE_WITH_TRAY', '/DGLIMPSE_WITH_SHELL', '/DGLIMPSE_WITH_MEDIA', '/DGLIMPSE_WITH_IMAGE', '/DGLIMPSE_WITH_DOCS', '/DGLIMPSE_WITH_FILES', '/DGLIMPSE_WITH_MODEL', '/DGLIMPSE_WITH_EDIT', '/DGLIMPSE_WITH_PROJECT')

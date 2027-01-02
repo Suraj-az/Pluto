@@ -9,16 +9,6 @@
 
 namespace fs = std::filesystem;
 
-namespace glimpse::edit {
-// The console test links just edit_save.cpp. The shell versions are exercised by test-save.ps1.
-std::wstring DirOf(const std::wstring& path) { return fs::path(path).parent_path().wstring(); }
-std::wstring ExtOf(const std::wstring& path) {
-    auto ext = fs::path(path).extension().wstring();
-    return ext.empty() ? ext : ext.substr(1);
-}
-void Job::Progress(float, const std::wstring&) {}
-} // namespace glimpse::edit
-
 using namespace glimpse::edit;
 
 static void Check(bool ok, const char* what) {

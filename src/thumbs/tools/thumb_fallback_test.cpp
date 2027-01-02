@@ -39,7 +39,7 @@ int wmain(int c, wchar_t** v) {
     HKEY h;
     DeleteFileW(v[3]);
     if (!g_get || RegLoadAppKeyW(v[3], &h, KEY_ALL_ACCESS, 0, 0)) return 2;
-    RegOverridePredefKey(HKEY_CURRENT_USER, h);
+    if (RegOverridePredefKey(HKEY_CURRENT_USER, h) != ERROR_SUCCESS) return 2;
     const std::wstring C = L"Software\\Classes", photo = L"{C7657C4A-9F68-40fa-A4DF-96BC08EB3551}", mine = L"{11111111-0000-0000-0000-000000000009}";
     auto note = [&](const std::wstring& p) { bool x; SetStr(ReplacedKey(C, L"jpg"), L"provider", p, x); };
     int bad = 0;

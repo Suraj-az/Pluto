@@ -37,21 +37,24 @@ int wmain(int argc, wchar_t** argv) {
     Require(!captured.Matches(window, 0, 21), "unknown owner");
     puts("PASS capture attribution for original, newer copy, foreign owner and focus change");
     if (argc == 2 && !wcscmp(argv[1], L"--attribution")) return 0;
-    // A fresh window station has a separate clipboard. Abort before any clipboard access on failure.
-    GUID id{};
-    wchar_t stationName[40]{};
-    Require(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id, stationName, 40), "unique station name");
-    DWORD rights = WINSTA_ACCESSCLIPBOARD | WINSTA_ACCESSGLOBALATOMS | WINSTA_CREATEDESKTOP |
-                   WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES;
-    HWINSTA station = CreateWindowStationW(stationName, 0, rights, nullptr);
-    Require(station != nullptr, "create isolated window station");
-    Require(station && SetProcessWindowStation(station), "isolate window station");
-    USEROBJECTFLAGS flags{};
-    DWORD bytes = 0;
-    Require(GetUserObjectInformationW(station, UOI_FLAGS, &flags, sizeof(flags), &bytes) &&
-            !(flags.dwFlags & WSF_VISIBLE), "verify private noninteractive station");
-    HDESK desktop = CreateDesktopW(L"PlutoTest", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    Require(desktop && SetThreadDesktop(desktop), "isolate desktop");
+    // Never fall back to clearing a real clipboard just because isolation failed.
+    // The session option is for an explicitly authorized, exclusive run.
+    if (argc != 2 || wcscmp(argv[1], L"--session-clipboard")) {
+        GUID id{};
+        wchar_t stationName[40]{};
+        Require(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id, stationName, 40), "unique station name");
+        DWORD rights = WINSTA_ACCESSCLIPBOARD | WINSTA_ACCESSGLOBALATOMS | WINSTA_CREATEDESKTOP |
+                       WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES;
+        HWINSTA station = CreateWindowStationW(stationName, 0, rights, nullptr);
+        Require(station != nullptr, "create isolated window station");
+        Require(station && SetProcessWindowStation(station), "isolate window station");
+        USEROBJECTFLAGS flags{};
+        DWORD bytes = 0;
+        Require(GetUserObjectInformationW(station, UOI_FLAGS, &flags, sizeof(flags), &bytes) &&
+                !(flags.dwFlags & WSF_VISIBLE), "verify private noninteractive station");
+        HDESK desktop = CreateDesktopW(L"PlutoTest", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+        Require(desktop && SetThreadDesktop(desktop), "isolate desktop");
+    }
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr); wc.lpfnWndProc = OwnerProc; wc.lpszClassName = L"PlutoTestOwner";
     Require(RegisterClassW(&wc) != 0, "register owner");

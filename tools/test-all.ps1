@@ -42,6 +42,10 @@ $pdf, $film = 'sample.pdf', 'h264.mp4' | ForEach-Object { "$(Get-ChildItem $Test
 
 # name, interpreter (py | ps), arguments
 $suites = @(
+    @('native-checks',       'ps', @('tools\test-native.ps1', '-Build', $bin, '-Out', "$out\native", '-TestData', $TestData, '-Python', $Python)),
+    @('preview-preferences', 'py', @('tools\test-preview-preferences.py', $bin, $TestData, "$out\preferences")),
+    @('vfx-previews',        'py', @('tools\test-vfx-previews.py', '--pluto', $exe)),
+    @('inapp-menus',         'ps', @('src\menu\tools\test-inapp.ps1', '-Build', $bin, '-TestData', $TestData, '-Out', "$out\inapp")),
     @('media-tools',         'py', @('tools\test-media-tools.py', $bin)),
     @('workspace',           'py', @('tools\test-workspace.py', $exe, "$out\workspace")),
     @('media-startup',       'py', @('src\media\tools\test-media-startup.py', $exe)),
@@ -166,7 +170,7 @@ if ($Ci) {
 
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 # Builds come first: other suites need them. Suites that time something get the PC to themselves at the end.
-$alone = 'video-editor', 'screen-reader', 'window-reader', 'harness-build', 'idle', 'reader-recovery', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
+$alone = 'native-checks', 'inapp-menus', 'video-editor', 'screen-reader', 'window-reader', 'harness-build', 'idle', 'reader-recovery', 'navigation', 'build-sheet-check', 'build-calc-check', 'preview-outcomes', 'csv-large', 'large-edits', 'video-match', 'live-refresh', 'thumbnail-service', 'job-cancellation', 'file-drag'
 $suites = @($suites | Where-Object { $n = $_[0]; -not $Only.Count -or ($Only | Where-Object { $n -like "*$_*" }) })
 if ($Lanes -gt 1) {
     $suites = @($suites | Where-Object { $_[0] -like '*build*' }) + @($suites | Where-Object { $_[0] -notlike '*build*' -and $_[0] -notin $alone }) +

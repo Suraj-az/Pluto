@@ -97,5 +97,5 @@ int wmain(int argc, wchar_t** argv) {
     for (auto& t : v) t.join();
     CloseHandle(lifetime);
     wprintf(L"%d of %zu in %llu ms, can unload: %s\n", int(ok), files.size(), GetTickCount64() - t00, can() == S_OK ? L"yes" : L"no");
-    return 0;
+    return ok == files.size() && can() == S_OK ? 0 : 1;
 }
