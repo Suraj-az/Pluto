@@ -1,4 +1,5 @@
 // Pluto - still pictures of files (thumbs.h): what draws which type (the server behind Explorer's thumbnails: thumb_server.cpp).
+#include "core/child_job.h"
 #include "thumbs.h"
 #if defined(GLIMPSE_WITH_IMAGE) && defined(GLIMPSE_WITH_PROJECT)
 #include "image/img_exr.h"
@@ -274,19 +275,11 @@ WhyReport WhyNoPicture(const std::wstring& path) {
         // The exit code says whether there is a picture. A damaged file can only hurt that process.
         const std::wstring exe = ExeDir() + L"\\Pluto.exe";
         std::wstring cmd = L"\"" + exe + L"\" --thumb-try \"" + path + L"\"";
-        STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
-        HANDLE job = CreateJobObjectW(nullptr, nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
-        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-        lim.ProcessMemoryLimit = size_t(2) << 30;
-        if (job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim) &&
-            CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
+        HANDLE job = child::CreateJob(size_t(2) << 30);
+        if (child::Start(job, exe, cmd, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, {}, pi)) {
             DWORD code = 0;
-            if (AssignProcessToJobObject(job, pi.hProcess)) {
-                ResumeThread(pi.hThread);
-                f.drawn = WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && code == 0;
-            } else TerminateProcess(pi.hProcess, 1);
+            f.drawn = WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && code == 0;
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }

@@ -114,7 +114,9 @@ int FinishSave(const std::wstring& guid, const std::wstring& destination) {
         while (FindNextFileW(find, &found));
         FindClose(find);
     }
-    RemoveDirectoryW(dir.c_str());
+    // An encoder can still have its output open while Windows tears down its
+    // job. Keep the note for the next launch rather than losing track of it.
+    if (!RemoveDirectoryW(dir.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) return -1;
     return result;
 }
 
@@ -201,7 +203,15 @@ std::wstring Job::StageCompanion(const std::wstring& leaf, std::wstring& error) 
 
 EditSaveStage::~EditSaveStage() {
     if (job_) job_->stage_ = nullptr;
-    struct Done { HANDLE h; ~Done() { if (h != INVALID_HANDLE_VALUE) { DropByHandle(h); CloseHandle(h); } } } done{note_};   // last
+    struct Done {
+        HANDLE h;
+        bool retry = false;
+        ~Done() {
+            if (h == INVALID_HANDLE_VALUE) return;
+            if (!retry) DropByHandle(h);
+            CloseHandle(h);
+        }
+    } done{note_};   // Release the note last. Never retry a user-visible recovery copy.
     if (dir_.empty()) return;
     for (auto& part : companions_) {
         if (part.handle != INVALID_HANDLE_VALUE) CloseHandle(part.handle);
@@ -211,7 +221,7 @@ EditSaveStage::~EditSaveStage() {
     if (keep_) { SetFileAttributesW(dir_.c_str(), FILE_ATTRIBUTE_NORMAL); return; }
     DeleteFileW(file_.c_str());
     DeleteFileW(backup_.c_str());
-    RemoveDirectoryW(dir_.c_str());
+    if (!RemoveDirectoryW(dir_.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) done.retry = true;
 }
 
 std::wstring EditSaveStage::Recovery() const {

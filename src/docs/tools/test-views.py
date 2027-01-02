@@ -1,6 +1,6 @@
 """Text, Markdown, table, JSON and PDF views: found text comes into view, big files stay small, links, narrow bars, keys.
 usage: test-views.py <Pluto.exe> [output folder]"""
-import ctypes, os, subprocess, sys, tempfile, zipfile
+import ctypes, os, re, subprocess, sys, tempfile, zipfile
 from ctypes import wintypes as W
 from PIL import Image
 
@@ -77,8 +77,15 @@ _, pic, _, _ = show(write("comment.md", "Before\n\n<!-- one --> kept\n\n<!-- a\n
 check("text after a comment is there", pic and area(pic, HIT) or pic and pic.getpixel((5, 5)) and any(pic.getpixel((x, y)) == HIT for x in range(30, 90) for y in range(48, 200)))
 t, _, _, _ = show(write("sep.csv", "sep=;\r\nname;price,eur\r\nalpha;1,5\r\nbeta;2,5\r\n"), "action:info.toggle;wait:400;info")
 check("sep= names the delimiter", "Delimiter = Semicolon" in t and "Header = name, price,eur" in t and "Rows = 2" in t, t)
-t, _, _, _ = show(write("wide.csv", "id,text\n" + "".join(f"{i},{'x' * 9000}\n" for i in range(1200))), "action:info.toggle;wait:400;info")
-check("a table read in part says so", "Rows = First " in t, t)
+# The index can finish a table much larger than the initial text sample.
+# Check the complete count independently from a genuinely oversized record.
+info = "action:info.toggle;wait:1000;info"
+t, _, _, _ = show(write("wide.csv", "id,text\n" + "".join(f"{i},{'x' * 9000}\n" for i in range(1200))), info)
+check("all rows indexed beyond the text sample",
+      re.search(r"Rows = 1[^0-9\r\n]?200 rows\b", t) and "Source sample =" in t and "Shown = Complete rows within" not in t, t)
+t, _, _, _ = show(write("oversize.csv", "id,text\n1,a\n2,b\n3," + "x" * (2 * 1024 * 1024) + "\n4,end\n"), info)
+check("a table read in part says so",
+      "Rows = First 2 rows" in t and "Shown = Complete rows within the preview limit" in t, t)
 
 # Links: another computer is named before anything opens; the keyboard reaches them.
 links = write("links.md", "[here](code.md)\n\n[web](https://example.com/a)\n\n[share](file://127.0.0.1/none/x.txt)\n")

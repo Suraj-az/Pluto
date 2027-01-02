@@ -32,9 +32,9 @@ def ended(name, ms):
     return ("old" if every.digest(src) == before else "new"), beside, src
 
 
-def start_again(other, home):
+def start_again(other, home, name="later"):
     """Any later editor, with any other file"""
-    work = home / "later"; work.mkdir(); script = work / "steps.txt"; script.write_text("waitjob", encoding="utf-8-sig")
+    work = home / name; work.mkdir(); script = work / "steps.txt"; script.write_text("waitjob", encoding="utf-8-sig")
     env = dict(os.environ, PLUTO_EDIT_TEST=f"{other}|@{script}|{work}", PLUTO_EDITS_DIR=str(home / "run/edits"), TEMP=str(work), TMP=str(work), PLUTO_TEST_NOLAUNCH="1")
     subprocess.run([str(exe), "--snap", str(other), str(work / "host.png"), "--wait", "50000", "--timeout", "50000"], cwd=work, env=env, timeout=60, check=True)
 
@@ -53,10 +53,31 @@ def editor(name):
     return seen
 
 
+def busy_stage():
+    """A helper still releasing its output must not orphan an interrupted save."""
+    home = root / "busy-stage"
+    stage_id = "{043DE901-EE34-4609-89F9-E9EFC0DF3D24}"
+    dest = home / "file.wav"
+    partial = home / (".pluto-save-" + stage_id) / "edited.wav"
+    note = home / "run/edits/saves" / stage_id
+    note.parent.mkdir(parents=True)
+    partial.parent.mkdir()
+    dest.write_bytes(b"original")
+    partial.write_bytes(b"partial")
+    note.write_bytes(str(dest).encode("utf-16le"))
+    with partial.open("rb"):
+        start_again(root / "made.srt", home)
+        assert note.is_file() and partial.is_file() and dest.read_bytes() == b"original"
+    start_again(root / "made.srt", home, "unlocked")
+    assert not note.exists() and not partial.parent.exists() and dest.read_bytes() == b"original"
+    print("PASS busy stage retained then removed after unlock", flush=True)
+
+
 if __name__ == "__main__":
     only = sys.argv[4:]; failed = 0
     with ThreadPoolExecutor(5) as pool:
         for name, job in [(n, pool.submit(editor, n)) for n in every.EDITORS if not only or n in only]:
             try: print("PASS", name, job.result(), flush=True)
             except Exception as e: failed += 1; print("FAIL", name, type(e).__name__, str(e)[-900:], flush=True)
+    if not only: busy_stage()
     sys.exit(bool(failed))

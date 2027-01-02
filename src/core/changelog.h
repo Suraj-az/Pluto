@@ -48,6 +48,7 @@ inline const std::vector<ChangelogEntry>& Changelog() {
             L"Open .vcard contacts, .ifb calendar availability and .mkdn Markdown files.",
             L"See signer details included in .p7s files and check available Windows signatures for supported local programs offline.",
             L"Pluto releases large folder and sequence lists after browsing and can free extra graphics memory while the preview is closed.",
+            L"If editing stops unexpectedly, Pluto closes media helpers and retries cleanup of busy temporary files the next time you edit.",
             L"Compressed 3D models (Draco) open with a newer, safer reader. Damaged ones are refused.",
         }},
         {L"2.0.0", L"31 December 2026", {

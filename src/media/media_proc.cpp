@@ -1,3 +1,4 @@
+#include "core/child_job.h"
 #include "media_proc.h"
 #include <algorithm>
 
@@ -6,15 +7,7 @@ namespace glimpse::media {
 namespace {
 // One job for every helper process: closing Pluto (or a crash) closes the handle and kills them.
 HANDLE Job() {
-    static HANDLE job = [] {
-        HANDLE j = CreateJobObjectW(nullptr, nullptr);
-        if (j) {
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
-            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(j, JobObjectExtendedLimitInformation, &li, sizeof li);
-        }
-        return j;
-    }();
+    static HANDLE job = child::CreateJob();
     return job;
 }
 } // namespace
@@ -78,28 +71,18 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
     int nInherit = 1;
     if (nul != INVALID_HANDLE_VALUE) inherit[nInherit++] = nul;
     if (herr && herr != INVALID_HANDLE_VALUE && herr != nul) inherit[nInherit++] = herr;
-    SIZE_T attrSize = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
-    std::vector<uint8_t> attrBuf(attrSize);
-    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
-    bool attrOk = InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize) &&
-                  UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, nInherit * sizeof(HANDLE), nullptr,
-                                            nullptr);
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof si;
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
-    si.StartupInfo.hStdOutput = outW;
-    si.StartupInfo.hStdError = herr != INVALID_HANDLE_VALUE ? herr : nullptr;
-    si.lpAttributeList = attrOk ? attrs : nullptr;
+    STARTUPINFOW si{};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
+    si.hStdOutput = outW;
+    si.hStdError = herr != INVALID_HANDLE_VALUE ? herr : nullptr;
     std::wstring cmd;
     QuoteArg(cmd, exe);
     for (auto& a : args) QuoteArg(cmd, a);
     PROCESS_INFORMATION pi{};
-    DWORD flags = DETACHED_PROCESS | CREATE_SUSPENDED | (urgent ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS) | (attrOk ? EXTENDED_STARTUPINFO_PRESENT : 0);
-    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags, nullptr, nullptr, &si.StartupInfo, &pi);
+    DWORD flags = DETACHED_PROCESS | (urgent ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS);
+    bool ok = child::Start(Job(), exe, cmd, flags, si, pi, inherit, nInherit);
     DWORD createErr = GetLastError();
-    if (attrOk) DeleteProcThreadAttributeList(attrs);
     // The child's ends: ours to close now.
     CloseHandle(outW); outW = nullptr;
     if (errW) { CloseHandle(errW); errW = nullptr; }
@@ -109,8 +92,6 @@ bool ChildProc::Start(const std::wstring& exe, const std::vector<std::wstring>& 
         Log(L"media: could not start %s (error %lu)", exe.c_str(), createErr);
         return false;
     }
-    if (HANDLE j = Job()) AssignProcessToJobObject(j, pi.hProcess);
-    ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     std::lock_guard<std::mutex> lk(killMx_);
     for (HANDLE h : {proc_, out_, err_})   // of an earlier run, which has been read to its end

@@ -4,6 +4,7 @@
 // object, so Cancel (TerminateJobObject) or closing the editor never leaves an ffmpeg.exe behind. Only the
 // pipe handles are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST): several extractions run in parallel, and a
 // stray inherited write end would keep another process's pipe open forever.
+#include "core/child_job.h"
 #include "core/deps.h"
 #include "edit/edit_av.h"
 #include "media/media_proc.h"
@@ -133,45 +134,29 @@ ProcResult RunProcess(const std::wstring& exe, const std::vector<std::wstring>& 
     SetHandleInformation(errR, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     HANDLE inherit[3] = {outW, errW, nul};
-    SIZE_T attrSize = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
-    std::vector<uint8_t> attrBuf(attrSize);
-    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
-    bool attrOk = InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize) &&
-                  UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
-                                            (nul != INVALID_HANDLE_VALUE ? 3 : 2) * sizeof(HANDLE), nullptr, nullptr);
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof si;
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
-    si.StartupInfo.hStdOutput = outW;
-    si.StartupInfo.hStdError = errW;
-    si.lpAttributeList = attrOk ? attrs : nullptr;
+    STARTUPINFOW si{};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
+    si.hStdOutput = outW;
+    si.hStdError = errW;
     std::wstring cmd;
     AppendArg(cmd, exe);
     for (auto& a : args) AppendArg(cmd, a);
     PROCESS_INFORMATION pi{};
-    DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | (urgent ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS) | (attrOk ? EXTENDED_STARTUPINFO_PRESENT : 0);
-    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags, nullptr, nullptr, &si.StartupInfo, &pi);
+    HANDLE job = child::CreateJob();
+    DWORD flags = CREATE_NO_WINDOW | (urgent ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS);
+    bool ok = child::Start(job, exe, cmd, flags, si, pi, inherit, nul != INVALID_HANDLE_VALUE ? 3 : 2);
     DWORD createErr = GetLastError();
-    if (attrOk) DeleteProcThreadAttributeList(attrs);
     CloseHandle(outW);
     CloseHandle(errW);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
+        if (job) CloseHandle(job);
         CloseHandle(outR); CloseHandle(errR);
         Log(L"edit.av: could not start %s (error %lu)", exe.c_str(), createErr);
         r.errTail = "FFmpeg couldn't be started";
         return r;
     }
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
-        AssignProcessToJobObject(job, pi.hProcess);
-    }
-    ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     r.started = true;
 

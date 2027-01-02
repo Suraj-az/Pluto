@@ -1,5 +1,6 @@
 // Archives: zip-family listed natively from the central directory (no inflation); everything else
 // (7z, rar, tar.*, cab, iso...) listed by the bsdtar that ships with Windows (System32\tar.exe).
+#include "core/child_job.h"
 #include "fil_common.h"
 #include "fil_picture.h"
 #include "fil_comic.h"
@@ -156,38 +157,24 @@ bool RunTar(const std::wstring& args, std::string* out, size_t maxLines, double 
 
     // Inherit exactly these two handles, nothing else from our process.
     HANDLE inherit[2] = {wr, nul};
-    SIZE_T attrSize = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
-    std::vector<uint8_t> attrBuf(attrSize);
-    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
-    InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize);
-    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
-                              nul != INVALID_HANDLE_VALUE ? 2 * sizeof(HANDLE) : sizeof(HANDLE), nullptr, nullptr);
-
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof si;
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = nul;
-    si.StartupInfo.hStdOutput = wr;
-    si.StartupInfo.hStdError = nul;
-    si.lpAttributeList = attrs;
+    STARTUPINFOW si{};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = wr;
+    si.hStdError = nul;
     PROCESS_INFORMATION pi{};
-    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
-                             &si.StartupInfo, &pi);
-    DeleteProcThreadAttributeList(attrs);
+    HANDLE job = child::CreateJob();
+    DWORD flags = CREATE_NO_WINDOW;
+    bool ok = child::Start(job, exe, cmd, flags, si, pi, inherit, nul != INVALID_HANDLE_VALUE ? 2 : 1);
     CloseHandle(wr);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) { CloseHandle(rd); why = L"cannot start tar.exe"; return false; }
-
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
-        AssignProcessToJobObject(job, pi.hProcess);
+    if (!ok) {
+        if (job) CloseHandle(job);
+        CloseHandle(rd);
+        why = L"cannot start tar.exe";
+        return false;
     }
-    ResumeThread(pi.hThread);
+
     CloseHandle(pi.hThread);
 
     double t0 = NowMs();
