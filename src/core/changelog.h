@@ -34,6 +34,22 @@ inline bool IsVersion(const ChangelogEntry& e, const std::wstring& version) {
 
 inline const std::vector<ChangelogEntry>& Changelog() {
     static const std::vector<ChangelogEntry> c = {
+        {L"2.1.0", L"2 January 2027", {
+            L"Start reading long logs and CSV or TSV tables while Pluto prepares the rest. Large Excel workbooks open on the saved sheet first.",
+            L"Hold an arrow key to browse quickly. Pluto gives priority to the file you land on and keeps track of quick changes of direction.",
+            L"Turn on Hold to preview in Settings to close a preview when you release Space after half a second. A quick tap still leaves it open.",
+            L"Choose Follow Explorer selection in the preview menu or press Ctrl+Shift+F. Change the shortcut in Settings.",
+            L"View supported pictures, PDFs and text attachments inside saved EML and Outlook MSG messages.",
+            L"Zoom and pan across a large PDF page. Pluto sharpens the visible area first.",
+            L"Wrap long lines beside the zoom controls in Quick Edit, or use the horizontal scrollbar to read a single long line.",
+            L"Preview embedded artwork in EPS, EPSF and EPSI files, embedded pictures in Mamiya MEF photos and slides in classic PowerPoint templates (.pot).",
+            L"Look inside CRX, IPA and XAPK packages and EAR, EGG, PYZ, SNUPKG and WAR archives.",
+            L"Browse ISO 9660 disc images saved as .img and see the files listed in a torrent without connecting to peers.",
+            L"Open .vcard contacts, .ifb calendar availability and .mkdn Markdown files.",
+            L"See signer details included in .p7s files and check available Windows signatures for supported local programs offline.",
+            L"Pluto releases large folder and sequence lists after browsing and can free extra graphics memory while the preview is closed.",
+            L"Compressed 3D models (Draco) open with a newer, safer reader. Damaged ones are refused.",
+        }},
         {L"2.0.0", L"31 December 2026", {
             L"Edit video on a full-width timeline. Trim, split, add media and change the project duration right above your clips.",
             L"Select a clip, layer or title to see its settings. The timeline keeps your selection in view as you zoom and scroll.",
